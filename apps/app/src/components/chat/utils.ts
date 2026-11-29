@@ -429,11 +429,14 @@ export function getAssistantRenderGroups(
 ): AssistantRenderGroup[] {
   const filteredParts = parts.filter((part) => {
     if (isReasoningUIPart(part)) return showThinking && part.text.trim().length > 0
-    // Streaming text may still be empty or a partial "." run, so only drop
-    // finished placeholders.
     // Compaction rows are empty text parts identified by metadata; keep them.
+    // A streaming part that is still blank, or only dots/ellipsis, is hidden too:
+    // models such as Claude stream "..." before a tool call and mark it done a
+    // second later, so showing it while streaming makes it flash and vanish.
+    // A lone "." stays visible because it can be the start of real text, and
+    // text that grows past the placeholder renders as soon as it has content.
     if (part.type === "text" && !getSessionCompactionFromPart(part)) {
-      return part.state === "streaming" ? part.text.trim().length > 0 : !isPlaceholderText(part.text)
+      return !isPlaceholderText(part.text)
     }
     return true
   })

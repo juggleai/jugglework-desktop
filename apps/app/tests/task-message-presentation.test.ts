@@ -388,16 +388,49 @@ describe("task message presentation", () => {
     expect(groups[1]?.kind === "text" ? groups[1].text : "").toBe("Done")
   })
 
-  test("keeps in-flight text and legitimate ellipsis prose visible", () => {
-    const groups = getAssistantRenderGroups([
-      { type: "text", text: "...", state: "streaming" },
-    ], false)
-    expect(groups.map((group) => group.kind)).toEqual(["text"])
+  test("hides streaming placeholder text so it does not flash before a tool call", () => {
+    for (const text of ["", " ", "..", "...", "....", "\u2026", "\u2026\u2026", " ... "]) {
+      const groups = getAssistantRenderGroups([{ type: "text", text, state: "streaming" }], false)
+      expect({ text, kinds: groups.map((group) => group.kind) }).toEqual({ text, kinds: [] })
+    }
 
+    const beforeTool = getAssistantRenderGroups([
+      { type: "text", text: "...", state: "streaming" },
+      {
+        type: "dynamic-tool",
+        toolName: "bash",
+        toolCallId: "call-1",
+        state: "input-streaming",
+        input: { command: "ls" },
+      } as DynamicToolUIPart,
+    ], true)
+    expect(beforeTool.map((group) => group.kind)).toEqual(["tools"])
+  })
+
+  test("shows streaming text as soon as it has real content", () => {
+    for (const text of [".", "...然后", "...and then", "Wait... it", "\u2026好"]) {
+      const groups = getAssistantRenderGroups([{ type: "text", text, state: "streaming" }], false)
+      expect({ text, kinds: groups.map((group) => group.kind) }).toEqual({ text, kinds: ["text"] })
+    }
+
+    const grown = [
+      getAssistantRenderGroups([{ type: "text", text: "...", state: "streaming" }], false),
+      getAssistantRenderGroups([{ type: "text", text: "...done", state: "streaming" }], false),
+    ]
+    expect(grown.map((groups) => groups.length)).toEqual([0, 1])
+  })
+
+  test("keeps legitimate ellipsis prose visible once finished", () => {
     const prose = getAssistantRenderGroups([
       { type: "text", text: "Wait... it finished", state: "done" },
     ], false)
     expect(prose.map((group) => group.kind)).toEqual(["text"])
+  })
+
+  test("a placeholder neither renders while streaming nor after it finishes", () => {
+    for (const state of ["streaming", "done"] as const) {
+      expect(getAssistantRenderGroups([{ type: "text", text: "...", state }], false)).toEqual([])
+    }
   })
 
   test("never picks a placeholder as the task summary", () => {
