@@ -245,7 +245,8 @@ const sessionMessagesEnvelopeSchema = z.object({
 
 const JUGGLEWORK_TASK_EXECUTION_INSTRUCTION =
   `Issue independent file reads and searches together in one assistant turn. Inspect their results before issuing calls that depend on them. Sequence edits to shared files and wait for required approvals.
-Handle simple lookups, small edits and tightly coupled work in the current agent. When delegation is available and useful, dispatch independent subtasks together. Give each a distinct scope, a concrete deliverable and a stopping condition. Reuse their findings and verify the combined result.`;
+Handle simple lookups, small edits and tightly coupled work in the current agent. When delegation is available and useful, dispatch independent subtasks together. Give each a distinct scope, a concrete deliverable and a stopping condition. Reuse their findings and verify the combined result.
+If you keep a todo list with todowrite, keep it current: mark an item completed as soon as it is done, and remove items you drop. Before your final summary, call todowrite once more so no finished or abandoned item stays pending or in_progress. A new request in the same session starts a new list; do not carry over stale items.`;
 
 const JUGGLEWORK_AGENT_SURFACE_INSTRUCTION =
   `## JuggleWork app context

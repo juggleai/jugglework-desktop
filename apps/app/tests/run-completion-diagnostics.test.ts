@@ -83,17 +83,49 @@ describe("run completion diagnostics", () => {
     });
   });
 
-  test("shows unfinished todos even when the provider reports stop", () => {
+  test("ignores leftover todos when the run stopped normally with a written summary", () => {
     const result = analyzeRunCompletion([
       textMessage("user-1", "user", "Do all tasks"),
-      textMessage("assistant-1", "assistant", "Started", "stop"),
+      textMessage("assistant-1", "assistant", "All done. Summary of the changes.", "stop"),
     ], openTodo);
 
-    expect(result).toMatchObject({ incomplete: true, finishReason: "stop" });
-    expect(result?.message.parts[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("1 todo item remains"),
-    });
+    expect(result).toBeNull();
+  });
+
+  test("still shows unfinished todos when the last assistant turn has no written summary", () => {
+    for (const messages of [
+      [textMessage("user-1", "user", "Do all tasks"), textMessage("assistant-1", "assistant", "", "stop")],
+      [textMessage("user-1", "user", "Do all tasks"), toolMessage("assistant-1", "bash", { command: "ls" })],
+    ]) {
+      const result = analyzeRunCompletion(messages, openTodo);
+      expect(result).toMatchObject({ incomplete: true });
+    }
+  });
+
+  test("still shows unfinished todos when the user stopped the run or a disconnect was reported", () => {
+    const stopped: UIMessage = {
+      id: "assistant-stopped",
+      role: "assistant",
+      metadata: { opencode: { finish: "stop", stopped: true } },
+      parts: [{ type: "text", text: "Working on it, here is the plan so far." }],
+    };
+    expect(analyzeRunCompletion([textMessage("user-1", "user", "Do it"), stopped], openTodo)).toMatchObject({ incomplete: true });
+
+    const disconnected = analyzeRunCompletion([
+      textMessage("user-1", "user", "Do it"),
+      textMessage("assistant-1", "assistant", "All done.", "stop"),
+    ], openTodo, { finishReason: "provider_disconnected" });
+    expect(disconnected).toMatchObject({ incomplete: true, finishReason: "provider_disconnected" });
+  });
+
+  test("keeps the todo line when another abnormal reason makes the run incomplete", () => {
+    const result = analyzeRunCompletion([
+      textMessage("user-1", "user", "Review it"),
+      interruptedToolMessage("assistant-task"),
+    ], openTodo);
+
+    expect(result).toMatchObject({ incomplete: true, interruptedTool: true });
+    expect(result?.message.parts[0]).toMatchObject({ text: expect.stringContaining("1 todo item remains") });
   });
 
   test("treats an unknown provider finish as an abnormal terminal state", () => {
@@ -138,8 +170,8 @@ describe("run completion diagnostics", () => {
     const result = analyzeRunCompletion([
       textMessage("user-1", "user", "Implement everything"),
       toolMessage("assistant-write", "write", { filePath: "src/a.ts", content: "ok" }),
-      textMessage("assistant-final", "assistant", "Implemented the first part.", "stop"),
-    ], openTodo);
+      textMessage("assistant-final", "assistant", "Implemented the first part.", "length"),
+    ], []);
 
     expect(result).toMatchObject({ incomplete: true, unverified: true });
     expect(result?.message.parts[0]).toMatchObject({
@@ -163,16 +195,16 @@ describe("run completion diagnostics", () => {
   test("removes synthetic diagnostics left by older builds", () => {
     const reconciled = reconcileRunCompletionDiagnostic([
       textMessage("user-1", "user", "Implement it"),
-      textMessage("assistant-1", "assistant", "Real final summary", "stop"),
+      textMessage("assistant-1", "assistant", "Real final summary", "length"),
       {
         id: "session-run-diagnostic:user-1",
         role: "assistant",
         metadata: { opencode: { syntheticRunDiagnostic: true } },
-        parts: [{ type: "text", text: "Task incomplete.\nfinish_reason: stop" }],
+        parts: [{ type: "text", text: "Task incomplete.\nfinish_reason: length" }],
       },
-    ], openTodo);
+    ], []);
 
-    expect(reconciled.diagnostic?.finishReason).toBe("stop");
+    expect(reconciled.diagnostic?.finishReason).toBe("length");
     expect(reconciled.messages.map((message) => message.id)).toEqual(["user-1", "assistant-1"]);
   });
 });

@@ -325,9 +325,7 @@ describe("task message presentation", () => {
       message("assistant-process", "assistant", 1_700_000_001_000, [{ type: "reasoning", text: "Working", state: "done" }]),
       message("assistant-final", "assistant", 1_700_000_002_000, [{ type: "text", text: "Real final summary" }]),
     ]
-    const reconciled = reconcileRunCompletionDiagnostic(source, [
-      { content: "Follow up", status: "pending", priority: "high" },
-    ])
+    const reconciled = reconcileRunCompletionDiagnostic(source, [], { finishReason: "provider_disconnected" })
     const items = reconciled.messages
       .map((entry, index) => ({ index, message: entry }))
       .filter((item) => item.message.role === "assistant")

@@ -150,7 +150,12 @@ export function analyzeRunCompletion(
   // followed by commit/push or remote verification that this heuristic cannot
   // recognize. Treating `unverified` alone as incomplete leaves a misleading
   // orange dot beside otherwise successful sessions.
-  const incomplete = openTodos.length > 0 || anomalousEmptyTurn || abnormalFinish || interruptedTool;
+  // TIPS: todo 清单由模型自己维护，常见情况是任务已做完、总结已写完，清单却停在计划阶段。
+  // 只有这几个条件同时成立才忽略残留 todo：正常 stop 结束、最后一条助手消息以写完的文字收尾、
+  // 没有悬空工具、没有空回合异常、用户没有主动停止。其他情况仍按未完成处理。
+  const staleTodosIgnored = openTodos.length > 0 && effectiveFinishReason === "stop" && metadata.stopped !== true &&
+    explicitFinishReason === null && !anomalousEmptyTurn && !interruptedTool && endsWithCompletedSummary(turn.terminalAssistant);
+  const incomplete = (openTodos.length > 0 && !staleTodosIgnored) || anomalousEmptyTurn || abnormalFinish || interruptedTool;
   if (!incomplete) return null;
 
   const finishReason = interruptedTool
@@ -159,7 +164,7 @@ export function analyzeRunCompletion(
       ? "tool_loop_terminated"
       : effectiveFinishReason;
   const lines = ["Task incomplete.", `finish_reason: ${finishReason}`];
-  if (openTodos.length > 0) {
+  if (openTodos.length > 0 && !staleTodosIgnored) {
     lines.push(`${openTodos.length} todo item${openTodos.length === 1 ? " remains" : "s remain"} pending or in progress.`);
   }
   if (anomalousEmptyTurn) {
