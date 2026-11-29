@@ -12,6 +12,9 @@ import {
   createRuntimeManager,
   denModelsCatalogUrl,
   embeddedServerImportUrl,
+  enrichedPath,
+  extraPathEntries,
+  goBinPaths,
   prioritizeWorkspacePaths,
   resolveJuggleWorkServerConfigPath,
   resolveOfficeEngineResourceDirectory,
@@ -652,6 +655,97 @@ describe("denModelsCatalogUrl", () => {
   it("returns null rather than a broken URL for unusable input", () => {
     for (const value of ["", "   ", "not a url", "ftp://host/path", null, undefined]) {
       assert.equal(denModelsCatalogUrl(value), null);
+    }
+  });
+});
+
+describe("Go toolchain on the task PATH", () => {
+  const withHome = async (layout, run) => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "jugglework-go-path-"));
+    try {
+      for (const dir of layout) await mkdir(path.join(home, dir), { recursive: true });
+      return await run(home);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  };
+
+  it("finds a user-local toolchain and go install output, toolchain first", async () => {
+    await withHome([".local/go/bin", "go/bin"], (home) => {
+      assert.deepEqual(goBinPaths(home, {}, "darwin"), [
+        path.join(home, ".local", "go", "bin"),
+        path.join(home, "go", "bin"),
+      ]);
+    });
+  });
+
+  it("only returns directories that exist", async () => {
+    await withHome(["go/bin"], (home) => {
+      assert.deepEqual(goBinPaths(home, {}, "darwin"), [path.join(home, "go", "bin")]);
+    });
+    await withHome([], (home) => {
+      assert.deepEqual(goBinPaths(home, {}, "linux"), []);
+    });
+  });
+
+  it("honours GOROOT, GOBIN and every GOPATH entry before the defaults", async () => {
+    await withHome(["custom/goroot/bin", "custom/gobin", "gp1/bin", "gp2/bin", ".local/go/bin", "go/bin"], (home) => {
+      const env = {
+        GOROOT: path.join(home, "custom", "goroot"),
+        GOBIN: path.join(home, "custom", "gobin"),
+        GOPATH: [path.join(home, "gp1"), path.join(home, "gp2")].join(path.delimiter),
+      };
+      assert.deepEqual(goBinPaths(home, env, "darwin"), [
+        path.join(home, "custom", "goroot", "bin"),
+        path.join(home, ".local", "go", "bin"),
+        path.join(home, "custom", "gobin"),
+        path.join(home, "gp1", "bin"),
+        path.join(home, "gp2", "bin"),
+        path.join(home, "go", "bin"),
+      ]);
+    });
+  });
+
+  it("ignores blank GOROOT, GOBIN and GOPATH values", async () => {
+    await withHome([".local/go/bin"], (home) => {
+      assert.deepEqual(goBinPaths(home, { GOROOT: "  ", GOBIN: "", GOPATH: " " }, "darwin"), [
+        path.join(home, ".local", "go", "bin"),
+      ]);
+    });
+  });
+
+  it("adds the Go directories to the enriched PATH without duplicating them", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "jugglework-go-path-"));
+    const previousHome = process.env.HOME;
+    const previousGopath = process.env.GOPATH;
+    try {
+      await mkdir(path.join(home, ".local", "go", "bin"), { recursive: true });
+      await mkdir(path.join(home, "go", "bin"), { recursive: true });
+      process.env.HOME = home;
+      delete process.env.GOPATH;
+      const goBin = path.join(home, ".local", "go", "bin");
+      const entries = enrichedPath([], [goBin, "/usr/bin"].join(path.delimiter)).split(path.delimiter);
+      assert.equal(entries.filter((entry) => entry === goBin).length, 1);
+      assert.ok(entries.includes(path.join(home, "go", "bin")));
+      assert.ok(entries.includes("/usr/bin"));
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousGopath !== undefined) process.env.GOPATH = previousGopath;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the existing entries when no Go install is present", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "jugglework-go-path-"));
+    const previousHome = process.env.HOME;
+    try {
+      process.env.HOME = home;
+      assert.ok(extraPathEntries().every((entry) => !/[/\\]go[/\\]bin$/.test(entry) || !entry.startsWith(home)));
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      await rm(home, { recursive: true, force: true });
     }
   });
 });

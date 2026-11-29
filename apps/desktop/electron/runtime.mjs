@@ -372,6 +372,33 @@ function nvmVersionBinPaths(home) {
   }
 }
 
+/**
+ * Go 的可执行目录：先看用户显式配置（GOROOT、GOBIN、GOPATH），再看常见安装位置。
+ * GUI 应用不会读取 shell 配置，所以 ~/.zshrc 里加的 Go 路径在任务进程里是看不到的。
+ * `go` 所在的 bin 排在 `go install` 产物（~/go/bin）前面，保证用到的是用户自己安装的那份。
+ * @param {string} home 用户主目录
+ * @param {NodeJS.ProcessEnv} env 读取 GOROOT、GOBIN、GOPATH 的环境
+ * @param {string} platform 目标平台
+ */
+export function goBinPaths(home, env = process.env, platform = process.platform) {
+  const clean = (value) => String(value ?? "").trim();
+  const goRoot = clean(env.GOROOT);
+  const goBin = clean(env.GOBIN);
+  const goPaths = clean(env.GOPATH).split(path.delimiter).filter(Boolean);
+  const toolchain = [
+    goRoot ? path.join(goRoot, "bin") : null,
+    path.join(home, ".local", "go", "bin"),
+    path.join(home, "sdk", "go", "bin"),
+    platform === "win32" ? "C:\\Program Files\\Go\\bin" : "/usr/local/go/bin",
+  ];
+  const installed = [
+    goBin || null,
+    ...goPaths.map((entry) => path.join(entry, "bin")),
+    path.join(home, "go", "bin"),
+  ];
+  return [...toolchain, ...installed].filter(Boolean).filter(isDirectory);
+}
+
 function pathHelperEntries() {
   if (process.platform !== "darwin") return [];
   const result = spawnSync("/usr/libexec/path_helper", ["-s"], {
@@ -384,7 +411,7 @@ function pathHelperEntries() {
   return match?.[1]?.split(path.delimiter).filter(Boolean) ?? [];
 }
 
-function extraPathEntries() {
+export function extraPathEntries() {
   const home = os.homedir();
   const candidates = [];
 
@@ -404,6 +431,7 @@ function extraPathEntries() {
       path.join(home, ".cargo", "bin"),
       path.join(home, ".pyenv", "shims"),
       path.join(home, ".local", "bin"),
+      ...goBinPaths(home),
     );
   }
 
@@ -420,6 +448,7 @@ function extraPathEntries() {
       path.join(home, ".cargo", "bin"),
       path.join(home, ".pyenv", "shims"),
       path.join(home, ".local", "bin"),
+      ...goBinPaths(home),
     );
   }
 
@@ -430,13 +459,14 @@ function extraPathEntries() {
       path.join(home, ".cargo", "bin"),
       process.env.APPDATA ? path.join(process.env.APPDATA, "npm") : null,
       process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "pnpm") : null,
+      ...goBinPaths(home),
     );
   }
 
   return candidates.filter((entry) => entry && isDirectory(entry));
 }
 
-function enrichedPath(sidecarDirs, currentPath) {
+export function enrichedPath(sidecarDirs, currentPath) {
   const entries = [
     ...sidecarDirs.filter(isDirectory),
     ...extraPathEntries(),
