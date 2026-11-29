@@ -60,10 +60,14 @@ export async function resolveJuggleWorkConnection(): Promise<ResolvedJuggleWorkC
     normalizedBaseUrl && isLoopbackJuggleWorkServerUrl(normalizedBaseUrl)
       ? settings.hostToken?.trim() ?? ""
       : "";
+  // TIPS: 桌面端本机服务每次启动都会换新令牌，上次会话留在 localStorage 的回环地址在服务
+  // 就绪前一定是失效的。此时退回它只会向已退出的进程发请求（ECONNREFUSED），表现为启动时
+  // 弹出“无法刷新工作区状态”。服务就绪后会发出 jugglework-server-settings-changed 再刷新。
+  // 手动填写的远程服务不是回环地址，不受影响。
   const storedConnectionIsStaleDesktopRuntime = Boolean(
     isDesktopRuntime() &&
-      staleDesktopRuntimeBaseUrl &&
-      normalizedBaseUrl === staleDesktopRuntimeBaseUrl,
+      ((staleDesktopRuntimeBaseUrl && normalizedBaseUrl === staleDesktopRuntimeBaseUrl) ||
+        (normalizedBaseUrl && isLoopbackJuggleWorkServerUrl(normalizedBaseUrl))),
   );
   const source =
     !storedConnectionIsStaleDesktopRuntime && hasUsableConnection(normalizedBaseUrl, resolvedToken)

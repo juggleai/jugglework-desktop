@@ -336,19 +336,42 @@ function connectedProviderSnapshotKey(input: {
   return JSON.stringify(providerListQueryKey(input).slice(0, -1));
 }
 
-function dispatchConnectedProviderChanges(
+const SEEN_PROVIDER_IDS_KEY = "jugglework.seenProviderIds";
+
+function readSeenProviderIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(SEEN_PROVIDER_IDS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * 比较两次连接快照，找出真正新增的 provider 和模型。
+ *
+ * 快照只存在内存里：启动时托管 provider 先被过滤再恢复、引擎重载后重新拉取，都会让
+ * 同一批 provider 再次表现为“从无到有”。用户早已看过并确认的 provider（记录在
+ * `jugglework.seenProviderIds`）整体重新出现时不再算新增，否则每次启动都会收到
+ * “6 个新 provider 和 26 个新模型”。已见 provider 下新增或变更的单个模型仍会通知。
+ */
+export function dispatchConnectedProviderChanges(
   previous: ConnectedProviderSnapshot | null,
   next: ConnectedProviderSnapshot,
+  seenProviderIds: ReadonlySet<string> = readSeenProviderIds(),
 ) {
   if (!previous) return;
   const previousById = new Map(previous.map((provider) => [provider.id, provider]));
-  const newProviders = next.filter((provider) => !previousById.has(provider.id));
+  const newProviders: ConnectedProviderSnapshot = [];
   const changedProviders = new Map<string, ConnectedProviderSnapshot[number]>();
   let newModelCount = 0;
 
   for (const provider of next) {
     const before = previousById.get(provider.id);
     if (!before) {
+      if (seenProviderIds.has(provider.id)) continue;
+      newProviders.push(provider);
       newModelCount += Object.keys(provider.models).length;
       changedProviders.set(provider.id, provider);
       continue;
