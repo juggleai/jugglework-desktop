@@ -72,15 +72,29 @@ test("nothing is shown until the sharer's source exists", async () => {
   h.renderer.unmount();
 });
 
+test("the disabled toggle says why: still syncing, or waiting for the sharer", async () => {
+  const h = await mount();
+  await h.emit({ ...ready(false), status: "syncing" } as ViewerState);
+  expect(h.toggle().props.disabled).toBe(true);
+  expect(h.toggle().props.title).toBe("标注同步中");
+  expect(h.toggle().props.children).toBe("标注同步中");
+  await h.emit(ready(false));
+  expect(h.toggle().props.children).toBe("等待共享者允许标注");
+  h.renderer.unmount();
+});
+
 test("the toggle is disabled while participants may not draw, and drawing needs the toggle", async () => {
   submitted.length = 0;
   const h = await mount();
   await h.emit(ready(false));
   expect(h.toggle().props.disabled).toBe(true);
   expect(h.toggle().props.title).toBe("共享者未允许参会者标注");
+  // The reason is visible on the button itself, not only in the hover title.
+  expect(h.toggle().props.children).toBe("等待共享者允许标注");
 
   await h.emit(ready(true));
   expect(h.toggle().props.disabled).toBe(false);
+  expect(h.toggle().props.children).toBe("标注");
   // Not drawing: pointer input is ignored.
   await act(async () => {
     h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });

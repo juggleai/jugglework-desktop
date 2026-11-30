@@ -149,7 +149,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
         <button type="button" className="annotation-stage-toggle" aria-pressed={drawing} disabled={!writable}
           title={writable ? (drawing ? "停止在共享画面上标注" : "在共享画面上标注") : state.status === "ready" ? "共享者未允许参会者标注" : "标注同步中"}
           onClick={() => setDrawing(value => !value)}>
-          {drawing ? "停止标注" : "标注"}
+          {drawing ? "停止标注" : writable ? "标注" : state.status === "ready" ? "等待共享者允许标注" : "标注同步中"}
         </button>
       </div>
     </>

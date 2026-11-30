@@ -310,6 +310,10 @@ export function MeetingRoomHost() {
           title={annotation.active ? "退出标注" : annotation.available ? "标注" : "正在准备标注"}
           aria-label={annotation.active ? "退出标注" : annotation.available ? "标注" : "正在准备标注"}
           aria-pressed={annotation.active} disabled={!annotation.available && !annotation.active} onClick={annotation.toggle}><Icon name="annotate" /></button> : null}
+        {annotation.participants ? <button className={annotation.participants.allowed ? "participants-on" : ""}
+          title={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
+          aria-label={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
+          aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}><Icon name="users" /></button> : null}
         <button className="compact-hangup" title="离开会议" aria-label="离开会议" onClick={() => { focusWindow("meeting"); setLeaving(true); }}><Icon name="hangup" /></button>
       </div>
       {message || s.error ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
