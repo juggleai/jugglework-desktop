@@ -165,6 +165,34 @@ test("the participant toolbar is the sharer's toolbar, minus what a participant 
   h.renderer.unmount();
 });
 
+test("drawing still works under React StrictMode, which mounts, unmounts and remounts effects", async () => {
+  submitted.length = 0;
+  videoSize = { videoWidth: 1600, videoHeight: 900 };
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <React.StrictMode>
+        <MeetingAnnotationStage tile={remoteTile} meetingId="m1" chatroomId="room" selfSessionId="sess-b" owner={{ userId: "ua", sessionId: "sess-a" }} />
+      </React.StrictMode>, {
+        createNodeMock: element => element.type === "div" && element.props.className === "annotation-stage"
+          ? { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {},
+              parentElement: { querySelector: () => ({ ...videoSize }) } }
+          : { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} },
+      });
+  });
+  await act(async () => { push?.(ready(true)); });
+  const find = (pred: (n: TestRenderer.ReactTestInstance) => boolean) => renderer.root.findAll(pred)[0];
+  await act(async () => { find(n => n.type === "button" && n.props.className === "annotation-stage-toggle").props.onClick(); });
+  const layer = find(n => n.props.className === "annotation-stage");
+  await act(async () => {
+    layer.props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 200, currentTarget: { setPointerCapture() {} } });
+    layer.props.onPointerMove({ clientX: 200, clientY: 250 });
+    layer.props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+  expect(submitted).toHaveLength(1);
+  await act(async () => { renderer.unmount(); });
+});
+
 test("a different sharer session restarts the viewer; unmount stops it", async () => {
   started.length = 0;
   const h = await mount();

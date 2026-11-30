@@ -10,7 +10,7 @@ import type { MediaTile } from "../zego-adapter";
 import { subscribeMeetingCollabNotices } from "./notices";
 import { meetingCollabEnabled } from "./meeting-annotation-collab";
 import { videoContentRect } from "./geometry";
-import { createViewerStage, type PreviewElement, type ViewerTool } from "./stage";
+import { createViewerStage, type PreviewElement, type ViewerStage, type ViewerTool } from "./stage";
 import { createAnnotationTransport, meetingAnnotationHttp } from "./transport";
 import { createViewerSource, type ViewerState } from "./viewer-source";
 import { annotationEndText } from "./end-reason";
@@ -77,18 +77,24 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
     return () => { source.stop(); if (viewer.current === source) viewer.current = null; };
   }, [enabled, meetingId, chatroomId, selfSessionId, owner.userId, owner.sessionId]);
 
-  const stage = useMemo(() => createViewerStage({
-    submit: operation => viewer.current?.submit(operation) ?? Promise.resolve("rejected" as const),
-    onPreview: setPreview,
-    onRejected: () => notice.current?.("这一笔没有被接受，可能是权限已变化或标注已达上限。"),
-    selfSessionId,
-  }), [selfSessionId]);
-  useEffect(() => () => stage.dispose(), [stage]);
+  // The stage is disposed on unmount, so an effect owns it: React StrictMode (on in the app) unmounts
+  // and remounts effects once, and a memoized stage would stay disposed and ignore every stroke.
+  const [stage, setStage] = useState<ViewerStage | null>(null);
+  useEffect(() => {
+    const next = createViewerStage({
+      submit: operation => viewer.current?.submit(operation) ?? Promise.resolve("rejected" as const),
+      onPreview: setPreview,
+      onRejected: () => notice.current?.("这一笔没有被接受，可能是权限已变化或标注已达上限。"),
+      selfSessionId,
+    });
+    setStage(next);
+    return () => { next.dispose(); setStage(null); setPreview([]); };
+  }, [selfSessionId]);
 
   const writable = state.status === "ready" && state.writable;
   // Accepted strokes leave the preview once the sharer presented a scene containing them.
   useEffect(() => {
-    if (state.status === "none" || !state.collab) return;
+    if (!stage || state.status === "none" || !state.collab) return;
     stage.setScene(state.collab.elements);
     stage.presented(new Set(state.collab.elements.map(e => e.id)));
   }, [stage, state]);
@@ -99,13 +105,13 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
     return box ? videoContentRect({ x: box.left, y: box.top, width: box.width, height: box.height }, size) : null;
   };
   useEffect(() => {
-    stage.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool });
+    stage?.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool });
   });
   useEffect(() => {
     const element = layer.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     // Any layout change cancels the current draft (setInput sees a new rect).
-    const observer = new ResizeObserver(() => stage.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool }));
+    const observer = new ResizeObserver(() => stage?.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool }));
     observer.observe(element);
     return () => observer.disconnect();
   });
@@ -123,11 +129,11 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
         onPointerDown={event => {
           if (!drawing) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          stage.down({ x: event.clientX, y: event.clientY });
+          stage?.down({ x: event.clientX, y: event.clientY });
         }}
-        onPointerMove={event => { if (drawing) stage.move({ x: event.clientX, y: event.clientY }); }}
-        onPointerUp={event => { if (drawing) stage.up({ x: event.clientX, y: event.clientY }); }}
-        onPointerCancel={() => stage.cancel()}
+        onPointerMove={event => { if (drawing) stage?.move({ x: event.clientX, y: event.clientY }); }}
+        onPointerUp={event => { if (drawing) stage?.up({ x: event.clientX, y: event.clientY }); }}
+        onPointerCancel={() => stage?.cancel()}
       >
         {content && box ? (
           <svg className="annotation-stage-preview" width={box.width} height={box.height} aria-hidden>
