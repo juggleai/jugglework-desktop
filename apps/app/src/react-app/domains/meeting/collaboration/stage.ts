@@ -27,8 +27,15 @@ export type ViewerStage = {
   move(point: Point): void;
   up(point: Point): void;
   cancel(): void;
-  /** Element ids present in a scene the sharer has presented. */
-  presented(ids: ReadonlySet<string>): void;
+  /**
+   * The sharer reports it drew everything up to this server revision into the video. Accepted strokes
+   * at or below it leave the preview: from then on the video carries them.
+   */
+  presentedUpTo(revision: number): void;
+  /** Drops accepted strokes the sharer never presented, once PRESENT_FALLBACK_MS have passed. */
+  expire(): void;
+  /** True while a stroke waits to be presented, so the caller knows whether to keep polling. */
+  hasPending(): boolean;
   dispose(): void;
 };
 
@@ -37,23 +44,36 @@ const round = (value: number) => Math.round(value * 10_000) / 10_000;
 // Minimum drag, in picture pixels, for a shape (matches the local canvas rule).
 const MIN_SHAPE_PX = 3;
 const ERASER_TOLERANCE_PX = 6;
+/**
+ * How long an accepted stroke may stay in the preview without the sharer presenting it. A report is
+ * not an event, so we poll for it; if the sharer never reports (it failed, or runs an older build)
+ * the line must not stay in front of the picture for ever.
+ */
+export const PRESENT_FALLBACK_MS = 10_000;
 
 export function createViewerStage(options: {
-  submit(operation: AnnotationOperation): Promise<"accepted" | "rejected">;
+  submit(operation: AnnotationOperation): Promise<{ outcome: "accepted" | "rejected"; revision?: number }>;
   onPreview(elements: PreviewElement[]): void;
   /** A finished element was refused by the server. */
   onRejected?(): void;
   /** Needed for the eraser; without it the eraser deletes nothing. */
   selfSessionId?: string;
   newId?: () => string;
+  /** Wall clock in ms; injectable for tests. */
+  now?: () => number;
 }): ViewerStage {
+  const now = options.now ?? (() => Date.now());
   const newId = options.newId ?? (() => crypto.randomUUID().replace(/-/g, ""));
   let input: Input = { writable: false, rect: null, color: "#ef4444", size: 4, tool: "pen" };
   let scene: readonly AnnotationElement[] = [];
   let draft: PreviewElement | null = null;
   let erasing: Set<string> | null = null;
-  // Submitted, not yet confirmed: removed on rejection or once presented.
-  let pending: Array<{ element: PreviewElement; accepted: boolean }> = [];
+  // Submitted strokes. `revision` is what the server assigned on acceptance; `acceptedAt` starts the
+  // fallback. Removed on rejection, once presented, or after the fallback.
+  type Pending = { element: PreviewElement; accepted: boolean; revision?: number; acceptedAt?: number };
+  let pending: Pending[] = [];
+  // The highest presented revision reported so far; a stroke accepted later is checked against it.
+  let presentedTo = 0;
   let disposed = false;
 
   const tool = () => input.tool ?? "pen";
@@ -87,17 +107,23 @@ export function createViewerStage(options: {
     return element.kind === "arrow" ? Math.hypot(dx, dy) >= MIN_SHAPE_PX : dx >= MIN_SHAPE_PX && dy >= MIN_SHAPE_PX;
   };
   const send = (operation: AnnotationOperation, element?: PreviewElement) => {
-    const entry = element ? { element, accepted: false } : null;
+    const entry: Pending | null = element ? { element, accepted: false } : null;
     if (entry) pending = [...pending, entry];
     emit();
     void options.submit(operation)
-      .then(outcome => outcome, () => "rejected" as const)
-      .then(outcome => {
+      .then(result => result, () => ({ outcome: "rejected" as const }))
+      .then(result => {
         if (disposed) return;
-        if (outcome === "rejected") {
+        if (result.outcome === "rejected") {
           if (entry) pending = pending.filter(p => p !== entry);
           options.onRejected?.();
-        } else if (entry) entry.accepted = true;
+        } else if (entry) {
+          entry.accepted = true;
+          entry.acceptedAt = now();
+          if (result.revision !== undefined) entry.revision = result.revision;
+          // The sharer may already have reported a revision at or above this one.
+          if (entry.revision !== undefined && entry.revision <= presentedTo) pending = pending.filter(p => p !== entry);
+        }
         emit();
       });
   };
@@ -155,12 +181,21 @@ export function createViewerStage(options: {
       erasing = null;
       emit();
     },
-    presented(ids) {
-      const next = pending.filter(p => !(p.accepted && ids.has(p.element.id)));
+    presentedUpTo(revision) {
+      presentedTo = Math.max(presentedTo, revision);
+      const next = pending.filter(p => !(p.accepted && p.revision !== undefined && p.revision <= presentedTo));
       if (next.length === pending.length) return;
       pending = next;
       emit();
     },
+    expire() {
+      const at = now();
+      const next = pending.filter(p => !(p.accepted && p.acceptedAt !== undefined && at - p.acceptedAt >= PRESENT_FALLBACK_MS));
+      if (next.length === pending.length) return;
+      pending = next;
+      emit();
+    },
+    hasPending() { return pending.length > 0; },
     dispose() {
       disposed = true;
       draft = null;

@@ -219,6 +219,50 @@ test("submit assigns consecutive actorSeq and applies the returned event in orde
   expect(h.last().collab?.revision).toBe(12);
 });
 
+test("submitDetailed reports the revision the server gave the accepted operation", async () => {
+  const h = harness();
+  h.reply("snapshot", snapshot(10));
+  h.reply("events", page([], 10));
+  await h.session.open();
+  const result = h.session.submitDetailed({ type: "clear" });
+  await h.flush();
+  const sent = h.calls.find(c => c.method === "submit")!.args[1] as { opId: string };
+  h.pending.submit[0].resolve(event(11, { type: "clear" }, SELF, sent.opId));
+  expect(await result).toEqual({ outcome: "accepted", revision: 11 });
+  const rejected = h.session.submitDetailed({ type: "clear" });
+  await h.flush();
+  h.pending.submit[1].reject(err(403, "forbidden"));
+  expect(await rejected).toEqual({ outcome: "rejected" });
+});
+
+test("the snapshot's presentedRevision is kept, and refreshPresented reads it again without replaying events", async () => {
+  const h = harness();
+  h.reply("snapshot", snapshot(10, { presentedRevision: 4 }));
+  h.reply("events", page([], 10));
+  await h.session.open();
+  expect(h.last().presentedRevision).toBe(4);
+  const events = h.count("events");
+  h.reply("snapshot", snapshot(10, { presentedRevision: 9 }));
+  await h.session.refreshPresented();
+  expect(h.last().presentedRevision).toBe(9);
+  expect(h.count("snapshot")).toBe(2);
+  expect(h.count("events")).toBe(events);                 // a presented report is not an event
+});
+
+test("refreshPresented never moves presentedRevision backwards and ignores a failed read", async () => {
+  const h = harness();
+  h.reply("snapshot", snapshot(10, { presentedRevision: 9 }));
+  h.reply("events", page([], 10));
+  await h.session.open();
+  h.reply("snapshot", snapshot(10, { presentedRevision: 3 }));   // an older read arriving late
+  await h.session.refreshPresented();
+  expect(h.last().presentedRevision).toBe(9);
+  h.fail("snapshot", err(0, "unknown_outcome"));
+  await h.session.refreshPresented();                    // a transient failure is not an error state
+  expect(h.last().presentedRevision).toBe(9);
+  expect(h.last().status).toBe("ready");
+});
+
 test("a submit result ahead of local state is applied after catching up, never out of order", async () => {
   const h = harness();
   h.reply("snapshot", snapshot(10));

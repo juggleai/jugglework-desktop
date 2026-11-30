@@ -14,6 +14,7 @@ import type {
 import type { CollabState } from "./reducer";
 import { createAnnotationSession, type AnnotationClock, type AnnotationSession } from "./session";
 import type { AnnotationTransport } from "./transport";
+import type { SubmitResult } from "./session";
 
 export const VIEWER_DISCOVERY_INTERVAL_MS = 3_000;
 
@@ -21,11 +22,17 @@ export type ViewerState =
   | { status: "none"; endedReason?: string }
   | { status: "syncing" | "ready" | "paused"; key: AnnotationSourceKey; size: { width: number; height: number }; writable: boolean;
       /** The caller has an operation of its own to undo and may write. */
-      canUndo: boolean; collab: CollabState | null };
+      canUndo: boolean; collab: CollabState | null;
+      /** Highest revision the sharer reported as drawn into the video; 0 before any report. */
+      presentedRevision: number };
 
 export type ViewerSource = {
   start(): void;
   submit(operation: AnnotationOperation): Promise<"accepted" | "rejected">;
+  /** Like submit, and also returns the revision the server assigned to an accepted operation. */
+  submitDetailed(operation: AnnotationOperation): Promise<SubmitResult>;
+  /** Re-reads the sharer's presentedRevision; best effort, never throws. */
+  refreshPresented(): Promise<void>;
   /** Undoes the caller's newest operation (the server's top of its stack). */
   undo(): Promise<"accepted" | "rejected">;
   /** Meeting host only: ends this source for everyone; the share itself continues. The server checks the role. */
@@ -88,7 +95,8 @@ export function createViewerSource(input: {
         const collab = next.collab;
         const writable = next.status === "ready" && !!collab && collab.status === "active" && collab.participantsAllowed;
         announced = true;
-        emit({ status: next.status, key, size, writable, canUndo: writable && !!collab?.myUndo.length, collab });
+        emit({ status: next.status, key, size, writable, canUndo: writable && !!collab?.myUndo.length, collab,
+          presentedRevision: collab?.presentedRevision ?? 0 });
       },
     });
     current = entry;
@@ -152,10 +160,16 @@ export function createViewerSource(input: {
       });
       void discover();
     },
-    async submit(operation) {
+    async submit(operation) { return (await this.submitDetailed(operation)).outcome; },
+    async submitDetailed(operation) {
       const target = current;
-      if (stopped || !target || state.status !== "ready" || !state.writable) return "rejected";
-      return target.session.submit(operation);
+      if (stopped || !target || state.status !== "ready" || !state.writable) return { outcome: "rejected" };
+      return target.session.submitDetailed(operation);
+    },
+    async refreshPresented() {
+      const target = current;
+      if (stopped || !target) return;
+      await target.session.refreshPresented();
     },
     undo() {
       const target = state.status === "none" ? undefined : state.collab?.myUndo.at(-1)?.opId;

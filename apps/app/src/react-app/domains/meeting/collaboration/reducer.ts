@@ -16,6 +16,11 @@ export type CollabState = {
   readonly permissionVersion: number;
   readonly participantsAllowed: boolean;
   readonly clearRevision: number;
+  /**
+   * The highest revision the sharer reported as drawn into the shared video. It comes only from
+   * snapshots (a report is not an event and takes no revision), so it can lag the real value.
+   */
+  readonly presentedRevision: number;
   /** Insertion order: restored elements move to the end. */
   readonly elements: readonly AnnotationElement[];
   /** Only the local session's undo stack; other authors' undos arrive as expanded events. */
@@ -41,6 +46,7 @@ export function createCollabState(snapshot: AnnotationSnapshot, selfSessionId: s
     permissionVersion: snapshot.permissionVersion,
     participantsAllowed: snapshot.participantsAllowed,
     clearRevision: snapshot.clearRevision,
+    presentedRevision: snapshot.presentedRevision,
     // Safe to share: this module never mutates arrays, it always builds new ones.
     elements: snapshot.elements,
     myUndo: snapshot.myUndo,

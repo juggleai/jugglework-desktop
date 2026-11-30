@@ -29,8 +29,10 @@ const RETRY_MAX_MS = 15_000;
  * - closed: the source epoch ended or close() was called.
  */
 export type AnnotationSessionStatus = "syncing" | "ready" | "paused" | "stopped" | "closed";
-export type AnnotationSessionState = { status: AnnotationSessionStatus; collab: CollabState | null; reason?: string };
+export type AnnotationSessionState = { status: AnnotationSessionStatus; collab: CollabState | null; reason?: string; presentedRevision?: number };
 export type SubmitOutcome = "accepted" | "rejected";
+/** `revision` is the one the server gave an accepted operation. */
+export type SubmitResult = { outcome: SubmitOutcome; revision?: number };
 
 export type AnnotationClock = {
   setTimeout(fn: () => void, ms: number): unknown;
@@ -47,6 +49,13 @@ export type AnnotationSession = {
   /** Fetch now (one pass), e.g. when discovery no longer lists this source. */
   refresh(): void;
   submit(operation: AnnotationOperation): Promise<SubmitOutcome>;
+  /** Like submit, and also returns the revision the server assigned. */
+  submitDetailed(operation: AnnotationOperation): Promise<SubmitResult>;
+  /**
+   * Re-reads only `presentedRevision` (a sharer's report is not an event, so the event feed never
+   * carries it). Best effort: a failed read changes nothing, and the value never moves backwards.
+   */
+  refreshPresented(): Promise<void>;
   close(): void;
 };
 
@@ -98,7 +107,7 @@ export function createAnnotationSession(options: {
   const timers = new Set<unknown>();
   let resolveOpen: (() => void) | null = null;
 
-  const emit = () => onState({ status, collab, ...(reason ? { reason } : {}) });
+  const emit = () => onState({ status, collab, ...(reason ? { reason } : {}), ...(collab ? { presentedRevision: collab.presentedRevision } : {}) });
   const statusFor = (state: CollabState): AnnotationSessionStatus =>
     state.status === "closed" ? "closed" : state.status === "paused" ? "paused" : "ready";
 
@@ -246,35 +255,36 @@ export function createAnnotationSession(options: {
     })();
   }
 
-  async function submitOne(operation: AnnotationOperation): Promise<SubmitOutcome> {
-    if (ended || status !== "ready" || !collab) return "rejected";
+  async function submitOne(operation: AnnotationOperation): Promise<SubmitResult> {
+    const rejected: SubmitResult = { outcome: "rejected" };
+    if (ended || status !== "ready" || !collab) return rejected;
     const input: AnnotationSubmitInput = {
       opId: newOpId(), actorSeq: actorSeq + 1, permissionVersion: collab.permissionVersion, operation,
     };
     for (let attempt = 0; ; attempt++) {
-      if (ended) return "rejected";
+      if (ended) return rejected;
       try {
         const event = await transport.submit(key, input);
-        if (ended) return "rejected";
+        if (ended) return rejected;
         actorSeq = input.actorSeq;
         reconcile(event);
-        return "accepted";
+        return { outcome: "accepted", revision: event.revision };
       } catch (error) {
-        if (ended) return "rejected";
+        if (ended) return rejected;
         const action = classify(error);
-        if (action.kind === "disposed") return "rejected";
-        if (action.kind === "stop") { finish("stopped", action.code); return "rejected"; }
-        if (action.kind === "closed") { finish("closed", action.code); return "rejected"; }
-        if (action.kind === "reject") return "rejected";
+        if (action.kind === "disposed") return rejected;
+        if (action.kind === "stop") { finish("stopped", action.code); return rejected; }
+        if (action.kind === "closed") { finish("closed", action.code); return rejected; }
+        if (action.kind === "reject") return rejected;
         if (action.kind === "resync") {
           // The refreshed snapshot carries the server's permission version and myActorSeq.
           needsSnapshot = true;
           await resyncNow();
-          return "rejected";
+          return rejected;
         }
         // Unknown outcome, 5xx or rate limit: retry the identical request.
         await new Promise<void>(resolve => { later(resolve, backoffMs(action.retryAfterMs)); });
-        if (ended) return "rejected";
+        if (ended) return rejected;
       }
     }
   }
@@ -312,11 +322,20 @@ export function createAnnotationSession(options: {
       if (collab && notice.revision <= collab.revision) return;
       requestSync(notice.revision);
     },
-    submit(operation) {
+    submit(operation) { return this.submitDetailed(operation).then(result => result.outcome); },
+    submitDetailed(operation) {
       // Serialize so actorSeq is assigned and confirmed one operation at a time.
       const run = submitQueue.then(() => submitOne(operation));
       submitQueue = run.catch(() => undefined);
       return run;
+    },
+    async refreshPresented() {
+      if (ended || !collab) return;
+      let snapshot: AnnotationSnapshot;
+      try { snapshot = await transport.snapshot(key); } catch { return; }
+      if (ended || !collab || snapshot.presentedRevision <= collab.presentedRevision) return;
+      collab = { ...collab, presentedRevision: snapshot.presentedRevision };
+      emit();
     },
     close() {
       finish("closed", "closed-by-client");

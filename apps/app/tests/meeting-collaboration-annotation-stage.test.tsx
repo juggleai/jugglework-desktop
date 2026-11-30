@@ -2,7 +2,7 @@
 // Renders the participant stage with its network modules replaced, to check
 // what the user can do in each source state.
 import * as React from "react";
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, jest, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 import type { ViewerState } from "../src/react-app/domains/meeting/collaboration/viewer-source";
 
@@ -12,6 +12,8 @@ const submitted: unknown[] = [];
 const started: Array<{ owner: unknown }> = [];
 let stopped = 0;
 let hostCloseResult = true;
+let nextRevision = 0;
+let refreshed = 0;
 mock.module("../src/react-app/domains/meeting/collaboration/meeting-annotation-collab", () => ({
   meetingCollabEnabled: async () => enabled,
 }));
@@ -21,6 +23,8 @@ mock.module("../src/react-app/domains/meeting/collaboration/viewer-source", () =
   createViewerSource: (input: { owner: unknown; onState(state: ViewerState): void }) => ({
     start() { started.push({ owner: input.owner }); push = input.onState; },
     submit: async (operation: unknown) => { submitted.push(operation); return "accepted"; },
+    submitDetailed: async (operation: unknown) => { submitted.push(operation); return { outcome: "accepted", revision: ++nextRevision }; },
+    refreshPresented: async () => { refreshed++; },
     undo: async () => { submitted.push("undo"); return "accepted"; },
     hostClose: async () => { submitted.push("host-close"); return hostCloseResult; },
     stop() { stopped++; push = null; },
@@ -34,7 +38,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const tile = { id: "remote-share", userId: "ua", screen: true,
   stream: { getVideoTracks: () => [{ getSettings: () => ({ width: 1600, height: 900 }) }] } } as never;
 const key = { schemaVersion: 1 as const, meetingId: "m1", sourceId: "src1", sourceEpoch: "ep1" };
-const ready = (writable: boolean, canUndo = false): ViewerState => ({ status: "ready", key, size: { width: 1600, height: 900 }, writable, canUndo, collab: null });
+const ready = (writable: boolean, canUndo = false, presentedRevision = 0): ViewerState => ({ status: "ready", key, size: { width: 1600, height: 900 }, writable, canUndo, collab: null, presentedRevision });
 
 // A remote track's getSettings() has no width/height (only deviceId, resizeMode); the <video> knows.
 const remoteTile = { id: "remote-share", userId: "ua", screen: true,
@@ -191,6 +195,74 @@ test("drawing still works under React StrictMode, which mounts, unmounts and rem
   });
   expect(submitted).toHaveLength(1);
   await act(async () => { renderer.unmount(); });
+});
+
+const vi_useFakeTimers = () => { jest.useFakeTimers({ now: 1_000_000 }); };
+const vi_useRealTimers = () => { jest.useRealTimers(); };
+const advance = async (ms: number) => { await act(async () => { jest.advanceTimersByTime(ms); }); };
+const drawOneStroke = async (h: Awaited<ReturnType<typeof mount>>) => {
+  await act(async () => { h.toggle().props.onClick(); });
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 200, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerMove({ clientX: 200, clientY: 250 });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+};
+const previewLines = (h: Awaited<ReturnType<typeof mount>>) => h.renderer.root.findAll(n => n.type === "polyline").length;
+
+test("the local line stays until the sharer's presentedRevision reaches it, then gives way to the video", async () => {
+  submitted.length = 0; nextRevision = 4;
+  videoSize = { videoWidth: 1600, videoHeight: 900 };
+  const h = await mount(undefined, remoteTile);
+  await h.emit(ready(true));
+  await drawOneStroke(h);
+  expect(previewLines(h)).toBe(1);                       // accepted as revision 5
+  await h.emit(ready(true, false, 4));
+  expect(previewLines(h)).toBe(1);                       // sharer presented up to 4: not yet
+  await h.emit(ready(true, false, 5));
+  expect(previewLines(h)).toBe(0);                       // presented: the video carries it
+  h.renderer.unmount();
+});
+
+test("while a stroke waits for presentation the stage polls the sharer's presentedRevision, otherwise it does not", async () => {
+  vi_useFakeTimers();
+  try {
+    submitted.length = 0; refreshed = 0; nextRevision = 0;
+    videoSize = { videoWidth: 1600, videoHeight: 900 };
+    const h = await mount(undefined, remoteTile);
+    await h.emit(ready(true));
+    await advance(3_000);
+    expect(refreshed).toBe(0);                           // nothing waiting: no extra requests
+    await advance(1_500);
+    expect(refreshed).toBe(0);                           // not even one read past the first interval
+    await drawOneStroke(h);
+    const before = refreshed;
+    await advance(1_000);
+    expect(refreshed).toBe(before + 1);                  // one read per second while waiting
+    await advance(2_000);
+    expect(refreshed).toBe(before + 3);
+    await h.emit(ready(true, false, 1));                 // presented: the wait is over
+    const done = refreshed;
+    await advance(3_000);
+    expect(refreshed).toBe(done);                        // and polling stops
+    h.renderer.unmount();
+  } finally { vi_useRealTimers(); }
+});
+
+test("a line the sharer never presents is dropped after the fallback delay", async () => {
+  vi_useFakeTimers();
+  try {
+    submitted.length = 0; nextRevision = 0;
+    videoSize = { videoWidth: 1600, videoHeight: 900 };
+    const h = await mount(undefined, remoteTile);
+    await h.emit(ready(true));
+    await drawOneStroke(h);
+    await advance(9_000);
+    expect(previewLines(h)).toBe(1);
+    await advance(2_000);
+    expect(previewLines(h)).toBe(0);                     // 10 s without a report
+    h.renderer.unmount();
+  } finally { vi_useRealTimers(); }
 });
 
 test("a different sharer session restarts the viewer; unmount stops it", async () => {

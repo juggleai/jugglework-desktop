@@ -116,6 +116,36 @@ test("attaches to the sharer's source; writable only while the owner allows part
   g.viewer.stop();
 });
 
+test("the state carries the sharer's presentedRevision and can refresh it on demand", async () => {
+  const h = harness();
+  h.setSources([summary("ep1")]);
+  h.setSnapshot(snapshot("ep1", 0, { presentedRevision: 2 }));
+  h.viewer.start();
+  await h.flush();
+  expect(h.last()).toMatchObject({ status: "ready", presentedRevision: 2 });
+  h.setSnapshot(snapshot("ep1", 0, { presentedRevision: 6 }));
+  await h.viewer.refreshPresented();
+  expect(h.last()).toMatchObject({ status: "ready", presentedRevision: 6 });
+  h.viewer.stop();
+});
+
+test("submitDetailed returns the accepted revision, and refuses while the sharer has not allowed participants", async () => {
+  const h = harness();
+  h.setSources([summary("ep1")]);
+  h.setSnapshot(snapshot("ep1", 0));
+  h.viewer.start();
+  await h.flush();
+  expect(await h.viewer.submitDetailed({ type: "add", element: draft })).toEqual({ outcome: "accepted", revision: 1 });
+  h.viewer.stop();
+  const g = harness();
+  g.setSources([summary("ep1", { participantsAllowed: false })]);
+  g.setSnapshot(snapshot("ep1", 0, { participantsAllowed: false }));
+  g.viewer.start();
+  await g.flush();
+  expect(await g.viewer.submitDetailed({ type: "add", element: draft })).toEqual({ outcome: "rejected" });
+  g.viewer.stop();
+});
+
 test("a new epoch replaces the old one (e.g. after a resize) and the old session is released", async () => {
   const h = harness();
   h.setSources([summary("ep1")]);

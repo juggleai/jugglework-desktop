@@ -11,6 +11,9 @@ import { subscribeMeetingCollabNotices } from "./notices";
 import { meetingCollabEnabled } from "./meeting-annotation-collab";
 import { videoContentRect } from "./geometry";
 import { createViewerStage, type PreviewElement, type ViewerStage, type ViewerTool } from "./stage";
+
+/** How often to read the sharer's presentedRevision while a stroke waits to be presented. */
+const PRESENT_POLL_MS = 1_000;
 import { createAnnotationTransport, meetingAnnotationHttp } from "./transport";
 import { createViewerSource, type ViewerState } from "./viewer-source";
 import { annotationEndText } from "./end-reason";
@@ -82,7 +85,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
   const [stage, setStage] = useState<ViewerStage | null>(null);
   useEffect(() => {
     const next = createViewerStage({
-      submit: operation => viewer.current?.submit(operation) ?? Promise.resolve("rejected" as const),
+      submit: operation => viewer.current?.submitDetailed(operation) ?? Promise.resolve({ outcome: "rejected" as const }),
       onPreview: setPreview,
       onRejected: () => notice.current?.("这一笔没有被接受，可能是权限已变化或标注已达上限。"),
       selfSessionId,
@@ -92,12 +95,25 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
   }, [selfSessionId]);
 
   const writable = state.status === "ready" && state.writable;
-  // Accepted strokes leave the preview once the sharer presented a scene containing them.
+  const presentedRevision = state.status === "none" ? 0 : state.presentedRevision;
   useEffect(() => {
     if (!stage || state.status === "none" || !state.collab) return;
     stage.setScene(state.collab.elements);
-    stage.presented(new Set(state.collab.elements.map(e => e.id)));
   }, [stage, state]);
+  // The line stays until the sharer reports (via the server's presentedRevision) that it drew the
+  // stroke into the video. A report is not an event and sends no notice, so while a stroke waits we
+  // read it once a second; with nothing waiting there are no extra requests. A stroke the sharer
+  // never presents is dropped after PRESENT_FALLBACK_MS, so a line cannot stay in front for ever.
+  useEffect(() => { stage?.presentedUpTo(presentedRevision); }, [stage, presentedRevision]);
+  useEffect(() => {
+    if (!stage || !stage.hasPending()) return;
+    const timer = setInterval(() => {
+      stage.expire();
+      if (!stage.hasPending()) { clearInterval(timer); return; }
+      void viewer.current?.refreshPresented();
+    }, PRESENT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [stage, preview]);
 
   const rect = () => {
     const box = layer.current?.getBoundingClientRect();
