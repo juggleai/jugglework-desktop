@@ -1541,6 +1541,78 @@ test("collab: a newer scene supersedes an unacknowledged one", async () => {
   assert.deepEqual(await newer, { ok: true });
 });
 
+const sentScenes = (f) => canvasOf(f).webContents.sent.filter(([channel]) => channel === "jugglework:annotation:collab-scene").map(([, value]) => value.revision);
+
+test("collab: a canvas that announces it is ready is sent the scene still waiting for its ACK again", async () => {
+  const { f, started } = await openCollab();
+  const write = f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 1, scene: collabScene(), history: { canUndo: false, canClear: false } });
+  assert.deepEqual(sentScenes(f), [1]);
+  // The first send reached a page that was not listening yet: nothing comes back.
+  f.listeners["jugglework:annotation:collab-ready"](fromCanvas(f));
+  assert.deepEqual(sentScenes(f), [1, 1]);
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 1 });
+  assert.deepEqual(await write, { ok: true });
+});
+
+test("collab: readiness resends only the newest unacknowledged scene, and nothing once it is acknowledged", async () => {
+  const { f, started } = await openCollab();
+  const input = (revision) => ({ collabId: started.collabId, revision, scene: collabScene([`e${revision}`]), history: { canUndo: false, canClear: true } });
+  void f.annotation.collabScene(f.fromMain, input(1));
+  const newer = f.annotation.collabScene(f.fromMain, input(2));
+  f.listeners["jugglework:annotation:collab-ready"](fromCanvas(f));
+  assert.deepEqual(sentScenes(f), [1, 2, 2]);
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 2 });
+  await newer;
+  f.listeners["jugglework:annotation:collab-ready"](fromCanvas(f));
+  assert.deepEqual(sentScenes(f), [1, 2, 2]);            // nothing is waiting any more
+});
+
+test("collab: readiness from another window or without a collaborative session resends nothing", async () => {
+  const { f, started } = await openCollab();
+  void f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 1, scene: collabScene(), history: { canUndo: false, canClear: false } });
+  f.listeners["jugglework:annotation:collab-ready"]({ sender: toolbarOf(f).webContents, senderFrame: toolbarOf(f).webContents.mainFrame });
+  f.listeners["jugglework:annotation:collab-ready"]({ sender: canvasOf(f).webContents, senderFrame: {} });
+  assert.deepEqual(sentScenes(f), [1]);
+  const plain = fixture({ shared: 3 });
+  await plain.annotation.open(plain.fromMain);
+  plain.listeners["jugglework:annotation:collab-ready"](fromCanvas(plain));
+  assert.deepEqual(sentScenes(plain), []);
+});
+
+test("collab: a scene the canvas never acknowledges fails after the timeout instead of blocking later scenes forever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { f, started } = await openCollab();
+  const write = f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 1, scene: collabScene(), history: { canUndo: false, canClear: false } });
+  let settled = false;
+  void write.then(() => { settled = true; });
+  t.mock.timers.tick(4_999);
+  await Promise.resolve();
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await write, { ok: false, reason: "ack-timeout" });
+  // The next scene is accepted and can still be acknowledged.
+  const next = f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 2, scene: collabScene(["e2"]), history: { canUndo: false, canClear: false } });
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 2 });
+  assert.deepEqual(await next, { ok: true });
+});
+
+test("collab: an acknowledged scene never times out, and a superseded one does not fail the newer scene", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { f, started } = await openCollab();
+  const input = (revision) => ({ collabId: started.collabId, revision, scene: collabScene([`e${revision}`]), history: { canUndo: false, canClear: false } });
+  const first = f.annotation.collabScene(f.fromMain, input(1));
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 1 });
+  assert.deepEqual(await first, { ok: true });
+  t.mock.timers.tick(10_000);                              // the first scene's timer must be gone
+  const older = f.annotation.collabScene(f.fromMain, input(2));
+  t.mock.timers.tick(3_000);
+  const newer = f.annotation.collabScene(f.fromMain, input(3));
+  assert.deepEqual(await older, { ok: false, reason: "superseded" });
+  t.mock.timers.tick(3_000);                               // 6 s after the superseded scene, 3 s after the newer one
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 3 });
+  assert.deepEqual(await newer, { ok: true });
+});
+
 test("collab: canvas operations reach the main window only from the canvas main frame, with valid shapes", async () => {
   const { f, started } = await openCollab();
   const op = f.listeners["jugglework:annotation:collab-op"];

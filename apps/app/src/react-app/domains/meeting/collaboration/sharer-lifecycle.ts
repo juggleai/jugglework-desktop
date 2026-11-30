@@ -13,6 +13,7 @@
 import type { MeetingCollabNotice } from "@jugglework/types/meeting-annotation";
 import type { MeetingAnnotationCollabEvent, MeetingSemanticScene } from "@jugglework/types/desktop-ipc";
 import { resolveCollabAnnotationGate } from "./gate";
+import type { CanvasDiagnostic } from "./canvas-binding";
 import type { SemanticCollabBinding } from "./semantic-binding";
 import type { SemanticCollabRejection } from "./semantic-authority";
 import { annotationEndText } from "./end-reason";
@@ -35,9 +36,25 @@ export type SharerLifecycleDeps = {
     start(): Promise<{ collabId: string }>;
     write(input: { collabId: string; revision: number; scene: MeetingSemanticScene; history: History }): Promise<{ ok: boolean; reason?: string }>;
     events(callback: (event: MeetingAnnotationCollabEvent) => void): () => void;
+    /** Counts and codes only; see CanvasDiagnostic. */
+    diagnose?(entry: CanvasDiagnostic): void;
   };
   /** User-facing notice; collaboration failures never stop sharing or local annotation. */
   notify(message: string): void;
+  /** Records why prepare() fell back to local annotation. Never carries credentials or content. */
+  diagnose(reason: PrepareFallbackReason): void;
+};
+
+/** Why a new share used local annotation instead of a collaborative source. */
+export type PrepareFallbackReason =
+  | "no-meeting" | "no-share-shape" | "local-disabled" | "server-disabled" | "capabilities-failed" | "create-failed";
+
+// Off by configuration is the normal case; only faults are shown to the user.
+const FALLBACK_NOTICE: Partial<Record<PrepareFallbackReason, string>> = {
+  "no-meeting": "多人标注暂不可用（当前不在会议中），已使用本机标注。",
+  "no-share-shape": "多人标注暂不可用（读不到共享画面的尺寸），已使用本机标注。",
+  "capabilities-failed": "多人标注暂不可用（无法确认服务端是否开启），已使用本机标注。",
+  "create-failed": "多人标注暂不可用（创建标注失败），已使用本机标注。",
 };
 
 export type SharerLifecycle = {
@@ -69,12 +86,23 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
     async prepare() {
       end()?.close("owner");
       const run = generation;
+      const fallback = (reason: PrepareFallbackReason) => {
+        if (run !== generation) return false;       // superseded by close() or a newer prepare(): not a fault
+        try { deps.diagnose(reason); } catch { /* diagnostics cannot break annotation */ }
+        const notice = FALLBACK_NOTICE[reason];
+        if (notice) deps.notify(notice);
+        return false;
+      };
       const context = deps.context();
+      if (!context) return fallback("no-meeting");
       const shape = deps.shape();
-      if (!context || !shape) return false;
+      if (!shape) return fallback("no-share-shape");
       const transport = deps.transport(context.sessionId);
       const gate = await resolveCollabAnnotationGate({ localFlag: await deps.localFlag(), capabilities: () => transport.capabilities(context.meetingId) });
-      if (run !== generation || !gate.enabled) { transport.dispose(); return false; }
+      if (run !== generation || !gate.enabled) {
+        transport.dispose();
+        return gate.enabled ? false : fallback(gate.reason === "local-disabled" ? "local-disabled" : gate.reason === "server-disabled" ? "server-disabled" : "capabilities-failed");
+      }
       try {
         const opened = await openSharerSource({
           meetingId: context.meetingId, selfSessionId: context.sessionId, ...shape, transport,
@@ -91,8 +119,7 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
         source = opened;
         return true;
       } catch {
-        if (run === generation) deps.notify("多人标注暂不可用，已使用本机标注。");
-        return false;
+        return fallback("create-failed");
       }
     },
     async attachCanvas() {
@@ -102,7 +129,7 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
       try { started = await deps.canvas.start(); }
       catch { if (source === current) { end()?.close("owner"); deps.notify("多人标注暂不可用，已使用本机标注。"); } return; }
       if (source !== current) return;
-      current.attachCanvas({ collabId: started.collabId, write: deps.canvas.write, events: deps.canvas.events });
+      current.attachCanvas({ collabId: started.collabId, write: deps.canvas.write, events: deps.canvas.events, diagnose: deps.canvas.diagnose });
     },
     semanticBinding: () => source?.semanticBinding() ?? null,
     pause: reason => source?.pause(reason),

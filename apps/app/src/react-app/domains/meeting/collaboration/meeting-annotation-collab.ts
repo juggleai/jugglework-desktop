@@ -4,6 +4,7 @@
 // source-level tests need only stub one import.
 import type { MeetingAnnotationCollabEvent } from "@jugglework/types/desktop-ipc";
 import { readMeetingDesktopConfig, startMeetingAnnotationCollab, writeMeetingAnnotationCollabScene } from "@/app/lib/desktop";
+import { meetingDiagnostic } from "../diagnostics";
 import { resolveCollabAnnotationGate } from "./gate";
 import { subscribeMeetingCollabNotices } from "./notices";
 import { createSharerLifecycle, type SharerContext, type SharerLifecycle, type SharerShape } from "./sharer-lifecycle";
@@ -27,6 +28,7 @@ const lifecycle = createSharerLifecycle({
   canvas: {
     start: startMeetingAnnotationCollab,
     write: writeMeetingAnnotationCollabScene,
+    diagnose: entry => meetingDiagnostic("annotation.collab.canvas", entry),
     events(callback) {
       const listener = (event: Event) => callback((event as CustomEvent<MeetingAnnotationCollabEvent>).detail);
       window.addEventListener(channel, listener);
@@ -34,6 +36,7 @@ const lifecycle = createSharerLifecycle({
     },
   },
   notify: message => host?.notify(message),
+  diagnose: reason => meetingDiagnostic("annotation.collab.fallback", { reason }),
 });
 
 export const meetingAnnotationCollab: SharerLifecycle & {

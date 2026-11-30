@@ -12,7 +12,7 @@ import type {
   AnnotationOperation, AnnotationSourceKey, MeetingCollabNotice,
 } from "@jugglework/types/meeting-annotation";
 import type { MeetingAnnotationCollabEvent, MeetingSemanticScene } from "@jugglework/types/desktop-ipc";
-import { createCanvasCollabBinding, type CanvasCollabBinding } from "./canvas-binding";
+import { createCanvasCollabBinding, type CanvasCollabBinding, type CanvasDiagnostic } from "./canvas-binding";
 import { createSemanticCollabBinding, type SemanticCollabBinding } from "./semantic-binding";
 import type { SemanticCollabRejection } from "./semantic-authority";
 import { createAnnotationSession, type AnnotationClock, type AnnotationSessionState } from "./session";
@@ -33,6 +33,7 @@ export type SharerSource = {
     collabId: string;
     write(input: { collabId: string; revision: number; scene: MeetingSemanticScene; history: History }): Promise<{ ok: boolean; reason?: string }>;
     events(callback: (event: MeetingAnnotationCollabEvent) => void): () => void;
+    diagnose?(entry: CanvasDiagnostic): void;
   }): void;
   pause(reason: SharerPauseReason): void;
   resume(): void;
@@ -183,7 +184,7 @@ export async function openSharerSource(input: {
       canvas?.dispose();
       canvas = createCanvasCollabBinding({
         collabId: io.collabId, key, selfSessionId: input.selfSessionId, isOwner: true,
-        write: io.write, events: io.events, submit, onPresented: presented, onRejected: reject,
+        write: io.write, events: io.events, submit, onPresented: presented, onRejected: reject, diagnose: io.diagnose,
         // The canvas closing ends annotation; the annotation lifecycle closes the
         // source. Any other presentation failure pauses input without undoing accepted ink.
         onFailed: reason => { if (reason !== "canvas-closed") source.pause("presentation-failed"); },

@@ -33,6 +33,8 @@ export type AnnotationCanvasBridge = {
 export type AnnotationCanvasCollab = {
   onScene(callback: (value: { revision: number; scene: { elements: AnnotationElement[] } }) => void): () => void;
   ack(revision: number): void;
+  /** Called once the scene listener is registered, so a scene sent before it can be sent again. */
+  ready(): void;
   op(value: { kind: "stroke"; element: AnnotationElement } | { kind: "erase"; ids: string[] }): void;
 };
 
@@ -72,13 +74,18 @@ export function AnnotationCanvas({ state, bridge, onScene, collab }: {
     setHistory((current) => action === "undo" ? undoAnnotation(current) : commitAnnotation(current, []));
     if (action === "clear") setLasers([]);
   }), [bridge, collab]);
-  useEffect(() => collab?.onScene(({ revision, scene }) => {
-    setCollabView(current => {
-      const next = receiveCollabScene(current, revision, scene.elements);
-      if (next !== current) pendingAck.current = revision;
-      return next;
+  useEffect(() => {
+    if (!collab) return;
+    const off = collab.onScene(({ revision, scene }) => {
+      setCollabView(current => {
+        const next = receiveCollabScene(current, revision, scene.elements);
+        if (next !== current) pendingAck.current = revision;
+        return next;
+      });
     });
-  }), [collab]);
+    collab.ready();
+    return off;
+  }, [collab]);
   useEffect(() => {
     if (!collab || pendingAck.current === null) return;
     const revision = pendingAck.current;

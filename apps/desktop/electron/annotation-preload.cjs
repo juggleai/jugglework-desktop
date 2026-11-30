@@ -24,5 +24,7 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ANNOTATION__", {
     return () => ipcRenderer.removeListener("jugglework:annotation:collab-scene", listener);
   },
   collabAck: (revision) => ipcRenderer.send("jugglework:annotation:collab-ack", { revision }),
+  // The canvas is now listening for scenes; the main process sends the one still waiting.
+  collabReady: () => ipcRenderer.send("jugglework:annotation:collab-ready"),
   collabOp: (op) => ipcRenderer.send("jugglework:annotation:collab-op", op),
 });

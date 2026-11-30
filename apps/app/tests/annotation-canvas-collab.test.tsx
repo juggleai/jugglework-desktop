@@ -41,6 +41,7 @@ const penState = { mode: "draw" as const, tool: { tool: "pen" as const, color: "
 
 function mount(options: { collab: boolean; tool?: "pen" | "eraser" | "highlighter" | "rectangle" | "ellipse" | "arrow" | "laser" }) {
   const acks: number[] = [];
+  const events: string[] = [];
   const ops: unknown[] = [];
   const history: unknown[] = [];
   let sceneListener: Parameters<Collab["onScene"]>[0] | null = null;
@@ -51,9 +52,10 @@ function mount(options: { collab: boolean; tool?: "pen" | "eraser" | "highlighte
     escape() {},
   };
   const collab: Collab = {
-    onScene: callback => { sceneListener = callback; return () => { sceneListener = null; }; },
+    onScene: callback => { sceneListener = callback; events.push("listening"); return () => { sceneListener = null; }; },
     ack: revision => acks.push(revision),
     op: value => ops.push(value),
+    ready: () => { events.push(sceneListener ? "ready" : "ready-before-listening"); },
   };
   const state = { ...penState, tool: { ...penState.tool, tool: options.tool ?? "pen" } };
   let renderer!: TestRenderer.ReactTestRenderer;
@@ -73,9 +75,24 @@ function mount(options: { collab: boolean; tool?: "pen" | "eraser" | "highlighte
   });
   const scene = (revision: number, elements: ReturnType<typeof stroke>[]) => act(() => { sceneListener?.({ revision, scene: { elements } }); });
   void stage;
-  return { renderer, acks, ops, history, drawn, drag, scene, action: (a: "undo" | "clear") => act(() => actionListener?.(a)),
+  return { renderer, acks, events, ops, history, drawn, drag, scene, action: (a: "undo" | "clear") => act(() => actionListener?.(a)),
     hasActionListener: () => actionListener !== null };
 }
+
+test("the canvas announces it is ready only after its scene listener is registered, and once", () => {
+  const c = mount({ collab: true });
+  expect(c.events).toEqual(["listening", "ready"]);
+  c.scene(1, [stroke("a")]);
+  c.drag([[100, 100], [300, 200]]);                    // later renders must not announce again
+  expect(c.events).toEqual(["listening", "ready"]);
+  c.renderer.unmount();
+});
+
+test("a canvas outside collaborative mode never announces readiness", () => {
+  const c = mount({ collab: false });
+  expect(c.events).toEqual([]);
+  c.renderer.unmount();
+});
 
 test("collab canvas draws only the received scene and ACKs each new revision after rendering", () => {
   const c = mount({ collab: true });

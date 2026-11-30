@@ -10,6 +10,7 @@ import "../react-app/domains/annotation/annotation.css";
 type AnnotationBridge = {
   onCollabScene?(callback: Parameters<AnnotationCanvasCollab["onScene"]>[0]): () => void;
   collabAck?(revision: number): void;
+  collabReady?(): void;
   collabOp?(op: Parameters<AnnotationCanvasCollab["op"]>[0]): void;
   init(): Promise<AnnotationState & { windowShare?: boolean; collab?: boolean; capabilities?: import("../react-app/domains/annotation/annotation-model").AnnotationTool[] |
     { tools: import("../react-app/domains/annotation/annotation-model").AnnotationTool[]; history?: ("undo" | "clear")[] } }>;
@@ -39,9 +40,10 @@ function AnnotationPage({ bridge }: { bridge: AnnotationBridge }) {
   }), [bridge]);
   // Collaborative mode is switched on by the main window; it never switches off
   // within a canvas session (a new session gets a new canvas).
-  const collab = useMemo<AnnotationCanvasCollab | undefined>(() => state?.collab && bridge.onCollabScene && bridge.collabAck && bridge.collabOp ? {
+  const collab = useMemo<AnnotationCanvasCollab | undefined>(() => state?.collab && bridge.onCollabScene && bridge.collabAck && bridge.collabReady && bridge.collabOp ? {
     onScene: (callback) => bridge.onCollabScene!(callback),
     ack: (revision) => bridge.collabAck!(revision),
+    ready: () => bridge.collabReady!(),
     op: (value) => bridge.collabOp!(value),
   } : undefined, [bridge, state?.collab]);
   if (!state) return null;

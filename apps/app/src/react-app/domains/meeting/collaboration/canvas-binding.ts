@@ -16,6 +16,11 @@ import { createSemanticCollabAuthority, type SemanticCollabRejection } from "./s
 type History = { canUndo: boolean; canClear: boolean };
 type CanvasWrite = (input: { collabId: string; revision: number; scene: MeetingSemanticScene; history: History }) => Promise<{ ok: boolean; reason?: string }>;
 
+export type CanvasDiagnostic =
+  | { step: "feed"; serverRevision: number; elements: number; writable: boolean }
+  | { step: "send"; canvasRevision: number; serverRevision: number; elements: number }
+  | { step: "write"; canvasRevision: number; serverRevision: number; elements: number; ok: boolean; reason?: string };
+
 export type CanvasCollabBinding = {
   update(state: { collab: CollabState | null; writable: boolean }): void;
   dispose(): void;
@@ -35,6 +40,8 @@ export function createCanvasCollabBinding(options: {
   /** The canvas is gone or rejected a write; the caller pauses the source. */
   onFailed(reason: string): void;
   onRejected?(reason: SemanticCollabRejection): void;
+  /** Counts and codes only: never element ids, points or error text. */
+  diagnose?(entry: CanvasDiagnostic): void;
 }): CanvasCollabBinding {
   let disposed = false;
   let serverRevision = 0;
@@ -43,6 +50,16 @@ export function createCanvasCollabBinding(options: {
   // Which server revision each canvas write was built from.
   const writeRevision = new Map<number, number>();
   let history: History = { canUndo: false, canClear: false };
+  let fed = false;
+  // The main process fails a write the canvas never answered ("ack-timeout"). That
+  // is usually a canvas that was not ready yet, so the same scene is sent again a
+  // few times before it counts as a presentation failure.
+  const MAX_ACK_RESENDS = 3;
+  let resends = 0;
+  let latestScene: AnnotationElement[] | null = null;
+  const diagnose = (entry: CanvasDiagnostic) => {
+    try { options.diagnose?.(entry); } catch { /* diagnostics cannot break drawing */ }
+  };
 
   const fail = (reason: string) => {
     if (disposed) return;
@@ -52,13 +69,31 @@ export function createCanvasCollabBinding(options: {
     async write(_key, revision, scene) {
       const server = writeRevision.get(revision) ?? 0;
       writeRevision.delete(revision);
-      const result = await options.write({ collabId: options.collabId, revision, history,
-        scene: { size: { width: 1, height: 1 }, lasers: [], elements: scene as MeetingSemanticScene["elements"] } });
+      let result: { ok: boolean; reason?: string };
+      // Recorded before the canvas answers: a write that never returns leaves only this entry.
+      diagnose({ step: "send", canvasRevision: revision, serverRevision: server, elements: scene.length });
+      try {
+        result = await options.write({ collabId: options.collabId, revision, history,
+          scene: { size: { width: 1, height: 1 }, lasers: [], elements: scene as MeetingSemanticScene["elements"] } });
+      } catch {
+        // Error text can carry channel details; keep only that the write threw.
+        diagnose({ step: "write", canvasRevision: revision, serverRevision: server, elements: scene.length, ok: false, reason: "write-threw" });
+        throw new Error("native-write-failed");
+      }
+      diagnose(result.ok
+        ? { step: "write", canvasRevision: revision, serverRevision: server, elements: scene.length, ok: true }
+        : { step: "write", canvasRevision: revision, serverRevision: server, elements: scene.length, ok: false, reason: String(result.reason ?? "unknown").slice(0, 40) });
       // Report each server revision once; a later write of the same server
       // revision (e.g. adding a pending stroke) is not a new presentation.
       if (result.ok && !disposed && server > reported) {
         reported = server;
         try { options.onPresented(server); } catch { /* observer isolation */ }
+      }
+      if (!result.ok && result.reason === "ack-timeout" && !disposed && resends < MAX_ACK_RESENDS && latestScene) {
+        resends++;
+        // Sent again as a new canvas write of the same scene; a newer scene already queued wins.
+        resend();
+        return { ok: true };
       }
       // A newer write replacing this one is normal coalescing, not a failure.
       return result.ok || result.reason === "superseded" ? { ok: true } : result;
@@ -77,14 +112,23 @@ export function createCanvasCollabBinding(options: {
     onScene(elements: AnnotationElement[], next) {
       if (disposed) return;
       history = next;
-      const revision = ++canvasRevision;
-      writeRevision.set(revision, serverRevision);
-      void presentation.apply(options.key, revision, elements.map(element => ({
-        ...element, authorUserId: "-", authorSessionId: "-", createdRevision: 1,
-      })) as never);
+      latestScene = elements;
+      resends = 0;
+      send(elements);
     },
     onRejected: reason => { if (!disposed) options.onRejected?.(reason); },
   });
+
+  function send(elements: AnnotationElement[]) {
+    const revision = ++canvasRevision;
+    writeRevision.set(revision, serverRevision);
+    void presentation.apply(options.key, revision, elements.map(element => ({
+      ...element, authorUserId: "-", authorSessionId: "-", createdRevision: 1,
+    })) as never);
+  }
+  function resend() {
+    if (latestScene) send(latestScene);
+  }
 
   const unsubscribe = options.events(event => {
     if (disposed || event.collabId !== options.collabId) return;
@@ -108,6 +152,7 @@ export function createCanvasCollabBinding(options: {
   return {
     update({ collab, writable }) {
       if (disposed || !collab) return;
+      if (!fed) { fed = true; diagnose({ step: "feed", serverRevision: collab.revision, elements: collab.elements.length, writable }); }
       serverRevision = collab.revision;
       authority.applyAuthority({ elements: collab.elements, undoTargetOpId: collab.myUndo.at(-1)?.opId ?? null, writable });
     },

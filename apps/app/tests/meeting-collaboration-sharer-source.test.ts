@@ -151,6 +151,16 @@ test("the owner lease is renewed every 5 seconds until close", async () => {
   expect(h.method("renewLease")).toHaveLength(3);
 });
 
+test("the canvas diagnostics hook reaches the canvas binding", async () => {
+  const h = harness();
+  const source = await h.open();
+  const entries: Array<Record<string, unknown>> = [];
+  source.attachCanvas({ ...h.canvas, diagnose: entry => entries.push(entry) });
+  await h.flush();
+  // The source feeds its state to the new canvas binding at once; the first scene is sent and waits for the canvas.
+  expect(entries.map(e => e.step)).toEqual(["feed", "send"]);
+});
+
 test("close sends close with its reason, then stops everything without reporting an end", async () => {
   const h = harness();
   const source = await h.open();

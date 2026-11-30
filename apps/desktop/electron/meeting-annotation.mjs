@@ -322,8 +322,11 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     const pending = current?.collab?.pending;
     if (!pending) return;
     current.collab.pending = null;
+    clearTimeout(pending.timer);
     pending.resolve(result);
   }
+  // A canvas that never answers must not hold every later scene behind it.
+  const COLLAB_ACK_TIMEOUT_MS = 5000;
   const fromCanvasFrame = (current, event) => Boolean(current && live(current.canvas) &&
     event.sender === current.canvas.webContents && event.senderFrame === current.canvas.webContents.mainFrame);
   const validHistory = (history) => Boolean(history) && Object.keys(history).length === 2 &&
@@ -611,6 +614,16 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     if (!pending || !Number.isSafeInteger(ack?.revision) || ack.revision !== pending.revision) return;
     settleCollab(current, { ok: true });
   });
+  // The canvas page registers its scene listener only after it has rendered in
+  // collaborative mode, so a scene sent earlier is lost. Once the canvas says it
+  // is listening, the scene still waiting for its ACK is sent again.
+  ipcMain.on('jugglework:annotation:collab-ready', (event) => {
+    const current = session;
+    if (!current?.collab || !fromCanvasFrame(current, event)) return;
+    const pending = current.collab.pending;
+    if (!pending) return;
+    current.canvas.webContents.send('jugglework:annotation:collab-scene', { revision: pending.revision, scene: pending.scene });
+  });
   ipcMain.on('jugglework:annotation:collab-op', (event, op) => {
     const current = session;
     if (!current?.collab || !fromCanvasFrame(current, event) || !validCollabOp(op)) return;
@@ -715,7 +728,13 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
       if (!Number.isSafeInteger(revision) || revision <= current.collab.revision) return Promise.resolve({ ok: false, reason: 'stale-revision' });
       current.collab.revision = revision;
       settleCollab(current, { ok: false, reason: 'superseded' });
-      const done = new Promise(resolve => { current.collab.pending = { revision, resolve }; });
+      const done = new Promise(resolve => {
+        const pending = { revision, resolve, scene, timer: undefined };
+        pending.timer = setTimeout(() => {
+          if (current.collab?.pending === pending) settleCollab(current, { ok: false, reason: 'ack-timeout' });
+        }, COLLAB_ACK_TIMEOUT_MS);
+        current.collab.pending = pending;
+      });
       state = { ...state, history: { canUndo: history.canUndo, canClear: history.canClear } };
       if (live(current.toolbar)) current.toolbar.webContents.send("jugglework:annotation:state", publicState(current));
       if (live(current.canvas)) current.canvas.webContents.send('jugglework:annotation:collab-scene', { revision, scene });
