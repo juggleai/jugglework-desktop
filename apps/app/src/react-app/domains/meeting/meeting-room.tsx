@@ -10,6 +10,8 @@ import { MeetingInvitePicker, MeetingMemberAvatar } from "./meeting-invite-picke
 import { MeetingPermissionNotice, MeetingPermissionRestart } from "./permission-notice";
 import { chooseMeetingScreenSource, focusMeetingWindow, markMeetingMiniReady, setMeetingSharePresentation } from "@/app/lib/desktop";
 import { useMeetingAnnotation } from "./use-meeting-annotation";
+import { MeetingAnnotationStage } from "./collaboration/annotation-stage";
+import { meetingCollabSession } from "./collaboration/meeting-annotation-collab";
 import { syncMeetingWindowStyles } from "./window-styles";
 import { guardMeetingWindowClose } from "./window-lifecycle";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -91,6 +93,8 @@ export function MeetingRoomHost() {
   }, [popup, miniPopup]);
   const uid = user?.id || "";
   const m = s.meeting;
+  // Re-read on every render: the store renews the lease without changing this session.
+  const collabSession = s.phase === "joined" ? meetingCollabSession() : null;
   useEffect(() => { deviceRequest.current++; setDeviceBusy(false); }, [m?.id]);
   useEffect(() => {
     const open = (event: Event) => {
@@ -365,6 +369,11 @@ export function MeetingRoomHost() {
                 .map((t, i) => (
                   <div className="tile share-stage" key={t.id} data-focused={speaker && i === 0 && !localWhiteboard}>
                     <Video tile={t} />
+                    {/* Remote shares only: the sharer annotates through the desktop overlay. */}
+                    {t.id !== "share" && collabSession && m.participants[t.userId] ? (
+                      <MeetingAnnotationStage tile={t} meetingId={m.id} chatroomId={collabSession.chatroomId} selfSessionId={collabSession.sessionId}
+                        owner={{ userId: t.userId, sessionId: m.participants[t.userId].sessionId }} onNotice={setMessage} isHost={m.hostId === uid} />
+                    ) : null}
                     <span className="tile-label">
                       {shareLabel(t.userId)} · {participantName(t.userId, m.participants[t.userId]?.name)}
                     </span>
@@ -516,6 +525,13 @@ export function MeetingRoomHost() {
               title={annotation.active ? "退出标注" : annotation.available ? "在共享的屏幕上标注" : "正在准备标注"}>
               <Icon name="annotate" />
               {annotation.active ? "退出标注" : annotation.available ? "标注" : "准备标注"}
+            </button>
+          ) : null}
+          {annotation.participants ? (
+            <button className="control" aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}
+              title={annotation.participants.allowed ? "禁止参会者在共享画面上标注" : "允许参会者在共享画面上标注"}>
+              <Icon name="users" />
+              {annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
             </button>
           ) : null}
           <button className="control" onClick={() => setInvite(true)} title="邀请参会成员">

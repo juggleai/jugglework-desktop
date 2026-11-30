@@ -1452,3 +1452,143 @@ test("going back to the mouse never hides the canvas on macOS (no blur), but sti
     assert.equal(canvas.focusable, false, platform);
   }
 });
+
+// ---- Collaborative mode (Task 5 step 3a) ----------------------------------
+// The main window owns the authoritative scene; the canvas draws it, ACKs each
+// write, and reports finished local operations. Every channel checks both the
+// sender and the session it targets.
+
+const collabScene = (ids = ["pen-1"]) => ({ size: { width: 1920, height: 1080 }, lasers: [], elements: ids.map(id =>
+  ({ type: "stroke", id, color: "#ef4444", size: 4, highlight: false, points: [0.1, 0.1, 0.2, 0.2] })) });
+const fromCanvas = (f) => ({ sender: canvasOf(f).webContents, senderFrame: canvasOf(f).webContents.mainFrame });
+const collabEvents = (f) => f.main.webContents.sent.filter(([channel]) => channel === "jugglework:meeting:annotation-collab").map(([, value]) => value);
+
+async function openCollab(options = {}) {
+  const f = fixture({ shared: 3, ...options });
+  await f.annotation.open(f.fromMain);
+  const started = f.annotation.collabStart(f.fromMain);
+  return { f, started };
+}
+
+test("collab: start enables the mode on the canvas and returns a session id", async () => {
+  const { f, started } = await openCollab();
+  assert.match(started.collabId, /^[0-9a-f-]{36}$/);
+  const sent = canvasOf(f).webContents.sent.filter(([channel]) => channel === "jugglework:annotation:state").at(-1)[1];
+  assert.equal(sent.collab, true);
+  // A second start returns the same id.
+  assert.equal(f.annotation.collabStart(f.fromMain).collabId, started.collabId);
+});
+
+test("collab: start requires the main window and an open annotation session", async () => {
+  const f = fixture({ shared: 3 });
+  assert.throws(() => f.annotation.collabStart(f.fromMain), /标注/);
+  await f.annotation.open(f.fromMain);
+  assert.throws(() => f.annotation.collabStart({ sender: f.meeting.webContents, senderFrame: f.meeting.webContents.mainFrame }), /主窗口/);
+});
+
+test("collab: a scene is forwarded to the canvas and resolves only on the canvas ACK", async () => {
+  const { f, started } = await openCollab();
+  const write = f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 1, scene: collabScene(), history: { canUndo: true, canClear: true } });
+  const forwarded = canvasOf(f).webContents.sent.filter(([channel]) => channel === "jugglework:annotation:collab-scene").at(-1)[1];
+  assert.deepEqual({ revision: forwarded.revision, ids: forwarded.scene.elements.map(e => e.id) }, { revision: 1, ids: ["pen-1"] });
+  let settled = false;
+  void write.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 1 });
+  assert.deepEqual(await write, { ok: true });
+  // The toolbar reflects the authoritative history.
+  const toolbarState = toolbarOf(f).webContents.sent.filter(([channel]) => channel === "jugglework:annotation:state").at(-1)[1];
+  assert.deepEqual(toolbarState.history, { canUndo: true, canClear: true });
+});
+
+test("collab: scenes are rejected for a stale id, a retired session, a bad scene or a non-increasing revision", async () => {
+  const { f, started } = await openCollab();
+  const write = (input) => f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 1, scene: collabScene(), history: { canUndo: false, canClear: false }, ...input });
+  assert.deepEqual(await write({ collabId: "other" }), { ok: false, reason: "stale-session" });
+  assert.deepEqual(await write({ scene: { ...collabScene(), elements: [{ type: "stroke", id: "x", color: "#000000", size: 4, highlight: false, points: [0, 0, 1, 1] }] } }), { ok: false, reason: "invalid-scene" });
+  assert.deepEqual(await write({ history: { canUndo: "yes", canClear: false } }), { ok: false, reason: "invalid-scene" });
+  const first = write({ revision: 2 });
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 2 });
+  assert.deepEqual(await first, { ok: true });
+  assert.deepEqual(await write({ revision: 2 }), { ok: false, reason: "stale-revision" });
+  assert.throws(() => f.annotation.collabScene({ sender: f.meeting.webContents, senderFrame: f.meeting.webContents.mainFrame }, { collabId: started.collabId }), /主窗口/);
+  f.annotation.close(f.fromMain);
+  assert.deepEqual(await write({ revision: 3 }), { ok: false, reason: "stale-session" });
+});
+
+test("collab: an ACK from another window, for an old revision, or after teardown confirms nothing", async () => {
+  const { f, started } = await openCollab();
+  const write = f.annotation.collabScene(f.fromMain, { collabId: started.collabId, revision: 5, scene: collabScene(), history: { canUndo: false, canClear: true } });
+  let settled = false;
+  void write.then(() => { settled = true; });
+  f.listeners["jugglework:annotation:collab-ack"]({ sender: toolbarOf(f).webContents, senderFrame: toolbarOf(f).webContents.mainFrame }, { revision: 5 });
+  f.listeners["jugglework:annotation:collab-ack"]({ sender: canvasOf(f).webContents, senderFrame: {} }, { revision: 5 });
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 4 });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  f.annotation.close(f.fromMain);
+  assert.deepEqual(await write, { ok: false, reason: "stale-session" });
+});
+
+test("collab: a newer scene supersedes an unacknowledged one", async () => {
+  const { f, started } = await openCollab();
+  const input = (revision) => ({ collabId: started.collabId, revision, scene: collabScene([`e${revision}`]), history: { canUndo: false, canClear: true } });
+  const older = f.annotation.collabScene(f.fromMain, input(1));
+  const newer = f.annotation.collabScene(f.fromMain, input(2));
+  assert.deepEqual(await older, { ok: false, reason: "superseded" });
+  f.listeners["jugglework:annotation:collab-ack"](fromCanvas(f), { revision: 2 });
+  assert.deepEqual(await newer, { ok: true });
+});
+
+test("collab: canvas operations reach the main window only from the canvas main frame, with valid shapes", async () => {
+  const { f, started } = await openCollab();
+  const op = f.listeners["jugglework:annotation:collab-op"];
+  const stroke = { type: "stroke", id: "pen-1", color: "#ef4444", size: 4, highlight: false, points: [0.1, 0.1, 0.3, 0.3] };
+  op(fromCanvas(f), { kind: "stroke", element: stroke });
+  op(fromCanvas(f), { kind: "erase", ids: ["pen-1", "pen-2"] });
+  // Ignored: wrong sender, wrong frame, malformed payloads.
+  op({ sender: toolbarOf(f).webContents, senderFrame: toolbarOf(f).webContents.mainFrame }, { kind: "stroke", element: stroke });
+  op({ sender: canvasOf(f).webContents, senderFrame: {} }, { kind: "stroke", element: stroke });
+  op(fromCanvas(f), { kind: "stroke", element: { ...stroke, color: "red" } });
+  op(fromCanvas(f), { kind: "stroke", element: { ...stroke, id: "bad id" } });
+  op(fromCanvas(f), { kind: "erase", ids: [] });
+  op(fromCanvas(f), { kind: "erase", ids: Array.from({ length: 129 }, (_, i) => `e${i}`) });
+  op(fromCanvas(f), { kind: "undo" });
+  assert.deepEqual(collabEvents(f).filter(e => e.kind === "op").map(e => [e.collabId, e.op.kind]), [[started.collabId, "stroke"], [started.collabId, "erase"]]);
+});
+
+test("collab: toolbar undo and clear go to the main window, not the canvas", async () => {
+  const { f, started } = await openCollab();
+  const toolbarEvent = { sender: toolbarOf(f).webContents, senderFrame: toolbarOf(f).webContents.mainFrame };
+  f.listeners["jugglework:annotation:command"](toolbarEvent, { type: "undo" });
+  f.listeners["jugglework:annotation:command"](toolbarEvent, { type: "action", action: "clear" });
+  assert.equal(canvasOf(f).webContents.sent.some(([channel]) => channel === "jugglework:annotation:action"), false);
+  assert.deepEqual(collabEvents(f).filter(e => e.kind === "op").map(e => [e.collabId, e.op.kind]), [[started.collabId, "undo"], [started.collabId, "clear"]]);
+});
+
+test("collab: canvas-reported history is ignored; the toolbar follows the main window", async () => {
+  const { f } = await openCollab();
+  f.listeners["jugglework:annotation:history"](fromCanvas(f), { canUndo: true, canClear: true });
+  const toolbarState = toolbarOf(f).webContents.sent.filter(([channel]) => channel === "jugglework:annotation:state").at(-1)?.[1];
+  assert.notDeepEqual(toolbarState?.history, { canUndo: true, canClear: true });
+});
+
+test("collab: teardown reports closed to the main window once, with the session id", async () => {
+  const { f, started } = await openCollab();
+  f.annotation.close(f.fromMain);
+  f.annotation.close(f.fromMain);
+  assert.deepEqual(collabEvents(f).filter(e => e.kind === "closed"), [{ collabId: started.collabId, kind: "closed" }]);
+});
+
+test("collab: without collabStart the single-user canvas behavior is unchanged", async () => {
+  const f = fixture({ shared: 3 });
+  await f.annotation.open(f.fromMain);
+  const toolbarEvent = { sender: toolbarOf(f).webContents, senderFrame: toolbarOf(f).webContents.mainFrame };
+  f.listeners["jugglework:annotation:command"](toolbarEvent, { type: "undo" });
+  assert.equal(canvasOf(f).webContents.sent.some(([channel, value]) => channel === "jugglework:annotation:action" && value === "undo"), true);
+  f.listeners["jugglework:annotation:collab-op"](fromCanvas(f), { kind: "erase", ids: ["a"] });
+  assert.equal(collabEvents(f).length, 0);
+  f.annotation.close(f.fromMain);
+  assert.equal(collabEvents(f).length, 0);
+});

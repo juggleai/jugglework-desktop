@@ -13,6 +13,7 @@ import { MeetingMedia, type MediaTile } from "./zego-adapter";
 import { joinMeetingChatroom } from "./im-adapter";
 import { acquireMediaSession, releaseMediaSession } from "./media-session";
 import type { ChatMessage } from "../jugglechat/types";
+import { meetingAnnotationCollab, setMeetingAnnotationCollabHost } from "./collaboration/meeting-annotation-collab";
 let media: MeetingMedia | null = null;
 let chatroom: Awaited<ReturnType<typeof joinMeetingChatroom>> | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -34,6 +35,13 @@ function clearWindowAnnotation() {
   stopWindowAnnotation?.();
   stopWindowAnnotation = undefined;
 }
+// What the collaborative annotation source needs from the live meeting.
+setMeetingAnnotationCollabHost({
+  context: () => lease && useMeetingStore.getState().phase === "joined"
+    ? { meetingId: lease.meeting.id, sessionId: lease.sessionId, chatroomId: lease.chatroomId } : null,
+  shape: () => media?.getShareShape() ?? null,
+  notify: message => useMeetingStore.setState({ error: message }),
+});
 function announceState() {
   if (!lease || !chatroom) return;
   const state = useMeetingStore.getState();
@@ -49,6 +57,7 @@ function announceState() {
 function dispose() {
   generation++;
   screenShareRequest = null;
+  meetingAnnotationCollab.close("share-stopped");
   clearWindowAnnotation();
   stopWake?.();
   stopWake = undefined;
@@ -160,7 +169,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       media = new MeetingMedia(
         (tile, id) => {
           if (run !== generation) return;
-          if (id === "share" && !tile) clearWindowAnnotation();
+          if (id === "share" && !tile) { meetingAnnotationCollab.close("share-stopped"); clearWindowAnnotation(); }
           set((s) => ({
             tiles: [
               ...s.tiles.filter((t) => t.id !== id),
@@ -296,6 +305,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   },
   async toggleShare(devices) {
     if (get().tiles.some((t) => t.id === "share") || get().whiteboard) {
+      meetingAnnotationCollab.close("share-stopped");
       clearWindowAnnotation();
       media?.stopShare();
       set({ whiteboard: null });
@@ -324,9 +334,14 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
           if (reason === "target-closed") { clearWindowAnnotation(); owner.stopShare(); announceState(); }
           if (reason === "resized") set({ error: "窗口大小已改变，已退出标注，窗口共享仍在继续。" });
         });
-        const detachSemantic = attachMeetingSemanticAnnotation(id);
+        const detachSemantic = attachMeetingSemanticAnnotation(id, meetingAnnotationCollab.semanticOptions());
         const listener = (event: Event) => {
-          if (media === owner && owner.getWindowShareCompositor(id) === output) receive((event as CustomEvent).detail);
+          if (media !== owner || owner.getWindowShareCompositor(id) !== output) return;
+          const detail = (event as CustomEvent).detail;
+          receive(detail);
+          // Minimizing the shared window pauses collaborative input; restoring resumes it.
+          if (detail?.captureId === id && detail.kind === "paused") meetingAnnotationCollab.pause("minimized");
+          if (detail?.captureId === id && detail.kind === "resumed") meetingAnnotationCollab.resume();
         };
         window.addEventListener(windowAnnotationChannel, listener);
         const remove = () => {

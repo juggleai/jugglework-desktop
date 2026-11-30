@@ -11,8 +11,21 @@ function backend(state) {
     close: async () => calls.push('close'),
     windowShareReady: () => calls.push('ready'),
     write: async () => calls.push('write'),
+    collabStart: () => { calls.push('collabStart'); return { collabId: 'c' }; },
+    collabScene: async () => { calls.push('collabScene'); return { ok: true }; },
   };
 }
+
+test('collaborative canvas commands always go to the legacy canvas backend', async () => {
+  for (const selected of [true, false]) {
+    const legacy = backend({ available: true }), semantic = backend({ selected, available: true });
+    const router = createMeetingAnnotationRouter({ legacy, semantic });
+    assert.deepEqual(router.collabStart({}), { collabId: 'c' });
+    assert.deepEqual(await router.collabScene({}, {}), { ok: true });
+    assert.deepEqual(legacy.calls, ['collabStart', 'collabScene']);
+    assert.deepEqual(semantic.calls, []);
+  }
+});
 
 test('selected semantic backend never falls back when unavailable', async () => {
   const legacy = backend({ available: true }), semantic = backend({ selected: true, available: false });

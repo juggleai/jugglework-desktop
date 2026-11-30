@@ -13,12 +13,27 @@ import {
   updateDrawElement,
   type AnnotationElement, type AnnotationHistory, type AnnotationHistoryState, type AnnotationState, type AnnotationStroke, type NormalizedPoint,
 } from "./annotation-model";
+import { MEETING_ANNOTATION_LIMITS } from "@jugglework/types/meeting-annotation";
+import {
+  collabStrokeFull, createCollabCanvasView, holdCollabErase, holdCollabStroke, receiveCollabScene, visibleCollabElements,
+  type CollabCanvasView,
+} from "./annotation-collab-view";
 
 export type AnnotationCanvasBridge = {
   onAction(callback: (action: "undo" | "clear") => void): () => void;
   history(value: AnnotationHistoryState): void;
   /** Esc: back to the mouse tool, strokes stay. */
   escape(): void;
+};
+
+/**
+ * Collaborative mode: the main window sends the authoritative scene; the canvas
+ * ACKs each revision once drawn and reports finished strokes and erases.
+ */
+export type AnnotationCanvasCollab = {
+  onScene(callback: (value: { revision: number; scene: { elements: AnnotationElement[] } }) => void): () => void;
+  ack(revision: number): void;
+  op(value: { kind: "stroke"; element: AnnotationElement } | { kind: "erase"; ids: string[] }): void;
 };
 
 type Laser = { stroke: AnnotationStroke; releasedAt: number | null };
@@ -33,9 +48,14 @@ function useViewport() {
   return size;
 }
 
-export function AnnotationCanvas({ state, bridge, onScene }: { state: AnnotationState; bridge: AnnotationCanvasBridge; onScene?: (value: WindowAnnotationScene) => void }) {
+export function AnnotationCanvas({ state, bridge, onScene, collab }: {
+  state: AnnotationState; bridge: AnnotationCanvasBridge; onScene?: (value: WindowAnnotationScene) => void; collab?: AnnotationCanvasCollab;
+}) {
   const size = useViewport();
   const [history, setHistory] = useState<AnnotationHistory>(createAnnotationHistory);
+  const [collabView, setCollabView] = useState<CollabCanvasView>(createCollabCanvasView);
+  // ACK only after React has committed the received scene to the stage.
+  const pendingAck = useRef<number | null>(null);
   const [draft, setDraft] = useState<AnnotationElement | null>(null);
   const [lasers, setLasers] = useState<Laser[]>([]);
   const [now, setNow] = useState(() => performance.now());
@@ -46,11 +66,25 @@ export function AnnotationCanvas({ state, bridge, onScene }: { state: Annotation
   const stageRef = useRef<Konva.Stage | null>(null);
   const { tool, color, size: brush } = state.tool;
 
-  useEffect(() => bridge.history({ canUndo: history.past.length > 0, canClear: history.present.length > 0 }), [bridge, history]);
-  useEffect(() => bridge.onAction((action) => {
+  // Collaborative mode: toolbar history and undo/clear belong to the main window.
+  useEffect(() => { if (!collab) bridge.history({ canUndo: history.past.length > 0, canClear: history.present.length > 0 }); }, [bridge, history, collab]);
+  useEffect(() => collab ? undefined : bridge.onAction((action) => {
     setHistory((current) => action === "undo" ? undoAnnotation(current) : commitAnnotation(current, []));
     if (action === "clear") setLasers([]);
-  }), [bridge]);
+  }), [bridge, collab]);
+  useEffect(() => collab?.onScene(({ revision, scene }) => {
+    setCollabView(current => {
+      const next = receiveCollabScene(current, revision, scene.elements);
+      if (next !== current) pendingAck.current = revision;
+      return next;
+    });
+  }), [collab]);
+  useEffect(() => {
+    if (!collab || pendingAck.current === null) return;
+    const revision = pendingAck.current;
+    pendingAck.current = null;
+    collab.ack(revision);
+  });
 
   // Fade released laser trails; the loop stops as soon as none are visible.
   useEffect(() => {
@@ -113,6 +147,8 @@ export function AnnotationCanvas({ state, bridge, onScene }: { state: Annotation
     }
     const current = draftRef.current, point = pointer();
     if (!current || !point) return;
+    // Collaborative strokes must fit the contract; extra input is ignored.
+    if (collab && tool !== "laser" && collabStrokeFull(current)) return;
     const next = updateDrawElement(current, point);
     draftRef.current = next;
     if (tool === "laser" && next.type === "stroke") setLasers((list) => list.map((laser) => laser.stroke.id === next.id ? { ...laser, stroke: next } : laser));
@@ -123,7 +159,12 @@ export function AnnotationCanvas({ state, bridge, onScene }: { state: Annotation
       const removed = erasing.current;
       erasing.current = null;
       setErased(0);
-      if (removed.size) setHistory((h) => commitAnnotation(h, eraseElements(h.present, removed)));
+      if (!removed.size) return;
+      if (collab) {
+        const erased = [...removed].slice(0, MEETING_ANNOTATION_LIMITS.idsPerDelete);
+        setCollabView(view => holdCollabErase(view, erased));
+        collab.op({ kind: "erase", ids: erased });
+      } else setHistory((h) => commitAnnotation(h, eraseElements(h.present, removed)));
       return;
     }
     const current = draftRef.current;
@@ -136,11 +177,16 @@ export function AnnotationCanvas({ state, bridge, onScene }: { state: Annotation
       return;
     }
     setDraft(null);
-    if (isMeaningful(current, size)) setHistory((h) => commitAnnotation(h, [...h.present, current]));
+    if (!isMeaningful(current, size)) return;
+    if (collab) {
+      setCollabView(view => holdCollabStroke(view, current));
+      collab.op({ kind: "stroke", element: current });
+    } else setHistory((h) => commitAnnotation(h, [...h.present, current]));
   };
 
   const hidden = erasing.current;
-  const visible = history.present.filter((element) => !hidden?.has(element.id));
+  const committed = collab ? visibleCollabElements(collabView) : history.present;
+  const visible = committed.filter((element) => !hidden?.has(element.id));
   useEffect(() => {
     if (!onScene) return;
     const frame = requestAnimationFrame(() => onScene({ size, elements: draft ? [...visible, draft] : visible,

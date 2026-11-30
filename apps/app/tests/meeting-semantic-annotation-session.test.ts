@@ -207,3 +207,95 @@ test("semantic native events use a dedicated renderer channel", () => {
     expect(removed).toEqual(added);
   } finally { globalThis.window = previous; }
 });
+
+// Collaborative mode: the session keeps input, drafts, eraser preview and lasers
+// local, but routes committed changes to an authority and shows its scene.
+function collabFixture(options: { keepListener?: boolean } = {}) {
+  const committed: Array<{ kind: string; ids?: string[]; element?: { id: string } }> = [];
+  let push: (elements: { id: string; type: "stroke"; color: string; size: number; highlight: boolean; points: number[] }[], history: { canUndo: boolean; canClear: boolean }) => void = () => {};
+  let subscribed = false;
+  const authority = {
+    commitStroke: (element: { id: string }) => committed.push({ kind: "add", element }),
+    erase: (ids: readonly string[]) => committed.push({ kind: "erase", ids: [...ids] }),
+    undo: () => committed.push({ kind: "undo" }),
+    clear: () => committed.push({ kind: "clear" }),
+    // keepListener simulates a publish already queued when dispose runs.
+    subscribe(listener: typeof push) {
+      push = listener; subscribed = true;
+      return () => { subscribed = false; if (!options.keepListener) push = () => {}; };
+    },
+  };
+  let input: (batch: SemanticPointerBatch) => void = () => {};
+  const overlay: SemanticAnnotationOverlay = {
+    sessionId: "semantic_session_123456",
+    onInput(callback) { input = callback; return () => { input = () => {}; }; },
+    async setMode() { return { ok: true }; },
+    async abort() { return { ok: true }; },
+  };
+  const scenes: Array<{ committed: boolean; ids: string[] }> = [];
+  const session = createMeetingSemanticAnnotationSession({ overlay, size: { width: 800, height: 600 }, authority,
+    onScene: (scene, isCommitted) => scenes.push({ committed: isCommitted, ids: scene.elements.map(e => e.id) }),
+    animation: { now: () => 0, request: () => 0, cancel() {} } });
+  let seq = 0;
+  const send = (phase: SemanticPointerBatch["phase"], points: { x: number; y: number }[]) =>
+    input({ sessionId: overlay.sessionId, epoch: 1, inputSeq: ++seq, phase, points });
+  const stroke = (id: string) => ({ id, type: "stroke" as const, color: "#ef4444", size: 4, highlight: false, points: [.1, .1, .3, .3] });
+  return { session, send, committed, scenes, push: (...args: Parameters<typeof push>) => push(...args), stroke, subscribed: () => subscribed };
+}
+
+test("collaborative mode routes a finished stroke to the authority instead of local history", () => {
+  const f = collabFixture();
+  f.push([], { canUndo: false, canClear: false });
+  f.send("down", [{ x: .1, y: .2 }]); f.send("up", [{ x: .4, y: .5 }]);
+  expect(f.committed.map(c => c.kind)).toEqual(["add"]);
+  // Nothing is committed locally: the scene only changes when the authority says so.
+  expect(f.session.getScene().elements).toEqual([]);
+  f.push([f.stroke(f.committed[0].element!.id)], { canUndo: true, canClear: true });
+  expect(f.session.getScene().elements.map(e => e.id)).toEqual([f.committed[0].element!.id]);
+  expect(f.session.getHistory()).toEqual({ canUndo: true, canClear: true });
+  expect(f.scenes.at(-1)!.committed).toBe(true);
+});
+
+test("collaborative mode: eraser previews locally and commits the hit ids to the authority", async () => {
+  const f = collabFixture();
+  f.push([f.stroke("a"), { ...f.stroke("b"), points: [.8, .8, .9, .9] }], { canUndo: false, canClear: true });
+  await f.session.setTool({ tool: "eraser", color: "#ef4444", size: 4 });
+  f.send("down", [{ x: .2, y: .2 }]);
+  expect(f.session.getScene().elements.map(e => e.id)).toEqual(["b"]);   // local preview
+  f.send("up", [{ x: .2, y: .2 }]);
+  expect(f.committed).toEqual([{ kind: "erase", ids: ["a"] }]);
+  // Until the authority responds, the scene shows the authority's view, not a local deletion.
+  expect(f.session.getScene().elements.map(e => e.id)).toEqual(["a", "b"]);
+});
+
+test("collaborative mode: undo and clear go to the authority and never touch local history", () => {
+  const f = collabFixture();
+  f.push([f.stroke("a")], { canUndo: true, canClear: true });
+  f.session.undo();
+  f.session.clear();
+  expect(f.committed.map(c => c.kind)).toEqual(["undo", "clear"]);
+  expect(f.session.getScene().elements.map(e => e.id)).toEqual(["a"]);
+});
+
+test("collaborative mode: the element budget comes from the authority scene", () => {
+  const f = collabFixture();
+  f.push(Array.from({ length: 128 }, (_, i) => f.stroke(`e${i}`)), { canUndo: false, canClear: true });
+  f.send("down", [{ x: .1, y: .2 }]); f.send("up", [{ x: .4, y: .5 }]);
+  expect(f.committed).toEqual([]);
+});
+
+test("collaborative mode: dispose unsubscribes from the authority", () => {
+  const f = collabFixture();
+  expect(f.subscribed()).toBe(true);
+  f.session.dispose();
+  expect(f.subscribed()).toBe(false);
+});
+
+test("collaborative mode: a scene published after dispose but before unsubscribe is ignored", () => {
+  const f = collabFixture({ keepListener: true });
+  f.session.dispose();
+  const count = f.scenes.length;
+  f.push([f.stroke("a")], { canUndo: true, canClear: true });
+  expect(f.scenes.length).toBe(count);
+  expect(f.session.getScene().elements).toEqual([]);
+});

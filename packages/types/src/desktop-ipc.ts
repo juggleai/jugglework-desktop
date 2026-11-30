@@ -660,6 +660,13 @@ export type MeetingSemanticCapabilities = {
   tools: ["pointer", "laser", "pen", "highlighter", "ellipse", "rectangle", "arrow", "eraser"];
   history: ["undo", "clear"];
 };
+/** DOM event `jugglework:meeting:annotation-collab` on the main window. */
+export type MeetingAnnotationCollabEvent = { collabId: string } & (
+  { kind: "op"; op: { kind: "stroke"; element: Extract<MeetingSemanticSceneElement, { type: "stroke" }> | Extract<MeetingSemanticSceneElement, { type: "shape" }> } |
+    { kind: "erase"; ids: string[] } | { kind: "undo" } | { kind: "clear" } } |
+  { kind: "closed" }
+);
+
 export type MeetingSemanticNativeEvent = MeetingSemanticKey & { seq: number } & (
   { kind: "opened"; size: { width: number; height: number }; capabilities: MeetingSemanticCapabilities } |
   { kind: "pointer"; batch: MeetingSemanticPointerBatch } |
@@ -677,12 +684,14 @@ export type DesktopCommandMap = {
   meetingSharePresentation: { args: [sharing: boolean]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
-  meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string } };
+  /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */
+  meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string; collabAnnotation?: boolean } };
   meetingWindowFocus: { args: [target: "main" | "meeting"]; result: void };
   meetingWhiteboardOpen: { args: [input: { meetingId: string }]; result: { whiteboardId: string; scene: string | null } };
   meetingWhiteboardSave: { args: [input: { meetingId: string; whiteboardId: string; content: string }]; result: void };
   meetingWhiteboardExport: { args: [input: { title?: string; kind: "png" | "excalidraw"; data: string }]; result: { saved: boolean } };
-  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; lastExitReason?: string; lastExitDetail?: string } };
+  /** selected: the Windows semantic overlay handles this share (otherwise the canvas does). */
+  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; selected?: boolean; lastExitReason?: string; lastExitDetail?: string } };
   meetingWindowShareTarget: { args: []; result: MeetingWindowShareTarget | null };
   meetingWindowShareReady: { args: [input: { captureId: string; ready: boolean; pixelSize?: { width: number; height: number } }]; result: void };
   meetingAnnotationOpen: { args: []; result: void };
@@ -695,6 +704,11 @@ export type DesktopCommandMap = {
     { command: "apply-lasers"; laserRevision: number; epoch: number; lasers: MeetingSemanticLaser[] } |
     { command: "apply-scene"; sceneRevision: number; scene: MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } }
   )]; result: { ok: boolean; reason?: string } };
+  /** Collaborative mode for the whole-screen / macOS window canvas. Requires an open annotation session. */
+  meetingAnnotationCollabStart: { args: []; result: { collabId: string } };
+  /** Resolves ok once the canvas has drawn exactly this revision. */
+  meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
+    history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
   toonFactoryOpen: { args: [workspaceId: string]; result: ToonFactoryStatus };
   toonFactoryHide: { args: []; result: void };
   toonFactoryClose: { args: []; result: void };

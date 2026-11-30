@@ -12,6 +12,7 @@ import { installMeetingCompactWindow } from "./meeting-compact-window.mjs";
 import { installMainWindowRecovery } from "./main-window-recovery.mjs";
 import { installRuntimeHealthMonitor } from "./runtime-health-monitor.mjs";
 import { readMeetingConfig } from "./meeting-config.mjs";
+import { meetingCollabAnnotationDevEnabled } from "./meeting-collab-dev.mjs";
 import { createCloudDocsPanel } from './cloud-docs-panel.mjs';
 import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
@@ -2578,7 +2579,8 @@ const desktopCommandHandlers = {
   "meetingConfigGet": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可读取会议配置");
     const filePath = process.env.JUGGLEWORK_MEETING_CONFIG?.trim() || (app.isPackaged ? path.join(app.getPath("userData"), "meeting.json") : path.join(__dirname, "../config/meeting.json"));
-    return readMeetingConfig(filePath);
+    return { ...await readMeetingConfig(filePath), collabAnnotation: meetingCollabAnnotationDevEnabled({
+      platform: process.platform, isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_MEETING_COLLAB_ANNOTATION }) };
   },
   "meetingMiniReady": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可初始化会议小窗");
@@ -2616,6 +2618,8 @@ const desktopCommandHandlers = {
   "meetingAnnotationOpen": (event) => meetingAnnotation.open(event),
   "meetingAnnotationClose": async (event, input) => meetingAnnotation.close(event, { shareStopped: input?.shareStopped === true }),
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
+  "meetingAnnotationCollabStart": async (event) => meetingAnnotation.collabStart(event),
+  "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");
     return toonFactoryRuntime.open(args[0]);

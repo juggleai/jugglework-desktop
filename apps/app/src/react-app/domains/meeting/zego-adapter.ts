@@ -317,6 +317,14 @@ export class MeetingMedia {
   getWindowShareCompositor(captureId: string) {
     return this.share && !this.cancelSharePublication && this.windowComposition?.captureId === captureId ? this.windowComposition.compositor : undefined;
   }
+  /** Pixel size and surface of the published share, for collaborative annotation. */
+  getShareShape(): { kind: "screen" | "window"; width: number; height: number } | null {
+    if (!this.share || this.cancelSharePublication) return null;
+    const settings = this.shareCapture?.getVideoTracks()[0]?.getSettings();
+    const width = Math.round(settings?.width ?? 0), height = Math.round(settings?.height ?? 0);
+    if (!(width >= 1 && width <= 16384 && height >= 1 && height <= 16384)) return null;
+    return { kind: settings?.displaySurface === "window" ? "window" : "screen", width, height };
+  }
   clearWindowShareOverlay(captureId: string) {
     const compositor = this.getWindowShareCompositor(captureId);
     if (!compositor) return false;

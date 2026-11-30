@@ -82,9 +82,10 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     if (!live(main) || event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame)
       throw new Error("仅主窗口可操作标注");
   }
+  const publicState = (current) => ({ ...state, ...(current.target ? { windowShare: true } : {}), ...(current.collab ? { collab: true } : {}) });
   function publish() {
     if (!session) return;
-    for (const win of [session.canvas, session.toolbar]) if (live(win)) win.webContents.send("jugglework:annotation:state", session.target ? { ...state, windowShare: true } : state);
+    for (const win of [session.canvas, session.toolbar]) if (live(win)) win.webContents.send("jugglework:annotation:state", publicState(session));
   }
   function applyMode() {
     const canvas = session?.canvas;
@@ -309,8 +310,41 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     });
   }
 
+  // Collaborative mode. The main window owns the authoritative scene; the canvas
+  // draws what it is sent, ACKs each write and reports finished local operations.
+  // `collabId` identifies one canvas session, so nothing from a retired session
+  // (writes, ACKs, operations) can affect a newer one.
+  function collabEvent(current, kind, data = {}) {
+    const main = getMainWindow();
+    if (current?.collab && live(main)) main.webContents.send('jugglework:meeting:annotation-collab', { collabId: current.collab.id, kind, ...data });
+  }
+  function settleCollab(current, result) {
+    const pending = current?.collab?.pending;
+    if (!pending) return;
+    current.collab.pending = null;
+    pending.resolve(result);
+  }
+  const fromCanvasFrame = (current, event) => Boolean(current && live(current.canvas) &&
+    event.sender === current.canvas.webContents && event.senderFrame === current.canvas.webContents.mainFrame);
+  const validHistory = (history) => Boolean(history) && Object.keys(history).length === 2 &&
+    typeof history.canUndo === 'boolean' && typeof history.canClear === 'boolean';
+  const elementId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+  function validCollabOp(op) {
+    if (op?.kind === 'stroke') {
+      const scene = { size: { width: 1, height: 1 }, elements: [op.element], lasers: [] };
+      return Object.keys(op).length === 2 && validScene(scene) && elementId(op.element.id);
+    }
+    if (op?.kind === 'erase') return Object.keys(op).length === 2 && Array.isArray(op.ids) && op.ids.length >= 1 && op.ids.length <= 128 &&
+      op.ids.every(elementId) && new Set(op.ids).size === op.ids.length;
+    return false;
+  }
+
   function teardown(reason = 'manual') {
     if (session || pendingWindow) traceEvent?.('closed');
+    if (session?.collab) {
+      settleCollab(session, { ok: false, reason: 'stale-session' });
+      collabEvent(session, 'closed');
+    }
     if (session || pendingWindow) lastRecoveryState = session?.retriedExternalInterposer ?
       (session.externalRecoveryVerified ? 'recovered-then-lost' : 'recovery-not-verified') : undefined;
     if (session || pendingWindow) lastExitReason = reason === 'manual' ? undefined : reason;
@@ -568,7 +602,19 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
 
   ipcMain.handle("jugglework:annotation:init", (event) => {
     if (!session || (event.sender !== session.canvas.webContents && event.sender !== session.toolbar.webContents)) throw new Error("标注已结束");
-    return session.target ? { ...state, windowShare: true } : state;
+    return publicState(session);
+  });
+  ipcMain.on('jugglework:annotation:collab-ack', (event, ack) => {
+    const current = session;
+    if (!current?.collab || !fromCanvasFrame(current, event)) return;
+    const pending = current.collab.pending;
+    if (!pending || !Number.isSafeInteger(ack?.revision) || ack.revision !== pending.revision) return;
+    settleCollab(current, { ok: true });
+  });
+  ipcMain.on('jugglework:annotation:collab-op', (event, op) => {
+    const current = session;
+    if (!current?.collab || !fromCanvasFrame(current, event) || !validCollabOp(op)) return;
+    collabEvent(current, 'op', { op: op.kind === 'stroke' ? { kind: 'stroke', element: op.element } : { kind: 'erase', ids: [...op.ids] } });
   });
   ipcMain.on("jugglework:annotation:command", (event, command) => {
     if (!session) return;
@@ -582,7 +628,10 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
       setTool(command.tool);
     } else if (command?.type === "action" || ACTIONS.has(command?.type)) {
       const action = command.type === "action" ? command.action : command.type;
-      if (ACTIONS.has(action) && live(session.canvas)) session.canvas.webContents.send("jugglework:annotation:action", action);
+      if (!ACTIONS.has(action)) return;
+      // Collaborative undo and clear are server operations, not canvas history.
+      if (session.collab) collabEvent(session, 'op', { op: { kind: action } });
+      else if (live(session.canvas)) session.canvas.webContents.send("jugglework:annotation:action", action);
     } else if (command?.type === "move" && Number.isFinite(command.dx) && Number.isFinite(command.dy)) {
       const target = display(session.displayId);
       const toolbar = session.toolbar;
@@ -594,7 +643,8 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     }
   });
   ipcMain.on("jugglework:annotation:history", (event, history) => {
-    if (!session || event.sender !== session.canvas.webContents) return;
+    // In collaborative mode the toolbar history comes from the main window's scene.
+    if (!session || session.collab || event.sender !== session.canvas.webContents) return;
     state = { ...state, history: { canUndo: history?.canUndo === true, canClear: history?.canClear === true } };
     if (live(session.toolbar)) session.toolbar.webContents.send("jugglework:annotation:state", state);
   });
@@ -644,5 +694,33 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
       if (!readyCaptureId && (session?.target?.captureId === captureId || pendingWindow?.target.captureId === captureId)) teardown();
     },
     isActive: () => Boolean(session),
+    /** Switches the open canvas to collaborative mode. Idempotent for the same session. */
+    collabStart(event) {
+      assertMain(event);
+      if (!session) throw new Error("标注已结束");
+      if (!session.collab) { session.collab = { id: randomUUID(), revision: 0, pending: null }; publish(); }
+      return { collabId: session.collab.id };
+    },
+    /**
+     * Writes the authoritative scene to the canvas. Resolves ok only after the
+     * canvas ACKs that exact revision; a newer write supersedes an older one.
+     */
+    collabScene(event, input) {
+      assertMain(event);
+      const current = session;
+      if (!current?.collab || input?.collabId !== current.collab.id) return Promise.resolve({ ok: false, reason: 'stale-session' });
+      const { revision, scene, history } = input;
+      if (!validScene(scene) || !validHistory(history) || scene.lasers.length !== 0 || scene.elements.some(e => !elementId(e.id)))
+        return Promise.resolve({ ok: false, reason: 'invalid-scene' });
+      if (!Number.isSafeInteger(revision) || revision <= current.collab.revision) return Promise.resolve({ ok: false, reason: 'stale-revision' });
+      current.collab.revision = revision;
+      settleCollab(current, { ok: false, reason: 'superseded' });
+      const done = new Promise(resolve => { current.collab.pending = { revision, resolve }; });
+      state = { ...state, history: { canUndo: history.canUndo, canClear: history.canClear } };
+      if (live(current.toolbar)) current.toolbar.webContents.send("jugglework:annotation:state", publicState(current));
+      if (live(current.canvas)) current.canvas.webContents.send('jugglework:annotation:collab-scene', { revision, scene });
+      else settleCollab(current, { ok: false, reason: 'stale-session' });
+      return done;
+    },
   };
 }

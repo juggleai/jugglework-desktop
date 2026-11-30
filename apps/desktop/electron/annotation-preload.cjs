@@ -16,4 +16,13 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ANNOTATION__", {
   command: (command) => ipcRenderer.send("jugglework:annotation:command", command),
   history: (history) => ipcRenderer.send("jugglework:annotation:history", history),
   scene: (scene) => ipcRenderer.send("jugglework:annotation:scene", scene),
+  // Collaborative mode: the main window sends the authoritative scene; the
+  // canvas ACKs each revision once drawn and reports finished local operations.
+  onCollabScene(callback) {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on("jugglework:annotation:collab-scene", listener);
+    return () => ipcRenderer.removeListener("jugglework:annotation:collab-scene", listener);
+  },
+  collabAck: (revision) => ipcRenderer.send("jugglework:annotation:collab-ack", { revision }),
+  collabOp: (op) => ipcRenderer.send("jugglework:annotation:collab-op", op),
 });

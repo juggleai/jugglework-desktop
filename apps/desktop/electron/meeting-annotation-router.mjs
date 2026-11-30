@@ -17,5 +17,8 @@ export function createMeetingAnnotationRouter({ legacy, semantic }) {
       if (!selected(event)) legacy.windowShareReady(event, input);
     },
     writeSemantic: (event, input) => semantic.write(event, input),
+    // Collaborative whole-screen / macOS window annotation lives on the legacy canvas.
+    collabStart: (event) => legacy.collabStart(event),
+    collabScene: (event, input) => legacy.collabScene(event, input),
   };
 }

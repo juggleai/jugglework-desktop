@@ -290,6 +290,18 @@
 .meeting-ui .tile-mic-status[data-state="unknown"] { color: #bdc5d0; }
 .meeting-ui .tile-mic-pending { position: absolute; right: 2px; bottom: -1px; font-size: 10px; line-height: 12px; }
 .meeting-ui .share-stage { grid-column: 1/-1; min-height: 300px; }
+/* Participant drawing layer over a remote share; receives pointer events only while drawing. */
+.meeting-ui .annotation-stage { position: absolute; inset: 0; pointer-events: none; touch-action: none; }
+.meeting-ui .annotation-stage[data-drawing="true"] { pointer-events: auto; cursor: crosshair; }
+.meeting-ui .annotation-stage-preview { position: absolute; inset: 0; pointer-events: none; }
+.meeting-ui .annotation-stage-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; }
+.meeting-ui .annotation-stage-toggle, .meeting-ui .annotation-stage-undo { border: 0; border-radius: 8px; padding: 5px 10px; background: #11182099; backdrop-filter: blur(8px); color: #f5f6f8; font-size: 11px; cursor: pointer; }
+.meeting-ui .annotation-stage-toggle[aria-pressed="true"] { background: #ef4444; }
+.meeting-ui .annotation-stage-toggle:disabled, .meeting-ui .annotation-stage-undo:disabled { opacity: 0.6; cursor: default; }
+.meeting-ui .annotation-stage-tool { border: 0; border-radius: 8px; padding: 5px 8px; background: #11182099; backdrop-filter: blur(8px); color: #f5f6f8; font-size: 11px; cursor: pointer; }
+.meeting-ui .annotation-stage-tool[aria-pressed="true"] { background: #3b82f6; }
+.meeting-ui .annotation-stage-color { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.meeting-ui .annotation-stage-color[aria-pressed="true"] { border-color: #f5f6f8; }
 /* The local whiteboard is drawn in place; it fills the share area like a shared screen. */
 .meeting-ui .whiteboard-stage { display: block; min-height: 420px; background: #fff; }
 .meeting-ui .stage-focus > .whiteboard-stage { min-height: 0; }

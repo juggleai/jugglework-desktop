@@ -1,0 +1,137 @@
+// Ties the sharer's collaborative source to the annotation lifecycle.
+//
+//   toggle on:  prepare()  -> gate, create source, open session (before the
+//               native/canvas annotation opens, so its first scene is the
+//               server scene)
+//               open annotation
+//               attachCanvas()  for the whole-screen / macOS window canvas;
+//               the Windows semantic controller pulls semanticBinding() itself
+//   toggle off, annotation exits, share stops, leave: close(reason)
+//
+// Every step is fenced by a generation so a slow request from an earlier
+// prepare can never attach to, or reopen, a later source.
+import type { MeetingCollabNotice } from "@jugglework/types/meeting-annotation";
+import type { MeetingAnnotationCollabEvent, MeetingSemanticScene } from "@jugglework/types/desktop-ipc";
+import { resolveCollabAnnotationGate } from "./gate";
+import type { SemanticCollabBinding } from "./semantic-binding";
+import type { SemanticCollabRejection } from "./semantic-authority";
+import { annotationEndText } from "./end-reason";
+import { openSharerSource, type SharerCloseReason, type SharerPauseReason, type SharerSource } from "./sharer-source";
+import type { AnnotationTransport } from "./transport";
+
+export type SharerContext = { meetingId: string; sessionId: string; chatroomId: string };
+export type SharerShape = { kind: "screen" | "window"; width: number; height: number };
+type History = { canUndo: boolean; canClear: boolean };
+
+export type SharerLifecycleDeps = {
+  /** Current meeting membership, or null when not in a meeting. */
+  context(): SharerContext | null;
+  /** The share being annotated, or null when its size is not known. */
+  shape(): SharerShape | null;
+  localFlag(): Promise<boolean | undefined>;
+  transport(sessionId: string): AnnotationTransport;
+  subscribeNotices(chatroomId: string, meetingId: string, receive: (notice: MeetingCollabNotice) => void): () => void;
+  canvas: {
+    start(): Promise<{ collabId: string }>;
+    write(input: { collabId: string; revision: number; scene: MeetingSemanticScene; history: History }): Promise<{ ok: boolean; reason?: string }>;
+    events(callback: (event: MeetingAnnotationCollabEvent) => void): () => void;
+  };
+  /** User-facing notice; collaboration failures never stop sharing or local annotation. */
+  notify(message: string): void;
+};
+
+export type SharerLifecycle = {
+  /** Resolves true when a collaborative source is ready for the annotation about to open. */
+  prepare(): Promise<boolean>;
+  attachCanvas(): Promise<void>;
+  semanticBinding(): SemanticCollabBinding | null;
+  pause(reason: SharerPauseReason): void;
+  resume(): void;
+  setParticipantsAllowed(allowed: boolean): Promise<boolean>;
+  close(reason: SharerCloseReason): void;
+  active(): boolean;
+};
+
+const REJECTION_TEXT: Record<SemanticCollabRejection, string> = {
+  "submit-rejected": "这一笔没有被服务端接受，已撤回。",
+  "not-writable": "标注同步中，请稍后再画。",
+  "scene-full": "标注内容已达上限，请先清空或撤销部分笔迹。",
+  "erase-others": "只能擦除自己画的笔迹。",
+};
+
+export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycle {
+  let generation = 0;
+  let source: SharerSource | null = null;
+
+  const end = () => { generation++; const current = source; source = null; return current; };
+
+  return {
+    async prepare() {
+      end()?.close("owner");
+      const run = generation;
+      const context = deps.context();
+      const shape = deps.shape();
+      if (!context || !shape) return false;
+      const transport = deps.transport(context.sessionId);
+      const gate = await resolveCollabAnnotationGate({ localFlag: await deps.localFlag(), capabilities: () => transport.capabilities(context.meetingId) });
+      if (run !== generation || !gate.enabled) { transport.dispose(); return false; }
+      try {
+        const opened = await openSharerSource({
+          meetingId: context.meetingId, selfSessionId: context.sessionId, ...shape, transport,
+          subscribeNotices: receive => deps.subscribeNotices(context.chatroomId, context.meetingId, receive),
+          onEnded: reason => {
+            if (source !== opened) return;
+            end();
+            // A host close ends annotation only; the share and its media continue.
+            deps.notify(annotationEndText(reason, "sharer"));
+          },
+          onRejected: reason => { if (source === opened) deps.notify(REJECTION_TEXT[reason]); },
+        });
+        if (run !== generation) { opened.close("owner"); return false; }
+        source = opened;
+        return true;
+      } catch {
+        if (run === generation) deps.notify("多人标注暂不可用，已使用本机标注。");
+        return false;
+      }
+    },
+    async attachCanvas() {
+      const current = source;
+      if (!current) return;
+      let started;
+      try { started = await deps.canvas.start(); }
+      catch { if (source === current) { end()?.close("owner"); deps.notify("多人标注暂不可用，已使用本机标注。"); } return; }
+      if (source !== current) return;
+      current.attachCanvas({ collabId: started.collabId, write: deps.canvas.write, events: deps.canvas.events });
+    },
+    semanticBinding: () => source?.semanticBinding() ?? null,
+    pause: reason => source?.pause(reason),
+    resume: () => source?.resume(),
+    setParticipantsAllowed: allowed => source ? source.setParticipantsAllowed(allowed) : Promise.resolve(false),
+    close: reason => end()?.close(reason),
+    active: () => source !== null,
+  };
+}
+
+/**
+ * Opens annotation, collaboratively when the gate allows. The source exists
+ * before annotation opens, so the first scene drawn is the server scene. A
+ * failure to open annotation closes the source again.
+ */
+export async function openAnnotationWithCollab(io: {
+  lifecycle: Pick<SharerLifecycle, "prepare" | "attachCanvas" | "close">;
+  open(): Promise<void>;
+  readState(): Promise<{ active: boolean; selected?: boolean }>;
+}) {
+  const collab = await io.lifecycle.prepare();
+  try { await io.open(); }
+  catch (error) { if (collab) io.lifecycle.close("owner"); throw error; }
+  if (!collab) return;
+  const state = await io.readState().catch(() => null);
+  // The Windows semantic controller binds itself when native opens.
+  if (state?.active && !state.selected) await io.lifecycle.attachCanvas();
+}
+
+/** Close reason for a source whose annotation ended with `lastExitReason`. */
+export const collabCloseReason = (lastExitReason: string | undefined): SharerCloseReason =>
+  lastExitReason === "resized" ? "resized" : lastExitReason === "target-closed" ? "share-stopped" : "owner";

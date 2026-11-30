@@ -99,14 +99,30 @@ function nativeScene(elements: AnnotationElement[]) {
   return new TextEncoder().encode(JSON.stringify(worstCaseEnvelope)).byteLength <= SEMANTIC_ANNOTATION_LIMITS.protocolBytes ? value : null;
 }
 
-export function createMeetingSemanticAnnotationSession({ overlay, size, onScene, onFailure = () => {}, animation = defaultAnimationScheduler }: {
+/**
+ * Collaborative mode. Input, drafts, eraser previews and lasers stay local;
+ * committed changes go to the authority, and the committed scene is whatever
+ * the authority last published. Without an authority the session keeps its
+ * own single-user history exactly as before.
+ */
+export type SemanticAnnotationAuthority = {
+  commitStroke(element: AnnotationElement): void;
+  erase(ids: readonly string[]): void;
+  undo(): void;
+  clear(): void;
+  subscribe(listener: (elements: AnnotationElement[], history: { canUndo: boolean; canClear: boolean }) => void): () => void;
+};
+
+export function createMeetingSemanticAnnotationSession({ overlay, size, onScene, onFailure = () => {}, animation = defaultAnimationScheduler, authority }: {
   overlay: SemanticAnnotationOverlay;
   size: ScreenSize;
   onScene(scene: WindowAnnotationScene, committed: boolean, preview?: { hiddenElementIds: string[]; epoch: number }, laserEpoch?: number): void;
   onFailure?(reason: string): void;
   animation?: SemanticAnimationScheduler;
+  authority?: SemanticAnnotationAuthority;
 }) {
   let history: AnnotationHistory = createAnnotationHistory();
+  let authorityHistory = { canUndo: false, canClear: false };
   let draft: AnnotationElement | null = null;
   let erasedIds = new Set<string>();
   let lasers: { stroke: AnnotationStroke; releasedAt: number | null }[] = [];
@@ -163,6 +179,16 @@ export function createMeetingSemanticAnnotationSession({ overlay, size, onScene,
     history = next;
     notify(true);
     return true;
+  };
+  // Collaborative mode hands committed changes to the authority; the visible
+  // committed scene only changes when the authority publishes.
+  const commitElement = (element: AnnotationElement) => {
+    if (authority) { authority.commitStroke(element); notify(); return; }
+    publishCommitted(commitAnnotation(history, [...history.present, element]));
+  };
+  const commitErase = (hidden: Set<string>) => {
+    if (authority) { authority.erase([...hidden]); notify(); return; }
+    publishCommitted(commitAnnotation(history, eraseElements(history.present, hidden)));
   };
   const cancel = (sendAbort = false) => {
     if (draft || erasedIds.size) { const restoring = erasedIds.size > 0; draft = null; erasedIds = new Set(); notify(false, restoring ? { hiddenElementIds: [], epoch } : undefined); }
@@ -222,7 +248,7 @@ export function createMeetingSemanticAnnotationSession({ overlay, size, onScene,
       if (batch.phase === "move") { if (changed) notify(); return; }
       const hidden = erasedIds;
       erasedIds = new Set();
-      if (hidden.size) publishCommitted(commitAnnotation(history, eraseElements(history.present, hidden)));
+      if (hidden.size) commitErase(hidden);
       else notify();
       return;
     }
@@ -231,14 +257,24 @@ export function createMeetingSemanticAnnotationSession({ overlay, size, onScene,
     const completed = draft;
     draft = null;
     if (!isMeaningful(completed, size)) { notify(); return; }
-    publishCommitted(commitAnnotation(history, [...history.present, completed]));
+    commitElement(completed);
   };
   const unsubscribe = overlay.onInput(receive);
+  // The authority scene replaces the committed scene wholesale. Elements an
+  // in-progress eraser stroke has hit but the authority no longer has are dropped.
+  const unsubscribeAuthority = authority?.subscribe((present, next) => {
+    if (disposed) return;
+    history = { past: [], present, future: [] };
+    authorityHistory = next;
+    const ids = new Set(present.map(e => e.id));
+    erasedIds = new Set([...erasedIds].filter(id => ids.has(id)));
+    notify(true);
+  });
 
   return {
     supportedTools: SEMANTIC_ANNOTATION_TOOLS,
     getScene: (): WindowAnnotationScene => ({ size, elements: elements(), lasers: visibleLasers() }),
-    getHistory: () => ({ canUndo: history.past.length > 0, canClear: history.present.length > 0 }),
+    getHistory: () => authority ? { ...authorityHistory } : { canUndo: history.past.length > 0, canClear: history.present.length > 0 },
     async setTool(next: AnnotationToolState) {
       if (!supportedTool(next)) return { ok: false, reason: "unsupported-tool" as const };
       cancel(true); tool = next;
@@ -246,13 +282,15 @@ export function createMeetingSemanticAnnotationSession({ overlay, size, onScene,
       return result.ok ? { ok: true as const } : { ok: false as const, reason: "native-unavailable" as const };
     },
     async setPointer() { cancel(true); return enqueue(() => overlay.setMode("pointer")); },
-    undo() { publishCommitted(undoAnnotation(history)); },
-    clear() { cancel(true); publishCommitted(commitAnnotation(history, [])); },
+    undo() { if (authority) authority.undo(); else publishCommitted(undoAnnotation(history)); },
+    clear() { cancel(true); if (authority) authority.clear(); else publishCommitted(commitAnnotation(history, [])); },
     clearTransient(nextEpoch = epoch) { if (nextEpoch > epoch) epoch = nextEpoch; clearLasers(true, epoch); },
     async flush() { await writes; return failure ? { ok: false as const, reason: failure } : { ok: true as const }; },
+    /** Re-emits the committed scene, e.g. after the owner finished wiring its onScene handler. */
+    republish() { if (!disposed) notify(true); },
     dispose() {
       if (disposed) return;
-      draft = null; lasers = []; stopLaserFrame(); disposed = true; unsubscribe();
+      draft = null; lasers = []; stopLaserFrame(); disposed = true; unsubscribe(); unsubscribeAuthority?.();
       writes = writes.then(async () => {
         try { const result = await overlay.abort(); if (!result.ok) reportFailure(result.reason ?? "native-unavailable"); return result; }
         catch { reportFailure("native-write-failed"); return { ok: false, reason: "native-write-failed" }; }

@@ -1,0 +1,214 @@
+/** @jsxImportSource react */
+// Renders the participant stage with its network modules replaced, to check
+// what the user can do in each source state.
+import * as React from "react";
+import { afterAll, expect, mock, test } from "bun:test";
+import TestRenderer, { act } from "react-test-renderer";
+import type { ViewerState } from "../src/react-app/domains/meeting/collaboration/viewer-source";
+
+let enabled = true;
+let push: ((state: ViewerState) => void) | null = null;
+const submitted: unknown[] = [];
+const started: Array<{ owner: unknown }> = [];
+let stopped = 0;
+let hostCloseResult = true;
+mock.module("../src/react-app/domains/meeting/collaboration/meeting-annotation-collab", () => ({
+  meetingCollabEnabled: async () => enabled,
+}));
+mock.module("../src/react-app/domains/meeting/collaboration/notices", () => ({ subscribeMeetingCollabNotices: () => () => {} }));
+mock.module("../src/react-app/domains/meeting/collaboration/transport", () => ({ createAnnotationTransport: () => ({}), meetingAnnotationHttp: () => {} }));
+mock.module("../src/react-app/domains/meeting/collaboration/viewer-source", () => ({
+  createViewerSource: (input: { owner: unknown; onState(state: ViewerState): void }) => ({
+    start() { started.push({ owner: input.owner }); push = input.onState; },
+    submit: async (operation: unknown) => { submitted.push(operation); return "accepted"; },
+    undo: async () => { submitted.push("undo"); return "accepted"; },
+    hostClose: async () => { submitted.push("host-close"); return hostCloseResult; },
+    stop() { stopped++; push = null; },
+  }),
+}));
+afterAll(() => mock.restore());
+
+const { MeetingAnnotationStage } = await import("../src/react-app/domains/meeting/collaboration/annotation-stage");
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const tile = { id: "remote-share", userId: "ua", screen: true,
+  stream: { getVideoTracks: () => [{ getSettings: () => ({ width: 1600, height: 900 }) }] } } as never;
+const key = { schemaVersion: 1 as const, meetingId: "m1", sourceId: "src1", sourceEpoch: "ep1" };
+const ready = (writable: boolean, canUndo = false): ViewerState => ({ status: "ready", key, size: { width: 1600, height: 900 }, writable, canUndo, collab: null });
+
+async function mount(owner = { userId: "ua", sessionId: "sess-a" }) {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b" owner={owner} />, {
+      createNodeMock: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }),
+    });
+  });
+  const toggle = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-toggle")[0];
+  const undo = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-undo")[0];
+  const colors = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-color");
+  const tools = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-tool");
+  const layer = () => renderer.root.findAll(n => n.props.className === "annotation-stage")[0];
+  const emit = (state: ViewerState) => act(async () => { push?.(state); });
+  return { renderer, toggle, undo, colors, tools, layer, emit };
+}
+
+test("nothing is shown when the meeting does not use collaborative annotation", async () => {
+  enabled = false;
+  started.length = 0;
+  const h = await mount();
+  expect(started).toEqual([]);
+  expect(h.renderer.toJSON()).toBeNull();
+  h.renderer.unmount();
+  enabled = true;
+});
+
+test("nothing is shown until the sharer's source exists", async () => {
+  started.length = 0;
+  const h = await mount();
+  expect(started).toEqual([{ owner: { userId: "ua", sessionId: "sess-a" } }]);
+  expect(h.renderer.toJSON()).toBeNull();
+  await h.emit(ready(true));
+  expect(h.toggle()).toBeDefined();
+  h.renderer.unmount();
+});
+
+test("the toggle is disabled while participants may not draw, and drawing needs the toggle", async () => {
+  submitted.length = 0;
+  const h = await mount();
+  await h.emit(ready(false));
+  expect(h.toggle().props.disabled).toBe(true);
+  expect(h.toggle().props.title).toBe("共享者未允许参会者标注");
+
+  await h.emit(ready(true));
+  expect(h.toggle().props.disabled).toBe(false);
+  // Not drawing: pointer input is ignored.
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+  expect(submitted).toEqual([]);
+
+  await act(async () => { h.toggle().props.onClick(); });
+  expect(h.layer().props["data-drawing"]).toBe(true);
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerMove({ clientX: 200, clientY: 200 });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+  expect(submitted).toHaveLength(1);
+
+  // Permission revoked: drawing turns off.
+  await h.emit(ready(false));
+  expect(h.layer().props["data-drawing"]).toBe(false);
+  h.renderer.unmount();
+});
+
+test("a different sharer session restarts the viewer; unmount stops it", async () => {
+  started.length = 0;
+  const h = await mount();
+  stopped = 0;
+  await act(async () => {
+    h.renderer.update(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b" owner={{ userId: "ua", sessionId: "sess-a2" }} />);
+  });
+  expect(started.map(s => s.owner)).toEqual([{ userId: "ua", sessionId: "sess-a" }, { userId: "ua", sessionId: "sess-a2" }]);
+  expect(stopped).toBe(1);
+  await act(async () => { h.renderer.unmount(); });
+  expect(stopped).toBe(2);
+});
+
+test("the end reason of the sharer's source is shown to the participant", async () => {
+  const notices: string[] = [];
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b"
+      owner={{ userId: "ua", sessionId: "sess-a" }} onNotice={m => notices.push(m)} />, {
+      createNodeMock: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }),
+    });
+  });
+  await act(async () => { push?.(ready(true)); });
+  await act(async () => { push?.({ status: "none", endedReason: "host" }); });
+  expect(notices).toEqual(["主持人已结束标注。"]);
+  expect(renderer.toJSON()).toBeNull();
+  await act(async () => { renderer.unmount(); });
+});
+
+test("while drawing: undo follows canUndo, and the chosen color is used for strokes", async () => {
+  submitted.length = 0;
+  const h = await mount();
+  await h.emit(ready(true, false));
+  expect(h.undo()).toBeUndefined();                       // hidden until drawing
+  await act(async () => { h.toggle().props.onClick(); });
+  expect(h.undo().props.disabled).toBe(true);
+  await h.emit(ready(true, true));
+  expect(h.undo().props.disabled).toBe(false);
+  await act(async () => { h.undo().props.onClick(); });
+  expect(submitted).toEqual(["undo"]);
+
+  expect(h.colors()).toHaveLength(5);
+  await act(async () => { h.colors()[3].props.onClick(); });
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+  expect((submitted[1] as { element: { color: string } }).element.color).toBe("#3b82f6");
+  await act(async () => { h.renderer.unmount(); });
+});
+
+test("the chosen tool is used: a rectangle drag submits a shape, the eraser deletes only own elements", async () => {
+  submitted.length = 0;
+  const own = { id: "mine", type: "stroke", color: "#ef4444", size: 4, highlight: false, points: [0, 0.5, 1, 0.5],
+    authorUserId: "ub", authorSessionId: "sess-b", createdRevision: 1 };
+  const theirs = { ...own, id: "theirs", authorUserId: "ua", authorSessionId: "sess-a" };
+  const collab = { elements: [own, theirs], myUndo: [] } as never;
+  const h = await mount();
+  await h.emit({ ...ready(true), collab } as ViewerState);
+  await act(async () => { h.toggle().props.onClick(); });
+  expect(h.tools().map(t => t.props.title)).toEqual(["笔", "荧光笔", "矩形", "椭圆", "箭头", "橡皮"]);
+
+  await act(async () => { h.tools()[2].props.onClick(); });
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerMove({ clientX: 300, clientY: 250 });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 250 });
+  });
+  expect(submitted[0]).toMatchObject({ type: "add", element: { type: "shape", kind: "rectangle" } });
+
+  // Both strokes run along the vertical middle of the picture (800x450 at y 75..525 -> y = 300).
+  await act(async () => { h.tools()[5].props.onClick(); });
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 400, clientY: 300, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerUp({ clientX: 420, clientY: 300 });
+  });
+  expect(submitted[1]).toEqual({ type: "delete", elementIds: ["mine"] });
+  await act(async () => { h.renderer.unmount(); });
+});
+
+test("only the host sees an end button; a failed close is reported", async () => {
+  const find = (r: TestRenderer.ReactTestRenderer) => r.root.findAll(n => n.type === "button" && n.props.children === "结束标注")[0];
+  const render = async (isHost: boolean, notices: string[]) => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b"
+        owner={{ userId: "ua", sessionId: "sess-a" }} isHost={isHost} onNotice={m => notices.push(m)} />, {
+        createNodeMock: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }),
+      });
+    });
+    await act(async () => { push?.(ready(false)); });
+    return renderer;
+  };
+  const participant = await render(false, []);
+  expect(find(participant)).toBeUndefined();
+  await act(async () => { participant.unmount(); });
+
+  submitted.length = 0;
+  const notices: string[] = [];
+  const host = await render(true, notices);
+  // Visible even while participants may not draw.
+  expect(find(host)).toBeDefined();
+  hostCloseResult = false;
+  await act(async () => { find(host).props.onClick(); });
+  expect(submitted).toEqual(["host-close"]);
+  expect(notices).toEqual(["无法结束标注，请重试。"]);
+  hostCloseResult = true;
+  await act(async () => { host.unmount(); });
+});

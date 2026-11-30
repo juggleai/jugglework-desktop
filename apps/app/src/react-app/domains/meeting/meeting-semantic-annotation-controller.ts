@@ -2,13 +2,21 @@ import type { MeetingSemanticKey, MeetingSemanticNativeEvent, MeetingSemanticSce
 import { writeMeetingSemanticAnnotation } from "@/app/lib/desktop";
 import { createMeetingSemanticAnnotationSession, type SemanticPointerBatch } from "./meeting-semantic-annotation-session";
 import type { WindowAnnotationScene } from "./window-annotation-events";
+import type { SemanticCollabBinding } from "./collaboration/semantic-binding";
 
-export function createMeetingSemanticAnnotationController(captureId: string) {
+/**
+ * `collab` returns the binding for the source being shared, or null for
+ * single-user annotation. It is read when native opens, so a new native
+ * session always binds to the current source.
+ */
+export function createMeetingSemanticAnnotationController(captureId: string, options: { collab?: () => SemanticCollabBinding | null } = {}) {
   let key: MeetingSemanticKey | null = null;
   let session: ReturnType<typeof createMeetingSemanticAnnotationSession> | null = null;
+  let binding: SemanticCollabBinding | null = null;
   let input: ((batch: SemanticPointerBatch) => void) | null = null;
   let eventSeq = 0, sceneRevision = 0, previewRevision = 0, laserRevision = 0, sceneInFlight = false, previewInFlight = false, laserInFlight = false;
-  let pendingScene: { revision: number; scene: WindowAnnotationScene; history: { canUndo: boolean; canClear: boolean } } | null = null;
+  // serverRevision: in collaborative mode, the server revision this scene was built from.
+  let pendingScene: { revision: number; scene: WindowAnnotationScene; history: { canUndo: boolean; canClear: boolean }; serverRevision?: number } | null = null;
   let pendingPreview: { revision: number; epoch: number; hiddenElementIds: string[]; scene: WindowAnnotationScene } | null = null;
   let pendingLasers: { revision: number; epoch: number; scene: WindowAnnotationScene } | null = null;
   let protocolWrites = Promise.resolve<{ ok: boolean; reason?: string }>({ ok: true });
@@ -21,7 +29,8 @@ export function createMeetingSemanticAnnotationController(captureId: string) {
     if (element.type === "stroke") return { type: "stroke", id: element.id, color: element.color, size: element.size, highlight: element.highlight, points: element.points };
     return { type: "shape", id: element.id, kind: element.kind, color: element.color, size: element.size, x1: element.x1, y1: element.y1, x2: element.x2, y2: element.y2 };
   }) });
-  const close = () => { session?.dispose(); session = null; key = null; input = null; pendingScene = null; pendingPreview = null; pendingLasers = null; sceneInFlight = false; previewInFlight = false; laserInFlight = false;
+  // The controller does not own the binding; the store disposes it with the source.
+  const close = () => { session?.dispose(); session = null; binding = null; key = null; input = null; pendingScene = null; pendingPreview = null; pendingLasers = null; sceneInFlight = false; previewInFlight = false; laserInFlight = false;
     protocolWrites = Promise.resolve({ ok: true }); eventSeq = 0; sceneRevision = 0; previewRevision = 0; laserRevision = 0; };
   const pumpScene = async (bound: MeetingSemanticKey) => {
     if (sceneInFlight) return;
@@ -31,6 +40,9 @@ export function createMeetingSemanticAnnotationController(captureId: string) {
       const scene = toScene(next.scene);
       const result = await write({ ...bound, command: "apply-scene", sceneRevision: next.revision, scene, history: next.history });
       if (!result.ok) { close(); break; }
+      // Only a confirmed write counts as presented. close() clears `binding`,
+      // so an ACK that lands after close reports nothing.
+      if (next.serverRevision !== undefined) binding?.presented(next.serverRevision);
     }
     sceneInFlight = false;
   };
@@ -63,8 +75,10 @@ export function createMeetingSemanticAnnotationController(captureId: string) {
       key = { captureId: event.captureId, annotationId: event.annotationId, nativeSessionId: event.nativeSessionId, generation: event.generation };
       eventSeq = event.seq;
       const bound = key;
+      binding = options.collab?.() ?? null;
       session = createMeetingSemanticAnnotationSession({
         size: event.size,
+        ...(binding ? { authority: binding } : {}),
         overlay: {
           sessionId: bound.nativeSessionId,
           onInput(callback) { input = callback; return () => { input = null; }; },
@@ -74,13 +88,22 @@ export function createMeetingSemanticAnnotationController(captureId: string) {
         onScene(scene, committed, preview, laserEpoch) {
           if (key !== bound || !session) return;
           if (laserEpoch !== undefined) { pendingLasers = { revision: ++laserRevision, epoch: laserEpoch, scene }; void pumpLasers(bound); }
-          if (committed) { pendingPreview = null; pendingScene = { revision: ++sceneRevision, scene, history: session.getHistory() }; void pumpScene(bound); return; }
+          if (committed) {
+            pendingPreview = null;
+            pendingScene = { revision: ++sceneRevision, scene, history: session.getHistory(),
+              ...(binding ? { serverRevision: binding.sceneRevision() } : {}) };
+            void pumpScene(bound);
+            return;
+          }
           if (!preview) return;
           pendingPreview = { revision: ++previewRevision, epoch: preview?.epoch ?? -1, hiddenElementIds: preview?.hiddenElementIds ?? [], scene };
           void pumpPreview(bound);
         },
         onFailure() { close(); },
       });
+      // The authority replays its current scene while the session is being
+      // constructed, before `session` is assigned above; publish it again now.
+      if (binding) session.republish();
       return;
     }
     if (!key || event.annotationId !== key.annotationId || event.nativeSessionId !== key.nativeSessionId || event.generation !== key.generation || event.seq <= eventSeq) return;

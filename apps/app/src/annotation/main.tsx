@@ -1,14 +1,17 @@
 /** @jsxImportSource react */
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AnnotationCanvas, type AnnotationCanvasBridge } from "../react-app/domains/annotation/annotation-canvas";
+import { AnnotationCanvas, type AnnotationCanvasBridge, type AnnotationCanvasCollab } from "../react-app/domains/annotation/annotation-canvas";
 import type { AnnotationHistoryState, AnnotationState } from "../react-app/domains/annotation/annotation-model";
 import type { WindowAnnotationScene } from "../react-app/domains/meeting/window-annotation-events";
 import { AnnotationToolbar, type AnnotationCommand } from "../react-app/domains/annotation/annotation-toolbar";
 import "../react-app/domains/annotation/annotation.css";
 
 type AnnotationBridge = {
-  init(): Promise<AnnotationState & { windowShare?: boolean; capabilities?: import("../react-app/domains/annotation/annotation-model").AnnotationTool[] |
+  onCollabScene?(callback: Parameters<AnnotationCanvasCollab["onScene"]>[0]): () => void;
+  collabAck?(revision: number): void;
+  collabOp?(op: Parameters<AnnotationCanvasCollab["op"]>[0]): void;
+  init(): Promise<AnnotationState & { windowShare?: boolean; collab?: boolean; capabilities?: import("../react-app/domains/annotation/annotation-model").AnnotationTool[] |
     { tools: import("../react-app/domains/annotation/annotation-model").AnnotationTool[]; history?: ("undo" | "clear")[] } }>;
   onState(callback: (state: AnnotationState) => void): () => void;
   onAction(callback: (action: "undo" | "clear") => void): () => void;
@@ -34,10 +37,17 @@ function AnnotationPage({ bridge }: { bridge: AnnotationBridge }) {
     history: (value) => bridge.history(value),
     escape: () => bridge.command({ type: "escape" }),
   }), [bridge]);
+  // Collaborative mode is switched on by the main window; it never switches off
+  // within a canvas session (a new session gets a new canvas).
+  const collab = useMemo<AnnotationCanvasCollab | undefined>(() => state?.collab && bridge.onCollabScene && bridge.collabAck && bridge.collabOp ? {
+    onScene: (callback) => bridge.onCollabScene!(callback),
+    ack: (revision) => bridge.collabAck!(revision),
+    op: (value) => bridge.collabOp!(value),
+  } : undefined, [bridge, state?.collab]);
   if (!state) return null;
   return view === "toolbar"
     ? <AnnotationToolbar state={state} send={(command) => bridge.command(command)} />
-    : <AnnotationCanvas state={state} bridge={canvasBridge} onScene={state.windowShare ? bridge.scene : undefined} />;
+    : <AnnotationCanvas state={state} bridge={canvasBridge} onScene={state.windowShare ? bridge.scene : undefined} collab={collab} />;
 }
 
 const bridge = window.__JUGGLEWORK_ANNOTATION__;
