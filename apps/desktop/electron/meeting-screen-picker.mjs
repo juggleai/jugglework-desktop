@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getMeetingWindow, getDisplays = () => [],
   platform = process.platform,
   activateWindowsWindow = async (/** @type {import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget} */ _target) => false,
+  activateMacWindow = async (/** @type {{windowId: number, pid: number}} */ _target) => false,
   resolveWindowIdentity = async (/** @type {number} */ _windowId) => /** @type {{pid: number} | null} */ (null),
   resolveWindowsIdentity = async (/** @type {string} */ _hwnd) => /** @type {{pid: number, processStartedAt: string} | null} */ (null), timeoutMs = 120_000 }) {
   let pending = null;
@@ -51,11 +52,16 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
     clearShared() { shared = null; },
     windowShareReady(event, { captureId, ready }) {
       assertCaller(event);
-      if (ready !== true || activationAttempted || platform !== 'win32' || shared?.kind !== 'window' ||
-          shared.platform !== 'win32' || shared.captureId !== captureId) return;
+      if (ready !== true || activationAttempted || shared?.kind !== 'window' || shared.captureId !== captureId) return;
+      const target = { ...shared };
+      /** @type {(() => Promise<boolean>) | null} */
+      let run = null;
+      if (platform === 'win32' && target.platform === 'win32') run = () => activateWindowsWindow(target);
+      else if (platform === 'darwin' && target.platform !== 'win32') run = () => activateMacWindow(target);
+      if (!run) return;
       // Consume before dispatch, including rejection: a capture gets one attempt only.
       activationAttempted = true;
-      try { Promise.resolve(activateWindowsWindow({ ...shared })).catch(() => {}); }
+      try { Promise.resolve(run()).catch(() => {}); }
       catch { /* Foreground failure must never affect an already published share. */ }
     },
     handle(request, callback) {

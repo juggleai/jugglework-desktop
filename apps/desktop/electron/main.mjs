@@ -991,7 +991,8 @@ const semanticOverlayDev = createSemanticOverlayDev({ platform: process.platform
 const meetingScreenPicker = createMeetingScreenPicker({ desktopCapturer, getMainWindow: () => mainWindow, getMeetingWindow: () => meetingWindow,
   getDisplays: () => screen.getAllDisplays(), resolveWindowIdentity: meetingWindowTracker?.resolveWindowIdentity,
   resolveWindowsIdentity: semanticOverlaySelected ? semanticOverlayDev?.resolveWindowsIdentity : windowsAnnotationDev?.resolveWindowsIdentity,
-  activateWindowsWindow: semanticOverlaySelected ? semanticOverlayDev?.activateWindow : windowsAnnotationDev?.activateWindow });
+  activateWindowsWindow: semanticOverlaySelected ? semanticOverlayDev?.activateWindow : windowsAnnotationDev?.activateWindow,
+  activateMacWindow: meetingWindowTracker?.activateWindow });
 const legacyMeetingAnnotation = createMeetingAnnotation({
   BrowserWindow,
   // `screen` is only usable after app ready; resolve it lazily.

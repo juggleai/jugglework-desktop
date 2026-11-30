@@ -35,13 +35,59 @@ test('Windows activation waits for matching publication readiness and consumes f
   assert.equal(calls[1].windowId, '3');
 });
 
-test('non-Windows and unauthenticated captures never request foreground', async () => {
+test('unauthenticated captures never request foreground', async () => {
   for (const platform of ['darwin', 'win32']) {
-    const f = fixture({ platform, activateWindowsWindow: () => assert.fail('unexpected activation') });
+    const f = fixture({ platform, activateWindowsWindow: () => assert.fail('unexpected activation'),
+      activateMacWindow: () => assert.fail('unexpected activation') });
     const id = f.start(); await f.picker.list(f.event, id);
     await f.picker.choose(f.event, id, 'window:2:0');
     f.picker.windowShareReady(f.event, { captureId: id, ready: true });
   }
+});
+
+test('macOS activation waits for matching publication readiness, runs once per capture and swallows failures', async () => {
+  const calls = [];
+  const f = fixture({ platform: 'darwin', resolveWindowIdentity: async () => ({ pid: 812 }),
+    activateMacWindow: target => { calls.push(target); return Promise.reject(new Error('accessibility denied')); },
+    activateWindowsWindow: () => assert.fail('the Windows activator must not run on macOS') });
+  const id = f.start();
+  await f.picker.list(f.event, id);
+  await f.picker.choose(f.event, id, 'window:2:0');
+  assert.equal(calls.length, 0); // Choosing/capturing is not publication success.
+  for (const input of [{ captureId: 'stale', ready: true }, { captureId: id, ready: false }])
+    f.picker.windowShareReady(f.event, input);
+  assert.equal(calls.length, 0);
+  f.picker.windowShareReady(f.event, { captureId: id, ready: true });
+  f.picker.windowShareReady(f.event, { captureId: id, ready: true });
+  await Promise.resolve();
+  assert.deepEqual(calls, [{ kind: 'window', captureId: id, sourceId: 'window:2:0', windowId: 2, pid: 812 }]);
+  f.picker.clearShared();
+  f.picker.windowShareReady(f.event, { captureId: id, ready: true });
+  assert.equal(calls.length, 1);
+  const next = f.start(); await f.picker.list(f.event, next);
+  await f.picker.choose(f.event, next, 'window:3:0');
+  f.picker.windowShareReady(f.event, { captureId: next, ready: true });
+  await Promise.resolve();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].windowId, 3);
+});
+
+test('a synchronous macOS activation failure never affects the published share', async () => {
+  const f = fixture({ platform: 'darwin', resolveWindowIdentity: async () => ({ pid: 812 }),
+    activateMacWindow: () => { throw new Error('boom'); } });
+  const id = f.start(); await f.picker.list(f.event, id);
+  await f.picker.choose(f.event, id, 'window:2:0');
+  assert.doesNotThrow(() => f.picker.windowShareReady(f.event, { captureId: id, ready: true }));
+  assert.equal(/** @type {any} */ (f.picker.sharedTarget()).windowId, 2);
+});
+
+test('macOS never activates a whole-screen share', async () => {
+  const f = fixture({ platform: 'darwin', getDisplays: () => [{ id: 7 }],
+    activateMacWindow: () => assert.fail('unexpected activation') });
+  f.setSources([{ id: 'screen:1:0', display_id: '7', name: 'Display', thumbnail: { isEmpty: () => false, toDataURL: () => 'd' } }]);
+  const id = f.start(); await f.picker.list(f.event, id);
+  await f.picker.choose(f.event, id, 'screen:1:0');
+  f.picker.windowShareReady(f.event, { captureId: id, ready: true });
 });
 function fixture(options = {}) {
   const notices = [], answers = [];

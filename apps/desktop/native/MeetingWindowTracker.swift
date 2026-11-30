@@ -32,13 +32,6 @@ if args[1] == "inspect", args.count == 3 {
     exit(0)
 }
 
-guard args[1] == "watch", args.count == 4, let pid = Int32(args[3]), pid > 0 else { exit(2) }
-guard AXIsProcessTrusted() else { emit(["status": "needs-accessibility"]); exit(0) }
-guard let owner = NSRunningApplication(processIdentifier: pid),
-      let initial = windowInfo(), ownerPID(initial) == pid, let initialFrame = frame(initial) else {
-    emit(["status": "unavailable"]); exit(0)
-}
-
 @Sendable func readAX(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
@@ -58,6 +51,40 @@ func axFrame(_ element: AXUIElement) -> CGRect? {
     var position = CGPoint.zero
     guard AXValueGetValue(p as! AXValue, .cgPoint, &position) else { return nil }
     return CGRect(origin: position, size: size)
+}
+
+// Raise the shared window and activate its application, so a window on another
+// display comes to the front. Same identity rule as `watch`: the owner must match,
+// and a frame shared by several windows is never guessed between.
+if args[1] == "activate", args.count == 4, let pid = Int32(args[3]), pid > 0 {
+    guard AXIsProcessTrusted() else { emit(["status": "needs-accessibility"]); exit(1) }
+    guard let info = windowInfo(), ownerPID(info) == pid, let rect = frame(info),
+          let owner = NSRunningApplication(processIdentifier: pid) else { emit(["activated": false]); exit(1) }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    let axWindows = readAX(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let matches = axWindows.filter { axFrame($0) == rect }
+    let cgWindows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+    guard matches.count == 1, cgWindows.filter({ ownerPID($0) == pid && frame($0) == rect }).count == 1 else {
+        emit(["activated": false]); exit(1)
+    }
+    let window = matches[0]
+    if (readAX(window, kAXMinimizedAttribute) as? NSNumber)?.boolValue == true {
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    }
+    let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    let activated = owner.activate(options: [])
+    // Raising without activating (or the reverse) can still leave it behind another display's window.
+    emit(["activated": raised && activated])
+    exit(raised && activated ? 0 : 1)
+}
+
+guard args[1] == "watch", args.count == 4, let pid = Int32(args[3]), pid > 0 else { exit(2) }
+guard AXIsProcessTrusted() else { emit(["status": "needs-accessibility"]); exit(0) }
+guard let owner = NSRunningApplication(processIdentifier: pid),
+      let initial = windowInfo(), ownerPID(initial) == pid, let initialFrame = frame(initial) else {
+    emit(["status": "unavailable"]); exit(0)
 }
 
 let app = AXUIElementCreateApplication(pid)

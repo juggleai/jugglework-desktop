@@ -24,8 +24,8 @@ const validPID = pid => Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
 /** @typedef {{ stdin: import('node:stream').Writable | null, stdout: import('node:stream').Readable | null, once: (event: string, listener: (...args: any[]) => void) => unknown, kill: () => boolean }} HelperProcess */
 /** @typedef {(() => void) & {setOverlayWindows: (ids: number[]) => void}} StopWatching */
-/** @param {{helperPath: string, spawnHelper?: (path: string, args: string[], options: {stdio: ['ignore' | 'pipe', 'pipe', 'ignore']}) => HelperProcess}} options */
-export function createMeetingWindowTracker({ helperPath, spawnHelper = spawn }) {
+/** @param {{helperPath: string, activateTimeoutMs?: number, spawnHelper?: (path: string, args: string[], options: {stdio: ['ignore' | 'pipe', 'pipe', 'ignore']}) => HelperProcess}} options */
+export function createMeetingWindowTracker({ helperPath, spawnHelper = spawn, activateTimeoutMs = 2000 }) {
   /** @param {number} windowId @returns {Promise<{pid: number} | null>} */
   function resolveWindowIdentity(windowId) {
     return new Promise(resolve => {
@@ -45,6 +45,33 @@ export function createMeetingWindowTracker({ helperPath, spawnHelper = spawn }) 
           const { pid } = JSON.parse(output);
           resolve(code === 0 && validPID(pid) ? { pid } : null);
         } catch { resolve(null); }
+      });
+    });
+  }
+
+  /**
+   * Best-effort: raises the shared window and activates its application, so a window
+   * on another display comes to the front. Needs the Accessibility permission; without
+   * it, or on any doubt, this resolves false and the share is unaffected.
+   * @param {{windowId: number, pid: number}} target @returns {Promise<boolean>}
+   */
+  function activateWindow({ windowId, pid }) {
+    if (!Number.isInteger(windowId) || windowId <= 0 || windowId > 0xffffffff || !validPID(pid)) return Promise.resolve(false);
+    return new Promise(resolve => {
+      let child;
+      try { child = spawnHelper(helperPath, ['activate', String(windowId), String(pid)], { stdio: ['ignore', 'pipe', 'ignore'] }); }
+      catch { resolve(false); return; }
+      let output = '';
+      const timer = setTimeout(() => { child.kill(); resolve(false); }, activateTimeoutMs);
+      child.stdout?.setEncoding('utf8').on('data', chunk => {
+        output += chunk;
+        if (output.length > 1024) { child.kill(); resolve(false); }
+      });
+      child.once('error', () => { clearTimeout(timer); resolve(false); });
+      child.once('close', code => {
+        clearTimeout(timer);
+        try { resolve(code === 0 && JSON.parse(output)?.activated === true); }
+        catch { resolve(false); }
       });
     });
   }
@@ -106,5 +133,5 @@ export function createMeetingWindowTracker({ helperPath, spawnHelper = spawn }) 
     });
   }
 
-  return { resolveWindowIdentity, watchWindow };
+  return { resolveWindowIdentity, watchWindow, activateWindow };
 }

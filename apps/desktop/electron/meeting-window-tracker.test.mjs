@@ -126,6 +126,32 @@ test('inspect waits for successful completion and does not trust an invalid PID'
   }
 });
 
+test('activate runs the helper with the window and owner, and only trusts a clean confirmation', async () => {
+  const cases = [[0, { activated: true }, true], [1, { activated: true }, false], [0, { activated: false }, false],
+    [0, { status: 'needs-accessibility' }, false], [0, 'not json', false]];
+  for (const [code, payload, expected] of cases) {
+    const calls = [];
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), killed: false, kill() { this.killed = true; return true; } });
+    const tracker = createMeetingWindowTracker({ helperPath: '/fixture', spawnHelper: (...args) => { calls.push(args); return child; } });
+    const activating = tracker.activateWindow({ windowId: 2, pid: 812 });
+    child.stdout.end(typeof payload === 'string' ? payload : `${JSON.stringify(payload)}\n`);
+    child.emit('close', code);
+    assert.equal(await activating, expected);
+    assert.deepEqual(calls[0].slice(0, 2), ['/fixture', ['activate', '2', '812']]);
+  }
+});
+
+test('activate rejects invalid targets without spawning and gives up on a hung helper', async () => {
+  let spawned = 0;
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), killed: false, kill() { this.killed = true; return true; } });
+  const tracker = createMeetingWindowTracker({ helperPath: '/fixture', spawnHelper: () => { spawned++; return child; }, activateTimeoutMs: 20 });
+  for (const target of [{ windowId: 0, pid: 812 }, { windowId: 2, pid: 0 }, { windowId: 2.5, pid: 812 }, { windowId: 2 ** 32, pid: 812 }])
+    assert.equal(await tracker.activateWindow(target), false);
+  assert.equal(spawned, 0);
+  assert.equal(await tracker.activateWindow({ windowId: 2, pid: 812 }), false);
+  assert.equal(child.killed, true);
+});
+
 test('a mismatched owner cannot be reported as a live target', () => {
   const { tracker, child } = fixture();
   const samples = [];
