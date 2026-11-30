@@ -14,6 +14,7 @@ import { createViewerStage, type PreviewElement, type ViewerTool } from "./stage
 import { createAnnotationTransport, meetingAnnotationHttp } from "./transport";
 import { createViewerSource, type ViewerState } from "./viewer-source";
 import { annotationEndText } from "./end-reason";
+import { AnnotationToolbar } from "../../annotation/annotation-toolbar";
 
 export type AnnotationStageProps = {
   tile: MediaTile;
@@ -28,8 +29,14 @@ export type AnnotationStageProps = {
   isHost?: boolean;
 };
 
-/** Video size as rendered by the sibling <video>, from the track settings. */
-function trackSize(tile: MediaTile) {
+/**
+ * The picture size of the share. A remote track's getSettings() carries no
+ * width/height, so the sibling <video> is the source of truth; the track
+ * settings are only a fallback.
+ */
+function pictureSize(layer: HTMLElement | null, tile: MediaTile) {
+  const video = layer?.parentElement?.querySelector("video");
+  if (video && video.videoWidth > 0 && video.videoHeight > 0) return { width: video.videoWidth, height: video.videoHeight };
   const settings = tile.stream.getVideoTracks()[0]?.getSettings();
   return { width: settings?.width ?? 0, height: settings?.height ?? 0 };
 }
@@ -88,7 +95,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
 
   const rect = () => {
     const box = layer.current?.getBoundingClientRect();
-    const size = trackSize(tile);
+    const size = pictureSize(layer.current, tile);
     return box ? videoContentRect({ x: box.left, y: box.top, width: box.width, height: box.height }, size) : null;
   };
   useEffect(() => {
@@ -130,35 +137,41 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
         ) : null}
       </div>
       <div className="annotation-stage-tools">
-        {drawing ? TOOLS.map(([value, label]) => (
-          <button key={value} type="button" className="annotation-stage-tool" aria-pressed={tool === value}
-            title={label} onClick={() => setTool(value)}>{label}</button>
-        )) : null}
-        {drawing ? MEETING_ANNOTATION_COLORS.map(value => (
-          <button key={value} type="button" className="annotation-stage-color" aria-label={`颜色 ${value}`} aria-pressed={color === value}
-            style={{ background: value }} onClick={() => setColor(value)} />
-        )) : null}
         {drawing ? (
-          <button type="button" className="annotation-stage-undo" disabled={!state.canUndo}
-            title="撤销我的上一笔" onClick={() => void viewer.current?.undo()}>撤销</button>
+          // The sharer's own toolbar, without what a participant cannot do: mouse and laser
+          // stay local, and a participant only undoes their own strokes.
+          <AnnotationToolbar draggable={false} showClear={false}
+            state={{ mode: "draw", tool: { tool, color, size: 4 }, history: { canUndo: state.status === "ready" && state.canUndo, canClear: false },
+              capabilities: { tools: VIEWER_TOOLS, history: ["undo"] } }}
+            send={command => {
+              if (command.type === "tool") {
+                if (command.tool.tool !== tool && isViewerTool(command.tool.tool)) setTool(command.tool.tool);
+                if (command.tool.color !== color && isViewerColor(command.tool.color)) setColor(command.tool.color);
+              } else if (command.type === "undo") void viewer.current?.undo();
+              else if (command.type === "exit") setDrawing(false);
+            }} />
         ) : null}
         {props.isHost ? (
-          <button type="button" className="annotation-stage-undo" title="结束这个共享画面上所有人的标注，共享继续"
+          <button type="button" className="annotation-stage-end" title="结束这个共享画面上所有人的标注，共享继续"
             onClick={() => void viewer.current?.hostClose().then(ok => { if (!ok) notice.current?.("无法结束标注，请重试。"); })}>结束标注</button>
         ) : null}
-        <button type="button" className="annotation-stage-toggle" aria-pressed={drawing} disabled={!writable}
-          title={writable ? (drawing ? "停止在共享画面上标注" : "在共享画面上标注") : state.status === "ready" ? "共享者未允许参会者标注" : "标注同步中"}
-          onClick={() => setDrawing(value => !value)}>
-          {drawing ? "停止标注" : writable ? "标注" : state.status === "ready" ? "等待共享者允许标注" : "标注同步中"}
-        </button>
+        {drawing ? null : (
+          <button type="button" className="annotation-stage-toggle" aria-pressed={drawing} disabled={!writable}
+            title={writable ? "在共享画面上标注" : state.status === "ready" ? "共享者未允许参会者标注" : "标注同步中"}
+            onClick={() => setDrawing(true)}>
+            {writable ? "标注" : state.status === "ready" ? "等待共享者允许标注" : "标注同步中"}
+          </button>
+        )}
       </div>
     </>
   );
 }
 
-const TOOLS: ReadonlyArray<[ViewerTool, string]> = [
-  ["pen", "笔"], ["highlighter", "荧光笔"], ["rectangle", "矩形"], ["ellipse", "椭圆"], ["arrow", "箭头"], ["eraser", "橡皮"],
-];
+/** What a participant can draw with: no mouse or laser (neither reaches the server). */
+const VIEWER_TOOLS: ViewerTool[] = ["pen", "highlighter", "ellipse", "rectangle", "arrow", "eraser"];
+const isViewerTool = (value: string): value is ViewerTool => (VIEWER_TOOLS as string[]).includes(value);
+const isViewerColor = (value: string): value is (typeof MEETING_ANNOTATION_COLORS)[number] =>
+  (MEETING_ANNOTATION_COLORS as readonly string[]).includes(value);
 
 /** Local preview only; the shared video carries the formal ink. */
 function PreviewShape({ element, map }: { element: PreviewElement; map(x: number, y: number): [number, number] }) {

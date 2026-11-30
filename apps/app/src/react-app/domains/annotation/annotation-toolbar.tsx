@@ -29,7 +29,14 @@ const COLOR_NAMES: Record<string, string> = { "#ef4444": "红", "#facc15": "黄"
 
 type ToolbarCapabilities = AnnotationTool[] | { tools: AnnotationTool[]; history?: ("undo" | "clear")[] };
 
-export function AnnotationToolbar({ state, send }: { state: AnnotationState & { capabilities?: ToolbarCapabilities }; send: (command: AnnotationCommand) => void }) {
+export function AnnotationToolbar({ state, send, draggable = true, showClear = true }: {
+  state: AnnotationState & { capabilities?: ToolbarCapabilities };
+  send: (command: AnnotationCommand) => void;
+  /** The sharer's toolbar is its own window and can be moved; an in-page bar is not. */
+  draggable?: boolean;
+  /** Hidden for participants, who can only undo their own strokes. */
+  showClear?: boolean;
+}) {
   const supportedTools = Array.isArray(state.capabilities) ? state.capabilities : state.capabilities?.tools;
   const drag = useRef<{ x: number; y: number } | null>(null);
   const setTool = (patch: Partial<AnnotationState["tool"]>) => send({ type: "tool", tool: { ...state.tool, ...patch } });
@@ -53,13 +60,15 @@ export function AnnotationToolbar({ state, send }: { state: AnnotationState & { 
   ));
   return (
     <div className="annotation-toolbar" role="toolbar" aria-label="屏幕标注">
-      <button type="button" className="grip" aria-label="拖动工具栏" title="拖动工具栏"
-        onPointerDown={onGripDown} onPointerMove={onGripMove} onPointerUp={() => { drag.current = null; }}>
-        <GripVertical size={16} />
-      </button>
+      {draggable ? (
+        <button type="button" className="grip" aria-label="拖动工具栏" title="拖动工具栏"
+          onPointerDown={onGripDown} onPointerMove={onGripMove} onPointerUp={() => { drag.current = null; }}>
+          <GripVertical size={16} />
+        </button>
+      ) : null}
       <div className="tools" role="radiogroup" aria-label="工具">
         {tools(POINTER)}
-        <span className="sep" />
+        {POINTER.some(({ tool }) => !supportedTools || supportedTools.includes(tool)) ? <span className="sep" /> : null}
         {tools(DRAW)}
       </div>
       <span className="sep" />
@@ -73,7 +82,7 @@ export function AnnotationToolbar({ state, send }: { state: AnnotationState & { 
       <span className="sep" />
       {(!supportedTools || supportedTools.includes("eraser")) && <div className="tools" role="radiogroup" aria-label="橡皮擦">{tools(ERASER)}</div>}
       <button type="button" aria-label="撤销" title="撤销" disabled={!state.history.canUndo} onClick={() => send({ type: "undo" })}><Undo2 size={17} /></button>
-      <button type="button" aria-label="清除" title="清除所有标注" disabled={!state.history.canClear} onClick={() => send({ type: "clear" })}><Trash2 size={17} /></button>
+      {showClear ? <button type="button" aria-label="清除" title="清除所有标注" disabled={!state.history.canClear} onClick={() => send({ type: "clear" })}><Trash2 size={17} /></button> : null}
       <span className="sep" />
       <button type="button" className="close" aria-label="关闭标注" title="关闭标注" onClick={() => send({ type: "exit" })}><X size={17} /></button>
     </div>

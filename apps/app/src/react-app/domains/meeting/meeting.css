@@ -294,14 +294,43 @@
 .meeting-ui .annotation-stage { position: absolute; inset: 0; pointer-events: none; touch-action: none; }
 .meeting-ui .annotation-stage[data-drawing="true"] { pointer-events: auto; cursor: crosshair; }
 .meeting-ui .annotation-stage-preview { position: absolute; inset: 0; pointer-events: none; }
-.meeting-ui .annotation-stage-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; }
-.meeting-ui .annotation-stage-toggle, .meeting-ui .annotation-stage-undo { border: 0; border-radius: 8px; padding: 5px 10px; background: #11182099; backdrop-filter: blur(8px); color: #f5f6f8; font-size: 11px; cursor: pointer; }
+/* Participant toolbar: the sharer's annotation toolbar (annotation.css), placed above the picture. */
+.meeting-ui .annotation-stage-tools { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; max-width: calc(100% - 24px); }
+.meeting-ui .annotation-stage-toggle { border: 0; border-radius: 8px; padding: 5px 10px; background: #11182099; backdrop-filter: blur(8px); color: #f5f6f8; font-size: 11px; cursor: pointer; }
 .meeting-ui .annotation-stage-toggle[aria-pressed="true"] { background: #ef4444; }
-.meeting-ui .annotation-stage-toggle:disabled, .meeting-ui .annotation-stage-undo:disabled { opacity: 0.6; cursor: default; }
-.meeting-ui .annotation-stage-tool { border: 0; border-radius: 8px; padding: 5px 8px; background: #11182099; backdrop-filter: blur(8px); color: #f5f6f8; font-size: 11px; cursor: pointer; }
-.meeting-ui .annotation-stage-tool[aria-pressed="true"] { background: #3b82f6; }
-.meeting-ui .annotation-stage-color { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
-.meeting-ui .annotation-stage-color[aria-pressed="true"] { border-color: #f5f6f8; }
+.meeting-ui .annotation-stage-toggle:disabled { opacity: 0.6; cursor: default; }
+/* Host-only "end annotation": same height, fill and radius as the toolbar, so the two read as one control group. */
+.meeting-ui .annotation-stage-end {
+  box-sizing: border-box; height: 44px; padding: 0 16px; border-radius: 14px; background: rgba(28, 30, 36, 0.94); color: #f3f4f6;
+  border: 1px solid rgba(255, 255, 255, 0.12); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.meeting-ui .annotation-stage-end:hover { background: #e85853; border-color: #e85853; color: #fff; }
+.meeting-ui .annotation-stage-end:focus { outline: none; }
+.meeting-ui .annotation-stage-end:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.meeting-ui .annotation-stage-tools .annotation-toolbar {
+  box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: 44px;
+  padding: 0 8px; border-radius: 14px; background: rgba(28, 30, 36, 0.94); color: #f3f4f6;
+  border: 1px solid rgba(255, 255, 255, 0.12); font-size: 12px; user-select: none;
+}
+.meeting-ui .annotation-toolbar button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none;
+  min-width: 30px; height: 30px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.meeting-ui .annotation-toolbar button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+.meeting-ui .annotation-toolbar button:disabled { opacity: 0.35; cursor: default; }
+.meeting-ui .annotation-toolbar button[aria-checked="true"] { background: #3478ff; color: #fff; }
+.meeting-ui .annotation-toolbar .tools { display: flex; align-items: center; gap: 1px; }
+.meeting-ui .annotation-toolbar .colors { display: flex; align-items: center; gap: 0; }
+.meeting-ui .annotation-toolbar .sep { flex: none; width: 1px; height: 22px; margin: 0 3px; background: rgba(255, 255, 255, 0.14); }
+.meeting-ui .annotation-toolbar .swatch { box-sizing: border-box; min-width: 22px; width: 22px; height: 22px; padding: 2px; border: 2px solid transparent; border-radius: 50%; background: transparent; }
+.meeting-ui .annotation-toolbar .swatch .fill { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); }
+.meeting-ui .annotation-toolbar .swatch:hover:not(:disabled) { background: transparent; border-color: rgba(255, 255, 255, 0.35); }
+.meeting-ui .annotation-toolbar .swatch[aria-checked="true"] { background: transparent; border-color: #fff; }
+.meeting-ui .annotation-toolbar button:focus { outline: none; }
+.meeting-ui .annotation-toolbar button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
+.meeting-ui .annotation-toolbar .close { margin-left: 4px; }
+.meeting-ui .annotation-toolbar .close:hover:not(:disabled) { background: #e85853; color: #fff; }
 /* The local whiteboard is drawn in place; it fills the share area like a shared screen. */
 .meeting-ui .whiteboard-stage { display: block; min-height: 420px; background: #fff; }
 .meeting-ui .stage-focus > .whiteboard-stage { min-height: 0; }

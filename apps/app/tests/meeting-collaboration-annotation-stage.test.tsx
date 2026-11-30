@@ -36,20 +36,31 @@ const tile = { id: "remote-share", userId: "ua", screen: true,
 const key = { schemaVersion: 1 as const, meetingId: "m1", sourceId: "src1", sourceEpoch: "ep1" };
 const ready = (writable: boolean, canUndo = false): ViewerState => ({ status: "ready", key, size: { width: 1600, height: 900 }, writable, canUndo, collab: null });
 
-async function mount(owner = { userId: "ua", sessionId: "sess-a" }) {
+// A remote track's getSettings() has no width/height (only deviceId, resizeMode); the <video> knows.
+const remoteTile = { id: "remote-share", userId: "ua", screen: true,
+  stream: { getVideoTracks: () => [{ getSettings: () => ({ deviceId: "d", resizeMode: "none" }) }] } } as never;
+let videoSize = { videoWidth: 1600, videoHeight: 900 };
+
+async function mount(owner = { userId: "ua", sessionId: "sess-a" }, shareTile = tile) {
   let renderer!: TestRenderer.ReactTestRenderer;
   await act(async () => {
-    renderer = TestRenderer.create(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b" owner={owner} />, {
-      createNodeMock: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }),
+    renderer = TestRenderer.create(<MeetingAnnotationStage tile={shareTile} meetingId="m1" chatroomId="room" selfSessionId="sess-b" owner={owner} />, {
+      createNodeMock: element => element.type === "div" && element.props.className === "annotation-stage"
+        ? { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {},
+            parentElement: { querySelector: (selector: string) => selector === "video" ? { ...videoSize } : null } }
+        : { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} },
     });
   });
   const toggle = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-toggle")[0];
-  const undo = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-undo")[0];
-  const colors = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-color");
-  const tools = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "annotation-stage-tool");
+  const labelled = (label: string) => renderer.root.findAll(n => n.type === "button" && n.props["aria-label"] === label)[0];
+  const undo = () => labelled("撤销");
+  const colors = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "swatch");
+  const tools = () => renderer.root.findAll(n => n.type === "button" && n.props.role === "radio" && n.props.className !== "swatch");
+  const tool = (title: string) => tools().find(t => t.props.title === title)!;
+  const hostEnd = () => renderer.root.findAll(n => n.type === "button" && n.props.children === "结束标注")[0];
   const layer = () => renderer.root.findAll(n => n.props.className === "annotation-stage")[0];
   const emit = (state: ViewerState) => act(async () => { push?.(state); });
-  return { renderer, toggle, undo, colors, tools, layer, emit };
+  return { renderer, toggle, undo, colors, tools, layer, emit, labelled, hostEnd, tool };
 }
 
 test("nothing is shown when the meeting does not use collaborative annotation", async () => {
@@ -117,6 +128,43 @@ test("the toggle is disabled while participants may not draw, and drawing needs 
   h.renderer.unmount();
 });
 
+test("drawing works when the remote track reports no size: the picture size comes from the video element", async () => {
+  submitted.length = 0;
+  videoSize = { videoWidth: 1600, videoHeight: 900 };
+  const h = await mount(undefined, remoteTile);
+  await h.emit(ready(true));
+  await act(async () => { h.toggle().props.onClick(); });
+  await act(async () => {
+    h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 200, currentTarget: { setPointerCapture() {} } });
+    h.layer().props.onPointerMove({ clientX: 200, clientY: 250 });
+    h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+  });
+  expect(submitted).toHaveLength(1);
+  h.renderer.unmount();
+});
+
+test("the participant toolbar is the sharer's toolbar, minus what a participant cannot do", async () => {
+  const h = await mount();
+  await h.emit(ready(true));
+  await act(async () => { h.toggle().props.onClick(); });
+  const bar = h.renderer.root.findAll(n => n.type === "div" && n.props.className === "annotation-toolbar")[0];
+  expect(bar).toBeDefined();
+  expect(bar.props.role).toBe("toolbar");
+  // No mouse and no laser (neither goes to the server), and no "clear all" (a participant only undoes their own).
+  const labels = h.renderer.root.findAll(n => n.type === "button").map(b => b.props["aria-label"]).filter(Boolean);
+  expect(labels).not.toContain("鼠标");
+  expect(labels).not.toContain("激光");
+  expect(labels).not.toContain("清除");
+  expect(labels).toContain("撤销");
+  expect(labels).toContain("关闭标注");
+  expect(h.colors()).toHaveLength(5);
+  // Closing the toolbar stops drawing but keeps the toggle that starts it again.
+  await act(async () => { h.labelled("关闭标注").props.onClick(); });
+  expect(h.layer().props["data-drawing"]).toBe(false);
+  expect(h.toggle().props.children).toBe("标注");
+  h.renderer.unmount();
+});
+
 test("a different sharer session restarts the viewer; unmount stops it", async () => {
   started.length = 0;
   const h = await mount();
@@ -177,9 +225,9 @@ test("the chosen tool is used: a rectangle drag submits a shape, the eraser dele
   const h = await mount();
   await h.emit({ ...ready(true), collab } as ViewerState);
   await act(async () => { h.toggle().props.onClick(); });
-  expect(h.tools().map(t => t.props.title)).toEqual(["笔", "荧光笔", "矩形", "椭圆", "箭头", "橡皮"]);
+  expect(h.tools().map(t => t.props.title)).toEqual(["笔", "荧光笔", "椭圆形", "矩形", "箭头", "橡皮擦"]);
 
-  await act(async () => { h.tools()[2].props.onClick(); });
+  await act(async () => { h.tool("矩形").props.onClick(); });
   await act(async () => {
     h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 100, currentTarget: { setPointerCapture() {} } });
     h.layer().props.onPointerMove({ clientX: 300, clientY: 250 });
@@ -188,7 +236,7 @@ test("the chosen tool is used: a rectangle drag submits a shape, the eraser dele
   expect(submitted[0]).toMatchObject({ type: "add", element: { type: "shape", kind: "rectangle" } });
 
   // Both strokes run along the vertical middle of the picture (800x450 at y 75..525 -> y = 300).
-  await act(async () => { h.tools()[5].props.onClick(); });
+  await act(async () => { h.tool("橡皮擦").props.onClick(); });
   await act(async () => {
     h.layer().props.onPointerDown({ pointerId: 1, clientX: 400, clientY: 300, currentTarget: { setPointerCapture() {} } });
     h.layer().props.onPointerUp({ clientX: 420, clientY: 300 });
