@@ -61,4 +61,16 @@ node apps/app/scripts/meeting-annotation-toolbar-hit-test.mjs "/Applications/Goo
 
 探针单测：`node --test apps/app/scripts/meeting-annotation-geometry-probe.test.mjs`。离线 Electron 合成网格中，`v=.25/.75` 的预览与视频投影均为 `85/235 CSS px`；该结果只验证探针在观看端能取到对应几何，不验证 Windows 原生画布或实际 RTC。
 
-产品运行时代码只改了工具栏布局；探针不改变笔迹呈现。几何偏差的根因仍待同版真机采样。
+### 本次真机只读快照
+
+- Windows 整屏共享：用户确认所共享的显示器为 `1920×1200`、系统缩放 `100%`。Mac 解码帧为 `1920×1200`；标注层和视频元素盒同为 `(8,60,618,300)`，居中 `contain` 后的可见视频盒与按当前布局重算的输入盒同为 `(77,60,480,300)`。视频和 SVG 在合成测试点 `v=.25/.75` 均投影到 `y=135/285 CSS px`。此快照未读取帧内像素，也未提交笔迹。
+- 从 Mac SVG 的 Y 缩放 `0.2604166567` 反推，共享端声明的绘图高度为 `1152 CSS px`。Windows 只读快照独立确认：视口和 Konva Stage 同为 `1920×1152 CSS px`，`devicePixelRatio=1`，窗口与 Stage 原点均为 `(0,0)`；显示器完整尺寸 `1920×1200`，可用区域 `1920×1152`。宽度一致，只有垂直方向少了 `48 px`。在归一化测试点 `v=.25/.75`，Windows 按画布展开的 `y=288/864`，而完整桌面对应 `y=300/900`，预测向上偏 `12/36 px`。这解释了越往下偏差越大的现象；这些数值是根据实测几何算出的，不是 A/B 笔迹的实测。
+- **已定位坐标失配，原生窗口触发点待验证。** `meeting-annotation.mjs` 源码把显示器 `bounds`（而非 `workArea`）传给画布，只用 `workArea` 摆工具栏；Electron API 类型声明将 `enableLargerThanScreen` 标为 macOS 专用。不能仅凭尺寸恰好相同就认定是某个 Electron API 在创建或显示时裁剪。用 Windows 隔离窗口对照记录申请的 `bounds`、原生客户区和 Stage，分别检查创建后、显示后及显示器指标变化后的值。优先修复 Windows 整屏画布的实际覆盖，使其与采集边界一致；不在 Mac 补坐标，也不改协作协议。验收同时检查任务栏未被隐藏、工具栏与指针穿透不退化、窗口共享不受影响；修复后再做 A/B 真机对照。
+
+### Windows 原生窗口对照（不需要会议）
+
+- 新线索：Electron v44.0.0 的 [`NativeWindowViews` 构造末尾](https://github.com/electron/electron/blob/v44.0.0/shell/browser/native_window_views.cc#L455-L468) 调用 `Center()`，其[实现](https://github.com/electron/electron/blob/v44.0.0/shell/browser/native_window_views.cc#L1222-L1238) 将当时的尺寸限制在 `display.work_area()` 内；后续 [`InitFromOptions`](https://github.com/electron/electron/blob/v44.0.0/shell/browser/native_window.cc#L223-L235) 即使读到显式 `x/y`，`SetPosition()` 也使用现有尺寸，不会重新申请初始高度。该版本 Views 源码还在 Windows 路径使用 `enable_larger_than_screen()` 设置初始约束，这与类型文档的平台标注不同，且不能跳过单独的居中缩小。构造末尾是最有依据的触发点，尚未在 Windows 实测。
+- 用独立脚本 [`apps/desktop/scripts/meeting-screen-annotation-bounds-probe.cjs`](../apps/desktop/scripts/meeting-screen-annotation-bounds-probe.cjs) 对照原配置与加载后、显示前显式调用 `canvas.setBounds(display.bounds)`。两轮都只创建空白透明窗口，鼠标可穿透、不调用全屏或最大化，不连接会议或采集画面。读取构造、加载、定位和显示后的窗口边界、客户区、页面缩放和 CSS 视口；不读取像素。Mac Electron 44.0.0 烟测已完成：两轮均保持显示器完整 `1512×982`，工作区高度 `854`，只证明脚本可运行，不证明 Windows 行为。
+- 在已有 Electron 44.0.0 的 Windows 开发仓根目录执行 `& .\apps\desktop\node_modules\electron\dist\electron.exe <脚本路径> --display-origin=0,0`，参数选的是先前共享的显示器；只回传最后一行 JSON。如果基础轮在 `constructed` 已变成 `1152`、对照轮 `reapplied-hidden` 和 `shown` 都恢复为 `1200`，就验证了构造时缩小和显示前重设的可行性。若重设后回落或基线未复现，先按具体阶段追查，不能据 Mac 结果改产品。
+
+产品运行时代码只改了工具栏布局；探针不改变笔迹呈现。Windows 整屏画布覆盖尚未修复。
