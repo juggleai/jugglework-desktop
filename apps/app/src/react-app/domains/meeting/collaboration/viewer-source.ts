@@ -35,8 +35,6 @@ export type ViewerSource = {
   refreshPresented(): Promise<void>;
   /** Undoes the caller's newest operation (the server's top of its stack). */
   undo(): Promise<"accepted" | "rejected">;
-  /** Meeting host only: ends this source for everyone; the share itself continues. The server checks the role. */
-  hostClose(): Promise<boolean>;
   stop(): void;
 };
 
@@ -175,16 +173,6 @@ export function createViewerSource(input: {
       const target = state.status === "none" ? undefined : state.collab?.myUndo.at(-1)?.opId;
       if (!target) return Promise.resolve("rejected" as const);
       return this.submit({ type: "undo", targetOpId: target });
-    },
-    async hostClose() {
-      const target = current;
-      if (stopped || !target) return false;
-      try {
-        await target.transport.control(target.key, { requestId: input.newId?.() ?? crypto.randomUUID(), action: "close", reason: "host" });
-        target.session.receiveNotice({ schemaVersion: 1, kind: "annotation", meetingId: target.key.meetingId,
-          resourceId: target.key.sourceId, epoch: target.key.sourceEpoch, revision: target.summary.revision + 1 });
-        return true;
-      } catch { return false; }
     },
     stop() {
       if (stopped) return;

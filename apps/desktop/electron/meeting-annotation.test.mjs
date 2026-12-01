@@ -6,7 +6,7 @@ import { annotationToolbarBounds, createMeetingAnnotation } from "./meeting-anno
 function fakeWindow(options) {
   /** @type {any} */
   const webContents = Object.assign(new EventEmitter(), {
-    mainFrame: {}, sent: [], isDestroyed: () => win.destroyed,
+    mainFrame: {}, sent: [], isDestroyed: () => win.destroyed, getZoomFactor: () => win.zoomFactor ?? 1,
     send(channel, value) { webContents.sent.push([channel, value]); },
     setWindowOpenHandler(fn) { webContents.openHandler = fn; },
     session: { setPermissionRequestHandler(fn) { webContents.permission = fn; }, setPermissionCheckHandler(fn) { webContents.permissionCheck = fn; } },
@@ -18,6 +18,7 @@ function fakeWindow(options) {
     isDestroyed: () => win.destroyed,
     destroy() { if (win.destroyed) return; win.destroyed = true; win.emit("closed"); },
     setBounds(b) { win.bounds = b; }, getBounds: () => win.bounds,
+    getContentSize: () => win.contentSize ?? [win.bounds.width, win.bounds.height],
     setAlwaysOnTop(flag, level, rel) { win.top = [flag, level, rel ?? 0]; },
     setVisibleOnAllWorkspaces(flag, opts) { win.workspaces = [flag, opts]; },
     setContentProtection(flag) { win.protected = flag; },
@@ -106,7 +107,7 @@ test("open covers the full bounds of the shared display; toolbar is protected an
   assert.equal(canvas.workspaces[0], true);
   assert.deepEqual(canvas.ignore, [true, true], "starts on the mouse tool: clicks reach the apps below");
   assert.equal(canvas.visible && toolbar.visible, true);
-  assert.deepEqual(f.annotation.state(f.fromMain), { available: true, active: true });
+  assert.equal(f.annotation.state(f.fromMain).active, true);
   // Second open reuses the same windows.
   await f.annotation.open(f.fromMain);
   assert.equal(f.created.length, 2);
@@ -119,6 +120,40 @@ test("open covers the full bounds of the shared display; toolbar is protected an
 });
 
 const tool = (name, color = "#ef4444") => ({ type: "tool", tool: { tool: name, color, size: 4 } });
+test("legacy collaboration exposes the actual frameless canvas content in CSS pixels", async () => {
+  const f = fixture(); // 1512×982 logical display; capture can be 3024×1964.
+  assert.equal(f.annotation.state(f.fromMain).drawingSpace, undefined);
+  await f.annotation.open(f.fromMain);
+  const canvas = canvasOf(f);
+  canvas.contentSize = [1500, 980];
+  canvas.zoomFactor = 1.25;
+  assert.deepEqual(f.annotation.state(f.fromMain).drawingSpace?.size, { width: 1200, height: 784 });
+  const first = f.annotation.state(f.fromMain).drawingSpace;
+  f.annotation.close(f.fromMain);
+  await f.annotation.open(f.fromMain);
+  assert.notEqual(f.annotation.state(f.fromMain).drawingSpace?.id, first?.id);
+  assert.throws(() => f.annotation.collabStart(f.fromMain, first), /来源已改变/);
+  const second = f.annotation.state(f.fromMain).drawingSpace;
+  f.annotation.collabStart(f.fromMain, second);
+  const current = f.created.filter(w => w.view === 'canvas').at(-1);
+  current.contentSize = [1280, 800];
+  current.emit('resize');
+  assert.equal(f.annotation.state(f.fromMain).active, false);
+  assert.equal(f.annotation.state(f.fromMain).lastExitReason, 'resized');
+  assert.equal(f.annotation.state(f.fromMain).available, true, 'ordinary sharing continues');
+});
+
+test("a drawer that started in solo mode is not switched to collaboration mid-session", async () => {
+  const f = fixture();
+  await f.annotation.open(f.fromMain);
+  const space = f.annotation.state(f.fromMain).drawingSpace;
+  const toolbar = toolbarOf(f);
+  const command = f.listeners["jugglework:annotation:command"];
+  command({ sender: toolbar.webContents }, tool("pen"));
+  command({ sender: toolbar.webContents }, tool("pointer"));
+  assert.throws(() => f.annotation.collabStart(f.fromMain, space), /本机标注/);
+  assert.equal(f.annotation.state(f.fromMain).active, true);
+});
 const visibleWindow = { status: /** @type {const} */ ("visible"), pid: 812, bounds: { x: 120, y: -100, width: 640, height: 400 } };
 const windowEvents = (f) => f.main.webContents.sent.filter(([channel]) => channel === "jugglework:meeting:window-annotation").map(([, event]) => event);
 

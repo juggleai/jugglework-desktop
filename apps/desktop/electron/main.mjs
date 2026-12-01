@@ -2615,10 +2615,10 @@ const desktopCommandHandlers = {
     meetingAnnotation.windowShareReady(event, input);
     meetingScreenPicker.windowShareReady(event, input);
   },
-  "meetingAnnotationOpen": (event) => meetingAnnotation.open(event),
+  "meetingAnnotationOpen": (event, expectedSpace) => meetingAnnotation.open(event, expectedSpace),
   "meetingAnnotationClose": async (event, input) => meetingAnnotation.close(event, { shareStopped: input?.shareStopped === true }),
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
-  "meetingAnnotationCollabStart": async (event) => meetingAnnotation.collabStart(event),
+  "meetingAnnotationCollabStart": async (event, expectedSpace) => meetingAnnotation.collabStart(event, expectedSpace),
   "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");

@@ -20,7 +20,7 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
   const wasSharing = useRef(false);
   const reportedExit = useRef<string | undefined>(undefined);
   // While opening, "not active" only means "not open yet".
-  const opening = useRef(false);
+  const opening = useRef<AbortController | null>(null);
   const reportExit = (next: { active: boolean; lastExitReason?: string; lastExitDetail?: string }) => {
     // A resize closes this epoch; reopening annotation creates a new, empty one.
     if (!next.active && !opening.current && meetingAnnotationCollab.active()) meetingAnnotationCollab.close(collabCloseReason(next.lastExitReason));
@@ -36,6 +36,8 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
   useEffect(() => {
     if (!desktop) return;
     if (!screenShare) {
+      opening.current?.abort();
+      opening.current = null;
       setState({ available: false, active: false, preparing: false });
       if (wasSharing.current) void closeMeetingAnnotation({ shareStopped: true }).catch(() => {});
       wasSharing.current = false;
@@ -59,22 +61,40 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
   }, [desktop, screenShare]);
 
   useEffect(() => () => {
+    opening.current?.abort();
+    opening.current = null;
     meetingAnnotationCollab.close("owner");
     if (wasSharing.current) void closeMeetingAnnotation({ shareStopped: true }).catch(() => {});
   }, []);
 
   const toggle = useCallback(() => {
     const active = state.active;
+    if (!active && opening.current) return;
+    opening.current?.abort();
     reportedExit.current = undefined;
-    setState((current) => ({ ...current, active: !active }));
-    if (active) meetingAnnotationCollab.close("owner");
-    if (!active) opening.current = true;
+    const attempt = new AbortController();
+    opening.current = attempt;
+    if (active) {
+      setState(current => ({ ...current, active: false }));
+      meetingAnnotationCollab.close("owner");
+    }
     const request = active ? closeMeetingAnnotation() : openAnnotationWithCollab({
-      lifecycle: meetingAnnotationCollab, open: openMeetingAnnotation, readState: readMeetingAnnotationState,
-    }).finally(() => { opening.current = false; });
-    void request.then(() => readMeetingAnnotationState()).then(next => { reportExit(next); setState({ ...next, preparing: !!next.preparing }); }, (error) => {
-      errorRef.current(error instanceof Error ? error.message : "无法打开标注");
-      void readMeetingAnnotationState().then(next => setState({ ...next, preparing: !!next.preparing }), () => {});
+      lifecycle: meetingAnnotationCollab,
+      open: async space => {
+        await openMeetingAnnotation(space);
+        const next = await readMeetingAnnotationState().catch(() => null);
+        if (next && !attempt.signal.aborted) setState({ ...next, preparing: !!next.preparing });
+      },
+      readState: readMeetingAnnotationState, signal: attempt.signal,
+    });
+    void request.catch(error => {
+      if (!attempt.signal.aborted) errorRef.current(error instanceof Error ? error.message : "无法打开标注");
+    }).then(async () => {
+      if (attempt.signal.aborted) return;
+      const next = await readMeetingAnnotationState().catch(() => null);
+      if (opening.current !== attempt) return;
+      opening.current = null;
+      if (next) { reportExit(next); setState({ ...next, preparing: !!next.preparing }); }
     });
   }, [state.active]);
 

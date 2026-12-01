@@ -69,6 +69,22 @@ test('readiness accepts a scaled capture independently from DWM and outer window
   f.controller.windowShareReady(f.event, { captureId: 'capture', ready: true, pixelSize: { width: 1280, height: 844 } });
   f.samples[0]({ status: 'visible', bounds: { x: 87, y: 80, width: 626, height: 413 }, actualSize: { width: 640, height: 420 } });
   assert.equal(f.controller.state(f.event).available, true);
+  assert.deepEqual(f.controller.state(f.event).drawingSpace?.size, { width: 1280, height: 844 });
+});
+
+test('semantic open does not bind an authority prepared for an outdated compositor size', async () => {
+  const f = fixture();
+  const sample = { status: 'visible', bounds: { x: 87, y: 80, width: 626, height: 413 }, actualSize: { width: 640, height: 420 } };
+  f.controller.windowShareReady(f.event, { captureId: 'capture', ready: true, pixelSize: { width: 1280, height: 844 } });
+  f.samples[0](sample);
+  const original = f.controller.state(f.event).drawingSpace;
+  f.controller.windowShareReady(f.event, { captureId: 'capture', ready: true, pixelSize: { width: 640, height: 422 } });
+  f.samples[1](sample);
+  await assert.rejects(f.controller.open(f.event, original), /标注尺寸或来源已改变/);
+  assert.equal(f.controller.state(f.event).active, false);
+  await f.controller.open(f.event, f.controller.state(f.event).drawingSpace);
+  const opened = f.main.webContents.sent.find(([channel, value]) => channel === 'jugglework:meeting:semantic-annotation' && value.kind === 'opened')[1];
+  assert.deepEqual(opened.size, { width: 640, height: 422 });
 });
 
 test('old session writes and non-main senders are rejected while resize only closes annotation', async () => {

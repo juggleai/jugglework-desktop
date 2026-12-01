@@ -653,6 +653,8 @@ export type MeetingSemanticSceneElement =
   { type: "stroke"; id: string; color: string; size: number; highlight: boolean; points: number[] } |
   { type: "shape"; id: string; kind: "rectangle" | "ellipse" | "arrow"; color: string; size: number; x1: number; y1: number; x2: number; y2: number };
 export type MeetingSemanticScene = { size: { width: number; height: number }; elements: MeetingSemanticSceneElement[]; lasers: [] };
+/** The identity and unscaled coordinate space of the annotation presenter. */
+export type MeetingAnnotationDrawingSpace = { id: string; size: MeetingSemanticScene["size"] };
 export type MeetingSemanticLaser = { stroke: Extract<MeetingSemanticSceneElement, { type: "stroke" }>; opacity: number };
 export type MeetingSemanticCapabilities = {
   backend: "windows-semantic";
@@ -691,10 +693,10 @@ export type DesktopCommandMap = {
   meetingWhiteboardSave: { args: [input: { meetingId: string; whiteboardId: string; content: string }]; result: void };
   meetingWhiteboardExport: { args: [input: { title?: string; kind: "png" | "excalidraw"; data: string }]; result: { saved: boolean } };
   /** selected: the Windows semantic overlay handles this share (otherwise the canvas does). */
-  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; selected?: boolean; lastExitReason?: string; lastExitDetail?: string } };
+  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; selected?: boolean; lastExitReason?: string; lastExitDetail?: string; drawingSpace?: MeetingAnnotationDrawingSpace } };
   meetingWindowShareTarget: { args: []; result: MeetingWindowShareTarget | null };
   meetingWindowShareReady: { args: [input: { captureId: string; ready: boolean; pixelSize?: { width: number; height: number } }]; result: void };
-  meetingAnnotationOpen: { args: []; result: void };
+  meetingAnnotationOpen: { args: [expectedSpace?: MeetingAnnotationDrawingSpace]; result: void };
   meetingAnnotationClose: { args: [input?: { shareStopped?: boolean }]; result: void };
   meetingSemanticAnnotationWrite: { args: [input: MeetingSemanticKey & (
     { command: "mode"; mode: "pointer" } |
@@ -705,7 +707,7 @@ export type DesktopCommandMap = {
     { command: "apply-scene"; sceneRevision: number; scene: MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } }
   )]; result: { ok: boolean; reason?: string } };
   /** Collaborative mode for the whole-screen / macOS window canvas. Requires an open annotation session. */
-  meetingAnnotationCollabStart: { args: []; result: { collabId: string } };
+  meetingAnnotationCollabStart: { args: [expectedSpace?: MeetingAnnotationDrawingSpace]; result: { collabId: string } };
   /** Resolves ok once the canvas has drawn exactly this revision. */
   meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
     history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };

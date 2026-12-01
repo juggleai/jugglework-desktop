@@ -862,11 +862,11 @@ export function writeMeetingSemanticAnnotation(input: import("@jugglework/types/
     scene: import("@jugglework/types/desktop-ipc").MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } })) {
   return invokeElectronHelper("meetingSemanticAnnotationWrite", input);
 }
-export function openMeetingAnnotation() {
-  return invokeElectronHelper("meetingAnnotationOpen");
+export function openMeetingAnnotation(expectedSpace?: import("@jugglework/types/desktop-ipc").MeetingAnnotationDrawingSpace) {
+  return invokeElectronHelper("meetingAnnotationOpen", expectedSpace);
 }
-export function startMeetingAnnotationCollab() {
-  return invokeElectronHelper("meetingAnnotationCollabStart");
+export function startMeetingAnnotationCollab(expectedSpace?: import("@jugglework/types/desktop-ipc").MeetingAnnotationDrawingSpace) {
+  return invokeElectronHelper("meetingAnnotationCollabStart", expectedSpace);
 }
 export function writeMeetingAnnotationCollabScene(input: { collabId: string; revision: number;
   scene: import("@jugglework/types/desktop-ipc").MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } }) {

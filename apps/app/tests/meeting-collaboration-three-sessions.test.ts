@@ -138,7 +138,7 @@ test("a participant cannot erase another author's stroke, and an old permission 
   b.source.stop(); c.source.stop(); h.sharer.close("owner");
 });
 
-test("a host close ends annotation for everyone; the sharer is told once and media is not its concern", async () => {
+test("a legacy host-close event is still understood by the viewer and sharer", async () => {
   const h = await setup();
   await flush();
   const b = h.viewer(B);
@@ -153,38 +153,3 @@ test("a host close ends annotation for everyone; the sharer is told once and med
   expect(h.sharerEnded()).toEqual(["host"]);
   b.source.stop();
 }, 10_000);
-
-test("the host can end another participant's annotation through its viewer; the share is unaffected", async () => {
-  const h = await setup();
-  await flush();
-  const host = h.viewer(C);
-  await flush();
-  expect(host.last()).toMatchObject({ status: "ready" });
-  expect(await host.source.hostClose()).toBe(true);
-  await flush();
-  await new Promise(resolve => setTimeout(resolve, 2_100));
-  await flush();
-  expect(host.last()).toEqual({ status: "none", endedReason: "host" });
-  expect(h.sharerEnded()).toEqual(["host"]);
-  host.source.stop();
-}, 10_000);
-
-test("hostClose is refused without an attached source", async () => {
-  const h = await setup();
-  const v = h.viewer(C);
-  v.source.stop();
-  expect(await v.source.hostClose()).toBe(false);
-  h.sharer.close("owner");
-});
-
-test("a participant who is not the host cannot end the source", async () => {
-  const h = await setup();
-  await flush();
-  const b = h.viewer(B);
-  await flush();
-  expect(await b.source.hostClose()).toBe(false);
-  await flush();
-  expect(b.last()).toMatchObject({ status: "ready" });
-  expect(h.sharerEnded()).toEqual([]);
-  b.source.stop(); h.sharer.close("owner");
-});

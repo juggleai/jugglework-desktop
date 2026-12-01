@@ -7,10 +7,10 @@ import { readMeetingDesktopConfig, startMeetingAnnotationCollab, writeMeetingAnn
 import { meetingDiagnostic } from "../diagnostics";
 import { resolveCollabAnnotationGate } from "./gate";
 import { subscribeMeetingCollabNotices } from "./notices";
-import { createSharerLifecycle, type SharerContext, type SharerLifecycle, type SharerShape } from "./sharer-lifecycle";
+import { createSharerLifecycle, type SharerContext, type SharerLifecycle } from "./sharer-lifecycle";
 import { createAnnotationTransport, meetingAnnotationHttp } from "./transport";
 
-type Host = { context(): SharerContext | null; shape(): SharerShape | null; notify(message: string): void };
+type Host = { context(): SharerContext | null; shareKind(): "screen" | "window" | null; notify(message: string): void };
 let host: Host | null = null;
 export function setMeetingAnnotationCollabHost(next: Host) { host = next; }
 
@@ -21,7 +21,7 @@ const readLocalFlag = async () => window.__JUGGLEWORK_ELECTRON__?.invokeDesktop
 
 const lifecycle = createSharerLifecycle({
   context: () => host?.context() ?? null,
-  shape: () => host?.shape() ?? null,
+  shareKind: () => host?.shareKind() ?? null,
   localFlag: readLocalFlag,
   transport: sessionId => createAnnotationTransport({ http: meetingAnnotationHttp, sessionId }),
   subscribeNotices: subscribeMeetingCollabNotices,

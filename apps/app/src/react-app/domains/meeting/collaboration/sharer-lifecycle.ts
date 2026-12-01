@@ -11,7 +11,7 @@
 // Every step is fenced by a generation so a slow request from an earlier
 // prepare can never attach to, or reopen, a later source.
 import type { MeetingCollabNotice } from "@jugglework/types/meeting-annotation";
-import type { MeetingAnnotationCollabEvent, MeetingSemanticScene } from "@jugglework/types/desktop-ipc";
+import type { MeetingAnnotationCollabEvent, MeetingAnnotationDrawingSpace, MeetingSemanticScene } from "@jugglework/types/desktop-ipc";
 import { resolveCollabAnnotationGate } from "./gate";
 import type { CanvasDiagnostic } from "./canvas-binding";
 import type { SemanticCollabBinding } from "./semantic-binding";
@@ -21,19 +21,18 @@ import { openSharerSource, type SharerCloseReason, type SharerPauseReason, type 
 import type { AnnotationTransport } from "./transport";
 
 export type SharerContext = { meetingId: string; sessionId: string; chatroomId: string };
-export type SharerShape = { kind: "screen" | "window"; width: number; height: number };
 type History = { canUndo: boolean; canClear: boolean };
 
 export type SharerLifecycleDeps = {
   /** Current meeting membership, or null when not in a meeting. */
   context(): SharerContext | null;
-  /** The share being annotated, or null when its size is not known. */
-  shape(): SharerShape | null;
+  /** The published share being annotated. Its size comes from the presenter. */
+  shareKind(): "screen" | "window" | null;
   localFlag(): Promise<boolean | undefined>;
   transport(sessionId: string): AnnotationTransport;
   subscribeNotices(chatroomId: string, meetingId: string, receive: (notice: MeetingCollabNotice) => void): () => void;
   canvas: {
-    start(): Promise<{ collabId: string }>;
+    start(space?: MeetingAnnotationDrawingSpace): Promise<{ collabId: string }>;
     write(input: { collabId: string; revision: number; scene: MeetingSemanticScene; history: History }): Promise<{ ok: boolean; reason?: string }>;
     events(callback: (event: MeetingAnnotationCollabEvent) => void): () => void;
     /** Counts and codes only; see CanvasDiagnostic. */
@@ -59,8 +58,8 @@ const FALLBACK_NOTICE: Partial<Record<PrepareFallbackReason, string>> = {
 
 export type SharerLifecycle = {
   /** Resolves true when a collaborative source is ready for the annotation about to open. */
-  prepare(): Promise<boolean>;
-  attachCanvas(): Promise<void>;
+  prepare(size: MeetingAnnotationDrawingSpace["size"] | null): Promise<boolean>;
+  attachCanvas(space?: MeetingAnnotationDrawingSpace): Promise<void>;
   semanticBinding(): SemanticCollabBinding | null;
   pause(reason: SharerPauseReason): void;
   resume(): void;
@@ -83,7 +82,7 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
   const end = () => { generation++; const current = source; source = null; return current; };
 
   return {
-    async prepare() {
+    async prepare(size) {
       end()?.close("owner");
       const run = generation;
       const fallback = (reason: PrepareFallbackReason) => {
@@ -94,23 +93,26 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
         return false;
       };
       const context = deps.context();
+      const localFlag = await deps.localFlag();
+      if (run !== generation) return false;
+      if (!localFlag) return fallback("local-disabled");
       if (!context) return fallback("no-meeting");
-      const shape = deps.shape();
-      if (!shape) return fallback("no-share-shape");
+      const kind = deps.shareKind();
+      if (!kind || !size) return fallback("no-share-shape");
       const transport = deps.transport(context.sessionId);
-      const gate = await resolveCollabAnnotationGate({ localFlag: await deps.localFlag(), capabilities: () => transport.capabilities(context.meetingId) });
+      const gate = await resolveCollabAnnotationGate({ localFlag, capabilities: () => transport.capabilities(context.meetingId) });
       if (run !== generation || !gate.enabled) {
         transport.dispose();
         return gate.enabled ? false : fallback(gate.reason === "local-disabled" ? "local-disabled" : gate.reason === "server-disabled" ? "server-disabled" : "capabilities-failed");
       }
       try {
         const opened = await openSharerSource({
-          meetingId: context.meetingId, selfSessionId: context.sessionId, ...shape, transport,
+          meetingId: context.meetingId, selfSessionId: context.sessionId, kind, ...size, transport,
           subscribeNotices: receive => deps.subscribeNotices(context.chatroomId, context.meetingId, receive),
           onEnded: reason => {
             if (source !== opened) return;
             end();
-            // A host close ends annotation only; the share and its media continue.
+            // A remote close ends annotation only; the share and its media continue.
             deps.notify(annotationEndText(reason, "sharer"));
           },
           onRejected: reason => { if (source === opened) deps.notify(REJECTION_TEXT[reason]); },
@@ -122,11 +124,11 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
         return fallback("create-failed");
       }
     },
-    async attachCanvas() {
+    async attachCanvas(space) {
       const current = source;
       if (!current) return;
       let started;
-      try { started = await deps.canvas.start(); }
+      try { started = await deps.canvas.start(space); }
       catch { if (source === current) { end()?.close("owner"); deps.notify("多人标注暂不可用，已使用本机标注。"); } return; }
       if (source !== current) return;
       current.attachCanvas({ collabId: started.collabId, write: deps.canvas.write, events: deps.canvas.events, diagnose: deps.canvas.diagnose });
@@ -141,22 +143,32 @@ export function createSharerLifecycle(deps: SharerLifecycleDeps): SharerLifecycl
 }
 
 /**
- * Opens annotation, collaboratively when the gate allows. The source exists
- * before annotation opens, so the first scene drawn is the server scene. A
- * failure to open annotation closes the source again.
+ * The Canvas viewport is known only after the frameless window opens. The
+ * semantic controller instead needs authority before its native opened event.
  */
 export async function openAnnotationWithCollab(io: {
   lifecycle: Pick<SharerLifecycle, "prepare" | "attachCanvas" | "close">;
-  open(): Promise<void>;
-  readState(): Promise<{ active: boolean; selected?: boolean }>;
+  open(expectedSpace?: MeetingAnnotationDrawingSpace): Promise<void>;
+  readState(): Promise<{ active: boolean; selected?: boolean; drawingSpace?: MeetingAnnotationDrawingSpace }>;
+  signal?: AbortSignal;
 }) {
-  const collab = await io.lifecycle.prepare();
-  try { await io.open(); }
-  catch (error) { if (collab) io.lifecycle.close("owner"); throw error; }
-  if (!collab) return;
+  const before = await io.readState().catch(() => null);
+  if (io.signal?.aborted || before?.active) return;
+  if (before?.selected) {
+    const space = before.drawingSpace;
+    const collab = await io.lifecycle.prepare(space?.size ?? null);
+    if (io.signal?.aborted) return;
+    try { await io.open(space); }
+    catch (error) { if (collab && !io.signal?.aborted) io.lifecycle.close("owner"); throw error; }
+    return;
+  }
+  await io.open();
+  if (io.signal?.aborted) return;
   const state = await io.readState().catch(() => null);
-  // The Windows semantic controller binds itself when native opens.
-  if (state?.active && !state.selected) await io.lifecycle.attachCanvas();
+  if (io.signal?.aborted || !state?.active || state.selected) return;
+  const space = state.drawingSpace;
+  const collab = await io.lifecycle.prepare(space?.size ?? null);
+  if (collab && !io.signal?.aborted) await io.lifecycle.attachCanvas(space);
 }
 
 /** Close reason for a source whose annotation ended with `lastExitReason`. */

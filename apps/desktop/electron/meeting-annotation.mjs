@@ -16,10 +16,11 @@ const ACTIONS = new Set(["undo", "clear"]);
 const TOOLBAR_SIZE = { width: 600, height: 52 };
 const initialState = () => ({ mode: "pointer", tool: { tool: "pointer", color: ANNOTATION_COLORS[0], size: STROKE_SIZE }, history: { canUndo: false, canClear: false } });
 const modeOf = (tool) => tool === "pointer" ? "pointer" : "draw";
+const dimension = (n) => Number.isInteger(n) && n > 0 && n <= 16384;
+const sameSize = (a, b) => a?.width === b?.width && a?.height === b?.height;
 
 function validScene(scene) {
   const unit = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
-  const dimension = (n) => Number.isInteger(n) && n > 0 && n <= 16384;
   if (!dimension(scene?.size?.width) || !dimension(scene?.size?.height) || !Array.isArray(scene.elements) || scene.elements.length > 600 ||
       !Array.isArray(scene.lasers) || scene.lasers.length > 32) return false;
   let coordinates = 0;
@@ -365,6 +366,16 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     for (const win of [current.toolbar, current.canvas]) if (live(win)) win.destroy();
   }
 
+  function drawingSpace(current) {
+    if (!current?.shown || !live(current.canvas)) return undefined;
+    // Frameless BrowserWindow content size is in DIP, not the capture track's
+    // physical pixels. Page zoom converts it to the annotation viewport's CSS px.
+    const [w, h] = current.canvas.getContentSize();
+    const zoom = current.canvas.webContents.getZoomFactor();
+    const width = Math.round(w / zoom), height = Math.round(h / zoom);
+    if (dimension(width) && dimension(height)) return { id: current.drawingId, size: { width, height } };
+  }
+
   async function create(displayId, ticket = null, bounds = null, initialSize = bounds) {
     const windowTarget = ticket?.target ?? null;
     const target = windowTarget ? getDisplayMatching?.(bounds) : display(displayId);
@@ -399,6 +410,10 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
       if (changed?.id !== displayId || !live(canvas)) return;
       canvas.setBounds(changed.bounds);
     };
+    canvas.on('resize', () => {
+      const current = session;
+      if (current?.canvas === canvas && current.collab?.size && !sameSize(drawingSpace(current)?.size, current.collab.size)) teardown('resized');
+    });
     const onMainNavigate = (details) => { if (details?.isMainFrame !== false && !details?.isSameDocument) close(); };
     const main = getMainWindow(), meeting = getMeetingWindow();
     const mainContents = live(main) ? main.webContents : null;
@@ -425,8 +440,8 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
         mainContents.removeListener("render-process-gone", close);
       }
     };
-    const current = { canvas, toolbar, displayId: target.id, target: windowTarget, bounds, initialSize, annotationId: ticket?.annotationId, registerLayers: ticket?.registerLayers, seq: 0, geometryKey: '', hidden: false, minimized: false, shown: false, announced: false,
-      geometryPending: false, geometryRecovery: false,
+    const current = { canvas, toolbar, drawingId: randomUUID(), displayId: target.id, target: windowTarget, bounds, initialSize, annotationId: ticket?.annotationId, registerLayers: ticket?.registerLayers, seq: 0, geometryKey: '', hidden: false, minimized: false, shown: false, announced: false,
+      geometryPending: false, geometryRecovery: false, soloDraw: false,
       waitingForPlacementSample: false, retriedHiddenNeighbor: false, deferredRecoveryOrder: false, recoverySamplesToSkip: 0,
       placementDeadline: /** @type {ReturnType<typeof setTimeout> | undefined} */ (undefined),
       placementReady: false, placementRevision: 0, placementTask: /** @type {Promise<boolean> | null} */ (null),
@@ -597,6 +612,7 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
   function setTool(tool) {
     traceEvent?.(modeOf(tool.tool) === 'pointer' ? 'tool-pointer' : 'tool-draw');
     const mode = modeOf(tool.tool);
+    if (session && !session.collab && mode === 'draw') session.soloDraw = true;
     const changed = mode !== state.mode;
     state = { ...state, mode, tool: { tool: tool.tool, color: tool.color.toLowerCase(), size: STROKE_SIZE } };
     if (changed) applyMode();
@@ -674,7 +690,9 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
       assertMain(event);
       const meeting = getMeetingWindow();
       const id = getSharedDisplayId();
+      const space = drawingSpace(session);
       return { available: Boolean(live(meeting) && ((id !== null && display(id)) || getReadyWindow())), active: Boolean(session),
+        ...(space ? { drawingSpace: space } : {}),
         ...(lastExitReason ? { lastExitReason } : {}),
         ...(lastExitReason === 'tracking-lost' && getPlacementFailure?.() ? {
           lastExitDetail: `${getPlacementFailure()}${lastRecoveryState ? ':' + lastRecoveryState : ''}` } : {}) };
@@ -708,10 +726,13 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     },
     isActive: () => Boolean(session),
     /** Switches the open canvas to collaborative mode. Idempotent for the same session. */
-    collabStart(event) {
+    collabStart(event, expectedSpace) {
       assertMain(event);
       if (!session) throw new Error("标注已结束");
-      if (!session.collab) { session.collab = { id: randomUUID(), revision: 0, pending: null }; publish(); }
+      const space = drawingSpace(session);
+      if (expectedSpace && (expectedSpace.id !== space?.id || !sameSize(expectedSpace.size, space?.size))) throw new Error('标注尺寸或来源已改变');
+      if (session.soloDraw) throw new Error('已开始本机标注');
+      if (!session.collab) { session.collab = { id: randomUUID(), size: space?.size, revision: 0, pending: null }; publish(); }
       return { collabId: session.collab.id };
     },
     /**

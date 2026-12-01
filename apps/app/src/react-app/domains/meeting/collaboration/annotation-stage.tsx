@@ -18,6 +18,7 @@ import { createAnnotationTransport, meetingAnnotationHttp } from "./transport";
 import { createViewerSource, type ViewerState } from "./viewer-source";
 import { annotationEndText } from "./end-reason";
 import { AnnotationToolbar } from "../../annotation/annotation-toolbar";
+import { annotationArrowHeadSize, annotationInkStyle } from "../window-annotation-events";
 
 export type AnnotationStageProps = {
   tile: MediaTile;
@@ -28,8 +29,6 @@ export type AnnotationStageProps = {
   owner: { userId: string; sessionId: string };
   /** User-facing notice (rejected stroke, annotation ended). */
   onNotice?(message: string): void;
-  /** The local user hosts the meeting and may end this source for everyone. */
-  isHost?: boolean;
 };
 
 /**
@@ -53,6 +52,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
   const [preview, setPreview] = useState<PreviewElement[]>([]);
   const [tool, setTool] = useState<ViewerTool>("pen");
   const [drawing, setDrawing] = useState(false);
+  const [, refreshLayout] = useState(0);
   const [color, setColor] = useState<(typeof MEETING_ANNOTATION_COLORS)[number]>(MEETING_ANNOTATION_COLORS[0]);
   const layer = useRef<HTMLDivElement>(null);
   const viewer = useRef<ReturnType<typeof createViewerSource> | null>(null);
@@ -83,7 +83,9 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
   // The stage is disposed on unmount, so an effect owns it: React StrictMode (on in the app) unmounts
   // and remounts effects once, and a memoized stage would stay disposed and ignore every stroke.
   const [stage, setStage] = useState<ViewerStage | null>(null);
+  const sourceKey = state.status === "none" ? undefined : state.key;
   useEffect(() => {
+    if (!sourceKey) return;
     const next = createViewerStage({
       submit: operation => viewer.current?.submitDetailed(operation) ?? Promise.resolve({ outcome: "rejected" as const }),
       onPreview: setPreview,
@@ -92,7 +94,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
     });
     setStage(next);
     return () => { next.dispose(); setStage(null); setPreview([]); };
-  }, [selfSessionId]);
+  }, [selfSessionId, sourceKey]);
 
   const writable = state.status === "ready" && state.writable;
   const presentedRevision = state.status === "none" ? 0 : state.presentedRevision;
@@ -123,14 +125,17 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
   useEffect(() => {
     stage?.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool });
   });
+  const visible = enabled && state.status !== "none";
   useEffect(() => {
     const element = layer.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    // Any layout change cancels the current draft (setInput sees a new rect).
-    const observer = new ResizeObserver(() => stage?.setInput({ writable: writable && drawing, rect: rect(), color, size: 4, tool }));
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
+    if (!visible || !element) return;
+    const video = element.parentElement?.querySelector("video");
+    const refresh = () => refreshLayout(n => n + 1);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(refresh);
+    observer?.observe(element);
+    video?.addEventListener?.("resize", refresh);
+    return () => { observer?.disconnect(); video?.removeEventListener?.("resize", refresh); };
+  }, [visible, tile]);
   useEffect(() => { if (!writable) setDrawing(false); }, [writable]);
 
   if (!enabled || state.status === "none") return null;
@@ -153,8 +158,11 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
       >
         {content && box ? (
           <svg className="annotation-stage-preview" width={box.width} height={box.height} aria-hidden>
-            {preview.map(element => <PreviewShape key={element.id} element={element}
-              map={(x, y) => [content.x - box.left + x * content.width, content.y - box.top + y * content.height]} />)}
+            {/* Draw in the sharer's units, then project both ink and geometry like the compositor. */}
+            <g transform={`translate(${content.x - box.left} ${content.y - box.top}) scale(${content.width / state.size.width} ${content.height / state.size.height})`}>
+              {preview.map(element => <PreviewShape key={element.id} element={element}
+                map={(x, y) => [x * state.size.width, y * state.size.height]} />)}
+            </g>
           </svg>
         ) : null}
       </div>
@@ -172,10 +180,6 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
               } else if (command.type === "undo") void viewer.current?.undo();
               else if (command.type === "exit") setDrawing(false);
             }} />
-        ) : null}
-        {props.isHost ? (
-          <button type="button" className="annotation-stage-end" title="结束这个共享画面上所有人的标注，共享继续"
-            onClick={() => void viewer.current?.hostClose().then(ok => { if (!ok) notice.current?.("无法结束标注，请重试。"); })}>结束标注</button>
         ) : null}
         {drawing ? null : (
           <button type="button" className="annotation-stage-toggle" aria-pressed={drawing} disabled={!writable}
@@ -199,13 +203,14 @@ const isViewerColor = (value: string): value is (typeof MEETING_ANNOTATION_COLOR
 function PreviewShape({ element, map }: { element: PreviewElement; map(x: number, y: number): [number, number] }) {
   const common = { fill: "none", stroke: element.color, strokeWidth: element.size, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, opacity: 0.8 };
   if (element.type === "stroke") {
-    return <polyline {...common} strokeWidth={element.highlight ? element.size * 4 : element.size} opacity={element.highlight ? 0.35 : 0.8}
+    const style = annotationInkStyle(element);
+    return <polyline {...common} strokeWidth={style.strokeWidth} opacity={element.highlight ? style.opacity : 0.8}
       points={pairs(element.points).map(([x, y]) => map(x, y).join(",")).join(" ")} />;
   }
   const [x1, y1] = map(element.x1, element.y1), [x2, y2] = map(element.x2, element.y2);
   if (element.kind === "rectangle") return <rect {...common} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} />;
   if (element.kind === "ellipse") return <ellipse {...common} cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={Math.abs(x2 - x1) / 2} ry={Math.abs(y2 - y1) / 2} />;
-  const angle = Math.atan2(y2 - y1, x2 - x1), head = Math.max(12, element.size * 3.5);
+  const angle = Math.atan2(y2 - y1, x2 - x1), head = annotationArrowHeadSize(element.size);
   const wing = (side: 1 | -1) => [x2 - head * Math.cos(angle - side * Math.PI / 7), y2 - head * Math.sin(angle - side * Math.PI / 7)].join(",");
   return <polyline {...common} points={`${x1},${y1} ${x2},${y2} ${wing(1)} ${x2},${y2} ${wing(-1)}`} />;
 }

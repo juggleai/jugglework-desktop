@@ -39,7 +39,7 @@ function clearWindowAnnotation() {
 setMeetingAnnotationCollabHost({
   context: () => lease && useMeetingStore.getState().phase === "joined"
     ? { meetingId: lease.meeting.id, sessionId: lease.sessionId, chatroomId: lease.chatroomId } : null,
-  shape: () => media?.getShareShape() ?? null,
+  shareKind: () => media?.getAnnotationShareKind() ?? null,
   notify: message => useMeetingStore.setState({ error: message }),
 });
 function announceState() {

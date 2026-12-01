@@ -25,7 +25,7 @@ type MeetingCollabNotice = {
 };
 ```
 
-服务端以 IM **命令消息**发送：`IsCmd=true`，`IsStorage`、`IsCount`、`IsNotifySender` 为 false，不设置 `IsState`。命令消息不进历史，晚进入聊天室的客户端不会补收，所以 Desktop 打开来源会话时总是先拉快照，再靠通知与 2 秒轮询追赶，从不依赖历史通知。发送者字段是触发操作的用户 ID；维护任务关闭来源时，发送者是来源 owner 的用户 ID。因此 Desktop 不读取发送者，只把通知当作唤醒信号。`IsCmd` 的三项实际行为（参会者能收到、发送者收不到、断线重连不补发）未经实测，在 Task 3 联调时验证。
+服务端以 IM **命令消息**发送：`IsCmd=true`，`IsStorage`、`IsCount`、`IsNotifySender` 为 false，不设置 `IsState`。真实 IM 的 SDK 联调确认参会者可收到通知；聊天室可能回显给发送者，也可能回放历史通知。Desktop 不使用发送者来过滤，只把通知当作唤醒信号，按 revision 去重；打开来源先拉快照，重连主动拉取，并以 2 秒轮询兜底。
 
 Desktop 在 `apps/app/src/react-app/domains/meeting/collaboration/notices.ts` 中为该消息类型单独订阅，不复用 `jw:meeting-sync` 解析器（`im-adapter.ts` 不变，因为现有 `meeting-runtime` 测试会把它整体转译为无依赖模块加载）。只接受聊天室消息（conversationType 3）、聊天室 ID 一致、`parseMeetingCollabNotice` 通过且 `meetingId` 一致的通知。通知内容只作唤醒，不能用来修改场景。
 
@@ -44,6 +44,8 @@ Desktop 在 `apps/app/src/react-app/domains/meeting/collaboration/notices.ts` �
 | `POST .../:sourceId/:sourceEpoch/control` | `{sessionId, requestId, action, ...}` | `Snapshot` |
 | `POST .../:sourceId/:sourceEpoch/lease` | `{sessionId}` | 204；owner 每 5 秒续租，15 秒未续租由服务端关闭 |
 
+Desktop 新建来源时，`width/height` 是绘制参考尺寸（画布 CSS 像素或语义合成像素），用于把 `element.size` 和点位一起投影到接收端画面。HTTP 字段和校验不变。旧开发版共享端传的是采集像素，接收端无法从编码视频反推比例；笔宽联调须更新两端并重新开启标注以创建新 epoch。
+
 `control.action`：
 
 | action | 字段 | 权限 | 是否占 revision |
@@ -51,7 +53,7 @@ Desktop 在 `apps/app/src/react-app/domains/meeting/collaboration/notices.ts` �
 | `permissions` | `participantsAllowed:boolean` | owner | 是，`permissionVersion + 1` |
 | `pause` | `reason:"minimized"\|"unavailable"\|"presentation-failed"` | owner | 是 |
 | `resume` | — | owner | 是 |
-| `close` | `reason`；主持人只能用 `"host"` | owner 或当前主持人 | 是，终态 |
+| `close` | `reason` | 目标仅 owner；服务端撤销旧主持人例外前仍接受非 owner 主持人的 `reason:"host"` | 是，终态 |
 | `presented` | `revision:number` | owner | 否；只表示共享端已呈现，不代表远端视频已到达 |
 
 `control` 按 `(sessionId, requestId)` 幂等：同载荷重放返回当前快照，载荷不同返回 409 `idempotency_conflict`。`presented` 不占 revision、不写回执，可以重复发送。
@@ -113,7 +115,7 @@ type Snapshot = SourceKey & {
 - `actorSeq`：每个参会 session 在每个 epoch 内从 1 开始，严格连续；重试同一 opId 必须使用同一 actorSeq 和相同载荷。下一次提交使用 `myActorSeq + 1`。客户端每次拿到快照都以 `myActorSeq` 为准，因此渲染进程重载后，同一参会 session 回到同一 epoch 时能接着编号，不会一直收到 `sequence_gap`。
 - `permissionVersion`：提交时带客户端已知值；过期返回 `permission_changed`，刷新快照后重试。
 - 同一 `(meetingId, sourceId)` 同时只有一个未关闭 epoch；实际宽高变化时 Desktop 以 `close{reason:"resized"}` 关闭，再创建新 source（新 `sourceId` 或同一 `sourceId` 均可，服务端生成新 epoch）。
-- 普通参会者只能删除／撤销自己的元素；owner 才能 clear；主持人只能强制关闭。
+- 参会者只能删除／撤销自己的元素；owner 才能 clear。Desktop 已移除主持人发起关闭的路径，仍兼容读取旧的 `endedReason:"host"`。禁止旧客户端强制关闭须由服务端撤权。
 - 参会者离会后笔迹保留，但该 session 不能再写。
 - 关闭后 1 小时数据删除；不提供会后访问。
 

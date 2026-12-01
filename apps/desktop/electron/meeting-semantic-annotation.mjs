@@ -40,6 +40,8 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
   let ready = null;
   let readinessStop = null, current = null, generation = 0, lastExitReason;
   const live = win => win && !win.isDestroyed();
+  const matchesSpace = (expected, record) => validSize(expected?.size) && expected.id === record?.captureId &&
+    expected.size.width === record.pixelSize.width && expected.size.height === record.pixelSize.height;
   const mainEvent = (session, kind, data = {}) => {
     const main = getMainWindow();
     if (current !== session || !live(main)) return;
@@ -105,13 +107,16 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
         displays.length === 1 && displays[0].scaleFactor === 1;
       const selected = enabled && target?.platform === 'win32';
       return { selected, available: Boolean(eligible), active: Boolean(current), preparing: Boolean(selected && !eligible && !current),
+        ...(eligible ? { drawingSpace: { id: ready.captureId, size: ready.pixelSize } } : {}),
         ...(lastExitReason ? { lastExitReason } : {}) };
     },
-    async open(event) {
+    async open(event, expectedSpace) {
       assertMain(event); lastExitReason = undefined;
       const target = getSharedWindow?.(), display = screen.getAllDisplays()[0];
       if (!enabled || typeof watchWindow !== 'function' || typeof openNative !== 'function' || target?.platform !== 'win32' || ready?.captureId !== target.captureId || !ready.verified || !validSize(ready.pixelSize) ||
           screen.getAllDisplays().length !== 1 || display?.scaleFactor !== 1) throw new Error('当前窗口不满足语义标注条件');
+      const openingReady = ready;
+      if (expectedSpace && !matchesSpace(expectedSpace, openingReady)) throw new Error('标注尺寸或来源已改变');
       if (current?.target.captureId === target.captureId) return;
       await teardown();
       const native = await openNative(target);
@@ -124,6 +129,10 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
          await native?.dispose();
          throw new Error(`语义标注助手不可用，窗口共享仍在继续。${detail ? `（${detail}）` : ''}`);
        }
+      if (ready !== openingReady || getSharedWindow?.()?.captureId !== target.captureId) {
+        await native.dispose();
+        throw new Error('共享来源已改变，请重新开启标注');
+      }
       const annotationId = randomUUID(), sessionGeneration = ++generation;
       const common = { show: false, frame: false, hasShadow: false, skipTaskbar: true, resizable: false, movable: false,
         minimizable: false, maximizable: false, fullscreenable: false, transparent: true, backgroundColor: '#00000000', focusable: true,
@@ -135,8 +144,8 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
       toolbar.webContents.on('will-navigate', event => { event.preventDefault(); if (current?.toolbar === toolbar) void teardown('toolbar-gone'); });
       toolbar.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
       const session = { target, display, native, toolbar, generation: sessionGeneration, annotationId, annotationSeq: 0, nativeSeq: 0,
-        state: initialState(), initialSize: ready.actualSize, minimized: false, currentEpoch: 0, lastSceneRevision: 0, lastPreviewRevision: 0, lastLaserRevision: 0,
-        committedScene: { size: ready.pixelSize, elements: [], lasers: [] }, currentLasers: [], sceneWrites: Promise.resolve(), laserWrites: Promise.resolve(), teardown: null,
+         state: initialState(), initialSize: openingReady.actualSize, minimized: false, currentEpoch: 0, lastSceneRevision: 0, lastPreviewRevision: 0, lastLaserRevision: 0,
+         committedScene: { size: openingReady.pixelSize, elements: [], lasers: [] }, currentLasers: [], sceneWrites: Promise.resolve(), laserWrites: Promise.resolve(), teardown: null,
         stop: () => {}, offInput: () => {}, offState: () => {}, offExit: () => {}, offLifecycle: () => {} };
       current = session;
       const lifecycle = () => { if (current === session) void teardown('toolbar-gone'); };
@@ -177,8 +186,8 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
       await loadPage(toolbar, 'toolbar');
       if (current !== session || !live(toolbar)) return;
       toolbar.showInactive();
-      mainEvent(session, 'opened'); mainEvent(session, 'geometry', ready.pixelSize);
-       semanticEvent(session, 'opened', { size: ready.pixelSize, capabilities: session.state.capabilities });
+      mainEvent(session, 'opened'); mainEvent(session, 'geometry', openingReady.pixelSize);
+       semanticEvent(session, 'opened', { size: openingReady.pixelSize, capabilities: session.state.capabilities });
     },
     close(event, { shareStopped = false } = {}) { assertMain(event); return teardown('manual', shareStopped); },
     windowShareReady(event, input) {

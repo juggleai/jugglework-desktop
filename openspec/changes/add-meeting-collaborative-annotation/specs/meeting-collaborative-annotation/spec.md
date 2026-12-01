@@ -32,8 +32,17 @@
 - **WHEN** 服务端已接受场景而本机原生呈现失败
 - **THEN** 暂停协作输入并撤除不可信标注，不回滚其他作者权威操作，普通共享继续
 
+#### Scenario: Preview matches the drawing scale of the share
+- **WHEN** 参会者绘制，且共享视频经过缩放、留黑边或来自高 DPI 显示器
+- **THEN** 使用共享者绘制坐标系和参会者实际视频内容矩形缩放预览的位置与笔宽，不改变提交的笔宽或正式场景；工具栏色块保持正圆
+
 ### Requirement: Safe source lifecycle
 系统 SHALL 在平移时保留场景，最小化暂存并暂停，在实际宽高变化时关闭旧epoch并清本地／视频旧墨，保持同源共享；重开为空白新epoch。
+系统 SHALL 只允许共享者主动结束自己来源的协作标注；参会者退出绘制只影响自己的输入，不结束该来源的标注。关闭标注不停止视频共享。
+
+#### Scenario: Non-sharing host cannot end annotation
+- **WHEN** 主持人观看他人的共享，或旧客户端尝试以主持人权限关闭该来源
+- **THEN** Desktop 不显示关闭该来源的入口，服务端拒绝关闭请求且不改变来源状态
 
 #### Scenario: Delayed operation after resize
 - **WHEN** 旧epoch的操作或原生ACK在resize后到达

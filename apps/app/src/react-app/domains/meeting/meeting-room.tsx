@@ -376,7 +376,7 @@ export function MeetingRoomHost() {
                     {/* Remote shares only: the sharer annotates through the desktop overlay. */}
                     {t.id !== "share" && collabSession && m.participants[t.userId] ? (
                       <MeetingAnnotationStage tile={t} meetingId={m.id} chatroomId={collabSession.chatroomId} selfSessionId={collabSession.sessionId}
-                        owner={{ userId: t.userId, sessionId: m.participants[t.userId].sessionId }} onNotice={setMessage} isHost={m.hostId === uid} />
+                        owner={{ userId: t.userId, sessionId: m.participants[t.userId].sessionId }} onNotice={setMessage} />
                     ) : null}
                     <span className="tile-label">
                       {shareLabel(t.userId)} · {participantName(t.userId, m.participants[t.userId]?.name)}

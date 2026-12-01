@@ -8,8 +8,9 @@
 
 - 服务端排序、鉴权、去重与恢复；HTTP 为可靠路径，`jw:meeting-collab` 聊天室消息为非权威唤醒并以 2 秒轮询兜底，ZEGO 仍只传媒体；不使用 WebSocket／SSE。
 - `sourceId/sourceEpoch` 独立于本机 capture/native epoch。不同共享 tile 不共享操作日志。
-- 多作者操作代替整场景历史；本人 undo/delete，共享者 clear，主持人关闭。
+- 多作者操作代替整场景历史；本人 undo/delete，共享者 clear 或结束自身来源标注，主持人不因会议角色而获得对他人来源的关闭权限。
 - 网络接受和 native ACK 分离；正式笔迹只由共享者带入视频，接收端不能重复画全场景。
+- 来源宽高描述正式笔迹的坐标系（画布 CSS 像素或语义合成像素），不是编码视频尺寸；用实际视频内容矩形把该坐标系映射到本地预览。
 - 来源 resize 关闭旧 epoch、清墨但共享继续；暂时最小化暂停，可信同尺寸恢复。
 
 ## Risks

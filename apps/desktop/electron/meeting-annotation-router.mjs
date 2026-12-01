@@ -5,8 +5,10 @@ export function createMeetingAnnotationRouter({ legacy, semantic }) {
       const state = semantic.state(event);
       return state.selected ? state : legacy.state(event);
     },
-    open(event) {
-      return selected(event) ? semantic.open(event) : legacy.open(event);
+    open(event, expectedSpace) {
+      if (selected(event)) return semantic.open(event, expectedSpace);
+      if (expectedSpace) throw new Error('共享来源已改变，请重新开启标注');
+      return legacy.open(event);
     },
     async close(event, input) {
       await semantic.close(event, input);
@@ -18,7 +20,7 @@ export function createMeetingAnnotationRouter({ legacy, semantic }) {
     },
     writeSemantic: (event, input) => semantic.write(event, input),
     // Collaborative whole-screen / macOS window annotation lives on the legacy canvas.
-    collabStart: (event) => legacy.collabStart(event),
+    collabStart: (event, expectedSpace) => legacy.collabStart(event, expectedSpace),
     collabScene: (event, input) => legacy.collabScene(event, input),
   };
 }

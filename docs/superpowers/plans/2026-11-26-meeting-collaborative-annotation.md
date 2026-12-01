@@ -367,7 +367,7 @@ expect(normalizeVideoPoint({x:400,y:30}, {x:0,y:75,width:800,height:450})).toBeN
 - 结束原因：reducer 记录 close 事件的 `closeReason`，session 以它作为结束原因（原来固定为 `source-closed`），且关闭只报告一次。`collaboration/end-reason.ts` 把原因转为中文提示；共享者和参会者都会看到。参会者的笔画被拒时也有提示。
 - 参会者工具栏：绘制时显示 5 色选择和"撤销"。撤销目标取本人 `myUndo` 栈顶，没有可撤销操作或不可写时禁用（viewer-source 与组件测试，含变异检查）。
 - 参会者工具：`stage.ts` 支持笔、荧光笔、矩形、椭圆、箭头、橡皮。形状按起止角提交，拖动不足 3 像素不提交；橡皮复用 `annotationElementHitTest`，只删除本人且实际划过的元素，不提交空删除；切换工具、布局变化或失去写权限取消进行中的输入。绘制层的本地预览能画形状和荧光笔。（stage 14 个测试、组件 7 个测试，含变异检查）
-- 主持人结束他人标注：`viewer-source.hostClose()` 发送 `close{reason:"host"}`，权限由服务端判断，失败返回 false。会议主持人在别人的共享画面上看到"结束标注"按钮（即使参会者不可写也显示），失败有提示。三端测试覆盖：主持人关闭后参会者和共享者都结束、原因为 `host`；非主持人调用被拒、source 保持打开。测试替身服务新增 `hostSessionId`，只允许主持人以 `host` 原因关闭。
+- 历史实现：`viewer-source.hostClose()` 曾让主持人发送 `close{reason:"host"}`。2026-12-01 产品决定撤销这项权限；Desktop 删除主动调用及按钮，保留 `host` 结束事件兼容。服务端撤权另行交接，不能以 Desktop 的 UI 移除视为完成撤权。
 - 共享者清空沿用标注工具栏，协作模式下转为服务端 `clear`（canvas-binding 测试已覆盖）；共享者结束沿用"退出标注"。
 - 未完成：
   - "共享成功且 PUBLISHING 就绪才登记 source"：目前在用户打开标注时才登记，`getShareShape` 只在共享已发布时返回尺寸，效果等价；未单独接 screen picker。

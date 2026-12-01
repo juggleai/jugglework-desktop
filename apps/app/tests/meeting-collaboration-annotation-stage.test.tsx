@@ -11,7 +11,6 @@ let push: ((state: ViewerState) => void) | null = null;
 const submitted: unknown[] = [];
 const started: Array<{ owner: unknown }> = [];
 let stopped = 0;
-let hostCloseResult = true;
 let nextRevision = 0;
 let refreshed = 0;
 mock.module("../src/react-app/domains/meeting/collaboration/meeting-annotation-collab", () => ({
@@ -26,7 +25,6 @@ mock.module("../src/react-app/domains/meeting/collaboration/viewer-source", () =
     submitDetailed: async (operation: unknown) => { submitted.push(operation); return { outcome: "accepted", revision: ++nextRevision }; },
     refreshPresented: async () => { refreshed++; },
     undo: async () => { submitted.push("undo"); return "accepted"; },
-    hostClose: async () => { submitted.push("host-close"); return hostCloseResult; },
     stop() { stopped++; push = null; },
   }),
 }));
@@ -61,10 +59,9 @@ async function mount(owner = { userId: "ua", sessionId: "sess-a" }, shareTile = 
   const colors = () => renderer.root.findAll(n => n.type === "button" && n.props.className === "swatch");
   const tools = () => renderer.root.findAll(n => n.type === "button" && n.props.role === "radio" && n.props.className !== "swatch");
   const tool = (title: string) => tools().find(t => t.props.title === title)!;
-  const hostEnd = () => renderer.root.findAll(n => n.type === "button" && n.props.children === "结束标注")[0];
   const layer = () => renderer.root.findAll(n => n.props.className === "annotation-stage")[0];
   const emit = (state: ViewerState) => act(async () => { push?.(state); });
-  return { renderer, toggle, undo, colors, tools, layer, emit, labelled, hostEnd, tool };
+  return { renderer, toggle, undo, colors, tools, layer, emit, labelled, tool };
 }
 
 test("nothing is shown when the meeting does not use collaborative annotation", async () => {
@@ -210,6 +207,49 @@ const drawOneStroke = async (h: Awaited<ReturnType<typeof mount>>) => {
 };
 const previewLines = (h: Awaited<ReturnType<typeof mount>>) => h.renderer.root.findAll(n => n.type === "polyline").length;
 
+test.each([
+  { width: 800, height: 450, pen: 4, highlight: 16 },
+  { width: 1600, height: 900, pen: 2, highlight: 8 },
+  { width: 400, height: 225, pen: 8, highlight: 32 },
+])("preview uses the sharer's $width by $height drawing space, not the capture pixels", async ({ width, height, pen, highlight }) => {
+  submitted.length = 0;
+  videoSize = { videoWidth: 3200, videoHeight: 1800 };
+  const h = await mount(undefined, remoteTile);
+  try {
+    await h.emit({ ...ready(true), size: { width, height } });
+    await drawOneStroke(h);
+    await act(async () => { h.tool("荧光笔").props.onClick(); });
+    await act(async () => {
+      h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 200, currentTarget: { setPointerCapture() {} } });
+      h.layer().props.onPointerUp({ clientX: 300, clientY: 300 });
+    });
+    const svg = h.layer().findByType("svg");
+    const ink = svg.findByType("g");
+    const [sx, sy] = ink.props.transform.match(/scale\(([^)]+)\)/)[1].split(" ").map(Number);
+    expect(ink.findAllByType("polyline").map(node => [node.props.strokeWidth * sx, node.props.strokeWidth * sy]))
+      .toEqual([[pen, pen], [highlight, highlight]]);
+    expect(submitted).toEqual([
+      { type: "add", element: expect.objectContaining({ size: 4, highlight: false }) },
+      { type: "add", element: expect.objectContaining({ size: 4, highlight: true }) },
+    ]);
+  } finally {
+    await act(async () => { h.renderer.unmount(); });
+    videoSize = { videoWidth: 1600, videoHeight: 900 };
+  }
+});
+
+test("a window compositor with a different aspect ratio scales preview geometry on both axes", async () => {
+  videoSize = { videoWidth: 1600, videoHeight: 900 };
+  const h = await mount(undefined, remoteTile);
+  await h.emit({ ...ready(true), size: { width: 800, height: 900 } });
+  await drawOneStroke(h);
+  const svg = h.layer().findByType("svg");
+  const ink = svg.findByType("g");
+  expect(ink.props.transform).toBe("translate(0 75) scale(1 0.5)");
+  expect(ink.findByType("polyline").props.strokeWidth).toBe(4);
+  await act(async () => { h.renderer.unmount(); });
+});
+
 test("the local line stays until the sharer's presentedRevision reaches it, then gives way to the video", async () => {
   submitted.length = 0; nextRevision = 4;
   videoSize = { videoWidth: 1600, videoHeight: 900 };
@@ -222,6 +262,28 @@ test("the local line stays until the sharer's presentedRevision reaches it, then
   await h.emit(ready(true, false, 5));
   expect(previewLines(h)).toBe(0);                       // presented: the video carries it
   h.renderer.unmount();
+});
+
+test("a new source epoch clears the old preview and does not inherit its presented revision", async () => {
+  nextRevision = 98;
+  const h = await mount();
+  try {
+    await h.emit(ready(true, false, 98));
+    await drawOneStroke(h);
+    expect(previewLines(h)).toBe(1);
+
+    const newSource = { ...ready(false), key: { ...key, sourceEpoch: "ep2" } } as ViewerState;
+    await h.emit(newSource);
+    expect(previewLines(h)).toBe(0);
+    nextRevision = 0;
+    await h.emit({ ...newSource, writable: true } as ViewerState);
+    await drawOneStroke(h);
+    expect(previewLines(h)).toBe(1);
+    await h.emit({ ...newSource, writable: true, presentedRevision: 1 } as ViewerState);
+    expect(previewLines(h)).toBe(0);
+  } finally {
+    await act(async () => { h.renderer.unmount(); });
+  }
 });
 
 test("while a stroke waits for presentation the stage polls the sharer's presentedRevision, otherwise it does not", async () => {
@@ -345,32 +407,18 @@ test("the chosen tool is used: a rectangle drag submits a shape, the eraser dele
   await act(async () => { h.renderer.unmount(); });
 });
 
-test("only the host sees an end button; a failed close is reported", async () => {
-  const find = (r: TestRenderer.ReactTestRenderer) => r.root.findAll(n => n.type === "button" && n.props.children === "结束标注")[0];
-  const render = async (isHost: boolean, notices: string[]) => {
-    let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = TestRenderer.create(<MeetingAnnotationStage tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b"
-        owner={{ userId: "ua", sessionId: "sess-a" }} isHost={isHost} onNotice={m => notices.push(m)} />, {
-        createNodeMock: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }),
-      });
-    });
-    await act(async () => { push?.(ready(false)); });
-    return renderer;
-  };
-  const participant = await render(false, []);
-  expect(find(participant)).toBeUndefined();
-  await act(async () => { participant.unmount(); });
-
-  submitted.length = 0;
-  const notices: string[] = [];
-  const host = await render(true, notices);
-  // Visible even while participants may not draw.
-  expect(find(host)).toBeDefined();
-  hostCloseResult = false;
-  await act(async () => { find(host).props.onClick(); });
-  expect(submitted).toEqual(["host-close"]);
-  expect(notices).toEqual(["无法结束标注，请重试。"]);
-  hostCloseResult = true;
-  await act(async () => { host.unmount(); });
+test("a non-sharing host has only the drawing toggle before entering annotation", async () => {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  // An obsolete role prop must not restore the removed stop-for-everyone action.
+  const legacyProps = { isHost: true };
+  await act(async () => {
+    renderer = TestRenderer.create(<MeetingAnnotationStage {...legacyProps} tile={tile} meetingId="m1" chatroomId="room" selfSessionId="sess-b"
+      owner={{ userId: "ua", sessionId: "sess-a" }} />);
+  });
+  for (const writable of [false, true]) {
+    await act(async () => { push?.(ready(writable)); });
+    const buttons = renderer.root.findAll(n => n.type === "button");
+    expect(buttons.map(b => b.props.children)).toEqual([writable ? "标注" : "等待共享者允许标注"]);
+  }
+  await act(async () => { renderer.unmount(); });
 });
