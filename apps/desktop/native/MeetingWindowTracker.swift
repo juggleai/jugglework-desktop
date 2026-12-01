@@ -26,6 +26,40 @@ guard args.count >= 3, let windowID = UInt32(args[2]), windowID > 0 else { exit(
     return rect
 }
 
+func displayForWindow() -> CGDirectDisplayID? {
+    guard let rect = windowInfo().flatMap(frame) else { return nil }
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+    var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return nil }
+
+    // Both bounds are in Quartz global display coordinates; do not rescale by pixel density.
+    var bestDisplay: CGDirectDisplayID?
+    var bestArea: CGFloat = 0
+    for display in displays.prefix(Int(count)) where display != 0 {
+        let overlap = rect.intersection(CGDisplayBounds(display))
+        guard !overlap.isEmpty else { continue }
+        let area = overlap.width * overlap.height
+        guard area.isFinite, area > 0 else { continue }
+        if area > bestArea || (area == bestArea && display < (bestDisplay ?? .max)) {
+            bestArea = area
+            bestDisplay = display
+        }
+    }
+    return bestDisplay
+}
+
+// One-shot metadata query; exit before any Accessibility or annotation logic.
+if args[1] == "display" {
+    guard args.count == 3, args[2].utf8.allSatisfy({ (48...57).contains($0) }) else { exit(2) }
+    if let display = displayForWindow() {
+        emit(["displayId": display])
+    } else {
+        FileHandle.standardOutput.write(Data("null\n".utf8))
+    }
+    exit(0)
+}
+
 if args[1] == "inspect", args.count == 3 {
     guard let info = windowInfo(), let pid = ownerPID(info), pid > 0 else { exit(1) }
     emit(["pid": pid])

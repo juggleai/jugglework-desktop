@@ -825,8 +825,14 @@ export function readMeetingWindowState() {
 export function markMeetingMiniReady() {
   return invokeElectronHelper("meetingMiniReady");
 }
-export function setMeetingSharePresentation(sharing: boolean) {
-  return invokeElectronHelper("meetingSharePresentation", sharing);
+export function readMeetingShareCaptureId() {
+  return invokeElectronHelper("meetingShareCaptureId");
+}
+export function releaseMeetingShareCapture(captureId: string) {
+  return invokeElectronHelper("meetingShareCaptureRelease", captureId);
+}
+export function setMeetingSharePresentation(sharing: boolean, captureId?: string) {
+  return invokeElectronHelper("meetingSharePresentation", sharing, captureId);
 }
 
 export function listMeetingScreenSources(requestId: string) {

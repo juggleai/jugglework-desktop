@@ -683,7 +683,9 @@ export type DesktopCommandMap = {
   meetingMediaPermission: { args: [kind: "camera" | "microphone" | "screen", prompt?: boolean]; result: { granted: boolean; status: string; newlyGranted?: boolean } };
   meetingPrivacySettings: { args: [kind: "camera" | "microphone" | "screen"]; result: void };
   meetingMiniReady: { args: []; result: void };
-  meetingSharePresentation: { args: [sharing: boolean]; result: void };
+  meetingShareCaptureId: { args: []; result: string | null };
+  meetingShareCaptureRelease: { args: [captureId: string]; result: void };
+  meetingSharePresentation: { args: [sharing: boolean, captureId?: string]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
   /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */

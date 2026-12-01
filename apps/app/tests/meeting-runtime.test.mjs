@@ -476,12 +476,12 @@ test('screen sharing distinguishes capture failures and releases failed or late 
  }
 });
 
-async function windowShareRuntime(t) {
+async function windowShareRuntime(t, readCaptureId) {
  const adapterSource=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  const loadRuntime=source=>'data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64');
  const {MeetingMedia}=await import(loadRuntime(adapterSource.replace(/^import .* from "\.\/media-permission";$/m,'')));
  const {createWindowAnnotationReceiver}=await load('../src/react-app/domains/meeting/window-annotation-events.ts');
- const listeners=new Map(), started=[], stopped=[], destroyed=[], disposed=[], readiness=[];
+  const listeners=new Map(), started=[], stopped=[], destroyed=[], disposed=[], readiness=[], releasedCaptures=[];
  const storeSource=await fs.readFile(new URL('../src/react-app/domains/meeting/store.ts',import.meta.url),'utf8');
  const meeting={id:'m',status:'live',hostId:'u',version:1,participants:{u:{sessionId:'s'}}};
  class Stream {
@@ -511,7 +511,9 @@ async function windowShareRuntime(t) {
   meetingAPI:{join:async()=>({meeting,roomId:'r',userId:'u',sessionId:'s',userName:'Local',appId:1,token:'test',chatroomId:'chat'})},
   meetingScope:()=> 'org', acquireMediaSession(){}, releaseMediaSession(){},
   joinMeetingChatroom:async()=>({leave:async()=>{},signal:async()=>{}}),
-  readMeetingDesktopConfig:async()=>({enabled:true,appId:1,filePath:'/test/meeting.json'}),
+   readMeetingDesktopConfig:async()=>({enabled:true,appId:1,filePath:'/test/meeting.json'}),
+   readMeetingShareCaptureId:readCaptureId ?? (async()=>capture.id),
+   releaseMeetingShareCapture:async id=>{releasedCaptures.push(id);},
   readMeetingWindowShareTarget:async()=>({captureId:capture.id,kind:'window',sourceId:'window:1:0',windowId:1,pid:1}),
   createWindowShareCompositor:async stream=>{
    assert.equal(stream.getVideoTracks()[0],capture.raw);
@@ -558,7 +560,7 @@ async function windowShareRuntime(t) {
   assert.match(started.at(-1).id,/_screen$/);
   return {...current,request,publication:started.at(-1)};
  };
- return {start, queueState, readiness, stopped, destroyed, disposed, state:useMeetingStore.getState};
+  return {start, queueState, readiness, stopped, destroyed, disposed, releasedCaptures, state:useMeetingStore.getState};
 }
 
 test('composited window readiness waits for PUBLISHING on the local screen stream', {timeout:1000}, async t=>{
@@ -573,7 +575,34 @@ test('composited window readiness waits for PUBLISHING on the local screen strea
  rtc.queueState(share.publication.id,'PUBLISHING')();
  await share.request;
   assert.deepEqual(rtc.readiness,[{captureId:'first-window',ready:true,pixelSize:{width:640,height:400}}]);
- assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],share.output);
+  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],share.output);
+  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').captureId,'first-window');
+  share.raw.dispatchEvent(new Event('ended'));
+  assert.deepEqual(rtc.releasedCaptures,['first-window']);
+});
+
+test('a stalled location lookup does not prevent publication or attach a late ID to the share', {timeout:1000}, async t=>{
+ let reply;
+ const rtc=await windowShareRuntime(t,()=>new Promise(resolve=>{reply=resolve;}));
+ const timers=new Map(), realSet=globalThis.setTimeout, realClear=globalThis.clearTimeout;
+ globalThis.setTimeout=(fn,delay)=>{const timer=Symbol();timers.set(timer,{fn,delay});return timer;};
+ globalThis.clearTimeout=timer=>{timers.delete(timer);};
+ t.after(()=>{globalThis.setTimeout=realSet;globalThis.clearTimeout=realClear;});
+ const starting=rtc.start('source','screen');
+ await Promise.resolve();
+ await Promise.resolve();
+ const deadline=[...timers].find(([, {delay}])=>delay===500);
+ assert.ok(deadline);
+ timers.delete(deadline[0]);
+ deadline[1].fn();
+ const share=await starting;
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ assert.equal(rtc.state().tiles[0].captureId,undefined);
+ reply('source');
+ await Promise.resolve();
+ assert.deepEqual(rtc.releasedCaptures,['source']);
+ assert.equal(rtc.state().tiles[0].captureId,undefined);
 });
 
 for (const kind of ['screen','whiteboard']) {
@@ -587,7 +616,8 @@ for (const kind of ['screen','whiteboard']) {
   assert.deepEqual(rtc.state().tiles,[]);
   rtc.queueState(share.publication.id,'PUBLISHING')();
   await share.request;
-  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream,share.publication.stream);
+   assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream,share.publication.stream);
+   assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').captureId,kind==='screen'?'source':undefined);
   assert.deepEqual(rtc.readiness,[]);
  });
 
@@ -602,8 +632,9 @@ for (const kind of ['screen','whiteboard']) {
    assert.ok(!rtc.state().error.includes(secret));
    assert.equal(rtc.state().whiteboard,null);
   } else await assert.rejects(share.request,error=>/共享发布失败.*1102018/.test(error.message)&&!error.message.includes(secret));
-  assert.deepEqual(rtc.state().tiles,[]);
-  assert.equal(share.raw.readyState,'ended');
+   assert.deepEqual(rtc.state().tiles,[]);
+   assert.deepEqual(rtc.releasedCaptures,kind==='screen'?['source']:[]);
+   assert.equal(share.raw.readyState,'ended');
   assert.deepEqual(rtc.destroyed,[share.publication.stream]);
   assert.deepEqual(rtc.stopped,[share.publication.id]);
  });

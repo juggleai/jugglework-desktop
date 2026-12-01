@@ -191,6 +191,48 @@ test('choosing a whole screen records its display; windows and cancels do not', 
   id = f.start(); await f.picker.choose(f.event, id, null); assert.equal(f.picker.sharedDisplayId(), null);
 });
 
+test('toolbar location uses the confirmed source without requiring window annotation identity', async () => {
+  const f = fixture({ platform: 'win32', getDisplays: () => [{ id: 0 }, { id: 7 }] });
+  f.setSources([
+    { id: 'screen:1:0', display_id: '7' }, { id: 'screen:2:0', display_id: '' },
+    { id: 'window:9007199254740993:0' }, { id: 'window:18446744073709551616:0' },
+  ]);
+  const choose = async source => {
+    const id = f.start();
+    assert.equal(f.picker.readCaptureId(f.event), null);
+    await f.picker.list(f.event, id);
+    assert.equal(f.picker.readCaptureId(f.event), null);
+    await f.picker.choose(f.event, id, source);
+    assert.equal(f.picker.readCaptureId(f.event), source === null ? null : id);
+    assert.equal(f.picker.sourceForCapture('stale'), null);
+    assert.throws(() => f.picker.readCaptureId({ ...f.event, senderFrame: {} }));
+    return f.picker.sourceForCapture(id);
+  };
+  assert.deepEqual(await choose('screen:1:0'), { kind: 'screen', displayId: 7 });
+  assert.equal(await choose('screen:2:0'), null, 'an empty display id is not display 0');
+  const first = await choose('window:9007199254740993:0');
+  assert.deepEqual(first, { kind: 'window', windowId: '9007199254740993' });
+  assert.equal(f.picker.readSharedWindow(f.event), null, 'does not authorize annotation on the window');
+  assert.notEqual(await choose('window:9007199254740993:0'), first, 'reselecting the same window is a new share');
+  assert.equal(await choose('window:18446744073709551616:0'), null);
+  assert.equal(await choose(null), null);
+});
+
+test('releasing or closing a capture revokes only its toolbar location', async () => {
+  const f = fixture();
+  const select = async () => { const id = f.start(); await f.picker.list(f.event, id); await f.picker.choose(f.event, id, 'window:2:0'); return id; };
+  const first = await select();
+  const next = await select();
+  assert.equal(f.picker.releaseCapture(f.event, first), false);
+  assert.equal(f.picker.readCaptureId(f.event), next);
+  assert.equal(f.picker.releaseCapture(f.event, next), true);
+  assert.equal(f.picker.sourceForCapture(next), null);
+  const last = await select();
+  f.meeting.emit('closed');
+  assert.equal(f.picker.sourceForCapture(last), null);
+  assert.equal(f.picker.readCaptureId(f.event), null);
+});
+
 test('a verified window is bound to the current capture and readable only by the application main frame', async () => {
   const f = fixture({ resolveWindowIdentity: async id => id === 2 ? { pid: 812 } : null });
   const id = f.start();

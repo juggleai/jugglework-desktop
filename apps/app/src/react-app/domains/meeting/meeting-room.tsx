@@ -190,7 +190,9 @@ export function MeetingRoomHost() {
     catch (error) { setMessage(error instanceof Error ? error.message : "设备切换失败"); }
     finally { if (request === deviceRequest.current) setDeviceBusy(false); }
   }
-  const sharing = s.tiles.some((t) => t.id === "share");
+  const localShare = s.tiles.find((t) => t.id === "share");
+  const sharing = !!localShare;
+  const shareCaptureId = localShare?.captureId;
   // The local whiteboard replaces the local share preview in the stage.
   const localWhiteboard = s.whiteboard;
   const [whiteboardPopup, setWhiteboardPopup] = useState<Window | null>(null);
@@ -206,8 +208,8 @@ export function MeetingRoomHost() {
   }, [localWhiteboard]);
   useEffect(() => {
     if (!miniPopup || !window.__JUGGLEWORK_ELECTRON__?.invokeDesktop) return;
-    void setMeetingSharePresentation(sharing).catch(e => setMessage(e.message));
-  }, [sharing, miniPopup]);
+    void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
+  }, [sharing, shareCaptureId, miniPopup]);
   const canShareWhiteboard = !!window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
   // Only a whole-screen share (decided by the main process) offers annotation.
   const annotation = useMeetingAnnotation(sharing && !localWhiteboard && s.shareKind === "screen", setMessage);

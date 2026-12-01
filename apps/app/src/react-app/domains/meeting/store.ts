@@ -2,7 +2,7 @@ import { ensureMeetingMediaPermissions } from "./media-permission";
 import { withMeetingDeviceDeadline } from "./device-operation";
 import { meetingDiagnostic, meetingDiagnosticError, meetingDiagnosticStep } from "./diagnostics";
 import { acceptDeviceState, type MeetingShareKind, type MemberDeviceState } from "./device-state";
-import { openMeetingWhiteboard, readMeetingDesktopConfig, readMeetingWindowShareTarget, setMeetingWindowShareReady } from "@/app/lib/desktop";
+import { openMeetingWhiteboard, readMeetingDesktopConfig, readMeetingShareCaptureId, readMeetingWindowShareTarget, releaseMeetingShareCapture, setMeetingWindowShareReady } from "@/app/lib/desktop";
 import { createWindowShareCompositor } from "./window-share-compositor";
 import { createWindowAnnotationReceiver } from "./window-annotation-events";
 import { attachMeetingSemanticAnnotation } from "./meeting-semantic-annotation-events";
@@ -313,13 +313,14 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       set({ shareKind: "screen" });
       const owner = media;
       let captureId: string | undefined;
-      const request = owner.startShare(devices, window.__JUGGLEWORK_ELECTRON__?.invokeDesktop ? async capture => {
+      const desktop = window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
+      const request = owner.startShare(devices, desktop ? async capture => {
         const target = await readMeetingWindowShareTarget();
         if (!target) return;
         const compositor = await createWindowShareCompositor(capture);
         captureId = target.captureId;
         return { captureId, compositor };
-      } : undefined);
+      } : undefined, desktop ? { read: readMeetingShareCaptureId, release: releaseMeetingShareCapture } : undefined);
       screenShareRequest = request;
       try {
         await request;

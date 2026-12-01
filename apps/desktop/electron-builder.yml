@@ -48,6 +48,7 @@ asarUnpack:
   - node_modules/.pnpm/@lydell+node-pty*/**
   - node_modules/node-pty/**
 npmRebuild: true
+beforePack: scripts/electron-before-pack-windows.cjs
 afterPack: scripts/electron-after-pack.cjs
 afterSign: scripts/electron-after-sign.cjs
 mac:
@@ -152,6 +153,10 @@ linux:
 win:
   icon: resources/icons/icon.ico
   extraResources:
+    - from: .dev-helpers/window-display/${arch}
+      to: helpers
+      filter:
+        - MeetingWindowDisplayWindows.exe
     - from: resources/sidecars
       to: sidecars
       filter:

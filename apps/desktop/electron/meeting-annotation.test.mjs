@@ -142,8 +142,9 @@ test("Windows whole-screen annotation restores the full display before showing a
 });
 
 test("Windows whole-screen annotation keeps display bounds updated during loading without exposing a drawing space early", async () => {
+  /** @type {() => void} */
   let finishLoading;
-  const loaded = new Promise(resolve => { finishLoading = resolve; });
+  const loaded = new Promise(resolve => { finishLoading = () => resolve(undefined); });
   const f = fixture({ platform: "win32", beforePageLoaded: () => loaded });
   const opening = f.annotation.open(f.fromMain);
   f.displays[0] = { ...f.displays[0], bounds: { x: 0, y: 0, width: 1728, height: 1117 } };

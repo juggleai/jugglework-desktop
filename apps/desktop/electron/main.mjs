@@ -9,6 +9,7 @@ import { createWhiteboardStore } from "./whiteboard-store.mjs";
 import { createWhiteboardCommands } from "./whiteboard-ipc.mjs";
 import { installMeetingDiagnostics } from "./meeting-diagnostics.mjs";
 import { installMeetingCompactWindow } from "./meeting-compact-window.mjs";
+import { createWindowDisplayLocator } from "./meeting-window-display.mjs";
 import { installMainWindowRecovery } from "./main-window-recovery.mjs";
 import { installRuntimeHealthMonitor } from "./runtime-health-monitor.mjs";
 import { readMeetingConfig } from "./meeting-config.mjs";
@@ -978,11 +979,16 @@ const meetingWhiteboard = createWhiteboardCommands({
   getMainWindow: () => mainWindow,
   getMeetingWindow: () => meetingWindow,
 });
+const meetingTrackerPath = app.isPackaged ? path.join(process.resourcesPath, "helpers/MeetingWindowTracker")
+  : path.resolve(__dirname, "../resources/helpers/MeetingWindowTracker");
 const meetingWindowTracker = process.platform === "darwin" && process.env.JUGGLEWORK_WINDOW_ANNOTATION === "1"
-  ? createMeetingWindowTracker({ helperPath: app.isPackaged
-    ? path.join(process.resourcesPath, "helpers/MeetingWindowTracker")
-    : path.resolve(__dirname, "../resources/helpers/MeetingWindowTracker") })
-  : null;
+  ? createMeetingWindowTracker({ helperPath: meetingTrackerPath }) : null;
+const windowDisplayHelperPath = process.platform === 'darwin' ? meetingTrackerPath : process.platform === 'win32'
+  ? (app.isPackaged ? path.join(process.resourcesPath, 'helpers/MeetingWindowDisplayWindows.exe')
+    : path.resolve(__dirname, '../.dev-helpers/window-display', process.arch, 'MeetingWindowDisplayWindows.exe')) : undefined;
+const locateWindowDisplay = createWindowDisplayLocator({ platform: process.platform, helperPath: windowDisplayHelperPath, screen: {
+  getAllDisplays: () => screen.getAllDisplays(), screenToDipPoint: point => screen.screenToDipPoint(point),
+} });
 const windowsAnnotationDev = createWindowsAnnotationDev({ platform: process.platform, arch: process.arch,
   isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_WINDOW_ANNOTATION, desktopRoot: path.resolve(__dirname, '..') });
 const semanticOverlaySelected = semanticOverlayDevEnabled({ platform: process.platform, arch: process.arch,
@@ -2586,9 +2592,14 @@ const desktopCommandHandlers = {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可初始化会议小窗");
     meetingCompact?.markReady();
   },
-  "meetingSharePresentation": async (event, sharing) => {
-    if (event.sender !== mainWindow?.webContents || typeof sharing !== 'boolean') throw new Error('Invalid meeting presentation request');
-    meetingCompact?.setSharing(sharing);
+  "meetingShareCaptureId": async (event) => meetingScreenPicker.readCaptureId(event),
+  "meetingShareCaptureRelease": async (event, captureId) => { meetingScreenPicker.releaseCapture(event, captureId); },
+  "meetingSharePresentation": async (event, sharing, captureId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
+        typeof sharing !== 'boolean' || (captureId !== undefined && (typeof captureId !== 'string' || !sharing)))
+      throw new Error('Invalid meeting presentation request');
+    if (captureId !== undefined && captureId !== meetingScreenPicker.readCaptureId(event)) return;
+    meetingCompact?.setSharing(sharing, meetingScreenPicker.sourceForCapture(captureId));
   },
   "meetingWindowState": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可读取会议窗口状态");
@@ -3641,7 +3652,14 @@ async function createMainWindow() {
       child.on("closed", () => { if (meetingWindow === child) { meetingWindow = null; meetingCompact = null; } });
     } else {
       meetingMiniWindow = child;
-      if (meetingWindow) meetingCompact = installMeetingCompactWindow(mainWindow, meetingWindow, child, (bounds) => screen.getDisplayMatching(bounds).workArea);
+      if (meetingWindow) meetingCompact = installMeetingCompactWindow(mainWindow, meetingWindow, child,
+        bounds => {
+          const display = screen.getDisplayMatching(bounds);
+          return (screen.getAllDisplays().some(connected => connected.id === display.id) ? display : screen.getPrimaryDisplay()).workArea;
+        }, { screen, locateWindowDisplay,
+          isCurrentSource: meetingScreenPicker.isCurrentSource,
+          getDisplay: id => screen.getAllDisplays().find(display => display.id === id),
+          getDisplays: () => screen.getAllDisplays() });
       child.on("closed", () => { if (meetingMiniWindow === child) meetingMiniWindow = null; });
     }
     child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
