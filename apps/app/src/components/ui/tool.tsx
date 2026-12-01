@@ -20,6 +20,7 @@ import {
   useChatMcpReconnectStore,
 } from "@/components/tools/mcp-reconnect-state"
 import { getToolActivityLabel, isToolPartInFlight } from "@/lib/tool-activity"
+import { isTaskToolPart } from "@/lib/build-in-tools"
 import { cn } from "@/lib/utils"
 import { toolIcon } from "@/components/tools/tool-icon"
 import {
@@ -273,7 +274,7 @@ const Tool = ({
               {errorAttribution.label}
             </span>
           ) : null}
-          <ChevronRight className="ml-auto size-4 shrink-0 opacity-0 transition-[opacity,transform] group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:opacity-100 group-data-panel-open/trigger:rotate-90" />
+          <ChevronRight className={cn("size-4 shrink-0 opacity-0 transition-[opacity,transform] group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:opacity-100 group-data-panel-open/trigger:rotate-90", !isTaskToolPart(toolPart) && "ml-auto")} />
         </CollapsibleTrigger>
         {reconnectAction && onReconnect ? (
           <Button
