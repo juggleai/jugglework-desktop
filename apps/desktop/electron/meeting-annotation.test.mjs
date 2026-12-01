@@ -24,7 +24,7 @@ function fakeWindow(options) {
     setContentProtection(flag) { win.protected = flag; },
     setIgnoreMouseEvents(flag, opts) { win.ignore = [flag, opts?.forward === true]; },
     focusableCalls: [], setFocusable(flag) { win.focusableCalls.push(flag); win.focusable = flag; },
-    showInactive() { win.visible = true; }, show() { win.visible = true; }, hide() { win.visible = false; },
+    showInactive() { win.boundsAtShow = { ...win.bounds }; win.visible = true; }, show() { win.visible = true; }, hide() { win.visible = false; },
     moveAbove(id) { win.above = id; win.relativeMoves++; }, relativeMoves: 0,
     getMediaSourceId() { return `window:${win.nativeId}:0`; },
     async loadURL() {},
@@ -40,7 +40,7 @@ function fakeWindow(options) {
 
 function fixture({ displays = [{ id: 1, bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 25, width: 1512, height: 957 } },
   { id: 3, bounds: { x: -237, y: -1080, width: 1920, height: 1080 }, workArea: { x: -237, y: -1055, width: 1920, height: 1055 } }],
-  shared = 1, platform = "darwin", windowShare = false, initialSample = null,
+  shared = 1, platform = "darwin", windowShare = false, initialSample = null, clampCanvasOnCreate = false, beforePageLoaded = async () => {},
   placeWindowCanvas = /** @type {Parameters<typeof createMeetingAnnotation>[0]['placeWindowCanvas']} */ (undefined) } = {}) {
   const created = [], handlers = {}, listeners = {};
   const screen = Object.assign(new EventEmitter(), { getAllDisplays: () => displays });
@@ -51,9 +51,18 @@ function fixture({ displays = [{ id: 1, bounds: { x: 0, y: 0, width: 1512, heigh
   const samples = [], orderLost = [], overlayIds = [];
   let stops = 0;
   const annotation = createMeetingAnnotation({
-    BrowserWindow: function (options) { const w = fakeWindow(options); w.nativeId = 100 + created.length; created.push(w); return w; },
+    BrowserWindow: function (options) {
+      const w = fakeWindow(options);
+      if (clampCanvasOnCreate && created.length === 0) {
+        const area = displays.find(d => d.id === sharedDisplay)?.workArea;
+        if (area) w.bounds = { ...area };
+      }
+      w.nativeId = 100 + created.length;
+      created.push(w);
+      return w;
+    },
     screen, ipcMain, preloadPath: "/p.cjs",
-    loadPage: async (win, view) => { win.view = view; },
+    loadPage: (win, view) => { win.view = view; return beforePageLoaded(); },
     getMainWindow: () => main, getMeetingWindow: () => meeting,
     getSharedDisplayId: () => sharedDisplay, clearShared: () => { sharedDisplay = null; }, platform,
     getSharedWindow: () => target,
@@ -119,6 +128,35 @@ test("open covers the full bounds of the shared display; toolbar is protected an
   assert.equal(granted, false);
 });
 
+test("Windows whole-screen annotation restores the full display before showing a canvas clamped at construction", async () => {
+  const f = fixture({ platform: "win32", clampCanvasOnCreate: true, shared: 3, displays: [
+    { id: 1, bounds: { x: 0, y: 0, width: 1280, height: 800 }, workArea: { x: 0, y: 0, width: 1280, height: 800 } },
+    { id: 3, bounds: { x: -1920, y: -100, width: 1920, height: 1200 }, workArea: { x: -1920, y: -52, width: 1920, height: 1152 } },
+  ] });
+  await f.annotation.open(f.fromMain);
+
+  assert.deepEqual(canvasOf(f).boundsAtShow, { x: -1920, y: -100, width: 1920, height: 1200 });
+  assert.deepEqual(f.annotation.state(f.fromMain).drawingSpace?.size, { width: 1920, height: 1200 });
+  assert.deepEqual(canvasOf(f).ignore, [true, true]);
+  assert.deepEqual(toolbarOf(f).boundsAtShow, { x: -1260, y: -40, width: 600, height: 52 });
+});
+
+test("Windows whole-screen annotation keeps display bounds updated during loading without exposing a drawing space early", async () => {
+  let finishLoading;
+  const loaded = new Promise(resolve => { finishLoading = resolve; });
+  const f = fixture({ platform: "win32", beforePageLoaded: () => loaded });
+  const opening = f.annotation.open(f.fromMain);
+  f.displays[0] = { ...f.displays[0], bounds: { x: 0, y: 0, width: 1728, height: 1117 } };
+  f.screen.emit("display-metrics-changed", {}, f.displays[0], ["bounds"]);
+  assert.equal(canvasOf(f).visible, false);
+  assert.equal(f.annotation.state(f.fromMain).drawingSpace, undefined);
+  finishLoading();
+  await opening;
+
+  assert.deepEqual(canvasOf(f).boundsAtShow, { x: 0, y: 0, width: 1728, height: 1117 });
+  assert.deepEqual(f.annotation.state(f.fromMain).drawingSpace?.size, { width: 1728, height: 1117 });
+});
+
 const tool = (name, color = "#ef4444") => ({ type: "tool", tool: { tool: name, color, size: 4 } });
 test("legacy collaboration exposes the actual frameless canvas content in CSS pixels", async () => {
   const f = fixture(); // 1512×982 logical display; capture can be 3024×1964.
@@ -177,6 +215,7 @@ test("Windows shares the borderless session lifecycle and withdraws ink when pla
   await opening;
   const canvas = canvasOf(f);
   assert.deepEqual(f.created, [canvas, toolbarOf(f)]);
+  assert.deepEqual(canvas.boundsAtShow, sample.bounds, "single-window annotation keeps the tracked window bounds");
   assert.equal(calls[0][0], canvas);
   assert.equal(calls[0][1].captureId, "capture-1");
   assert.equal(canvas.relativeMoves, 0, "do not fall back to Electron moveAbove on Windows");

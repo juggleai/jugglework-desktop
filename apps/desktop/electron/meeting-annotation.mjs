@@ -452,6 +452,13 @@ export function createMeetingAnnotation({ BrowserWindow, screen, ipcMain, preloa
     await Promise.all([loadPage(canvas, "canvas"), loadPage(toolbar, "toolbar")]);
     // Closed while loading: never reveal stale windows.
     if (session !== current || !live(canvas) || !live(toolbar)) { if (session === current) teardown(); return; }
+    if (platform === 'win32' && !windowTarget) {
+      // Electron's constructor can shrink the canvas to the work area. Use the
+      // latest full display bounds before showing it or exposing its drawing size.
+      const currentDisplay = display(displayId);
+      if (!currentDisplay) throw new Error("被共享的屏幕已断开");
+      canvas.setBounds(currentDisplay.bounds);
+    }
     current.shown = true;
     if (!current.hidden) await showLayers(current);
     if (session !== current) return;
