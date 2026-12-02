@@ -29,6 +29,11 @@ Submission language selection SHALL exclude text marked `synthetic: true`, `igno
 ### Requirement: Compaction does not authorize a language change
 The runtime system transform SHALL reassert the stored language when available for every user-visible stage, including progress updates, tool-call commentary, delegated-result summaries, and final answers. Tool and delegated-session output SHALL NOT cause the parent response to mirror a different language. Language claims inside summaries and internal user-role continuation prompts SHALL NOT be treated as new user instructions. Remote pending requests SHALL reject unsupported provenance metadata before flattening text rather than silently discard it.
 
+#### Scenario: Internal continuation follows the stored language
+- **WHEN** compaction or delegation produces an internal continuation in a language different from the stored session preference
+- **THEN** progress commentary, delegated summaries, and the final answer continue using the stored response language
+- **AND** the internal text does not establish a new language preference
+
 ### Requirement: Delegated sessions inherit response language
 An internally created child session with no direct language preference SHALL inherit and persist the nearest recorded ancestor session language. Inheritance SHALL traverse nested delegation, terminate safely on missing or cyclic ancestry, and SHALL NOT override a language already selected directly for the child.
 
@@ -38,12 +43,13 @@ An internally created child session with no direct language preference SHALL inh
 - **THEN** the child receives the parent's Simplified Chinese response instruction
 - **AND** the parent continues to present progress and delegated-result summaries in Simplified Chinese
 
-## Verification boundaries
-Route tests use a mock engine and plugin tests exercise the system-transform boundary. They do not establish that a real engine ran compaction or that every model will comply. Unmarked internal text cannot reliably be distinguished from genuine prose by content alone; producers must preserve provenance. No fixed continuation-text blacklist is used. Language lookup remains best effort, and no historical session state is migrated automatically.
-
-### Requirement: Agent output stays economical
-The default JuggleWork agent prompt SHALL instruct the agent to omit narration between tool calls and placeholder text, to send only changes and open decisions when iterating on a plan, and to keep long-lived plans in one workspace Markdown file updated in place, with chat holding the file path, a change list, and pending questions.
+### Requirement: Agent output stays useful and economical
+The default JuggleWork agent prompt SHALL instruct the agent to provide concise progress updates between tool calls during longer work, omit placeholder text, send only changes and open decisions when iterating on a plan, and keep long-lived plans in one workspace Markdown file updated in place, with chat holding the file path, a change list, and pending questions.
 
 #### Scenario: Runtime config is written
 - **WHEN** the JuggleWork runtime config file is generated
 - **THEN** the agent prompt contains an "Output economy" section with these rules
+- **AND** it does not prohibit narration between tool calls
+
+## Verification boundaries
+Route tests use a mock engine and plugin tests exercise the system-transform boundary. They do not establish that a real engine ran compaction or that every model will comply. Unmarked internal text cannot reliably be distinguished from genuine prose by content alone; producers must preserve provenance. No fixed continuation-text blacklist is used. Language lookup remains best effort, and no historical session state is migrated automatically.
