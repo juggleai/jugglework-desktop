@@ -207,6 +207,7 @@ const sessionTimeSchema = z.object({
 const sessionInfoSchema = z.object({
   id: z.string(),
   title: z.string().nullish(),
+  parentID: z.string().nullish(),
   time: sessionTimeSchema.optional(),
 }).passthrough();
 
@@ -252,7 +253,7 @@ const JUGGLEWORK_AGENT_SURFACE_INSTRUCTION =
   `## JuggleWork app context
 Use jugglework_context when the request depends on the current JuggleWork screen, open tabs, split view, focused pane, sidebar, side panel, settings panel, or available app actions.
 Each affordance declares its effects and executor. Use jugglework_query only for side-effect-free affordances whose executor is JuggleWork. Use jugglework_execute for JuggleWork commands without activating the desktop window. If executor names another tool, call that exact tool instead.
-Reading another session does not require opening it. Prefer session.search then session.read for transcript questions; use session.create for new chats and a UI command only when the user asks to navigate.
+Reading another session does not require opening it. Prefer session.search then session.read for transcript questions. session.create creates independent user-visible top-level chats: call it only when the user explicitly asks to create new chats or sessions. Never use session.create for internal delegation, parallel research, or task decomposition; use the task tool for internal subtasks. Use a UI command only when the user asks to navigate.
 To open settings or navigate the app, use jugglework_execute with ids from jugglework_context such as settings.panel.open — never browser_* tools for the JuggleWork app itself.`;
 
 const JUGGLEWORK_BROWSER_INSTRUCTION =
@@ -1218,6 +1219,16 @@ async function resolveContextWorkspace(workspaceId: string | undefined, context:
 
 async function createJuggleWorkSessions(rawArgs: unknown, context: OpenCodeContext): Promise<object> {
   const args = sessionCreateArgsSchema.parse(rawArgs);
+  if (!context.sessionID?.trim()) {
+    throw new Error("session.create requires a calling session so JuggleWork can verify that it is user-visible.");
+  }
+  const callingWorkspace = await resolveContextWorkspace(undefined, context);
+  const callingSession = await readWorkspaceSession(callingWorkspace, context.sessionID);
+  if (callingSession.parentID?.trim()) {
+    throw new Error(
+      "A delegated child session cannot create user-visible top-level chats. Use the task tool for internal delegation.",
+    );
+  }
   const workspace = await resolveContextWorkspace(args.workspaceId, context);
   const results = await Promise.all(args.sessions.map(async (session): Promise<CreatedJuggleWorkSessionResult | FailedJuggleWorkSessionResult> => {
     try {

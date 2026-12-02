@@ -223,4 +223,19 @@ test("macOS uses the selected app identity/keychain, records signed bytes before
     run: () => ({ status: 0 }),
     signApp() { signed = true; },
   }), /Bundled Bun SHA-256 is not trusted/);
+
+  await assert.rejects(
+    signMacApplication(options, {
+      ...toonDependencies,
+      run(_command, args) {
+        fs.appendFileSync(args.at(-1), "signed-again");
+        return { status: 0 };
+      },
+      signApp(received) {
+        fs.appendFileSync(path.join(root, f.manifest.binary), "unexpected-resign");
+        return received;
+      },
+    }),
+    /Office SDK 校验失败/,
+  );
 });

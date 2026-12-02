@@ -107,7 +107,7 @@ function sessionContribution(): JuggleWorkFeatureContribution {
         id: "session.create",
         kind: "command",
         title: "Create sessions",
-        description: "Create and start one or more sessions without navigating away.",
+        description: "Create and start independent user-visible top-level sessions only when the user explicitly asks for new chats. Never use for internal delegation or parallel research; use the task tool instead.",
         provider,
         arguments: [argument("sessions", "array", true, "Session titles and self-contained prompts.")],
         effects: writeEffects,

@@ -19,6 +19,10 @@ describe("JuggleWork provider adapters", () => {
       effects: { data: "read", ui: "none", external: false },
       executor: { kind: "jugglework" },
     });
+    expect(
+      contributions.flatMap((contribution) => contribution.affordances)
+        .find((affordance) => affordance.id === "session.create")?.description,
+    ).toContain("user-visible top-level sessions");
     for (const contribution of contributions) {
       expect(juggleworkFeatureContributionSchema.safeParse(contribution).success).toBe(true);
     }

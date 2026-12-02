@@ -63,6 +63,18 @@ Interaction aggregation SHALL NOT expose child sessions as top-level desktop ses
 - **WHEN** a parent presents an interaction from a hidden child
 - **THEN** the child SHALL remain absent from top-level session navigation while the interaction remains actionable
 
+### Requirement: Agent-created top-level sessions require explicit user intent
+The agent-facing top-level session creation affordance SHALL be described and enforced as a user-visible navigation action, not an internal delegation primitive. A hidden child or nested descendant session MUST NOT create independent top-level sessions. Internal parallel work SHALL use the delegated task mechanism so descendants retain their authoritative parent relationship.
+
+#### Scenario: Descendant attempts parallel research through top-level session creation
+- **WHEN** a delegated child invokes the top-level session creation affordance for an internal subtask
+- **THEN** the request is rejected before any top-level session is created
+- **AND** the result directs the agent to use the delegated task mechanism
+
+#### Scenario: User explicitly requests independent chats
+- **WHEN** the user asks a user-visible root session to create one or more independent chats
+- **THEN** the root session MAY create those top-level sessions without navigating away
+
 ### Requirement: Local and remote interaction views use consistent ownership
 Local desktop and remote-control interaction projections SHALL resolve the same root owner and originating target for descendant interactions.
 

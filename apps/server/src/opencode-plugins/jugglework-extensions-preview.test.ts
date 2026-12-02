@@ -85,6 +85,8 @@ function startFakeJuggleWorkServer(options: { createSkillAvailable?: boolean; re
   const sessionAlpha = { id: "ses_alpha", title: "Alpha planning", time: { created: 100, updated: 300 } };
   const sessionBeta = { id: "ses_beta", title: "Neon backlog", time: { created: 50, updated: 200 } };
   const sessionArchive = { id: "ses_archive", title: "Archive decisions", time: { created: 10, updated: 100 } };
+  const sessionOrigin = { id: "ses_origin", title: "Current chat", time: { created: 20, updated: 200 } };
+  const sessionChild = { id: "ses_child", title: "Delegated research", parentID: "ses_origin", time: { created: 30, updated: 200 } };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -174,6 +176,8 @@ function startFakeJuggleWorkServer(options: { createSkillAvailable?: boolean; re
       if (url.pathname === "/workspace/ws_1/sessions/ses_alpha") return Response.json({ item: sessionAlpha });
       if (url.pathname === "/workspace/ws_1/sessions/ses_beta") return Response.json({ item: sessionBeta });
       if (url.pathname === "/workspace/ws_2/sessions/ses_archive") return Response.json({ item: sessionArchive });
+      if (url.pathname === "/workspace/ws_2/sessions/ses_origin") return Response.json({ item: sessionOrigin });
+      if (url.pathname === "/workspace/ws_2/sessions/ses_child") return Response.json({ item: sessionChild });
 
       if (url.pathname === "/workspace/ws_1/sessions/ses_alpha/messages") {
         return Response.json({
@@ -256,6 +260,9 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
       expect(guidance[0]).toContain("work in the current agent");
       expect(guidance[0]).toContain("a concrete deliverable and a stopping condition");
     }
+    const system = await transformedSystem(plugin);
+    expect(system).toContain("session.create creates independent user-visible top-level chats");
+    expect(system).toContain("Never use session.create for internal delegation");
   });
 
   test("plugin entry exposes only the factory export for the OpenCode loader", () => {
@@ -662,6 +669,22 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
     expect(parsed.result.created).toHaveLength(21);
     expect(parsed.result.failures).toEqual([]);
     expect(fake.requests.filter((request) => request.pathname === "/workspace/ws_2/sessions" && request.method === "POST")).toHaveLength(21);
+  });
+
+  test("blocks delegated child sessions from creating user-visible top-level sessions", async () => {
+    const fake = startFakeJuggleWorkServer();
+    const plugin = await JuggleWorkExtensionsPreview({ directory: "/tmp/archive" });
+
+    await expect(plugin.tool.jugglework_execute.execute({
+      id: "session.create",
+      args: {
+        sessions: [{ title: "Hidden research", prompt: "Research one region." }],
+      },
+    }, { sessionID: "ses_child" })).rejects.toThrow(
+      "A delegated child session cannot create user-visible top-level chats",
+    );
+
+    expect(fake.requests.filter((request) => request.pathname === "/workspace/ws_2/sessions" && request.method === "POST")).toHaveLength(0);
   });
 });
 

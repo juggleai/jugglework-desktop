@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { createRequire } from "node:module";
 
-import { createLocalVerificationRecord } from "./verify-packaged-macos.mjs";
+import { createLocalVerificationRecord, verifyPackagedOfficeEngine } from "./verify-packaged-macos.mjs";
 const { verifyMacBunSignature } = createRequire(import.meta.url)("./macos-bun-signature.cjs");
 
 describe("upstream macOS Bun signature gate", () => {
@@ -61,6 +65,49 @@ describe("upstream macOS Bun signature gate", () => {
     assert.throws(() => verifyMacBunSignature(executable, () => ({ error: new Error("ENOENT") })), /verification failed.*ENOENT/);
     assert.throws(() => verifyMacBunSignature(executable, (_command, args) => args.includes("--verify")
       ? { status: 0 } : { status: 1, stderr: "inspection failed" }), /Unable to inspect.*inspection failed/);
+  });
+});
+
+describe("packaged Office engine integrity", () => {
+  it("accepts a matching Office bundle and rejects a stale packaged hash", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "jugglework-office-verify-"));
+    const appPath = path.join(directory, "JuggleWork.app");
+    const root = path.join(appPath, "Contents", "Resources", "office-engine");
+    const platform = "darwin-arm64";
+    const binary = `${platform}/editor_sdk`;
+    const files = {
+      [binary]: "native fixture",
+      [`${platform}/.editor-sdk-version`]: "0.0.0.499",
+      "wrapper/package.json": JSON.stringify({ version: "0.2.196-office.1" }),
+      "wrapper/supported-extensions.cjs": "module.exports=[]",
+      "wrapper/scripts/editor-sdk-platforms.js": "module.exports={}",
+      "wrapper/lib/common/office-docs-service.js": "module.exports={}",
+      "wrapper/lib/common/document-types.js": "module.exports={}",
+      "wrapper/lib/common/engine-port-file.js": "module.exports={}",
+      "wrapper/lib/common/editor-sdk-process-launcher.js": "module.exports={}",
+    };
+    for (const [file, contents] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), contents);
+    }
+    const manifest = {
+      schema: 1,
+      platform,
+      wrapperVersion: "0.2.196-office.1",
+      engineVersion: "0.0.0.499",
+      binary,
+      wrapper: "wrapper/lib/common/office-docs-service.js",
+      sha256: createHash("sha256").update(files[binary]).digest("hex"),
+    };
+    writeFileSync(path.join(root, "version.json"), JSON.stringify(manifest));
+    writeFileSync(path.join(root, platform, "version.json"), JSON.stringify(manifest));
+    try {
+      assert.equal(verifyPackagedOfficeEngine(appPath, "arm64").platform, "darwin-arm64");
+      writeFileSync(path.join(root, binary), "changed");
+      assert.throws(() => verifyPackagedOfficeEngine(appPath, "arm64"), /integrity check failed.*校验失败/);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

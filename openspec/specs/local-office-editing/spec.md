@@ -399,3 +399,8 @@ SDK 原生资源 SHALL 使用 Git LFS 纳入版本管理，wrapper 和清单 SHA
 #### Scenario: macOS 签名改变 SDK 原生字节
 - **WHEN** electron-builder 使用实际选定的身份与钥匙串签署应用
 - **THEN** 先用该身份签 SDK 并更新安装包清单哈希，再沿用默认签名器封存主应用；不再次改写 SDK，也不修改源码 SDK 快照；SDK 签名失败不能继续封存应用
+
+#### Scenario: macOS 本地安装包使用 ad-hoc 签名
+- **WHEN** 本地打包未显式提供发布证书身份
+- **THEN** 打包入口使用 ad-hoc 身份执行同一套自定义签名顺序，在封存主应用前记录 SDK 最终哈希
+- **AND** 主应用签名完成后以及 App、ZIP、DMG 验证时重新校验 SDK 与清单，不允许产生可安装但打开 Office 文档后才暴露哈希不一致的安装包

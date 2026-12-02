@@ -25,6 +25,7 @@ import { verifyOpenCodePluginBundles } from "../../server/script/verify-opencode
 const require = createRequire(import.meta.url);
 const { hasNotaryCredentials } = require("./macos-notary.cjs");
 const { verifyMacBunSignature } = require("./macos-bun-signature.cjs");
+const { readOfficeEngineManifest } = require("./office-engine-resources.cjs");
 
 const EXPECTED_APP_ID = "com.juggleai.jugglework";
 const EXPECTED_TEAM_ID = "H7PDHSK3C7";
@@ -402,8 +403,21 @@ function verifyReleaseBundle(appPath, { expectedArch, expectedVersion, migrated 
   const signature = verifyCodeSignature(appPath);
   const architecture = verifyMachOArchitectures(appPath, expectedArch);
   const toonFactory = verifyMacToonFactoryBundle(appPath, expectedArch);
+  const officeEngine = verifyPackagedOfficeEngine(appPath, expectedArch);
   if (metadata.bundleIdentifier !== signature.identifier) fail("Bundle metadata and signed identifier disagree");
-  return { architecture, metadata, signature, toonFactory, ...(migrated ? { updater: verifyPackagedUpdaterConfiguration(appPath, { migrated }) } : {}) };
+  return { architecture, metadata, signature, toonFactory, officeEngine, ...(migrated ? { updater: verifyPackagedUpdaterConfiguration(appPath, { migrated }) } : {}) };
+}
+
+export function verifyPackagedOfficeEngine(appPath, requestedArch) {
+  const expected = expectedMachArch(requestedArch);
+  const platform = expected === "x86_64" ? "darwin-x64" : "darwin-arm64";
+  const root = path.join(appPath, "Contents", "Resources", "office-engine");
+  try {
+    const manifest = readOfficeEngineManifest(root, platform);
+    return { platform, engineVersion: manifest.engineVersion, sha256: manifest.sha256 };
+  } catch (error) {
+    fail(`Packaged Office engine integrity check failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export function verifyZipBundle(zipPath, expected) {
@@ -583,6 +597,7 @@ export async function main() {
   const updater = verifyPackagedUpdaterConfiguration(appPath, { migrated });
   const signature = verifyCodeSignature(appPath);
   const toonFactory = verifyMacToonFactoryBundle(appPath, requestedArch);
+  const officeEngine = verifyPackagedOfficeEngine(appPath, requestedArch);
   const trust = verifyAppleTrust(appPath);
   const expectedContainer = { expectedArch: requestedArch, expectedVersion: version || null, migrated };
   const zip = zipPath ? verifyZipBundle(zipPath, expectedContainer) : null;
@@ -630,7 +645,7 @@ export async function main() {
     const outputPath = path.resolve(verificationOutput);
     writeFileSync(outputPath, `${JSON.stringify(localVerification, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
   }
-  process.stdout.write(`${JSON.stringify({ ok: true, appPath, architecture, metadata, updater, signature, toonFactory, trust, zip, dmg, dmgTrust, verificationOutput: verificationOutput || null, localVerification, tray, opencodePlugins, nativeModules, uiControlMcp }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, appPath, architecture, metadata, updater, signature, toonFactory, officeEngine, trust, zip, dmg, dmgTrust, verificationOutput: verificationOutput || null, localVerification, tray, opencodePlugins, nativeModules, uiControlMcp }, null, 2)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

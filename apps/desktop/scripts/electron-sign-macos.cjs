@@ -64,6 +64,9 @@ async function signMacApplication(options, dependencies = {}) {
     require.resolve("electron-builder/package.json"),
   )("app-builder-lib/out/codeSign/macCodeSign.js").sign;
   const signed = await signApp(options);
+  // The outer signer must honor signIgnore. Re-read after it returns so any
+  // accidental SDK re-signing fails packaging instead of shipping a stale hash.
+  readOfficeEngineManifest(root, platform);
   // Never refresh the Toon manifest to legitimize bytes changed by signing.
   verifyBundle(toonRoot, toonTarget);
   verifySignedMedia();
