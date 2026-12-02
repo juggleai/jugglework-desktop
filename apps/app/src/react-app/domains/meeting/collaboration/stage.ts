@@ -15,7 +15,8 @@ import { normalizeVideoPoint, type Rect } from "./geometry";
 
 type Color = "#ef4444" | "#facc15" | "#22c55e" | "#3b82f6" | "#a855f7";
 export type ViewerTool = "pen" | "highlighter" | "rectangle" | "ellipse" | "arrow" | "eraser";
-export type PreviewElement = AnnotationElementDraft;
+/** Local only: pending starts at submission and lasts through acceptance until removal. */
+export type PreviewElement = { phase: "draft" | "pending"; element: AnnotationElementDraft };
 type Point = { x: number; y: number };
 type Input = { writable: boolean; rect: Rect | null; color: Color; size: number; tool?: ViewerTool };
 
@@ -66,11 +67,11 @@ export function createViewerStage(options: {
   const newId = options.newId ?? (() => crypto.randomUUID().replace(/-/g, ""));
   let input: Input = { writable: false, rect: null, color: "#ef4444", size: 4, tool: "pen" };
   let scene: readonly AnnotationElement[] = [];
-  let draft: PreviewElement | null = null;
+  let draft: AnnotationElementDraft | null = null;
   let erasing: Set<string> | null = null;
   // Submitted strokes. `revision` is what the server assigned on acceptance; `acceptedAt` starts the
   // fallback. Removed on rejection, once presented, or after the fallback.
-  type Pending = { element: PreviewElement; accepted: boolean; revision?: number; acceptedAt?: number };
+  type Pending = { element: AnnotationElementDraft; accepted: boolean; revision?: number; acceptedAt?: number };
   let pending: Pending[] = [];
   // The highest presented revision reported so far; a stroke accepted later is checked against it.
   let presentedTo = 0;
@@ -79,7 +80,9 @@ export function createViewerStage(options: {
   const tool = () => input.tool ?? "pen";
   const emit = () => {
     if (disposed) return;
-    options.onPreview([...pending.map(p => p.element), ...(draft ? [draft] : [])]);
+    const preview = pending.map<PreviewElement>(({ element }) => ({ phase: "pending", element }));
+    if (draft) preview.push({ phase: "draft", element: draft });
+    options.onPreview(preview);
   };
   const point = (raw: Point) => input.rect ? normalizeVideoPoint(raw, input.rect) : null;
   const pictureSize = () => ({ width: input.rect?.width ?? 0, height: input.rect?.height ?? 0 });
@@ -100,13 +103,13 @@ export function createViewerStage(options: {
       if (annotationElementHitTest(element, p, pictureSize(), ERASER_TOLERANCE_PX)) erasing.add(element.id);
     }
   };
-  const meaningful = (element: PreviewElement) => {
+  const meaningful = (element: AnnotationElementDraft) => {
     if (element.type === "stroke") return element.points.length >= 4;
     const { width, height } = pictureSize();
     const dx = Math.abs(element.x2 - element.x1) * width, dy = Math.abs(element.y2 - element.y1) * height;
     return element.kind === "arrow" ? Math.hypot(dx, dy) >= MIN_SHAPE_PX : dx >= MIN_SHAPE_PX && dy >= MIN_SHAPE_PX;
   };
-  const send = (operation: AnnotationOperation, element?: PreviewElement) => {
+  const send = (operation: AnnotationOperation, element?: AnnotationElementDraft) => {
     const entry: Pending | null = element ? { element, accepted: false } : null;
     if (entry) pending = [...pending, entry];
     emit();

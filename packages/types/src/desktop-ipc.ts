@@ -655,6 +655,16 @@ export type MeetingSemanticSceneElement =
 export type MeetingSemanticScene = { size: { width: number; height: number }; elements: MeetingSemanticSceneElement[]; lasers: [] };
 /** The identity and unscaled coordinate space of the annotation presenter. */
 export type MeetingAnnotationDrawingSpace = { id: string; size: MeetingSemanticScene["size"] };
+/** Semantic pre-open state. These codes never contain source identity or native diagnostics. */
+export type MeetingAnnotationPreparationReason =
+  | "not-published" | "missing-window-identity" | "native-unavailable" | "unsupported-environment"
+  | "compositor-failed" | "invalid-compositor-size" | "waiting-for-geometry" | "geometry-rejected" | "geometry-timeout";
+export type MeetingWindowShareReadyInput = { captureId: string } & (
+  { ready: boolean; pixelSize?: MeetingSemanticScene["size"]; reason?: never; resizeAnnotationId?: never } |
+  { ready: false; reason: "compositor-failed"; pixelSize?: never; resizeAnnotationId?: never } |
+  /** Composited frame after a resize close or startup resize-frame request, correlated to its ID. */
+  { ready: true; pixelSize: MeetingSemanticScene["size"]; resizeAnnotationId: string; reason?: never }
+);
 export type MeetingSemanticLaser = { stroke: Extract<MeetingSemanticSceneElement, { type: "stroke" }>; opacity: number };
 export type MeetingSemanticCapabilities = {
   backend: "windows-semantic";
@@ -695,9 +705,9 @@ export type DesktopCommandMap = {
   meetingWhiteboardSave: { args: [input: { meetingId: string; whiteboardId: string; content: string }]; result: void };
   meetingWhiteboardExport: { args: [input: { title?: string; kind: "png" | "excalidraw"; data: string }]; result: { saved: boolean } };
   /** selected: the Windows semantic overlay handles this share (otherwise the canvas does). */
-  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; selected?: boolean; lastExitReason?: string; lastExitDetail?: string; drawingSpace?: MeetingAnnotationDrawingSpace } };
+  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; preparationReason?: MeetingAnnotationPreparationReason; selected?: boolean; lastExitReason?: string; lastExitDetail?: string; drawingSpace?: MeetingAnnotationDrawingSpace } };
   meetingWindowShareTarget: { args: []; result: MeetingWindowShareTarget | null };
-  meetingWindowShareReady: { args: [input: { captureId: string; ready: boolean; pixelSize?: { width: number; height: number } }]; result: void };
+  meetingWindowShareReady: { args: [input: MeetingWindowShareReadyInput]; result: void };
   meetingAnnotationOpen: { args: [expectedSpace?: MeetingAnnotationDrawingSpace]; result: void };
   meetingAnnotationClose: { args: [input?: { shareStopped?: boolean }]; result: void };
   meetingSemanticAnnotationWrite: { args: [input: MeetingSemanticKey & (

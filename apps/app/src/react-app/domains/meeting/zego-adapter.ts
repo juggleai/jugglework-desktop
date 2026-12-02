@@ -39,7 +39,7 @@ export type MediaTile = {
   captureId?: string;
 };
 export class MeetingMedia {
-  private releaseShareLocation?: () => void;
+  private releaseShareCapture?: () => void;
   private engine: any;
   private joinInfo?: MeetingJoin;
   private local?: MediaStream;
@@ -291,20 +291,26 @@ export class MeetingMedia {
       let composition: WindowComposition | undefined;
       // Keep the original capture independently owned, including while preparation is pending.
       this.shareCapture = capture;
-      // The chooser has confirmed this capture. The lookup only reads an in-memory nonce;
-      // native geometry is queried later, off the publication path.
+      // Toolbar positioning has a deadline; capture ownership lasts until this share ends.
       let captureId: string | null = null;
+      let rememberCapture: ((id: string) => void) | undefined;
       if (location) {
         let deadline: ReturnType<typeof setTimeout> | undefined;
-        let expired = false;
-        const release = (id: string) => { void location.release(id).catch(() => {}); };
+        let ownedId: string | undefined;
+        let ended = false;
+        const release = () => { if (ownedId) void location.release(ownedId).catch(() => {}); };
+        this.releaseShareCapture = () => { ended = true; release(); };
+        const remember = (id: string) => {
+          if (ownedId) return;
+          ownedId = id;
+          if (ended) release();
+        };
+        rememberCapture = remember;
         try {
           captureId = await Promise.race([location.read().then(id => {
-            if (!id) return null;
-            if (expired || this.disposed || run !== this.shareGeneration) { release(id); return null; }
-            this.releaseShareLocation = () => release(id);
+            if (id) remember(id);
             return id;
-          }), new Promise<null>(resolve => { deadline = setTimeout(() => { expired = true; resolve(null); }, 500); })]);
+          }), new Promise<null>(resolve => { deadline = setTimeout(() => resolve(null), 500); })]);
         } catch { /* Desktop location is optional. */ }
         finally { clearTimeout(deadline); }
       }
@@ -313,6 +319,8 @@ export class MeetingMedia {
         try { composition = await prepareWindow(capture); }
         catch (error) { meetingDiagnostic("rtc.share.composition.unavailable", meetingDiagnosticError(error)); }
       }
+      // A composited window can already know its picker ID even when toolbar lookup never replies.
+      if (composition) rememberCapture?.(composition.captureId);
       if (this.disposed || run !== this.shareGeneration) {
         composition?.compositor.dispose();
         return;
@@ -322,7 +330,7 @@ export class MeetingMedia {
     } finally {
       if (run === this.shareGeneration) {
         this.shareStarting = false;
-        if (!this.share) this.clearShareLocation();
+        if (!this.share) this.clearShareCaptureOwnership();
       }
     }
   }
@@ -442,14 +450,14 @@ export class MeetingMedia {
     catch (error) { meetingDiagnostic("rtc.share.destroy.failed", meetingDiagnosticError(error)); }
     finally { stream.getTracks().forEach(track => track.stop()); }
   }
-  private clearShareLocation() {
-    const release = this.releaseShareLocation;
-    this.releaseShareLocation = undefined;
+  private clearShareCaptureOwnership() {
+    const release = this.releaseShareCapture;
+    this.releaseShareCapture = undefined;
     release?.();
   }
   stopShare() {
     this.shareGeneration++;
-    this.clearShareLocation();
+    this.clearShareCaptureOwnership();
     this.shareStarting = false;
     const pending = !!this.cancelSharePublication;
     this.cancelSharePublication?.();

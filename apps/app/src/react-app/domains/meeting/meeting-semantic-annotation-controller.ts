@@ -21,9 +21,9 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
   let pendingLasers: { revision: number; epoch: number; scene: WindowAnnotationScene } | null = null;
   let protocolWrites = Promise.resolve<{ ok: boolean; reason?: string }>({ ok: true });
   const write = (input: Parameters<typeof writeMeetingSemanticAnnotation>[0]) => {
-    const next = protocolWrites.then(() => writeMeetingSemanticAnnotation(input));
-    protocolWrites = next.catch(() => ({ ok: false, reason: "native-write-failed" }));
-    return next;
+    protocolWrites = protocolWrites.then(() => writeMeetingSemanticAnnotation(input))
+      .catch(() => ({ ok: false, reason: "native-write-failed" }));
+    return protocolWrites;
   };
   const toScene = (value: WindowAnnotationScene): MeetingSemanticScene => ({ size: value.size, lasers: [], elements: value.elements.map(element => {
     if (element.type === "stroke") return { type: "stroke", id: element.id, color: element.color, size: element.size, highlight: element.highlight, points: element.points };
@@ -39,12 +39,11 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
       const next = pendingScene; pendingScene = null;
       const scene = toScene(next.scene);
       const result = await write({ ...bound, command: "apply-scene", sceneRevision: next.revision, scene, history: next.history });
+      if (key !== bound) return;
       if (!result.ok) { close(); break; }
-      // Only a confirmed write counts as presented. close() clears `binding`,
-      // so an ACK that lands after close reports nothing.
       if (next.serverRevision !== undefined) binding?.presented(next.serverRevision);
     }
-    sceneInFlight = false;
+    if (key === bound) sceneInFlight = false;
   };
   const pumpPreview = async (bound: MeetingSemanticKey) => {
     if (previewInFlight) return;
@@ -53,7 +52,8 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
       const next = pendingPreview; pendingPreview = null;
       const result = await write({ ...bound, command: "apply-preview", previewRevision: next.revision,
         epoch: next.epoch, hiddenElementIds: next.hiddenElementIds, scene: toScene(next.scene) });
-      if (!result.ok && result.reason !== "stale-preview") { close(); break; }
+      if (key !== bound) return;
+      if (!result.ok && result.reason !== "stale-preview") { close(); return; }
     }
     previewInFlight = false;
   };
@@ -64,7 +64,8 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
       const next = pendingLasers; pendingLasers = null;
       const result = await write({ ...bound, command: "apply-lasers", laserRevision: next.revision, epoch: next.epoch,
         lasers: next.scene.lasers.map(({ stroke, opacity }) => ({ stroke, opacity })) });
-      if (!result.ok && result.reason !== "stale-laser") { close(); break; }
+      if (key !== bound) return;
+      if (!result.ok && result.reason !== "stale-laser") { close(); return; }
     }
     laserInFlight = false;
   };
@@ -72,6 +73,7 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
     if (event.captureId !== captureId || !Number.isSafeInteger(event.seq) || event.seq <= 0) return;
     if (event.kind === "opened") {
       close();
+      // A fresh key object identifies this opening for pending write callbacks.
       key = { captureId: event.captureId, annotationId: event.annotationId, nativeSessionId: event.nativeSessionId, generation: event.generation };
       eventSeq = event.seq;
       const bound = key;
@@ -99,7 +101,7 @@ export function createMeetingSemanticAnnotationController(captureId: string, opt
           pendingPreview = { revision: ++previewRevision, epoch: preview?.epoch ?? -1, hiddenElementIds: preview?.hiddenElementIds ?? [], scene };
           void pumpPreview(bound);
         },
-        onFailure() { close(); },
+        onFailure() { if (key === bound) close(); },
       });
       // The authority replays its current scene while the session is being
       // constructed, before `session` is assigned above; publish it again now.

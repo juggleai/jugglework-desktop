@@ -1,13 +1,14 @@
 import { afterAll, expect, mock, test } from "bun:test";
 import type { AnnotationElement as CollabElement, AnnotationOperation } from "@jugglework/types/meeting-annotation";
 
-type Write = { command: string; sceneRevision?: number; scene?: { elements: { id: string }[] } };
+type Write = { generation: number; command: string; sceneRevision?: number; scene?: { elements: { id: string }[] } };
+type WriteResult = { ok: boolean; reason?: string };
 const writes: Write[] = [];
-let nextResult: () => Promise<{ ok: boolean; reason?: string }> = async () => ({ ok: true });
+let nextResult: (input: Write) => Promise<WriteResult> = async () => ({ ok: true });
 const realDesktop = await import("../src/app/lib/desktop?real");
 mock.module("../src/app/lib/desktop", () => ({
   ...realDesktop,
-  writeMeetingSemanticAnnotation: (input: Write) => { writes.push(input); return nextResult(); },
+  writeMeetingSemanticAnnotation: (input: Write) => { writes.push(input); return nextResult(input); },
 }));
 afterAll(() => mock.restore());
 
@@ -27,9 +28,9 @@ const collab = (revision: number, elements: CollabElement[], myUndo: { opId: str
   elements, myUndo: myUndo.map((u, i) => ({ opId: u.opId, revision: i + 1, addedIds: [], deletedElements: [] })), selfSessionId: SELF,
 });
 
-function open(controller: ReturnType<typeof createMeetingSemanticAnnotationController>) {
+function open(controller: ReturnType<typeof createMeetingSemanticAnnotationController>, generation = key.generation) {
   let seq = 0;
-  const ev = (body: Record<string, unknown>) => controller.receive({ ...key, seq: ++seq, ...body } as never);
+  const ev = (body: Record<string, unknown>) => controller.receive({ ...key, generation, seq: ++seq, ...body } as never);
   ev({ kind: "opened", size: { width: 800, height: 600 }, capabilities: {} });
   const pointer = (phase: string, points: { x: number; y: number }[], inputSeq: number) =>
     ev({ kind: "pointer", batch: { sessionId: key.nativeSessionId, epoch: 1, inputSeq, phase, points } });
@@ -47,6 +48,13 @@ function binding() {
     onRejected: reason => rejected.push(reason),
   });
   return { b, submitted, presented, rejected };
+}
+
+function deferredAck() {
+  let resolve!: (result: WriteResult) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<WriteResult>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 test("without a binding the controller keeps single-user behavior", async () => {
@@ -202,6 +210,102 @@ test("a native ACK that arrives after close does not report presented", async ()
   nextResult = async () => ({ ok: true });
   b.dispose();
 });
+
+test("an old scene ACK cannot present for a reopened session or release its in-flight scene", async () => {
+  writes.length = 0;
+  const oldAck = deferredAck(), newAck = deferredAck();
+  nextResult = async ({ generation, command, sceneRevision }) => {
+    if (command === "apply-scene" && sceneRevision === 1) return generation === 1 ? oldAck.promise : newAck.promise;
+    return { ok: true };
+  };
+  const old = binding(), current = binding();
+  old.b.update({ collab: collab(7, [authored("old")]), writable: true });
+  current.b.update({ collab: collab(1, [authored("new")]), writable: true });
+  let active = old.b;
+  const controller = createMeetingSemanticAnnotationController("cap-1", { collab: () => active });
+  const scenes = () => writes.filter(w => w.command === "apply-scene").map(w => [w.generation, w.sceneRevision]);
+  try {
+    open(controller);
+    await flush();
+    active = current.b;
+    open(controller, 2);
+    await flush();
+    expect(scenes()).toEqual([[1, 1], [2, 1]]);
+
+    oldAck.resolve({ ok: true });
+    await flush();
+    expect(old.presented).toEqual([]);
+    expect(current.presented).toEqual([]);
+
+    current.b.update({ collab: collab(2, [authored("newer")]), writable: true });
+    await flush();
+    current.b.update({ collab: collab(3, [authored("newest")]), writable: true });
+    expect(scenes()).toEqual([[1, 1], [2, 1]]);
+    newAck.resolve({ ok: true });
+    await flush();
+    expect(scenes()).toEqual([[1, 1], [2, 1], [2, 3]]);
+    expect(current.presented).toEqual([1, 3]);
+  } finally {
+    controller.close();
+    oldAck.resolve({ ok: true });
+    newAck.resolve({ ok: true });
+    nextResult = async () => ({ ok: true });
+    old.b.dispose();
+    current.b.dispose();
+    await flush();
+  }
+});
+
+test.each([
+  ["apply-scene", "failed ACK"],
+  ["apply-scene", "rejected IPC"],
+  ["apply-preview", "failed ACK"],
+  ["apply-lasers", "failed ACK"],
+  ["mode", "failed ACK"],
+  ["abort", "failed ACK"],
+])(
+  "an old %s %s cannot close a reopened session", async (command, outcome) => {
+    writes.length = 0;
+    const ack = deferredAck();
+    nextResult = async input => input.generation === 1 && input.command === command ? ack.promise : { ok: true };
+    const old = binding(), current = binding();
+    old.b.update({ collab: collab(7, [authored("old")]), writable: true });
+    current.b.update({ collab: collab(1, [authored("new")]), writable: true });
+    let active = old.b;
+    const controller = createMeetingSemanticAnnotationController("cap-1", { collab: () => active });
+    try {
+      const { ev, pointer } = open(controller);
+      await flush();
+      if (command === "abort") controller.close();
+      if (command === "mode" || command === "apply-preview" || command === "apply-lasers") {
+        const tool = command === "apply-preview" ? "eraser" : "laser";
+        ev({ kind: "toolbar", command: { type: "tool", tool: { tool, color: "#ef4444", size: 4 } } });
+        await flush();
+        if (command !== "mode") pointer("down", [{ x: .1, y: .1 }], 1);
+      }
+      await flush();
+      expect(writes.at(-1)).toMatchObject({ generation: 1, command });
+      active = current.b;
+      open(controller, 2);
+      await flush();
+      expect(current.presented).toEqual([1]);
+
+      if (outcome === "rejected IPC") ack.reject(new Error("native IPC rejected"));
+      else ack.resolve({ ok: false, reason: "native-write-failed" });
+      await flush();
+      current.b.update({ collab: collab(2, [authored("newer")]), writable: true });
+      await flush();
+      expect(current.presented).toEqual([1, 2]);
+    } finally {
+      controller.close();
+      ack.resolve({ ok: true });
+      nextResult = async () => ({ ok: true });
+      old.b.dispose();
+      current.b.dispose();
+      await flush();
+    }
+  },
+);
 
 test("the binding stops delivering to a listener after it unsubscribes", () => {
   const { b } = binding();

@@ -857,7 +857,7 @@ export function readMeetingAnnotationState() {
 export function readMeetingWindowShareTarget() {
   return invokeElectronHelper("meetingWindowShareTarget");
 }
-export function setMeetingWindowShareReady(input: { captureId: string; ready: boolean; pixelSize?: { width: number; height: number } }) {
+export function setMeetingWindowShareReady(input: DesktopCommandArgs<"meetingWindowShareReady">[0]) {
   return invokeElectronHelper("meetingWindowShareReady", input);
 }
 export function writeMeetingSemanticAnnotation(input: import("@jugglework/types/desktop-ipc").MeetingSemanticKey & (

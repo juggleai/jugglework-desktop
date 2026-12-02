@@ -150,6 +150,7 @@ export async function openAnnotationWithCollab(io: {
   lifecycle: Pick<SharerLifecycle, "prepare" | "attachCanvas" | "close">;
   open(expectedSpace?: MeetingAnnotationDrawingSpace): Promise<void>;
   readState(): Promise<{ active: boolean; selected?: boolean; drawingSpace?: MeetingAnnotationDrawingSpace }>;
+  onCanvasOpened?(): void;
   signal?: AbortSignal;
 }) {
   const before = await io.readState().catch(() => null);
@@ -166,6 +167,7 @@ export async function openAnnotationWithCollab(io: {
   if (io.signal?.aborted) return;
   const state = await io.readState().catch(() => null);
   if (io.signal?.aborted || !state?.active || state.selected) return;
+  io.onCanvasOpened?.();
   const space = state.drawingSpace;
   const collab = await io.lifecycle.prepare(space?.size ?? null);
   if (collab && !io.signal?.aborted) await io.lifecycle.attachCanvas(space);

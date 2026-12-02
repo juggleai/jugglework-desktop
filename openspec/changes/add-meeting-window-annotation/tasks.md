@@ -103,7 +103,7 @@
 - [ ] 1A.8 P3 模型与 compositor 接口：保持现有窗口共享 compositor 和同一 `_screen` 发布；同一标注事件驱动本地原生绘制与远端合成且只叠一次，覆盖源静止新增墨、迟到事件、尺寸退出清旧墨和快速重开空白，不新增第二媒体合成器
   - [x] 未打包开发路径已接 renderer scene/history owner、typed IPC、main scene 校验、native `setScene` 与现有 `jugglework:meeting:window-annotation` compositor 事件；媒体运行时 35/35 回归确认没有新增采集或发布调用。真实远端“只叠一次”、静止源新增墨与快速重开仍待双端验收。
 - [ ] 1A.9 P4 产品接线：仅在 Windows 显式实验开关、真实单窗发布就绪及全部原生门禁满足时启用；不得静默回退旧多 HWND 路线。真人复测代表性真实应用、混合 DPI／多屏、最小化恢复、遮挡和失败撤层
-  - [x] 已接未打包 Windows x64 严格子集：`JUGGLEWORK_SEMANTIC_OVERLAY_POC=1`、单屏、DPI96、固定 helper、可信 HWND/PID/创建时间、发布就绪像素与原生 `actualSize` 一致；semantic 被选择后 helper 缺失或失败保持 `available:false`，不回退 legacy。单窗仅创建 content-protected toolbar，整屏与旧模式保持 legacy。
+  - [x] 已接未打包 Windows x64 严格子集：`JUGGLEWORK_SEMANTIC_OVERLAY_POC=1`、单屏、DPI96、固定 helper、可信 HWND/PID/创建时间、有效的发布合成尺寸和可信原生 `actualSize`；两种尺寸独立验证，不要求相等。semantic 被选择后 helper 缺失或失败保持 `available:false`，不回退 legacy。单窗仅创建 content-protected toolbar，整屏与旧模式保持 legacy。
   - [x] typed IPC 与生命周期自动接线完成：`captureId`/`annotationId`/`nativeSessionId`/`generation`/`seq` 隔离；minimized/unknown 撤本地交互并暂停或清远端状态，可信 restore 使用 native 新 epoch；resize 只退标注，受信 target close 经既有 compositor close 路径停止共享；helper exit fail closed。
 - [ ] 1A.10 P4 真实 ZEGO 双端：1080p 与近 4K 各至少三组普通共享基线／同轨无墨／持续有墨对照；验证同一 `_screen`、无黑帧／旧墨／重选源，远端帧率达到对应普通共享基线 90%
 - [ ] 1A.11 P5 签名包与放行：验证计划支持架构的 helper PE、生产签名、普通权限安装、空格／非 ASCII 路径、安全软件结果、异常退出和卸载清理；未覆盖组合明确拒绝或继续默认关闭

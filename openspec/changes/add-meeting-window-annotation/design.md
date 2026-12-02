@@ -131,7 +131,7 @@ JS 会话仅在 committed history 改变时串行回写 native scene，draft mov
 
 ## Windows Semantic 开发接线状态（2026-11-25）
 
-- 双 HWND Direct2D helper、v1 JSON-lines adapter、toolbar-only main controller、typed IPC、renderer scene/history owner 和现有 compositor 已接入未打包开发路径。该路径仅在 `JUGGLEWORK_SEMANTIC_OVERLAY_POC=1`、Windows x64、单屏 DPI96、固定 helper 与 identity 可用、真实单窗发布就绪且捕获像素尺寸等于可信原生 `actualSize` 时可用。
+- 双 HWND Direct2D helper、v1 JSON-lines adapter、toolbar-only main controller、typed IPC、renderer scene/history owner 和现有 compositor 已接入未打包开发路径。该路径仅在 `JUGGLEWORK_SEMANTIC_OVERLAY_POC=1`、Windows x64、单屏 DPI96、固定 helper 与 identity 可用、真实单窗发布就绪、合成像素尺寸有效且原生几何可信时可用。合成尺寸决定绘图坐标系，无需等于原生 `actualSize`；后者用于原生安全验证和 resize 检测。确认 resize 时销毁旧绘图空间，等待当前合成器下一帧和重新验证的原生几何再允许重新开启。
 - semantic 被选择但任一条件失败时保持 `selected:true, available:false`，不静默回退旧 Electron 多 HWND 路线。Windows semantic 单窗口只创建 content-protected toolbar，不创建 Electron canvas；整屏、macOS 和未选择 semantic 的路径仍使用 legacy controller。
 - picker/main 继续认证 target；main 自身创建时间由 identity helper 的 `GetProcessTimes` 获取。renderer 不提供 executable、HWND 或 PID。IPC 以 `captureId`、`annotationId`、`nativeSessionId`、`generation`、`seq` 隔离，main 校验 scene 后分别写 native 并复用既有 compositor scene 事件。
 - 当前开放 pointer、laser、pen、highlighter、rectangle、ellipse、arrow、eraser、undo、clear、exit；shape/eraser 复用现有 annotation model/history/compositor。laser 使用独立于 committed scene/history/sceneRevision 的 epoch 绑定、单调 revision、有界全量 transient 列表；down/move 可见，up 后 1200ms 线性淡出，clear/tool switch/cancel/input gap/epoch/unknown/close 立即清空。native retained laser 不进入 scene ACK/history，恢复和迟到写不能复活旧 laser。legacy UI 不变，未新增 RTC、`getDisplayMedia`、ZEGO publish 或第二媒体合成器。

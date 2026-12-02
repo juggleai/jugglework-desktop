@@ -254,6 +254,42 @@ test('failed window identity lookup does not prevent ordinary capture', async ()
   assert.equal(f.picker.readSharedWindow?.(f.event), null);
 });
 
+test('semantic can distinguish a Windows window without identity without treating it as a verified target', async () => {
+  const f = fixture({ platform: 'win32' });
+  const id = f.start(); await f.picker.list(f.event, id);
+  assert.equal(f.picker.windowCapture(), null);
+  await f.picker.choose(f.event, id, 'window:2:0');
+  assert.deepEqual(f.picker.windowCapture(), { captureId: id, target: null });
+  assert.equal(f.picker.readSharedWindow(f.event), null);
+  assert.equal(f.picker.releaseCapture(f.event, id), true);
+  assert.equal(f.picker.windowCapture(), null);
+});
+
+test('capture invalidation notifies semantic at source replacement, stop and release', async () => {
+  const invalidated = [];
+  const f = fixture({ platform: 'win32', onWindowCaptureCleared: (/** @type {string} */ id) => invalidated.push(id) });
+  const choose = async () => { const id = f.start(); await f.picker.list(f.event, id); await f.picker.choose(f.event, id, 'window:2:0'); return id; };
+  const first = await choose();
+  const second = await choose();
+  assert.deepEqual(invalidated, [first]);
+  f.picker.clearShared();
+  assert.deepEqual(invalidated, [first, second]);
+  assert.equal(f.picker.readCaptureId(f.event), second, 'the compact toolbar location is independently owned');
+  const third = await choose();
+  f.picker.releaseCapture(f.event, third);
+  assert.deepEqual(invalidated, [first, second, third]);
+});
+
+test('releasing a verified Windows capture prevents late publication from reusing its target', async () => {
+  const f = fixture({ platform: 'win32', resolveWindowsIdentity: async () => ({ pid: 812, processStartedAt: '123' }),
+    activateWindowsWindow: () => assert.fail('released capture must not activate') });
+  const id = f.start(); await f.picker.list(f.event, id); await f.picker.choose(f.event, id, 'window:2:0');
+  assert.equal(f.picker.readSharedWindow(f.event)?.captureId, id);
+  f.picker.releaseCapture(f.event, id);
+  assert.equal(f.picker.readSharedWindow(f.event), null);
+  f.picker.windowShareReady(f.event, { captureId: id, ready: true });
+});
+
 test('a cancelled identity lookup cannot overwrite a newer capture', async () => {
   let release = (_value) => {};
   let started = () => {};

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 // Confirming a thumbnail resolves this exact request; closing never captures.
 export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getMeetingWindow, getDisplays = () => [],
   platform = process.platform,
+  onWindowCaptureCleared = (/** @type {string} */ _captureId) => {},
   activateWindowsWindow = async (/** @type {import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget} */ _target) => false,
   activateMacWindow = async (/** @type {{windowId: number, pid: number}} */ _target) => false,
   resolveWindowIdentity = async (/** @type {number} */ _windowId) => /** @type {{pid: number} | null} */ (null),
@@ -12,9 +13,17 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
   // The renderer can read, but cannot set, the source verified by the picker.
   /** @type {{kind: 'screen', displayId: number} | import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget | null} */
   let shared = null;
-  /** @type {{ captureId: string, source: import('./meeting-compact-window.mjs').SharingSource | null, detach: () => void } | null} */
+  /** @type {{ captureId: string, source: import('./meeting-compact-window.mjs').SharingSource | null, window: boolean, detach: () => void } | null} */
   let confirmedCapture = null;
+  function clearWindowCapture() {
+    if (!confirmedCapture?.window || platform !== 'win32') return;
+    const capture = confirmedCapture;
+    capture.window = false;
+    if (shared?.kind === 'window' && shared.captureId === capture.captureId) shared = null;
+    onWindowCaptureCleared(capture.captureId);
+  }
   function clearCapture() {
+    clearWindowCapture();
     confirmedCapture?.detach();
     confirmedCapture = null;
   }
@@ -51,6 +60,9 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
     /** Display id of the whole screen currently being shared, or null. */
     sharedDisplayId: () => shared?.kind === 'screen' ? shared.displayId : null,
     sharedTarget: () => shared && { ...shared },
+    // Main-process only: distinguish missing identity from a non-window capture.
+    windowCapture: () => platform === 'win32' && confirmedCapture?.window ? { captureId: confirmedCapture.captureId,
+      target: shared?.kind === 'window' && shared.platform === 'win32' && shared.captureId === confirmedCapture.captureId ? { ...shared } : null } : null,
     readCaptureId(event) {
       assertCaller(event);
       return confirmedCapture?.captureId ?? null;
@@ -69,7 +81,7 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
       assertCaller(event);
       return shared?.kind === 'window' ? { ...shared } : null;
     },
-    clearShared() { shared = null; },
+    clearShared() { shared = null; clearWindowCapture(); },
     windowShareReady(event, { captureId, ready }) {
       assertCaller(event);
       if (ready !== true || activationAttempted || shared?.kind !== 'window' || shared.captureId !== captureId) return;
@@ -174,7 +186,7 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
         const emitters = [[current.owner, 'closed'], [current.owner.webContents, 'render-process-gone'],
           [current.main.webContents, 'did-start-navigation'], [current.main, 'closed'], [current.main.webContents, 'render-process-gone']];
         for (const [emitter, event] of emitters) emitter.once(event, cancel);
-        confirmedCapture = { captureId: current.id, source: location,
+        confirmedCapture = { captureId: current.id, source: location, window: source.id.startsWith('window:'),
           detach: () => { for (const [emitter, event] of emitters) emitter.removeListener(event, cancel); } };
         finish(current, source);
         return true;

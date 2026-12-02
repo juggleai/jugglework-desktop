@@ -15,7 +15,7 @@ export function createSemanticOverlayDev(options) {
   return {
     resolveWindowsIdentity: identity.resolveWindowsIdentity,
     activateWindow: identity.activateWindow,
-    watchWindow: (target, onSample) => identity.watchWindow(target, onSample),
+    watchWindow: identity.watchWindow,
     async open(target) {
       const parentProcessStartedAt = await identity.resolveProcessStartedAt(process.pid);
       if (!parentProcessStartedAt) return null;

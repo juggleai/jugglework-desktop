@@ -1,4 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+
+const PREPARATION_MS = 3000;
+const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'];
+
+/** @typedef {import('@jugglework/types/desktop-ipc').MeetingAnnotationPreparationReason} PreparationReason */
+/** @typedef {import('@jugglework/types/desktop-ipc').MeetingSemanticScene['size']} PixelSize */
+/** @typedef {{captureId: string, pixelSize?: PixelSize, actualSize?: PixelSize, reason: PreparationReason | null, resizeAnnotationId?: string}} Readiness */
 
 const initialState = () => ({ mode: 'pointer', tool: { tool: 'pointer', color: '#ef4444', size: 4 }, history: { canUndo: false, canClear: false },
   windowShare: true, capabilities: { backend: 'windows-semantic', selected: true, tools: ['pointer', 'laser', 'pen', 'highlighter', 'ellipse', 'rectangle', 'arrow', 'eraser'], history: ['undo', 'clear'] } });
@@ -34,42 +42,159 @@ const validMode = input => input?.command === 'mode' && (input.mode === 'pointer
 
 export const semanticToolbarWidth = toolCount => 16 + 20 + (toolCount * 30 + Math.max(0, toolCount - 1)) + 5 * 22 + 3 * 7 + 3 * 30 + 8 * 4;
 
-export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain, preloadPath, loadPage, getMainWindow, getMeetingWindow,
-  getSharedWindow, watchWindow, openNative, clearShared, enabled }) {
-  /** @type {{captureId: string, pixelSize: {width: number, height: number}, verified: boolean, actualSize?: {width: number, height: number}} | null} */
+export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain, preloadPath, loadPage, getMainWindow,
+  getWindowCapture, watchWindow, openNative, clearShared, enabled, now = () => performance.now() }) {
+  /** @type {Readiness | null} */
   let ready = null;
-  let readinessStop = null, current = null, generation = 0, lastExitReason;
+  let preparation = null, current = null, opening = null, retiring = Promise.resolve(), generation = 0, lastExit;
   const live = win => win && !win.isDestroyed();
+  const selectedCapture = () => enabled ? getWindowCapture() : null;
+  /** @returns {PreparationReason | null} */
+  function blocked(target, displays = screen.getAllDisplays()) {
+    if (typeof watchWindow !== 'function' || typeof openNative !== 'function') return 'native-unavailable';
+    if (!target || target.platform !== 'win32') return 'missing-window-identity';
+    if (displays.length !== 1 || displays[0].scaleFactor !== 1) return 'unsupported-environment';
+    return null;
+  }
+  function stopPreparation() {
+    const pending = preparation;
+    if (!pending) return;
+    preparation = null;
+    clearTimeout(pending.timer);
+    pending.stop?.();
+  }
+  function finishPreparation(candidate, reason) {
+    candidate.reason = reason;
+    stopPreparation();
+  }
+  function captureCleared(captureId) {
+    if (ready?.captureId === captureId) { ready = null; stopPreparation(); }
+    if (lastExit?.captureId === captureId) lastExit = undefined;
+    if (opening?.captureId === captureId) void cancelOpening();
+    if (current?.target.captureId === captureId) void teardown();
+  }
+  function checkReadiness(capture, displays) {
+    if (ready && ready.captureId !== capture?.captureId) captureCleared(ready.captureId);
+    if (ready?.reason === 'waiting-for-geometry' || ready?.reason === null) {
+      const reason = blocked(capture.target, displays);
+      if (reason) {
+        finishPreparation(ready, reason);
+        if (opening) void cancelOpening();
+        if (current?.target.captureId === capture.captureId) void teardown(reason === 'unsupported-environment' ? 'unsupported-dpi' : 'tracking-lost');
+      }
+      else if (preparation && now() >= preparation.deadline) finishPreparation(ready, 'geometry-timeout');
+    }
+    return ready;
+  }
+  function beginPreparation(candidate, target) {
+    const pending = { deadline: now() + PREPARATION_MS, timer: null, stop: null };
+    preparation = pending;
+    pending.timer = setTimeout(() => {
+      if (preparation === pending) finishPreparation(candidate, 'geometry-timeout');
+    }, PREPARATION_MS);
+    pending.timer.unref();
+    let rejected = false;
+    try {
+      const stop = watchWindow(target, sample => {
+        if (preparation !== pending) return;
+        checkReadiness(selectedCapture());
+        if (preparation !== pending) return;
+        if (['hidden', 'minimized', 'geometry-pending'].includes(sample.status)) return;
+        if (sample.status === 'visible' && validSize(sample.bounds) && validSize(sample.actualSize)) {
+          // Native geometry gates safety; the compositor's own dimensions are
+          // the drawing space. They need not match the native frame size.
+          candidate.actualSize = sample.actualSize;
+          finishPreparation(candidate, null);
+        } else {
+          rejected = sample.status === 'unavailable';
+          finishPreparation(candidate, 'geometry-rejected');
+        }
+      }, diagnostic => {
+        // The observer reports its terminal sample first. Only classify its
+        // watchdog here; never forward diagnostic strings across the IPC.
+        if (rejected && ready === candidate && candidate.reason === 'geometry-rejected' && diagnostic === 'adapter-timeout') {
+          candidate.reason = 'geometry-timeout';
+        }
+      });
+      if (preparation === pending) pending.stop = stop;
+      else stop?.(); // An observer may deliver its first result synchronously.
+    } catch {
+      if (preparation === pending) finishPreparation(candidate, 'geometry-rejected');
+    }
+  }
   const matchesSpace = (expected, record) => validSize(expected?.size) && expected.id === record?.captureId &&
     expected.size.width === record.pixelSize.width && expected.size.height === record.pixelSize.height;
+  function disposeOpening(attempt) {
+    if (attempt.native) attempt.disposal ??= attempt.native.dispose();
+    return attempt.disposal;
+  }
+  const detachSession = session => { session.stop(); session.offInput(); session.offState(); session.offExit(); session.offLifecycle(); };
+  function releaseOpening(attempt) {
+    const session = attempt.session;
+    if (!session) { attempt.detach(); return; }
+    detachSession(session);
+    if (live(session.toolbar)) session.toolbar.destroy();
+  }
+  function cancelOpening() {
+    const attempt = opening;
+    if (!attempt) return;
+    opening = null;
+    // A launch already in progress may only yield its handle after cancellation.
+    // Let its owner dispose it before issuing another native launch.
+    retiring = attempt.result.catch(() => {});
+    releaseOpening(attempt);
+    attempt.cancel();
+    return disposeOpening(attempt)?.catch(() => {});
+  }
+  function revokeForResize(session) {
+    // Native geometry cannot stand in for a fresh compositor frame, even if
+    // the output happens to have the same dimensions as before.
+    if (ready?.captureId === session.target.captureId) {
+      ready = { captureId: ready.captureId, reason: 'invalid-compositor-size', resizeAnnotationId: session.annotationId };
+    }
+  }
+  function resizeOpening(attempt, session) {
+    if (opening !== attempt || ready !== attempt.record || attempt.record.reason !== null) return;
+    revokeForResize(session);
+    // This ID correlates frames only. Neither renderer has opened a session.
+    try { mainEvent(session, 'resize-frame-request'); }
+    finally { void cancelOpening(); }
+  }
+  /** @param {Record<string, unknown>} data */
   const mainEvent = (session, kind, data = {}) => {
     const main = getMainWindow();
-    if (current !== session || !live(main)) return;
+    // These capture-level notifications do not require a published session.
+    const forUnpublished = opening?.session === session && (kind === 'resize-frame-request' || (kind === 'closed' && data.reason === 'target-closed'));
+    if ((current !== session && !forUnpublished) || !live(main) || !live(main.webContents)) return;
     main.webContents.send('jugglework:meeting:window-annotation', { captureId: session.target.captureId, annotationId: session.annotationId,
       seq: ++session.annotationSeq, kind, ...data });
   };
   const semanticEvent = (session, kind, data = {}) => {
     const main = getMainWindow();
-    if (current !== session || !live(main)) return;
+    if (current !== session || !live(main) || !live(main.webContents)) return;
     main.webContents.send('jugglework:meeting:semantic-annotation', { captureId: session.target.captureId, annotationId: session.annotationId,
       nativeSessionId: session.native.sessionId, generation: session.generation, seq: ++session.nativeSeq, kind, ...data });
   };
   async function teardown(reason = 'manual', shareStopped = false) {
-    readinessStop?.(); readinessStop = null;
+    const cancelled = cancelOpening();
+    if (shareStopped) { ready = null; stopPreparation(); }
+    if (shareStopped) lastExit = undefined;
     const session = current;
-    if (reason !== 'manual') lastExitReason = reason;
-    if (!session) { if (shareStopped) { ready = null; clearShared(); } return; }
+    if (!session) { if (shareStopped) clearShared(); return cancelled; }
+    if (reason !== 'manual') lastExit = { captureId: session.target.captureId, reason };
+    if (reason === 'resized') revokeForResize(session);
     if (session.teardown) return session.teardown;
     session.teardown = (async () => {
-    session.stop(); session.offInput(); session.offState(); session.offExit(); session.offLifecycle();
-    mainEvent(session, 'closed', { reason });
-    semanticEvent(session, 'closed', { reason });
-    current = null;
-    if (live(session.toolbar)) session.toolbar.destroy();
-    await Promise.race([session.native.close().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1000))]);
-    await session.native.dispose();
-    if (shareStopped) { ready = null; clearShared(); }
+      detachSession(session);
+      mainEvent(session, 'closed', { reason });
+      semanticEvent(session, 'closed', { reason });
+      current = null;
+      if (shareStopped) clearShared();
+      if (live(session.toolbar)) session.toolbar.destroy();
+      await Promise.race([session.native.close().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1000))]);
+      await session.native.dispose();
     })();
+    retiring = session.teardown.catch(() => {});
     return session.teardown;
   }
   function assertMain(event) {
@@ -77,12 +202,15 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
     if (!live(main) || event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) throw new Error('仅主窗口可操作标注');
   }
   ipcMain.handle('jugglework:semantic-annotation:init', event => {
-    if (!current || event.sender !== current.toolbar.webContents || event.senderFrame !== current.toolbar.webContents.mainFrame) throw new Error('标注已结束');
-    return current.state;
+    const session = current ?? opening?.session;
+    if (!session || event.sender !== session.toolbar.webContents || event.senderFrame !== session.toolbar.webContents.mainFrame) throw new Error('标注已结束');
+    return session.state;
   });
   ipcMain.on('jugglework:semantic-annotation:command', (event, command) => {
     const session = current;
     if (!session || event.sender !== session.toolbar.webContents || event.senderFrame !== session.toolbar.webContents.mainFrame) return;
+    checkReadiness(selectedCapture());
+    if (current !== session) return;
     if (command?.type === 'exit') { void teardown(); return; }
     if (command?.type === 'move' && Number.isFinite(command.dx) && Number.isFinite(command.dy)) {
       const bounds = session.toolbar.getBounds(), area = session.display.bounds;
@@ -99,125 +227,245 @@ export function createMeetingSemanticAnnotation({ BrowserWindow, screen, ipcMain
       semanticEvent(session, 'toolbar', { command });
     }
   });
-  return {
-    state(event) {
-      assertMain(event);
-      const target = getSharedWindow?.(), displays = screen.getAllDisplays();
-      const eligible = enabled && typeof watchWindow === 'function' && typeof openNative === 'function' && target?.platform === 'win32' && ready?.captureId === target.captureId && ready.verified && validSize(ready.pixelSize) &&
-        displays.length === 1 && displays[0].scaleFactor === 1;
-      const selected = enabled && target?.platform === 'win32';
-      return { selected, available: Boolean(eligible), active: Boolean(current), preparing: Boolean(selected && !eligible && !current),
-        ...(eligible ? { drawingSpace: { id: ready.captureId, size: ready.pixelSize } } : {}),
-        ...(lastExitReason ? { lastExitReason } : {}) };
-    },
-    async open(event, expectedSpace) {
-      assertMain(event); lastExitReason = undefined;
-      const target = getSharedWindow?.(), display = screen.getAllDisplays()[0];
-      if (!enabled || typeof watchWindow !== 'function' || typeof openNative !== 'function' || target?.platform !== 'win32' || ready?.captureId !== target.captureId || !ready.verified || !validSize(ready.pixelSize) ||
-          screen.getAllDisplays().length !== 1 || display?.scaleFactor !== 1) throw new Error('当前窗口不满足语义标注条件');
-      const openingReady = ready;
-      if (expectedSpace && !matchesSpace(expectedSpace, openingReady)) throw new Error('标注尺寸或来源已改变');
-      if (current?.target.captureId === target.captureId) return;
-      await teardown();
-      const native = await openNative(target);
-       if (!native || !await native.hello) {
-         const detail = native?.getFailureReason?.();
-         // Development-only backend diagnostics are deliberately finite and
-         // identity-free so the launcher log can be inspected without window
-         // titles, handles, process ids, or document content.
-         console.warn('[meeting-semantic] open-refused', detail ?? 'hello-unconfirmed');
-         await native?.dispose();
-         throw new Error(`语义标注助手不可用，窗口共享仍在继续。${detail ? `（${detail}）` : ''}`);
-       }
-      if (ready !== openingReady || getSharedWindow?.()?.captureId !== target.captureId) {
-        await native.dispose();
-        throw new Error('共享来源已改变，请重新开启标注');
+  async function startOpening(attempt, target, previous) {
+    const { record, pixelSize } = attempt;
+    function assertOpening(displays = screen.getAllDisplays()) {
+      const main = getMainWindow();
+      if (opening !== attempt || checkReadiness(selectedCapture(), displays) !== record || record.reason !== null || record.pixelSize !== pixelSize ||
+          opening !== attempt || !live(main) || main.webContents !== attempt.contents || attempt.contents.mainFrame !== attempt.frame) {
+        throw new Error('标注开启已取消或共享来源已改变');
+      }
+    }
+    let published = false;
+    try {
+      await previous;
+      assertOpening();
+      // main supplies a read-only display facade. Resolve the event source in
+      // Electron only, so node fixtures need neither Electron nor a display.
+      const displayEvents = screen.on && screen.removeListener ? screen : process.versions.electron ? (await import('electron')).screen : null;
+      assertOpening();
+      if (displayEvents) {
+        const changed = () => { checkReadiness(selectedCapture()); };
+        attempt.offScreen = () => { for (const name of DISPLAY_EVENTS) displayEvents.removeListener(name, changed); };
+        for (const name of DISPLAY_EVENTS) displayEvents.on(name, changed);
+      }
+      const native = attempt.native = await openNative(target);
+      assertOpening();
+      const hello = native && await Promise.race([native.hello, attempt.cancelled]);
+      assertOpening();
+      if (!hello) {
+        const detail = native?.getFailureReason?.();
+        // The adapter exposes only finite, identity-free startup diagnostics.
+        console.warn('[meeting-semantic] open-refused', detail ?? 'hello-unconfirmed');
+        throw new Error(`语义标注助手不可用，窗口共享仍在继续。${detail ? `（${detail}）` : ''}`);
       }
       const annotationId = randomUUID(), sessionGeneration = ++generation;
       const common = { show: false, frame: false, hasShadow: false, skipTaskbar: true, resizable: false, movable: false,
-        minimizable: false, maximizable: false, fullscreenable: false, transparent: true, backgroundColor: '#00000000', focusable: true,
-        webPreferences: { preload: preloadPath, partition: 'meeting-annotation', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } };
-       const width = Math.min(semanticToolbarWidth(initialState().capabilities.tools.length), display.workArea.width);
-      const toolbar = new BrowserWindow({ ...common, x: Math.round(display.workArea.x + (display.workArea.width - width) / 2), y: display.workArea.y + 12, width, height: 52 });
-      toolbar.setContentProtection(true); toolbar.setAlwaysOnTop(true, 'screen-saver', 1);
-      toolbar.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      toolbar.webContents.on('will-navigate', event => { event.preventDefault(); if (current?.toolbar === toolbar) void teardown('toolbar-gone'); });
-      toolbar.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-      const session = { target, display, native, toolbar, generation: sessionGeneration, annotationId, annotationSeq: 0, nativeSeq: 0,
-         state: initialState(), initialSize: openingReady.actualSize, minimized: false, currentEpoch: 0, lastSceneRevision: 0, lastPreviewRevision: 0, lastLaserRevision: 0,
-         committedScene: { size: openingReady.pixelSize, elements: [], lasers: [] }, currentLasers: [], sceneWrites: Promise.resolve(), laserWrites: Promise.resolve(), teardown: null,
-        stop: () => {}, offInput: () => {}, offState: () => {}, offExit: () => {}, offLifecycle: () => {} };
-      current = session;
-      const lifecycle = () => { if (current === session) void teardown('toolbar-gone'); };
-      const rendererGone = () => { if (current === session) void teardown('renderer-gone'); };
-      const mainContents = getMainWindow()?.webContents;
-      toolbar.once('closed', lifecycle); toolbar.webContents.once('render-process-gone', lifecycle);
-      mainContents?.once('destroyed', rendererGone); mainContents?.once('render-process-gone', rendererGone);
-      mainContents?.once('did-start-navigation', rendererGone);
-      session.offLifecycle = () => {
-        toolbar.removeListener('closed', lifecycle); toolbar.webContents.removeListener('render-process-gone', lifecycle);
-        mainContents?.removeListener('destroyed', rendererGone); mainContents?.removeListener('render-process-gone', rendererGone);
-        mainContents?.removeListener('did-start-navigation', rendererGone);
+         minimizable: false, maximizable: false, fullscreenable: false, transparent: true, backgroundColor: '#00000000', focusable: true,
+         webPreferences: { preload: preloadPath, partition: 'meeting-annotation', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } };
+      const toolbarBounds = ({ workArea }) => {
+        const width = Math.min(semanticToolbarWidth(initialState().capabilities.tools.length), workArea.width);
+        return { x: Math.round(workArea.x + (workArea.width - width) / 2), y: workArea.y + 12, width, height: 52 };
       };
-      session.offInput = native.onInput(batch => { session.currentEpoch = Math.max(session.currentEpoch, batch.epoch); semanticEvent(session, 'pointer', { batch }); });
-      session.offExit = native.onExit(() => { if (current === session) void teardown('tracking-lost'); });
-      session.offState = native.onState(value => {
+      const displays = screen.getAllDisplays();
+      assertOpening(displays);
+      const display = displays[0], bounds = toolbarBounds(display);
+      const toolbar = new BrowserWindow({ ...common, ...bounds });
+      const session = attempt.session = { target, display, native, toolbar, generation: sessionGeneration, annotationId, annotationSeq: 0, nativeSeq: 0,
+         state: initialState(), initialSize: record.actualSize, minimized: false, currentEpoch: 0, lastSceneRevision: 0, lastPreviewRevision: 0, lastLaserRevision: 0,
+         committedScene: { size: pixelSize, elements: [], lasers: [] }, currentLasers: [], sceneWrites: Promise.resolve(), laserWrites: Promise.resolve(), teardown: null,
+         stop: () => {}, offInput: () => {}, offState: () => {}, offExit: () => {}, offLifecycle: () => {} };
+      const ownsSession = () => opening === attempt || current === session;
+      const end = reason => {
+        if (current === session) void teardown(reason);
+        else if (opening === attempt) {
+          if (reason === 'resized') resizeOpening(attempt, session);
+          else {
+            if (reason === 'target-closed') mainEvent(session, 'closed', { reason });
+            void cancelOpening();
+          }
+        }
+      };
+      const lifecycle = () => end('toolbar-gone');
+      const navigate = event => { event.preventDefault(); lifecycle(); };
+      const contents = toolbar.webContents;
+      toolbar.once('closed', lifecycle); toolbar.webContents.once('render-process-gone', lifecycle);
+      contents.on('will-navigate', navigate);
+      session.offLifecycle = () => {
+        toolbar.removeListener('closed', lifecycle); contents.removeListener('render-process-gone', lifecycle);
+        contents.removeListener('will-navigate', navigate); attempt.detach();
+      };
+      toolbar.setContentProtection(true); toolbar.setAlwaysOnTop(true, 'screen-saver', 1);
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+      session.offInput = native.onInput(batch => {
         if (current !== session) return;
-        session.currentEpoch = Math.max(session.currentEpoch, value.epoch);
+        session.currentEpoch = Math.max(session.currentEpoch, batch.epoch);
+        semanticEvent(session, 'pointer', { batch });
+      });
+      session.offExit = native.onExit(() => end('tracking-lost'));
+      let startupState;
+      function applyState(value, exit = undefined) {
         semanticEvent(session, 'state', { state: value.state, epoch: value.epoch, input: value.input, visible: value.visible });
         if (value.state !== 'active') session.currentLasers = [];
-        if (value.state === 'minimized') { session.minimized = true; toolbar.hide(); mainEvent(session, 'scene', { scene: session.committedScene, committed: false }); mainEvent(session, 'paused'); }
+        if (exit) end(exit);
+        else if (value.state === 'minimized') { session.minimized = true; toolbar.hide(); mainEvent(session, 'scene', { scene: session.committedScene, committed: false }); mainEvent(session, 'paused'); }
         else if (value.state === 'active') { if (session.minimized) mainEvent(session, 'resumed'); session.minimized = false; toolbar.showInactive(); }
         else if (value.state === 'unknown') { toolbar.hide(); mainEvent(session, 'scene', { scene: session.committedScene, committed: false }); mainEvent(session, 'geometry-pending'); }
-        else if (value.state === 'resized') void teardown('resized');
-        else if (value.state === 'closed') void teardown('target-closed');
-        else if (value.state === 'unsupported-dpi') void teardown('unsupported-dpi');
+      }
+      session.offState = native.onState(value => {
+        if (!ownsSession()) return;
+        checkReadiness(selectedCapture()); // Also fail closed if a screen notification is delayed.
+        if (!ownsSession()) return;
+        session.currentEpoch = Math.max(session.currentEpoch, value.epoch);
+        const exit = { resized: 'resized', closed: 'target-closed', 'unsupported-dpi': 'unsupported-dpi' }[value.state];
+        if (current === session) applyState(value, exit);
+        else if (exit) end(exit);
+        else startupState = value;
       });
-      session.stop = watchWindow(target, sample => {
-        if (current !== session) return;
-        if (sample.status === 'closed') { void teardown('target-closed'); return; }
-        if (sample.status === 'unavailable') { void teardown('tracking-lost'); return; }
+      const stop = watchWindow(target, sample => {
+        if (!ownsSession()) return;
+        checkReadiness(selectedCapture());
+        if (!ownsSession()) return;
+        if (sample.status === 'closed') { end('target-closed'); return; }
+        if (sample.status === 'unavailable') { end('tracking-lost'); return; }
         if (sample.status === 'minimized' || sample.status === 'hidden' || sample.status === 'geometry-pending') return;
         if (sample.status === 'visible') {
           if (!session.initialSize) session.initialSize = sample.actualSize;
-          else if (sample.actualSize.width !== session.initialSize.width || sample.actualSize.height !== session.initialSize.height) void teardown('resized');
+          else if (sample.actualSize.width !== session.initialSize.width || sample.actualSize.height !== session.initialSize.height) end('resized');
         }
       });
-      await loadPage(toolbar, 'toolbar');
-      if (current !== session || !live(toolbar)) return;
-      toolbar.showInactive();
-      mainEvent(session, 'opened'); mainEvent(session, 'geometry', openingReady.pixelSize);
-       semanticEvent(session, 'opened', { size: openingReady.pixelSize, capabilities: session.state.capabilities });
+      if (ownsSession()) session.stop = stop;
+      else stop(); // The watch may report a resize synchronously.
+      assertOpening();
+      await Promise.race([loadPage(toolbar, 'toolbar'), attempt.cancelled]);
+      const latestDisplays = screen.getAllDisplays();
+      assertOpening(latestDisplays);
+      if (!live(toolbar)) throw new Error('标注工具栏已关闭');
+      session.display = latestDisplays[0];
+      const latestBounds = toolbarBounds(session.display);
+      if (Object.keys(bounds).some(key => bounds[key] !== latestBounds[key])) toolbar.setBounds(latestBounds);
+      current = session;
+      published = true;
+      attempt.native = null; // The published session now owns the helper and listeners.
+      opening = null;
+      mainEvent(session, 'opened'); mainEvent(session, 'geometry', pixelSize);
+      semanticEvent(session, 'opened', { size: pixelSize, capabilities: session.state.capabilities });
+      if (startupState) applyState(startupState);
+      else toolbar.showInactive();
+    } finally {
+      if (!published) {
+        if (opening === attempt) {
+          // Use the same retirement fence for a page load error as for cancel.
+          void cancelOpening();
+        }
+        await disposeOpening(attempt);
+      }
+    }
+  }
+  function open(event, expectedSpace) {
+    assertMain(event);
+    const capture = selectedCapture(), record = checkReadiness(capture);
+    if (record?.reason !== null) throw new Error('当前窗口不满足语义标注条件');
+    if (expectedSpace && !matchesSpace(expectedSpace, record)) throw new Error('标注尺寸或来源已改变');
+    if (opening?.record === record && opening.pixelSize === record.pixelSize) return opening.result;
+    if (current?.target.captureId === capture.captureId) return Promise.resolve();
+    if (opening) void cancelOpening();
+    if (current) void teardown();
+    lastExit = undefined;
+    const contents = event.sender, frame = event.senderFrame;
+    const lifecycle = ['destroyed', 'render-process-gone', 'did-start-navigation'];
+    const gone = () => {
+      if (opening === attempt) void cancelOpening();
+      else if (attempt.session && current === attempt.session) void teardown('renderer-gone');
+    };
+    const attempt = { captureId: capture.captureId, record, pixelSize: record.pixelSize, contents, frame, native: null, disposal: null, result: null,
+      session: null, cancel: null, cancelled: null, offScreen: () => {}, detach() {
+        for (const name of lifecycle) contents.removeListener(name, gone);
+        attempt.offScreen();
+      } };
+    attempt.cancelled = new Promise(resolve => { attempt.cancel = () => resolve(false); });
+    opening = attempt;
+    for (const name of lifecycle) contents.once(name, gone);
+    attempt.result = startOpening(attempt, capture.target, retiring);
+    return attempt.result;
+  }
+  return {
+    state(event) {
+      assertMain(event);
+      const capture = selectedCapture(), record = checkReadiness(capture);
+      const reason = capture && (record ? record.reason : blocked(capture.target) ?? 'not-published');
+      const available = record?.reason === null;
+      const active = Boolean(current && current.target.captureId === capture?.captureId);
+      return { selected: Boolean(capture), available, active, preparing: !active && reason === 'waiting-for-geometry',
+        ...(available ? { drawingSpace: { id: record.captureId, size: record.pixelSize } } : {}),
+        ...(!active && reason ? { preparationReason: reason } : {}),
+        ...(lastExit && lastExit.captureId === capture?.captureId ? { lastExitReason: lastExit.reason } : {}) };
+    },
+    open(event, expectedSpace) {
+      try { return open(event, expectedSpace); }
+      catch (error) { return Promise.reject(error); }
     },
     close(event, { shareStopped = false } = {}) { assertMain(event); return teardown('manual', shareStopped); },
+    captureCleared,
     windowShareReady(event, input) {
       assertMain(event);
-      if (getSharedWindow?.()?.captureId !== input.captureId) return;
-      readinessStop?.(); readinessStop = null;
-      ready = input.ready === true && validSize(input.pixelSize) ? { captureId: input.captureId, pixelSize: input.pixelSize, verified: false } : null;
-      const target = getSharedWindow?.();
-      if (ready && typeof watchWindow === 'function' && typeof openNative === 'function' && target?.platform === 'win32' && screen.getAllDisplays().length === 1 && screen.getAllDisplays()[0].scaleFactor === 1) {
-        const candidate = ready;
-        readinessStop = watchWindow(target, sample => {
-          if (ready !== candidate) return;
-          if (sample.status === 'visible') {
-            // Capture output may be scaled independently from the physical DWM
-            // frame. Both use normalized annotation coordinates; native owns
-            // physical identity/geometry safety while pixelSize belongs only to
-            // the compositor. Never hide the entry because the two resolutions
-            // differ.
-            candidate.verified = validSize(sample.bounds) && validSize(sample.actualSize);
-            if (candidate.verified) candidate.actualSize = sample.actualSize;
-            readinessStop?.(); readinessStop = null;
-          } else if (sample.status === 'closed' || sample.status === 'unavailable') {
-            ready = null; readinessStop?.(); readinessStop = null;
+      const capture = selectedCapture();
+      if (!capture || capture.captureId !== input.captureId) return;
+      const previous = checkReadiness(capture);
+      if (previous?.resizeAnnotationId && input.ready === true) {
+        if (input.resizeAnnotationId !== previous.resizeAnnotationId || !validSize(input.pixelSize)) return;
+        const { width, height } = input.pixelSize;
+        if (previous.reason === 'invalid-compositor-size') {
+          const gate = blocked(capture.target);
+          ready = { captureId: capture.captureId, pixelSize: { width, height },
+            reason: gate ?? 'waiting-for-geometry', resizeAnnotationId: previous.resizeAnnotationId };
+          if (!gate) beginPreparation(ready, capture.target);
+        } else if ((previous.reason === 'waiting-for-geometry' || previous.reason === null) &&
+            (previous.pixelSize.width !== width || previous.pixelSize.height !== height)) {
+          if (current?.target.captureId === capture.captureId) {
+            // A published drawing space is immutable. Retire it and let the
+            // receiver acknowledge its close with a real frame for the new ID.
+            void teardown('resized');
+          } else {
+            if (opening?.captureId === capture.captureId) void cancelOpening();
+            // The native check and its deadline are independent of frame size.
+            previous.pixelSize = { width, height };
           }
-        });
+        }
+        return;
       }
-      if (!ready && current?.target.captureId === input.captureId) void teardown();
+      if (input.resizeAnnotationId !== undefined) return; // Stale resize report.
+      if (input.ready === false || (input.ready === true && !validSize(input.pixelSize))) {
+        if (opening?.captureId === capture.captureId) void cancelOpening();
+        // Revoke current authority but never erase a previous terminal failure
+        // with a repeat/cleanup report from the same capture.
+        if (!previous || previous.reason === 'waiting-for-geometry' || previous.reason === null ||
+            (previous.reason === 'invalid-compositor-size' && previous.resizeAnnotationId)) {
+          ready = { captureId: capture.captureId, reason: input.ready === true ? 'invalid-compositor-size'
+            : input.reason === 'compositor-failed' ? 'compositor-failed' : 'not-published' };
+          stopPreparation();
+        }
+        if (current?.target.captureId === capture.captureId) void teardown();
+        return;
+      }
+      if (input.ready !== true) return;
+      if (previous && previous.reason !== 'waiting-for-geometry' && previous.reason !== null) return;
+      const { width, height } = input.pixelSize;
+      if (previous) {
+        if (previous.pixelSize.width !== width || previous.pixelSize.height !== height) {
+          if (opening?.captureId === capture.captureId) void cancelOpening();
+          previous.pixelSize = { width, height };
+        }
+        return;
+      }
+      const gate = blocked(capture.target);
+      ready = { captureId: capture.captureId, pixelSize: { width, height }, reason: gate ?? 'waiting-for-geometry' };
+      if (!gate) beginPreparation(ready, capture.target);
     },
     async write(event, input) {
       assertMain(event);
+      checkReadiness(selectedCapture());
       const session = current;
       if (!session || !exactKey(input, session)) return { ok: false, reason: 'stale-session' };
        if (input.command === 'mode' || input.command === 'abort') {

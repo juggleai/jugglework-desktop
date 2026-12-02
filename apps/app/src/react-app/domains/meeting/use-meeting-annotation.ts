@@ -2,16 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { closeMeetingAnnotation, openMeetingAnnotation, readMeetingAnnotationState } from "@/app/lib/desktop";
 import { collabCloseReason, openAnnotationWithCollab } from "./collaboration/sharer-lifecycle";
 import { meetingAnnotationCollab } from "./collaboration/meeting-annotation-collab";
+import { describeMeetingAnnotationControl } from "./meeting-annotation-control";
 
 const POLL_MS = 1000;
 
 /**
- * Annotation availability for the local share. The main process decides
- * whether the confirmed source is a whole screen; this hook only mirrors that,
+ * Annotation availability for the local screen or window share. The main process
+ * decides whether it can be annotated; this hook only mirrors that,
  * and closes annotation when the share stops or the meeting UI unmounts.
  */
-export function useMeetingAnnotation(screenShare: boolean, onError: (message: string) => void) {
-  const [state, setState] = useState({ available: false, active: false, preparing: false });
+export function useMeetingAnnotation(screenShare: MediaStream | null, onError: (message: string) => void) {
+  type AnnotationState = Awaited<ReturnType<typeof readMeetingAnnotationState>>;
+  const [observed, setObserved] = useState<{ share: MediaStream | null; state: AnnotationState } | null>(null);
+  const state = observed?.share === screenShare ? observed.state : { available: false, active: false };
   // Collaborative source state for the sharer's controls; refreshed with the annotation poll.
   const [collab, setCollab] = useState({ active: false, participantsAllowed: false });
   const desktop = typeof window !== "undefined" && !!window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
@@ -19,11 +22,19 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
   errorRef.current = onError;
   const wasSharing = useRef(false);
   const reportedExit = useRef<string | undefined>(undefined);
-  // While opening, "not active" only means "not open yet".
-  const opening = useRef<AbortController | null>(null);
+  // A Canvas opens before collaboration attaches. Once it opens, a slow
+  // collaboration request must not hold the native exit control hostage.
+  const opening = useRef<{ controller: AbortController; canvasOpened: boolean } | null>(null);
+  const lastAppliedObservation = useRef(0);
+  const observationSequence = useRef(0);
   const reportExit = (next: { active: boolean; lastExitReason?: string; lastExitDetail?: string }) => {
     // A resize closes this epoch; reopening annotation creates a new, empty one.
-    if (!next.active && !opening.current && meetingAnnotationCollab.active()) meetingAnnotationCollab.close(collabCloseReason(next.lastExitReason));
+    if (!next.active && (!opening.current || opening.current.canvasOpened)) {
+      const wasOpeningCanvas = !!opening.current;
+      opening.current?.controller.abort();
+      opening.current = null;
+      if (wasOpeningCanvas || meetingAnnotationCollab.active()) meetingAnnotationCollab.close(collabCloseReason(next.lastExitReason));
+    }
     const reason = next.active ? undefined : next.lastExitReason;
     if (reason && reason !== reportedExit.current) {
       errorRef.current(reason === "resized" ? "共享窗口尺寸已改变，标注已停止。" :
@@ -35,10 +46,11 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
 
   useEffect(() => {
     if (!desktop) return;
+    opening.current?.controller.abort();
+    opening.current = null;
+    reportedExit.current = undefined;
     if (!screenShare) {
-      opening.current?.abort();
-      opening.current = null;
-      setState({ available: false, active: false, preparing: false });
+      setObserved(null);
       if (wasSharing.current) void closeMeetingAnnotation({ shareStopped: true }).catch(() => {});
       wasSharing.current = false;
       return;
@@ -46,22 +58,36 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
     wasSharing.current = true;
     let alive = true;
     // Polling also picks up exits from the toolbar, Esc or an unplugged display.
-    const refresh = () => readMeetingAnnotationState().then((next) => {
-      if (alive) reportExit(next);
-      if (alive) setState((current) => current.available === next.available && current.active === next.active && current.preparing === !!next.preparing ? current : { ...next, preparing: !!next.preparing });
-      if (alive) setCollab(current => {
-        const active = meetingAnnotationCollab.active();
-        const allowed = active && current.participantsAllowed;
-        return current.active === active && current.participantsAllowed === allowed ? current : { active, participantsAllowed: allowed };
+    const refresh = () => {
+      const blocked = () => opening.current && !opening.current.canvasOpened;
+      if (blocked()) return;
+      const poll = ++observationSequence.current;
+      // The next toggle (or share change) invalidates any in-flight polls.
+      const accept = () => alive && !blocked() && poll > lastAppliedObservation.current;
+      return readMeetingAnnotationState().then((next) => {
+        if (!accept()) return;
+        lastAppliedObservation.current = poll;
+        reportExit(next);
+        setObserved({ share: screenShare, state: next });
+        setCollab(current => {
+          const active = meetingAnnotationCollab.active();
+          const allowed = active && current.participantsAllowed;
+          return current.active === active && current.participantsAllowed === allowed ? current : { active, participantsAllowed: allowed };
+        });
+      }, () => {
+        if (!accept()) return;
+        lastAppliedObservation.current = poll;
+        // Do not leave a stale spinner after a failed state read.
+        setObserved(current => current?.share === screenShare && current.state.preparing ? null : current);
       });
-    }, () => {});
+    };
     void refresh();
     const timer = setInterval(refresh, POLL_MS);
     return () => { alive = false; clearInterval(timer); };
   }, [desktop, screenShare]);
 
   useEffect(() => () => {
-    opening.current?.abort();
+    opening.current?.controller.abort();
     opening.current = null;
     meetingAnnotationCollab.close("owner");
     if (wasSharing.current) void closeMeetingAnnotation({ shareStopped: true }).catch(() => {});
@@ -69,34 +95,42 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
 
   const toggle = useCallback(() => {
     const active = state.active;
-    if (!active && opening.current) return;
-    opening.current?.abort();
+    if (!screenShare || (opening.current && !(active && opening.current.canvasOpened)) || (!active && !state.available)) return;
+    lastAppliedObservation.current = ++observationSequence.current;
     reportedExit.current = undefined;
-    const attempt = new AbortController();
+    opening.current?.controller.abort();
+    const attempt = { controller: new AbortController(), canvasOpened: false };
+    const signal = attempt.controller.signal;
     opening.current = attempt;
     if (active) {
-      setState(current => ({ ...current, active: false }));
+      setObserved({ share: screenShare, state: { ...state, active: false } });
       meetingAnnotationCollab.close("owner");
     }
     const request = active ? closeMeetingAnnotation() : openAnnotationWithCollab({
       lifecycle: meetingAnnotationCollab,
-      open: async space => {
-        await openMeetingAnnotation(space);
-        const next = await readMeetingAnnotationState().catch(() => null);
-        if (next && !attempt.signal.aborted) setState({ ...next, preparing: !!next.preparing });
+      open: openMeetingAnnotation,
+      readState: readMeetingAnnotationState, signal,
+      onCanvasOpened: () => {
+        if (opening.current !== attempt || signal.aborted) return;
+        attempt.canvasOpened = true;
+        setObserved({ share: screenShare, state: { ...state, active: true } });
       },
-      readState: readMeetingAnnotationState, signal: attempt.signal,
     });
     void request.catch(error => {
-      if (!attempt.signal.aborted) errorRef.current(error instanceof Error ? error.message : "无法打开标注");
+      if (!signal.aborted) errorRef.current(error instanceof Error ? error.message : "无法打开标注");
     }).then(async () => {
-      if (attempt.signal.aborted) return;
+      if (signal.aborted) return;
+      const read = ++observationSequence.current;
       const next = await readMeetingAnnotationState().catch(() => null);
       if (opening.current !== attempt) return;
       opening.current = null;
-      if (next) { reportExit(next); setState({ ...next, preparing: !!next.preparing }); }
+      if (next && read > lastAppliedObservation.current) {
+        lastAppliedObservation.current = read;
+        reportExit(next);
+        setObserved({ share: screenShare, state: next });
+      }
     });
-  }, [state.active]);
+  }, [screenShare, state]);
 
   const toggleParticipants = useCallback(() => {
     const next = !collab.participantsAllowed;
@@ -106,8 +140,7 @@ export function useMeetingAnnotation(screenShare: boolean, onError: (message: st
     });
   }, [collab.participantsAllowed]);
 
-  return { visible: desktop && screenShare, available: desktop && screenShare && state.available,
-    preparing: desktop && screenShare && state.preparing, active: state.active, toggle,
+  return { control: desktop && screenShare ? describeMeetingAnnotationControl(state) : null, active: state.active, toggle,
     /** Present only while a collaborative source is open for this share. */
     participants: desktop && screenShare && state.active && collab.active
       ? { allowed: collab.participantsAllowed, toggle: toggleParticipants } : null };

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createWindowShareCompositor } from "../src/react-app/domains/meeting/window-share-compositor";
 
 function fixture() {
@@ -40,6 +40,71 @@ test("clearing an overlay emits a clean frame without replacing the track or sto
   compositor.dispose();
   expect(f.calls.filter(call => call === "stop")).toHaveLength(1);
   expect(f.raw.readyState).toBe("live");
+});
+
+test("a frame wait expires without reporting a cached size or a late frame", async () => {
+  const f = fixture();
+  const compositor = await createWindowShareCompositor(f.capture, f.document);
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  let expire: (() => void) | undefined;
+  globalThis.setTimeout = ((fn: () => void) => { expire = fn; return 1; }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => { expire = undefined; }) as typeof clearTimeout;
+  const sizes: unknown[] = [];
+  try {
+    compositor.watchResizeFrames(size => sizes.push(size));
+    compositor.setOverlay(null);
+    await Promise.resolve();
+    expect(sizes).toEqual([]);
+    expect(expire).toBeFunction();
+    expire?.();
+    f.frame();
+    expect(sizes).toEqual([]);
+    compositor.watchResizeFrames(size => sizes.push(size));
+    f.frame();
+    expect(sizes).toEqual([{ width: 640, height: 400 }]);
+  } finally {
+    compositor.dispose();
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+});
+
+test("a frame after the deadline cannot acknowledge resize even if the timer has not run", async () => {
+  const f = fixture();
+  const compositor = await createWindowShareCompositor(f.capture, f.document);
+  const clock = spyOn(performance, "now").mockReturnValue(100);
+  const sizes: unknown[] = [];
+  try {
+    compositor.watchResizeFrames(size => sizes.push(size));
+    clock.mockReturnValue(10_100);
+    f.frame();
+    expect(sizes).toEqual([]);
+  } finally {
+    compositor.dispose();
+    clock.mockRestore();
+  }
+});
+
+test("disposing the compositor cancels a pending frame wait and its deadline", async () => {
+  const f = fixture();
+  const compositor = await createWindowShareCompositor(f.capture, f.document);
+  const cancelTimer = globalThis.clearTimeout;
+  let cleared = false;
+  globalThis.clearTimeout = ((timer: Parameters<typeof clearTimeout>[0]) => {
+    if (timer !== undefined) cleared = true;
+    cancelTimer(timer);
+  }) as typeof clearTimeout;
+  const sizes: unknown[] = [];
+  try {
+    compositor.watchResizeFrames(size => sizes.push(size));
+    compositor.dispose();
+    f.frame();
+    expect(cleared).toBe(true);
+    expect(sizes).toEqual([]);
+  } finally {
+    compositor.dispose();
+    globalThis.clearTimeout = cancelTimer;
+  }
 });
 
 test("a new pixel size suppresses old ink until the frame geometry is confirmed", async () => {

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { eraseElements, type AnnotationShape, type AnnotationStroke } from "../src/react-app/domains/annotation/annotation-model";
 import { createWindowAnnotationReceiver, type WindowAnnotationScene } from "../src/react-app/domains/meeting/window-annotation-events";
 import { createWindowShareCompositor, type WindowShareCompositor } from "../src/react-app/domains/meeting/window-share-compositor";
@@ -256,8 +256,9 @@ test("target closure before opened still ends sharing once and cannot later open
   expect(effects).toEqual(["closed:target-closed"]);
 });
 
-test("receiver and compositor draw clean live frames throughout pending and restore the latest scene", async () => {
+async function liveReceiverFixture() {
   const draws: string[] = [];
+  const resizeFrames: { annotationId: string; width: number; height: number }[] = [];
   const scratch = recordingCanvas();
   let callback: (() => void) | undefined;
   const raw = { readyState: "live", stop: () => { raw.readyState = "ended"; } };
@@ -275,7 +276,18 @@ test("receiver and compositor draw clean live frames throughout pending and rest
   const doc = { createElement: (tag: string) => tag === "video" ? video : canvas } as unknown as Document;
   const output = await createWindowShareCompositor(capture, doc);
   const key = { captureId: "capture", annotationId: "one" };
-  const receive = createWindowAnnotationReceiver(key.captureId, output, reason => draws.push(`closed:${reason}`));
+  const receive = createWindowAnnotationReceiver(key.captureId, output, reason => draws.push(`closed:${reason}`), (annotationId, size) => {
+    resizeFrames.push({ annotationId, ...size });
+    draws.push("resize-ready");
+  });
+  return { draws, resizeFrames, raw, capture, track, video, output, key, receive,
+    frame(width = video.videoWidth, height = video.videoHeight) {
+      video.videoWidth = width; video.videoHeight = height; callback?.();
+    } };
+}
+
+test("receiver and compositor draw clean live frames throughout pending and restore the latest scene", async () => {
+  const { draws, raw, capture, track, video, output, key, receive, frame } = await liveReceiverFixture();
   const scene = (elements: AnnotationStroke[]) => ({ elements, lasers: [], size: { width: 640, height: 400 } });
   try {
     receive({ ...key, kind: "opened", seq: 1 });
@@ -292,7 +304,7 @@ test("receiver and compositor draw clean live frames throughout pending and rest
     receive({ ...key, kind: "geometry", seq: 4, width: 640, height: 400 });
     receive({ ...key, kind: "resumed", seq: 7 });
     await Promise.resolve();
-    callback?.();
+    frame();
     expect(draws).toEqual(["source", "frame", "source", "frame"]);
     draws.length = 0;
     receive({ ...key, kind: "geometry", seq: 8, width: 640, height: 400 });
@@ -328,10 +340,120 @@ test("receiver and compositor draw clean live frames throughout pending and rest
     receive({ ...next, kind: "geometry", seq: 6, width: 640, height: 400 });
     receive({ ...next, kind: "scene", seq: 7, scene: scene([pen]) });
     draws.length = 0;
-    callback?.();
+    frame();
     expect(draws).toEqual(["source", "frame"]);
     expect(output.stream.getVideoTracks()[0]).toBe(track);
     expect(raw.readyState).toBe("live");
   } finally { output.dispose(); }
   expect(raw.readyState).toBe("live");
+});
+
+for (const [width, height] of [[640, 400], [960, 600]]) {
+  test(`resize acknowledges only the next successfully composed input frame (${width}x${height})`, async () => {
+    const { draws, resizeFrames, output, key, receive, frame } = await liveReceiverFixture();
+    try {
+      receive({ ...key, kind: "opened", seq: 1 });
+      receive({ ...key, kind: "geometry", seq: 2, width: 640, height: 400 });
+      receive({ ...key, kind: "scene", seq: 3, scene: { elements: [pen], lasers: [], size: { width: 640, height: 400 } } });
+      await Promise.resolve();
+      expect(draws.slice(-3)).toEqual(["source", "ink:1", "frame"]);
+
+      for (const invalid of [{ captureId: "other" }, { annotationId: "other" }, { seq: 3 }]) {
+        receive({ ...key, kind: "closed", reason: "resized", seq: 4, ...invalid });
+      }
+      frame();
+      expect(draws.slice(-3)).toEqual(["source", "ink:1", "frame"]);
+      expect(resizeFrames).toEqual([]);
+
+      receive({ ...key, kind: "closed", reason: "resized", seq: 4 });
+      receive({ ...key, kind: "closed", reason: "resized", seq: 5 });
+      await Promise.resolve();
+      expect(draws.slice(-3)).toEqual(["closed:resized", "source", "frame"]);
+      expect(resizeFrames).toEqual([]);
+      frame(0, height);
+      expect(resizeFrames).toEqual([]);
+      frame(width, height);
+      expect(draws.slice(-3)).toEqual(["source", "frame", "resize-ready"]);
+      frame(width, height);
+      expect(resizeFrames).toEqual([{ annotationId: "one", width, height }]);
+    } finally { output.dispose(); }
+  });
+}
+
+test("resize reports a later composed size even after the first frame allowed a reopen", async () => {
+  const { draws, resizeFrames, raw, track, output, key, receive, frame } = await liveReceiverFixture();
+  const clock = spyOn(performance, "now").mockReturnValue(100);
+  try {
+    receive({ ...key, kind: "opened", seq: 1 });
+    receive({ ...key, kind: "geometry", seq: 2, width: 640, height: 400 });
+    receive({ ...key, kind: "closed", reason: "resized", seq: 3 });
+    frame(640, 400);
+    expect(resizeFrames).toEqual([{ annotationId: "one", width: 640, height: 400 }]);
+
+    const next = { ...key, annotationId: "two" };
+    receive({ ...next, kind: "opened", seq: 1 });
+    receive({ ...next, kind: "geometry", seq: 2, width: 640, height: 400 });
+    receive({ ...next, kind: "scene", seq: 3, scene: { elements: [pen], lasers: [], size: { width: 640, height: 400 } } });
+    await Promise.resolve();
+    expect(draws.slice(-3)).toEqual(["source", "ink:1", "frame"]);
+    draws.length = 0;
+
+    clock.mockReturnValue(10_100);
+    frame(960, 600);
+    frame(960, 600);
+    expect(resizeFrames.slice(1)).toEqual([{ annotationId: "one", width: 960, height: 600 }]);
+    expect(draws).not.toContain("ink:1");
+    expect(output.stream.getVideoTracks()[0]).toBe(track);
+    expect(raw.readyState).toBe("live");
+  } finally { output.dispose(); clock.mockRestore(); }
+});
+
+test("startup resize requests use composed frames without opening or closing an annotation", async () => {
+  const { draws, resizeFrames, raw, track, output, key, receive, frame } = await liveReceiverFixture();
+  const request = { ...key, kind: "resize-frame-request" as const, seq: 1 };
+  try {
+    receive({ ...request, captureId: "other" });
+    frame();
+    expect(resizeFrames).toEqual([]);
+    receive(request);
+    receive(request);
+    receive({ ...key, kind: "opened", seq: 2 }); // This ID was never a published annotation.
+    await Promise.resolve();
+    expect(resizeFrames).toEqual([]);
+    frame();
+    expect(resizeFrames).toEqual([{ annotationId: "one", width: 640, height: 400 }]);
+
+    const second = { ...request, annotationId: "second-request" };
+    receive(second);
+    receive(request); // A replay must not replace the newer pending watch.
+    frame(960, 540);
+    expect(resizeFrames.at(-1)).toEqual({ annotationId: "second-request", width: 960, height: 540 });
+    const opened = { ...key, annotationId: "real-session" };
+    receive({ ...opened, kind: "opened", seq: 1 });
+    receive({ ...request, annotationId: "unrelated" }); // A live session can only resize through its own close.
+    frame(1024, 576);
+    expect(resizeFrames).toEqual([
+      { annotationId: "one", width: 640, height: 400 },
+      { annotationId: "second-request", width: 960, height: 540 },
+      { annotationId: "second-request", width: 1024, height: 576 },
+    ]);
+    expect(draws.filter(value => value.startsWith("closed:"))).toEqual([]);
+    expect(output.stream.getVideoTracks()[0]).toBe(track);
+    expect(raw.readyState).toBe("live");
+  } finally { output.dispose(); }
+});
+
+test("a replacement annotation retires the previous unacknowledged resize wait on the same capture", async () => {
+  const { resizeFrames, output, key, receive, frame } = await liveReceiverFixture();
+  try {
+    receive({ ...key, kind: "opened", seq: 1 });
+    receive({ ...key, kind: "closed", reason: "resized", seq: 2 });
+    const next = { ...key, annotationId: "two" };
+    receive({ ...next, kind: "opened", seq: 1 });
+    frame();
+    expect(resizeFrames).toEqual([]);
+    receive({ ...next, kind: "closed", reason: "resized", seq: 2 });
+    frame();
+    expect(resizeFrames).toEqual([{ annotationId: "two", width: 640, height: 400 }]);
+  } finally { output.dispose(); }
 });

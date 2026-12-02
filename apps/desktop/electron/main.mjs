@@ -4,7 +4,7 @@ import { createMeetingWindowTracker } from "./meeting-window-tracker.mjs";
 import { createWindowsAnnotationDev } from "./meeting-window-windows-dev.mjs";
 import { createSemanticOverlayDev, semanticOverlayDevEnabled } from "./meeting-semantic-overlay-dev.mjs";
 import { createMeetingSemanticAnnotation } from "./meeting-semantic-annotation.mjs";
-import { createMeetingAnnotationRouter } from "./meeting-annotation-router.mjs";
+import { createMeetingAnnotationRouter, reportMeetingWindowShareReady } from "./meeting-annotation-router.mjs";
 import { createWhiteboardStore } from "./whiteboard-store.mjs";
 import { createWhiteboardCommands } from "./whiteboard-ipc.mjs";
 import { installMeetingDiagnostics } from "./meeting-diagnostics.mjs";
@@ -997,6 +997,7 @@ const semanticOverlayDev = createSemanticOverlayDev({ platform: process.platform
   isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_SEMANTIC_OVERLAY_POC, desktopRoot: path.resolve(__dirname, '..') });
 const meetingScreenPicker = createMeetingScreenPicker({ desktopCapturer, getMainWindow: () => mainWindow, getMeetingWindow: () => meetingWindow,
   getDisplays: () => screen.getAllDisplays(), resolveWindowIdentity: meetingWindowTracker?.resolveWindowIdentity,
+  onWindowCaptureCleared: captureId => semanticMeetingAnnotation.captureCleared(captureId),
   resolveWindowsIdentity: semanticOverlaySelected ? semanticOverlayDev?.resolveWindowsIdentity : windowsAnnotationDev?.resolveWindowsIdentity,
   activateWindowsWindow: semanticOverlaySelected ? semanticOverlayDev?.activateWindow : windowsAnnotationDev?.activateWindow,
   activateMacWindow: meetingWindowTracker?.activateWindow });
@@ -1035,8 +1036,7 @@ const semanticMeetingAnnotation = createMeetingSemanticAnnotation({
   ipcMain,
   preloadPath: path.join(__dirname, 'semantic-annotation-preload.cjs'),
   getMainWindow: () => mainWindow,
-  getMeetingWindow: () => meetingWindow,
-  getSharedWindow: () => { const target = meetingScreenPicker.sharedTarget(); return target?.kind === 'window' ? target : null; },
+  getWindowCapture: meetingScreenPicker.windowCapture,
   watchWindow: semanticOverlayDev?.watchWindow,
   openNative: semanticOverlayDev?.open,
   clearShared: () => meetingScreenPicker.clearShared(),
@@ -2621,11 +2621,7 @@ const desktopCommandHandlers = {
   "meetingWhiteboardExport": (event, input) => meetingWhiteboard.exportFile(event, input),
   "meetingAnnotationState": async (event) => meetingAnnotation.state(event),
   "meetingWindowShareTarget": async (event) => meetingScreenPicker.readSharedWindow(event),
-  "meetingWindowShareReady": async (event, input) => {
-    if (!input) return;
-    meetingAnnotation.windowShareReady(event, input);
-    meetingScreenPicker.windowShareReady(event, input);
-  },
+  "meetingWindowShareReady": async (event, input) => reportMeetingWindowShareReady(event, input, meetingAnnotation, meetingScreenPicker),
   "meetingAnnotationOpen": (event, expectedSpace) => meetingAnnotation.open(event, expectedSpace),
   "meetingAnnotationClose": async (event, input) => meetingAnnotation.close(event, { shareStopped: input?.shareStopped === true }),
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),

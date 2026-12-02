@@ -160,7 +160,7 @@ export function MeetingAnnotationStage(props: AnnotationStageProps) {
           <svg className="annotation-stage-preview" width={box.width} height={box.height} aria-hidden>
             {/* Draw in the sharer's units, then project both ink and geometry like the compositor. */}
             <g transform={`translate(${content.x - box.left} ${content.y - box.top}) scale(${content.width / state.size.width} ${content.height / state.size.height})`}>
-              {preview.map(element => <PreviewShape key={element.id} element={element}
+              {preview.map(item => <PreviewShape key={item.element.id} {...item}
                 map={(x, y) => [x * state.size.width, y * state.size.height]} />)}
             </g>
           </svg>
@@ -200,11 +200,13 @@ const isViewerColor = (value: string): value is (typeof MEETING_ANNOTATION_COLOR
   (MEETING_ANNOTATION_COLORS as readonly string[]).includes(value);
 
 /** Local preview only; the shared video carries the formal ink. */
-function PreviewShape({ element, map }: { element: PreviewElement; map(x: number, y: number): [number, number] }) {
+function PreviewShape({ element, phase, map }: PreviewElement & { map(x: number, y: number): [number, number] }) {
   const common = { fill: "none", stroke: element.color, strokeWidth: element.size, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, opacity: 0.8 };
   if (element.type === "stroke") {
     const style = annotationInkStyle(element);
-    return <polyline {...common} strokeWidth={style.strokeWidth} opacity={element.highlight ? style.opacity : 0.8}
+    // Reduce the overlap if the video carries the stroke before the local preview is removed.
+    const opacity = element.highlight ? (phase === "pending" ? 0.20 : style.opacity) : common.opacity;
+    return <polyline {...common} strokeWidth={style.strokeWidth} opacity={opacity}
       points={pairs(element.points).map(([x, y]) => map(x, y).join(",")).join(" ")} />;
   }
   const [x1, y1] = map(element.x1, element.y1), [x2, y2] = map(element.x2, element.y2);

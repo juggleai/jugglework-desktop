@@ -211,8 +211,7 @@ export function MeetingRoomHost() {
     void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
   }, [sharing, shareCaptureId, miniPopup]);
   const canShareWhiteboard = !!window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
-  // Only a whole-screen share (decided by the main process) offers annotation.
-  const annotation = useMeetingAnnotation(sharing && !localWhiteboard && s.shareKind === "screen", setMessage);
+  const annotation = useMeetingAnnotation(!localWhiteboard && s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
   // The share button's run() stays busy until the cancelled capture settles,
   // so this cannot go through run(); the store waits for that capture itself.
   function chooseWhiteboard() {
@@ -302,23 +301,31 @@ export function MeetingRoomHost() {
     ) : null;
   const compactContent = (
     <div className={`meeting-ui meeting-compact${sharing ? ' meeting-sharing-bar' : ''}`}>
-      <div className="compact-speaking">{sharing ? '你正在共享屏幕' : '正在讲话：'}</div>
+      {sharing ? (
+        <div className="sharing-drag-area">
+          <span className="sharing-drag-grip" aria-hidden="true" />
+          {message || s.error ? (
+            <span className="sharing-status sharing-error-summary" role="alert">
+              操作错误 <span>展开查看</span>
+            </span>
+          ) : <span className="sharing-status">你正在共享屏幕</span>}
+        </div>
+      ) : <div className="compact-speaking">正在讲话：</div>}
       <div className="compact-controls">
         {sharing ? <button className="sharing-stop" disabled={busy} onClick={() => void run(() => s.toggleShare())}>停止共享</button> : null}
         <button title="展开会议" aria-label="展开会议" onClick={() => focusWindow("meeting")}><Icon name="expand" /></button>
         <button className={!s.mic ? "device-off" : ""} title={s.mic ? "静音" : "开启麦克风"} aria-label={s.mic ? "静音" : "开启麦克风"} disabled={deviceBusy || s.phase !== "joined"} onClick={() => void changeDevice("mic")}><Icon name="mic" off={!s.mic} /></button>
         <button className={!s.camera ? "device-off" : ""} title={s.camera ? "关闭摄像头" : "开启摄像头"} aria-label={s.camera ? "关闭摄像头" : "开启摄像头"} disabled={deviceBusy || s.phase !== "joined"} onClick={() => void changeDevice("camera")}><Icon off={!s.camera} /></button>
-        {annotation.visible ? <button className={annotation.active ? "annotation-on" : ""}
-          title={annotation.active ? "退出标注" : annotation.available ? "标注" : "正在准备标注"}
-          aria-label={annotation.active ? "退出标注" : annotation.available ? "标注" : "正在准备标注"}
-          aria-pressed={annotation.active} disabled={!annotation.available && !annotation.active} onClick={annotation.toggle}><Icon name="annotate" /></button> : null}
+        {annotation.control ? <button className={annotation.active ? "annotation-on" : ""}
+          title={annotation.control.title} aria-label={annotation.control.label}
+          aria-pressed={annotation.active} disabled={annotation.control.disabled} onClick={annotation.toggle}><Icon name="annotate" /></button> : null}
         {annotation.participants ? <button className={annotation.participants.allowed ? "participants-on" : ""}
           title={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
           aria-label={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
           aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}><Icon name="users" /></button> : null}
         <button className="compact-hangup" title="离开会议" aria-label="离开会议" onClick={() => { focusWindow("meeting"); setLeaving(true); }}><Icon name="hangup" /></button>
       </div>
-      {message || s.error ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
+      {!sharing && (message || s.error) ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
     </div>
   );
   const content = (
@@ -525,12 +532,11 @@ export function MeetingRoomHost() {
             <Icon name="screen" />
             {sharing || localWhiteboard ? "停止共享" : "共享屏幕"}
           </button>
-          {annotation.visible ? (
+          {annotation.control ? (
             <button className="control" aria-pressed={annotation.active} onClick={annotation.toggle}
-              disabled={!annotation.available && !annotation.active}
-              title={annotation.active ? "退出标注" : annotation.available ? "在共享的屏幕上标注" : "正在准备标注"}>
+              disabled={annotation.control.disabled} title={annotation.control.title}>
               <Icon name="annotate" />
-              {annotation.active ? "退出标注" : annotation.available ? "标注" : "准备标注"}
+              {annotation.control.label}
             </button>
           ) : null}
           {annotation.participants ? (

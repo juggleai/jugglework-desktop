@@ -5,7 +5,10 @@ export type WindowAnnotationScene = { size: ScreenSize; elements: AnnotationElem
 type CloseReason = "manual" | "resized" | "target-closed" | "tracking-lost";
 type Event = { captureId: string; annotationId: string; seq: number } & (
   { kind: "opened" | "paused" | "resumed" | "geometry-pending" } | { kind: "geometry"; width: number; height: number } |
+  { kind: "resize-frame-request" } |
   { kind: "scene"; scene: WindowAnnotationScene } | { kind: "closed"; reason: CloseReason });
+type Output = Pick<WindowShareCompositor, "setOverlay" | "confirmSize" | "setGeometryPending" | "setPaused"> &
+  Partial<Pick<WindowShareCompositor, "watchResizeFrames">>;
 
 // Shared presentation values for the local Konva overlay and the capture renderer.
 export function annotationStrokePoints(stroke: AnnotationStroke, size: ScreenSize) {
@@ -33,10 +36,25 @@ export function annotationArrowHeadSize(strokeWidth: number) {
   return Math.max(12, strokeWidth * 3.5);
 }
 
-export function createWindowAnnotationReceiver(captureId: string, output: Pick<WindowShareCompositor, "setOverlay" | "confirmSize" | "setGeometryPending" | "setPaused">, onClose: (reason: CloseReason) => void) {
+export function createWindowAnnotationReceiver(captureId: string, output: Output, onClose: (reason: CloseReason) => void,
+  onResizeFrame?: (annotationId: string, size: ScreenSize) => void) {
   let current: string | undefined;
   let seq = 0;
   const retired = new Set<string>();
+  let cancelResizeWatch: (() => void) | undefined;
+  let resizeAcknowledged = false;
+  const cancelPendingResize = () => {
+    cancelResizeWatch?.();
+    cancelResizeWatch = undefined;
+    resizeAcknowledged = false;
+  };
+  const watchResize = (annotationId: string) => {
+    if (!onResizeFrame) return;
+    cancelResizeWatch = output.watchResizeFrames?.(size => {
+      resizeAcknowledged = true;
+      onResizeFrame(annotationId, size);
+    });
+  };
   const reset = () => {
     output.setOverlay(null);
     output.confirmSize(0, 0);
@@ -46,20 +64,31 @@ export function createWindowAnnotationReceiver(captureId: string, output: Pick<W
   // undefined = not yet needed; null = unavailable (do not retry each frame).
   let scratch: CanvasRenderingContext2D | null | undefined;
   const receive = (event: Event) => {
-    if (event.captureId !== captureId || !Number.isSafeInteger(event.seq) || event.seq <= 0 ||
-        !event.annotationId || retired.has(event.annotationId)) return;
+    if (!event || event.captureId !== captureId || !Number.isSafeInteger(event.seq) || event.seq <= 0 ||
+        typeof event.annotationId !== "string" || !event.annotationId || retired.has(event.annotationId)) return;
+    if (event.kind === "resize-frame-request") {
+      if (current) return;
+      retired.add(event.annotationId); // A frame request cannot become a session or replace a newer watch on replay.
+      cancelPendingResize();
+      watchResize(event.annotationId);
+      return;
+    }
     if (event.kind === "opened") {
       // Opened is a session boundary, never a way to rewind an existing session.
       if (event.annotationId === current) return;
       if (current) retired.add(current);
       current = event.annotationId;
       seq = event.seq;
+      // A new session can open on the first ACK before the capture catches up.
+      // Keep following that resize, but never ACK an already superseded wait.
+      if (!resizeAcknowledged) cancelPendingResize();
       reset();
       return;
     }
     if (event.annotationId !== current || event.seq <= seq) {
       if (!current && event.kind === "closed" && event.reason === "target-closed") {
         retired.add(event.annotationId);
+        cancelPendingResize();
         onClose(event.reason);
       }
       return;
@@ -80,14 +109,19 @@ export function createWindowAnnotationReceiver(captureId: string, output: Pick<W
       }); break;
       case "paused": output.setPaused(true); break;
       case "resumed": output.setPaused(false); break;
-      case "closed":
-        retired.add(event.annotationId);
+      case "closed": {
+        const { annotationId, reason } = event;
+        retired.add(annotationId);
         current = undefined;
+        if (reason === "resized" || reason === "target-closed" || !resizeAcknowledged) cancelPendingResize();
         reset();
-        onClose(event.reason);
+        if (reason === "resized") watchResize(annotationId);
+        onClose(reason);
+        break;
+      }
     }
   };
-  return receive;
+  return Object.assign(receive, { cancelPendingResize });
 }
 
 function drawScene(video: CanvasRenderingContext2D, ink: CanvasRenderingContext2D, scene: WindowAnnotationScene, width: number, height: number) {

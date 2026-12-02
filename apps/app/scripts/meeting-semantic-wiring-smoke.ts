@@ -46,7 +46,7 @@ class FakeWindow extends EventEmitter {
   webContents: any;
   constructor(public options: any) {
     super(); this.bounds = { ...options };
-    const contents = Object.assign(new EventEmitter(), { mainFrame: {}, session: { setPermissionRequestHandler() {} },
+    const contents = Object.assign(new EventEmitter(), { mainFrame: {}, isDestroyed: () => this.destroyed, session: { setPermissionRequestHandler() {} },
       setWindowOpenHandler() {}, send: (_channel: string, _value: unknown) => {} });
     this.webContents = contents;
   }
@@ -83,14 +83,19 @@ try {
   const eventTarget = new EventTarget() as EventTarget & { __JUGGLEWORK_ELECTRON__?: any };
   Object.assign(globalThis, { window: eventTarget, CustomEvent: globalThis.CustomEvent ?? class<T> extends Event { detail: T; constructor(type: string, init: { detail: T }) { super(type); this.detail = init.detail; } } });
   const media = { startShare: 1, publish: 1, stopShare: 0 };
+  type PixelSize = { width: number; height: number };
+  let reportResizeFrame: ((size: PixelSize) => void) | undefined;
   const compositor = { overlays: [] as unknown[], sizes: [] as unknown[], pending: [] as boolean[], paused: [] as boolean[],
     setOverlay(value: unknown) { this.overlays.push(value); }, confirmSize(width: number, height: number) { this.sizes.push({ width, height }); },
-    setGeometryPending(value: boolean) { this.pending.push(value); }, setPaused(value: boolean) { this.paused.push(value); } };
+    setGeometryPending(value: boolean) { this.pending.push(value); }, setPaused(value: boolean) { this.paused.push(value); },
+    watchResizeFrames(onFrame: (size: PixelSize) => void) {
+      reportResizeFrame = onFrame;
+      return () => { if (reportResizeFrame === onFrame) reportResizeFrame = undefined; };
+    } };
   const closeReasons: string[] = [];
   const windowScenes: any[] = [];
   let semanticOpened: any = null;
-  const receiveCompositor = createWindowAnnotationReceiver("capture", compositor, reason => { closeReasons.push(reason); if (reason === "target-closed") media.stopShare++; });
-  eventTarget.addEventListener("jugglework:meeting:window-annotation", event => receiveCompositor((event as CustomEvent).detail));
+  let detachCapture = () => {};
 
   const main = new FakeWindow({});
   const mainEvent = { sender: main.webContents, senderFrame: main.webContents.mainFrame };
@@ -103,9 +108,9 @@ try {
   const semantic = createMeetingSemanticAnnotation({
     BrowserWindow: function (options: any) { const win = new FakeWindow(options); toolbars.push(win); return win; },
     screen: { getAllDisplays: () => displays }, ipcMain, preloadPath: "semantic-annotation-preload.cjs", loadPage: async () => {},
-    getMainWindow: () => main, getMeetingWindow: () => null, getSharedWindow: () => target,
+    getMainWindow: () => main, getWindowCapture: () => target && { captureId: target.captureId, target },
     watchWindow: (_target: unknown, callback: Function) => { samples.push(callback); return () => {}; },
-    openNative: async (value: any) => await adapter.open(value), clearShared() {}, enabled: true,
+    openNative: async (value: any) => await adapter.open(value), clearShared() { target = null; }, enabled: true,
   });
   const legacyCalls: string[] = [];
   const legacy = { state: () => ({ available: true }), open: async () => legacyCalls.push("open"), close: async () => legacyCalls.push("close"),
@@ -114,7 +119,6 @@ try {
   eventTarget.__JUGGLEWORK_ELECTRON__ = { invokeDesktop: async (name: string, input: unknown) => {
     assert.equal(name, "meetingSemanticAnnotationWrite"); return router.writeSemantic(mainEvent, input);
   } };
-  const detachSemantic = attachMeetingSemanticAnnotation("capture");
   main.webContents.send = (channel: string, value: unknown) => {
     if (channel === "jugglework:meeting:semantic-annotation" && (value as any)?.kind === "opened") semanticOpened = value;
     if (channel === "jugglework:meeting:window-annotation" && (value as any)?.kind === "scene") windowScenes.push((value as any).scene);
@@ -122,20 +126,39 @@ try {
     eventTarget.dispatchEvent(new CustomEvent(domChannel, { detail: value }));
   };
 
-  async function makeTarget() {
-    const fixture = start("target", exe, ["target", "100", "100", "640", "420"]);
-    const id = await ready(fixture);
-    // This fixed fixture's 640x420 outer frame has a 626x413 DWM capture frame.
-    // The real helper independently rejects non-96-DPI or mismatched geometry.
-    const frame = { dpi: 96, dwm: { x: 107, y: 100, width: 626, height: 413 } };
-    target = { kind: "window", platform: "win32", captureId: "capture", sourceId: `window:${id.hwnd}:0`, windowId: id.hwnd,
+  let captureGeneration = 0;
+  function readFrame(id: { hwnd: string; pid: number; started: string }) {
+    const frame = run(exe, ["frame", id.hwnd, String(id.pid), id.started]);
+    assert.equal(frame.status, 0, "fixture geometry");
+    assert.equal(frame.value?.dpi, 96, "fixture DPI gate");
+    return frame.value as { dwm: { x: number; y: number; width: number; height: number }; outer: { width: number; height: number } };
+  }
+  async function makeTarget(existing?: { id: any; fixture: ProcessRecord }) {
+    const fixture = existing?.fixture ?? start("target", exe, ["target", "100", "100", "640", "420"]);
+    const id = existing?.id ?? await ready(fixture);
+    const frame = readFrame(id);
+    const pixelSize = { width: 1280, height: 844 }; // Simulated capture output, independent of native geometry.
+    if (target) semantic.captureCleared(target.captureId);
+    const captureId = `capture-${++captureGeneration}`;
+    target = { kind: "window", platform: "win32", captureId, sourceId: `window:${id.hwnd}:0`, windowId: id.hwnd,
       pid: Number(id.pid), processStartedAt: id.started };
-    return { fixture, id, frame };
+    detachCapture();
+    semanticOpened = null;
+    const detachSemantic = attachMeetingSemanticAnnotation(captureId);
+    const receive = createWindowAnnotationReceiver(captureId, compositor, reason => { closeReasons.push(reason); if (reason === "target-closed") media.stopShare++; },
+      (resizeAnnotationId, pixelSize) => router.windowShareReady(mainEvent, { captureId, ready: true, pixelSize, resizeAnnotationId }));
+    const onWindow = (event: Event) => receive((event as CustomEvent).detail);
+    eventTarget.addEventListener("jugglework:meeting:window-annotation", onWindow);
+    detachCapture = () => { receive.cancelPendingResize(); detachSemantic(); eventTarget.removeEventListener("jugglework:meeting:window-annotation", onWindow); };
+    return { fixture, id, frame, captureId, pixelSize };
   }
   async function arm(value: Awaited<ReturnType<typeof makeTarget>>) {
-    router.windowShareReady(mainEvent, { captureId: "capture", ready: true, pixelSize: value.frame.dwm });
-    const readiness = samples.at(-1)!;
-    readiness({ status: "visible", bounds: value.frame.dwm, actualSize: { width: value.frame.dwm.width, height: value.frame.dwm.height } });
+    const previous = samples.length;
+    router.windowShareReady(mainEvent, { captureId: value.captureId, ready: true, pixelSize: value.pixelSize });
+    if (samples.length > previous) {
+      assert.equal(router.state(mainEvent).preparing, true);
+      samples.at(-1)!({ status: "visible", bounds: value.frame.dwm, actualSize: value.frame.outer });
+    }
     assert.equal(router.state(mainEvent).available, true);
   }
   async function open(value: Awaited<ReturnType<typeof makeTarget>>) {
@@ -147,12 +170,17 @@ try {
   }
   async function closeTarget(value: Awaited<ReturnType<typeof makeTarget>>) { if (!value.fixture.closed) { await command(value.fixture, "exit"); await until(() => value.fixture.closed); } }
 
-  stage = "gates"; const gate = await makeTarget();
+  stage = "gates"; const blocked = await makeTarget();
   displays.push({ ...displays[0] });
-  router.windowShareReady(mainEvent, { captureId: "capture", ready: true, pixelSize: gate.frame.dwm });
-  assert.equal(router.state(mainEvent).available, false, "single-screen gate"); displays.pop();
-  displays[0].scaleFactor = 1.25; assert.equal(router.state(mainEvent).available, false, "DPI96 gate"); displays[0].scaleFactor = 1;
-  await arm(gate); assert.deepEqual(router.state(mainEvent), { selected: true, available: true, active: false, preparing: false });
+  router.windowShareReady(mainEvent, { captureId: blocked.captureId, ready: true, pixelSize: blocked.pixelSize });
+  assert.equal(router.state(mainEvent).preparationReason, "unsupported-environment", "single-screen gate"); displays.pop();
+  const dpiBlocked = await makeTarget(blocked);
+  displays[0].scaleFactor = 1.25;
+  router.windowShareReady(mainEvent, { captureId: dpiBlocked.captureId, ready: true, pixelSize: dpiBlocked.pixelSize });
+  assert.equal(router.state(mainEvent).preparationReason, "unsupported-environment", "DPI96 gate"); displays[0].scaleFactor = 1;
+  const gate = await makeTarget(blocked);
+  await arm(gate); assert.deepEqual(router.state(mainEvent), { selected: true, available: true, active: false, preparing: false,
+    drawingSpace: { id: gate.captureId, size: gate.pixelSize } });
   assert.deepEqual(legacyCalls.filter(call => call !== "close"), [], "semantic flag selects only semantic backend");
 
   stage = "open"; const first = await open(gate);
@@ -162,7 +190,7 @@ try {
   assert(semanticOpened, "semantic opened event");
   const shapeResult = await router.writeSemantic(mainEvent, { captureId: semanticOpened.captureId, annotationId: semanticOpened.annotationId,
     nativeSessionId: semanticOpened.nativeSessionId, generation: semanticOpened.generation, command: "apply-scene", sceneRevision: 1,
-    scene: { size: { width: gate.frame.dwm.width, height: gate.frame.dwm.height }, elements: [{ type: "shape", id: "smoke_rectangle", kind: "rectangle", color: "#ef4444", size: 4,
+    scene: { size: gate.pixelSize, elements: [{ type: "shape", id: "smoke_rectangle", kind: "rectangle", color: "#ef4444", size: 4,
       x1: .2, y1: .2, x2: .8, y2: .8 }], lasers: [] }, history: { canUndo: true, canClear: true } });
   assert.deepEqual(shapeResult, { ok: true }, "real native shape ACK");
   stage = "shape-compositor"; await until(() => compositor.overlays.some(Boolean));
@@ -205,11 +233,22 @@ try {
   await router.close(mainEvent, {}); await closeTarget(minimized);
 
   stage = "resize"; const resized = await makeTarget(); const resizedSession = await open(resized);
+  const beforeResize = semanticOpened;
   await delay(150);
   await command(resized.fixture, "resize");
   try { await until(() => closeReasons.includes("resized") && resizedSession.toolbar.destroyed); }
   catch { throw new Error(`resize-timeout:${JSON.stringify({ closeReasons, toolbarDestroyed: resizedSession.toolbar.destroyed, state: router.state(mainEvent) })}`); }
   assert.equal(media.stopShare, 0, "resize keeps share");
+  assert.equal(router.state(mainEvent).available, false, "resize revokes the old drawing space");
+  const resizedFrame = readFrame(resized.id);
+  assert(reportResizeFrame, "receiver requested a fresh frame");
+  reportResizeFrame(resized.pixelSize);
+  assert.equal(router.state(mainEvent).preparing, true);
+  samples.at(-1)!({ status: "visible", bounds: resizedFrame.dwm, actualSize: resizedFrame.outer });
+  await router.open(mainEvent);
+  assert.notEqual(semanticOpened.annotationId, beforeResize.annotationId);
+  assert.deepEqual(semanticOpened.size, resized.pixelSize);
+  await router.close(mainEvent, {});
   await closeTarget(resized);
 
   stage = "target-close"; const targetClose = await makeTarget(); const targetCloseSession = await open(targetClose);
@@ -224,17 +263,18 @@ try {
   assert.equal(manualSession.toolbar.destroyed, true); assert.equal(media.stopShare, 1); await closeTarget(manual);
 
   stage = "rapid-reopen"; const rapid = await makeTarget(); const oldSession = await open(rapid);
-  const oldOpened: any = { captureId: "capture", annotationId: "old", nativeSessionId: "old_session_123456", generation: 1, seq: 99,
-    kind: "pointer", batch: { sessionId: "old_session_123456", epoch: 1, inputSeq: 1, phase: "down", points: [{ x: .1, y: .1 }] } };
+  const retired = semanticOpened;
+  const oldOpened: any = { ...retired, seq: 99, kind: "pointer",
+    batch: { sessionId: retired.nativeSessionId, epoch: 1, inputSeq: 1, phase: "down", points: [{ x: .1, y: .1 }] } };
   await router.close(mainEvent, {}); const newSession = await open(rapid); const overlayCount = compositor.overlays.length;
   eventTarget.dispatchEvent(new CustomEvent("jugglework:meeting:semantic-annotation", { detail: oldOpened }));
-  eventTarget.dispatchEvent(new CustomEvent("jugglework:meeting:window-annotation", { detail: { captureId: "capture", annotationId: "retired", seq: 100, kind: "scene",
-    scene: { size: rapid.frame.dwm, elements: [], lasers: [] } } }));
+  eventTarget.dispatchEvent(new CustomEvent("jugglework:meeting:window-annotation", { detail: { captureId: rapid.captureId, annotationId: retired.annotationId, seq: 100, kind: "scene",
+    scene: { size: rapid.pixelSize, elements: [], lasers: [] } } }));
   await delay(50); assert.equal(compositor.overlays.length, overlayCount, "old messages isolated after rapid reopen");
   await router.close(mainEvent, {}); assert.equal(oldSession.toolbar.destroyed && newSession.toolbar.destroyed, true); await closeTarget(rapid);
 
   assert.deepEqual(media, { startShare: 1, publish: 1, stopShare: 1 }, "annotation never starts or republishes media");
-  detachSemantic();
+  detachCapture();
   evidence.result = "pass"; evidence.toolbars = toolbars.length; evidence.compositorCallbacks = compositor.overlays.length;
   evidence.laserPublished = windowScenes.some(scene => scene.lasers?.length > 0); evidence.compositorFinalLasers = windowScenes.at(-1)?.lasers?.length;
   evidence.closeReasons = closeReasons; evidence.media = media; evidence.legacyCalls = legacyCalls;

@@ -313,31 +313,48 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       set({ shareKind: "screen" });
       const owner = media;
       let captureId: string | undefined;
+      let preparationFailed = false;
       const desktop = window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
       const request = owner.startShare(devices, desktop ? async capture => {
-        const target = await readMeetingWindowShareTarget();
-        if (!target) return;
-        const compositor = await createWindowShareCompositor(capture);
-        captureId = target.captureId;
-        return { captureId, compositor };
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const target = await Promise.race([readMeetingWindowShareTarget(), new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => reject(new Error("窗口标注来源查询超时")), 500);
+          })]);
+          if (!target) return;
+          captureId = target.captureId;
+          const compositor = await createWindowShareCompositor(capture);
+          return { captureId, compositor };
+        } catch (error) {
+          preparationFailed = true;
+          throw error;
+        } finally { clearTimeout(deadline); }
       } : undefined, desktop ? { read: readMeetingShareCaptureId, release: releaseMeetingShareCapture } : undefined);
       screenShareRequest = request;
       try {
         await request;
         if (media !== owner || screenShareRequest !== request) return;
-        if (!captureId) { announceState(); return; }
+        const publishedId = get().tiles.find(tile => tile.id === "share")?.captureId;
+        if (preparationFailed && publishedId && (!captureId || captureId === publishedId)) {
+          void setMeetingWindowShareReady({ captureId: publishedId, ready: false, reason: "compositor-failed" }).catch(() => {});
+        }
+        if (!captureId || (publishedId && captureId !== publishedId)) { announceState(); return; }
         const id = captureId;
         const output = owner.getWindowShareCompositor(id);
         if (!output) { announceState(); return; }
         clearWindowAnnotation();
+        const ownsOutput = () => media === owner && owner.getWindowShareCompositor(id) === output;
         const receive = createWindowAnnotationReceiver(id, output, reason => {
-          if (media !== owner || owner.getWindowShareCompositor(id) !== output) return;
+          if (!ownsOutput()) return;
           if (reason === "target-closed") { clearWindowAnnotation(); owner.stopShare(); announceState(); }
           if (reason === "resized") set({ error: "窗口大小已改变，已退出标注，窗口共享仍在继续。" });
+        }, (resizeAnnotationId, pixelSize) => {
+          if (stopWindowAnnotation !== remove || !ownsOutput()) return;
+          void setMeetingWindowShareReady({ captureId: id, ready: true, pixelSize, resizeAnnotationId }).catch(() => {});
         });
         const detachSemantic = attachMeetingSemanticAnnotation(id, meetingAnnotationCollab.semanticOptions());
         const listener = (event: Event) => {
-          if (media !== owner || owner.getWindowShareCompositor(id) !== output) return;
+          if (!ownsOutput()) return;
           const detail = (event as CustomEvent).detail;
           receive(detail);
           // Minimizing the shared window pauses collaborative input; restoring resumes it.
@@ -347,6 +364,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         window.addEventListener(windowAnnotationChannel, listener);
         const remove = () => {
           window.removeEventListener(windowAnnotationChannel, listener);
+          receive.cancelPendingResize();
           detachSemantic();
           void setMeetingWindowShareReady({ captureId: id, ready: false }).catch(() => {});
         };

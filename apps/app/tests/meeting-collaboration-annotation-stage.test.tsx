@@ -5,6 +5,7 @@ import * as React from "react";
 import { afterAll, expect, jest, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 import type { ViewerState } from "../src/react-app/domains/meeting/collaboration/viewer-source";
+import { annotationInkStyle } from "../src/react-app/domains/meeting/window-annotation-events";
 
 let enabled = true;
 let push: ((state: ViewerState) => void) | null = null;
@@ -12,6 +13,7 @@ const submitted: unknown[] = [];
 const started: Array<{ owner: unknown }> = [];
 let stopped = 0;
 let nextRevision = 0;
+let holdReceipt: Promise<void> | undefined;
 let refreshed = 0;
 mock.module("../src/react-app/domains/meeting/collaboration/meeting-annotation-collab", () => ({
   meetingCollabEnabled: async () => enabled,
@@ -22,7 +24,12 @@ mock.module("../src/react-app/domains/meeting/collaboration/viewer-source", () =
   createViewerSource: (input: { owner: unknown; onState(state: ViewerState): void }) => ({
     start() { started.push({ owner: input.owner }); push = input.onState; },
     submit: async (operation: unknown) => { submitted.push(operation); return "accepted"; },
-    submitDetailed: async (operation: unknown) => { submitted.push(operation); return { outcome: "accepted", revision: ++nextRevision }; },
+    submitDetailed: async (operation: unknown) => {
+      submitted.push(operation);
+      const revision = ++nextRevision;
+      if (holdReceipt) await holdReceipt;
+      return { outcome: "accepted", revision };
+    },
     refreshPresented: async () => { refreshed++; },
     undo: async () => { submitted.push("undo"); return "accepted"; },
     stop() { stopped++; push = null; },
@@ -207,6 +214,78 @@ const drawOneStroke = async (h: Awaited<ReturnType<typeof mount>>) => {
 };
 const previewLines = (h: Awaited<ReturnType<typeof mount>>) => h.renderer.root.findAll(n => n.type === "polyline").length;
 
+test("a pending highlighter and the next draft keep distinct opacities in the same SVG", async () => {
+  nextRevision = 0;
+  const h = await mount();
+  try {
+    await h.emit(ready(true));
+    await act(async () => { h.toggle().props.onClick(); });
+    await act(async () => { h.tool("荧光笔").props.onClick(); });
+    const down = (y: number) => h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: y, currentTarget: { setPointerCapture() {} } });
+    const lines = () => h.layer().findByType("svg").findAllByType("polyline");
+    await act(async () => {
+      down(165);
+      h.layer().props.onPointerUp({ clientX: 300, clientY: 165 });
+      down(300);
+      h.layer().props.onPointerMove({ clientX: 300, clientY: 300 });
+    });
+    expect(lines().map(line => [line.props.points, line.props.opacity]))
+      .toEqual([["200,180 600,180", 0.20], ["200,450 600,450", 0.35]]);
+
+    const draft = lines()[1];
+    await h.emit(ready(true, false, 1));
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toBe(draft); // Removing the earlier stroke must not remount the current draft.
+    expect(draft.props.opacity).toBe(0.35);
+  } finally {
+    await act(async () => { h.renderer.unmount(); });
+  }
+});
+
+test("a highlighter fades once on pointer up, not again on the submit receipt", async () => {
+  nextRevision = 0;
+  let releaseReceipt!: () => void;
+  const h = await mount();
+  holdReceipt = new Promise(resolve => { releaseReceipt = resolve; });
+  try {
+    await h.emit(ready(true));
+    await act(async () => { h.toggle().props.onClick(); });
+    await act(async () => { h.tool("荧光笔").props.onClick(); h.colors()[1].props.onClick(); });
+    await act(async () => {
+      h.layer().props.onPointerDown({ pointerId: 1, clientX: 100, clientY: 300, currentTarget: { setPointerCapture() {} } });
+      h.layer().props.onPointerMove({ clientX: 300, clientY: 300 });
+    });
+    const line = () => h.layer().findByType("svg").findByType("polyline");
+    const draft = line();
+    expect(draft.props.opacity).toBe(0.35);
+    await act(async () => { h.layer().props.onPointerUp({ clientX: 300, clientY: 300 }); });
+    expect(line()).toBe(draft); // Same SVG node across pointer-up; no extra preview path.
+    expect(line().props.opacity).toBe(0.20);
+
+    const beforeReceipt = line().props;
+    await act(async () => { releaseReceipt(); });
+    expect(line()).toBe(draft);
+    expect(line().props).toEqual(beforeReceipt);
+
+    // Synthetic white background, full-coverage single ink pixel, video arrives first.
+    // The isolated formal ink layer is composited source-over; blue is the largest delta for yellow.
+    const formalStyle = annotationInkStyle({ id: "formal", color: "#facc15", size: 4, highlight: true, points: [0, 0, 1, 0] });
+    expect(formalStyle.opacity).toBe(0.35);
+    const blue = (hex: string) => parseInt(hex.slice(-2), 16);
+    const over = (fg: number, bg: number, alpha: number) => bg + (fg - bg) * alpha;
+    const formal = over(blue(formalStyle.stroke), 255, formalStyle.opacity);
+    const overlapDelta = (opacity: number) => Math.round(Math.abs(over(blue(line().props.stroke), formal, opacity) - formal));
+    expect([overlapDelta(0.35), overlapDelta(line().props.opacity)]).toEqual([53, 30]);
+
+    await h.emit(ready(true, false, 1));
+    expect(previewLines(h)).toBe(0);
+  } finally {
+    holdReceipt = undefined;
+    releaseReceipt();
+    await act(async () => { h.renderer.unmount(); });
+  }
+});
+
 test.each([
   { width: 800, height: 450, pen: 4, highlight: 16 },
   { width: 1600, height: 900, pen: 2, highlight: 8 },
@@ -226,7 +305,9 @@ test.each([
     const svg = h.layer().findByType("svg");
     const ink = svg.findByType("g");
     const [sx, sy] = ink.props.transform.match(/scale\(([^)]+)\)/)[1].split(" ").map(Number);
-    expect(ink.findAllByType("polyline").map(node => [node.props.strokeWidth * sx, node.props.strokeWidth * sy]))
+    const lines = ink.findAllByType("polyline");
+    expect(lines[0].props.opacity).toBe(0.8);
+    expect(lines.map(node => [node.props.strokeWidth * sx, node.props.strokeWidth * sy]))
       .toEqual([[pen, pen], [highlight, highlight]]);
     expect(submitted).toEqual([
       { type: "add", element: expect.objectContaining({ size: 4, highlight: false }) },
@@ -396,6 +477,7 @@ test("the chosen tool is used: a rectangle drag submits a shape, the eraser dele
     h.layer().props.onPointerUp({ clientX: 300, clientY: 250 });
   });
   expect(submitted[0]).toMatchObject({ type: "add", element: { type: "shape", kind: "rectangle" } });
+  expect(h.layer().findByType("rect").props.opacity).toBe(0.8);
 
   // Both strokes run along the vertical middle of the picture (800x450 at y 75..525 -> y = 300).
   await act(async () => { h.tool("橡皮擦").props.onClick(); });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AnnotationOperation } from "@jugglework/types/meeting-annotation";
-import { createViewerStage } from "../src/react-app/domains/meeting/collaboration/stage";
+import { createViewerStage, type PreviewElement } from "../src/react-app/domains/meeting/collaboration/stage";
 
 const rect = { x: 0, y: 75, width: 800, height: 450 };
 
@@ -8,11 +8,11 @@ type Outcome = "accepted" | "rejected";
 function harness(options: { writable?: boolean } = {}) {
   const submitted: AnnotationOperation[] = [];
   const resolvers: Array<(value: { outcome: Outcome; revision?: number }) => void> = [];
-  const previews: Array<number[][]> = [];
+  const previews: PreviewElement[][] = [];
   let now = 0;
   const stage = createViewerStage({
     submit: operation => { submitted.push(operation); return new Promise(resolve => resolvers.push(resolve)); },
-    onPreview: strokes => previews.push(strokes.map(s => s.points)),
+    onPreview: elements => previews.push(elements),
     newId: () => `id-${submitted.length + 1}`,
     now: () => now,
   });
@@ -71,11 +71,12 @@ test("an accepted stroke stays in the preview until the sharer presented its rev
   const h = harness();
   h.stage.down({ x: 0, y: 75 });
   h.stage.move({ x: 400, y: 300 });
-  expect(h.previews.at(-1)).toEqual([[0, 0, 0.5, 0.5]]);  // live draft
+  expect(h.previews.at(-1)).toMatchObject([{ phase: "draft", element: { id: "id-1", points: [0, 0, 0.5, 0.5] } }]);
   h.stage.up({ x: 400, y: 300 });
-  expect(h.previews.at(-1)).toHaveLength(1);              // pending stroke still shown
+  const waiting = h.previews.at(-1);
+  expect(waiting).toMatchObject([{ phase: "pending", element: { id: "id-1", points: [0, 0, 0.5, 0.5] } }]);
   await h.settle("accepted", 7);
-  expect(h.previews.at(-1)).toHaveLength(1);              // accepted, revision 7
+  expect(h.previews.at(-1)).toEqual(waiting);             // acceptance does not change its preview
   h.stage.presentedUpTo(6);
   expect(h.previews.at(-1)).toHaveLength(1);              // the sharer presented up to 6: not yet
   h.stage.presentedUpTo(7);

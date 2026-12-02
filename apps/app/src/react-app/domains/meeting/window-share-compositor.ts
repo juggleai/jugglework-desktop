@@ -8,8 +8,12 @@ export type WindowShareCompositor = {
   setGeometryPending(pending: boolean): void;
   setPaused(paused: boolean): void;
   getPixelSize(): PixelSize | null;
+  /** Reports the first composed input frame within the deadline, then each changed size until cancelled. */
+  watchResizeFrames(onFrame: (size: PixelSize) => void): () => void;
   dispose(): void;
 };
+
+const FRAME_TIMEOUT_MS = 2000;
 
 /** The caller owns the original capture. This only owns the canvas output. */
 export async function createWindowShareCompositor(capture: MediaStream, doc = document): Promise<WindowShareCompositor> {
@@ -24,9 +28,11 @@ export async function createWindowShareCompositor(capture: MediaStream, doc = do
   let overlay: DrawOverlay | null = null;
   let opening = true;
   let geometry: { target: PixelSize; waitingFrom?: PixelSize & { allowInk: boolean } } | undefined;
+  let resizeWatch: { onFrame: (size: PixelSize) => void; cancel: () => void; expiresAt: number; last?: PixelSize } | undefined;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    resizeWatch?.cancel();
     if (latestFrame !== undefined) video.cancelVideoFrameCallback(latestFrame);
     video.pause();
     video.srcObject = null;
@@ -45,7 +51,7 @@ export async function createWindowShareCompositor(capture: MediaStream, doc = do
           latestFrame = video.requestVideoFrameCallback(() => resolve());
         });
       })(),
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("等待窗口画面超时")), 2000); }),
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("等待窗口画面超时")), FRAME_TIMEOUT_MS); }),
     ]);
     if (!video.videoWidth || !video.videoHeight) throw new Error("窗口画面尺寸不可用");
     canvas.width = video.videoWidth;
@@ -77,6 +83,7 @@ export async function createWindowShareCompositor(capture: MediaStream, doc = do
         try { overlay(ctx, width, height); } finally { ctx.restore(); }
       }
       track.requestFrame();
+      return true;
     };
     const invalidate = () => {
       if (queued || disposed) return;
@@ -86,9 +93,17 @@ export async function createWindowShareCompositor(capture: MediaStream, doc = do
     const tick = () => {
       if (disposed) return;
       latestFrame = video.requestVideoFrameCallback(tick);
-      paint();
+      if (!paint()) return;
+      const watch = resizeWatch;
+      if (!watch) return;
+      const { width, height } = canvas;
+      if (watch.last?.width === width && watch.last.height === height) return;
+      if (!watch.last && performance.now() >= watch.expiresAt) { watch.cancel(); return; }
+      watch.last = { width, height };
+      watch.onFrame(watch.last);
     };
-    tick();
+    latestFrame = video.requestVideoFrameCallback(tick);
+    paint();
     return {
       stream,
       setOverlay(draw) { overlay = draw; invalidate(); },
@@ -125,6 +140,20 @@ export async function createWindowShareCompositor(capture: MediaStream, doc = do
       getPixelSize() {
         const { videoWidth: width, videoHeight: height } = video;
         return !disposed && width > 0 && height > 0 ? { width, height } : null;
+      },
+      watchResizeFrames(onFrame) {
+        if (disposed) return () => {};
+        resizeWatch?.cancel();
+        const cancel = () => {
+          if (resizeWatch !== watch) return;
+          resizeWatch = undefined;
+          clearTimeout(deadline);
+        };
+        const watch: NonNullable<typeof resizeWatch> = { onFrame: size => { clearTimeout(deadline); onFrame(size); },
+          cancel, expiresAt: performance.now() + FRAME_TIMEOUT_MS };
+        const deadline = setTimeout(() => { if (!watch.last) cancel(); }, FRAME_TIMEOUT_MS);
+        resizeWatch = watch;
+        return cancel;
       },
       dispose,
     };
