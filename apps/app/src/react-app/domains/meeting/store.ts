@@ -14,6 +14,9 @@ import { joinMeetingChatroom } from "./im-adapter";
 import { acquireMediaSession, releaseMediaSession } from "./media-session";
 import type { ChatMessage } from "../jugglechat/types";
 import { meetingAnnotationCollab, setMeetingAnnotationCollabHost } from "./collaboration/meeting-annotation-collab";
+import { subscribeMeetingCollabNotices } from "./collaboration/notices";
+import { createWhiteboardTransport, meetingWhiteboardHttp } from "./whiteboard-collab/transport";
+import { createWhiteboardSync, type WhiteboardSync, type WhiteboardSyncStatus } from "./whiteboard-collab/session";
 let media: MeetingMedia | null = null;
 let chatroom: Awaited<ReturnType<typeof joinMeetingChatroom>> | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -30,6 +33,8 @@ let stopWake: (() => void) | undefined;
 // Keep ownership through picker, capture, and any initial publication wait.
 let screenShareRequest: Promise<void> | null = null;
 let stopWindowAnnotation: (() => void) | undefined;
+let whiteboardSyncSession: WhiteboardSync | null = null;
+let whiteboardNoticesOff: (() => void) | null = null;
 const windowAnnotationChannel = "jugglework:meeting:window-annotation";
 function clearWindowAnnotation() {
   stopWindowAnnotation?.();
@@ -57,6 +62,10 @@ function announceState() {
 function dispose() {
   generation++;
   screenShareRequest = null;
+  whiteboardSyncSession?.close();
+  whiteboardSyncSession = null;
+  whiteboardNoticesOff?.();
+  whiteboardNoticesOff = null;
   meetingAnnotationCollab.close("share-stopped");
   clearWindowAnnotation();
   stopWake?.();
@@ -75,7 +84,16 @@ function dispose() {
   releaseMediaSession("meeting");
 }
 /** The whiteboard hosted independently of the meeting window. Saves on unmount. */
-export type MeetingWhiteboardSession = { meetingId: string; whiteboardId: string; title: string; scene: string | null };
+export type MeetingWhiteboardSession = {
+  meetingId: string;
+  whiteboardId: string;
+  title: string;
+  scene: string | null;
+  /** `collab` is the server-synced board; `local` is the phase-one mirror share. */
+  mode?: "local" | "collab";
+  /** Collab mode only: the server board id (the same value as whiteboardId). */
+  boardId?: string;
+};
 function addMessage(message: ChatMessage) {
   useMeetingStore.setState((s) => ({
     messages:
@@ -98,6 +116,10 @@ type MeetingState = {
   shareKind: MeetingShareKind;
   /** Set while the local whiteboard is open in the stage (before and during its share). */
   whiteboard: MeetingWhiteboardSession | null;
+  /** Collaborative whiteboard availability for this meeting session. */
+  whiteboardCollab: "unknown" | "available" | "disabled";
+  whiteboardSync: WhiteboardSync | null;
+  whiteboardSyncStatus: WhiteboardSyncStatus | null;
   messages: ChatMessage[];
   chatReady: boolean;
   error: string | null;
@@ -111,6 +133,8 @@ type MeetingState = {
   /** Called by the whiteboard page with its rendered canvas stream. */
   publishWhiteboard: (whiteboardId: string, stream: MediaStream) => Promise<void>;
   closeWhiteboard: (error?: string) => void;
+  /** Collab mode: open the meeting's single server-synced board. */
+  openCollaborativeWhiteboard: () => Promise<void>;
   send: (text: string) => Promise<void>;
   action: (action: string, extra?: Record<string, unknown>) => Promise<void>;
   retryChat: () => Promise<void>;
@@ -124,6 +148,9 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   tiles: [],
   shareKind: "screen",
   whiteboard: null,
+  whiteboardCollab: "unknown",
+  whiteboardSync: null,
+  whiteboardSyncStatus: null,
   messages: [],
   chatReady: false,
   error: null,
@@ -221,6 +248,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         /* media remains usable; chat exposes retry */
       }
       if (run !== generation) return;
+      void resolveWhiteboardCollab(run);
       announceState();
     } catch (error) {
       if (run !== generation) throw error;
@@ -237,6 +265,9 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         meeting: null,
         tiles: [],
         whiteboard: null,
+        whiteboardCollab: "unknown",
+        whiteboardSync: null,
+        whiteboardSyncStatus: null,
         visible: false,
         chatReady: false,
       });
@@ -266,6 +297,9 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       visible: false,
       tiles: [],
       whiteboard: null,
+      whiteboardCollab: "unknown",
+      whiteboardSync: null,
+      whiteboardSyncStatus: null,
       messages: [],
       chatReady: false,
     });
@@ -416,12 +450,59 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     announceState();
   },
   closeWhiteboard(error) {
-    if (!get().whiteboard) return;
+    const session = get().whiteboard;
+    if (!session) return;
+    if (session.mode === "collab") {
+      // Closing my window leaves the server board untouched; others keep editing.
+      whiteboardSyncSession?.close();
+      whiteboardSyncSession = null;
+      set({ whiteboard: null, whiteboardSync: null, whiteboardSyncStatus: null, ...(error ? { error } : {}) });
+      return;
+    }
     // The board can close while SDK registration/publication is still pending,
     // before a share tile exists. Invalidate that attempt as well.
     media?.stopShare();
     set({ whiteboard: null, ...(error ? { error } : {}) });
     announceState();
+  },
+  async openCollaborativeWhiteboard() {
+    const meeting = get().meeting;
+    const current = lease;
+    if (!meeting || !current || get().phase !== "joined") return;
+    if (whiteboardSyncSession || get().whiteboard) return;
+    const run = generation;
+    const transport = createWhiteboardTransport({ http: meetingWhiteboardHttp, sessionId: current.sessionId });
+    const sync = createWhiteboardSync({ meetingId: meeting.id, sessionId: current.sessionId, transport });
+    whiteboardSyncSession = sync;
+    set({ whiteboardSync: sync, whiteboardSyncStatus: "syncing", error: null });
+    sync.onState((state) => {
+      if (generation !== run) return;
+      set({ whiteboardSyncStatus: state.status });
+      if (state.status !== "closed" && state.status !== "stopped") return;
+      // The server ended the board (closed by the host or the meeting ended).
+      sync.close();
+      if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
+      set((store) => store.whiteboard?.mode === "collab"
+        ? { whiteboard: null, whiteboardSync: null, whiteboardSyncStatus: null,
+            ...(state.status === "closed" ? { error: "白板已关闭，可先导出再离开。" } : {}) }
+        : { whiteboardSync: null, whiteboardSyncStatus: null });
+    });
+    try {
+      const state = await sync.open();
+      if (run !== generation) { sync.close(); return; }
+      if (!state.board) {
+        sync.close();
+        if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
+        set({ whiteboardSync: null, whiteboardSyncStatus: null, error: "白板不可用。" });
+        return;
+      }
+      set({ whiteboard: { meetingId: meeting.id, whiteboardId: state.board.id, boardId: state.board.id,
+        title: meeting.title, scene: null, mode: "collab" } });
+    } catch (error) {
+      sync.close();
+      if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
+      set({ whiteboardSync: null, whiteboardSyncStatus: null, error: error instanceof Error ? error.message : "无法打开白板。" });
+    }
   },
   async send(text) {
     if (!chatroom) throw new Error("聊天室尚未连接。");
@@ -468,6 +549,10 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       }
       meetingDiagnostic("chat.joined");
       chatroom = joined;
+      whiteboardNoticesOff?.();
+      whiteboardNoticesOff = subscribeMeetingCollabNotices(lease.chatroomId, lease.meeting.id, notice => {
+        if (notice.kind === "whiteboard") whiteboardSyncSession?.receiveNotice(notice);
+      });
       set({ chatReady: true });
       announceState();
     } catch (error) {
@@ -483,6 +568,21 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     }
   },
 }));
+async function resolveWhiteboardCollab(run: number) {
+  const current = lease;
+  if (!current) return;
+  const transport = createWhiteboardTransport({ http: meetingWhiteboardHttp, sessionId: current.sessionId });
+  try {
+    const capabilities = await transport.capabilities(current.meeting.id);
+    if (run !== generation) return;
+    useMeetingStore.setState({ whiteboardCollab: capabilities.enabled ? "available" : "disabled" });
+  } catch {
+    if (run === generation) useMeetingStore.setState({ whiteboardCollab: "disabled" });
+  } finally {
+    transport.dispose();
+  }
+}
+
 async function refresh(run: number) {
   if (!lease || refreshing || run !== generation) return;
   if (activeScope !== meetingScope()) {

@@ -211,6 +211,8 @@ export function MeetingRoomHost() {
     void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
   }, [sharing, shareCaptureId, miniPopup]);
   const canShareWhiteboard = !!window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
+  // The switch decides which whiteboard entry exists: server-synced or phase-one mirror.
+  const collabWhiteboard = s.whiteboardCollab === "available";
   const annotation = useMeetingAnnotation(!localWhiteboard && s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
   // The share button's run() stays busy until the cancelled capture settles,
   // so this cannot go through run(); the store waits for that capture itself.
@@ -520,6 +522,17 @@ export function MeetingRoomHost() {
             <Icon off={!s.camera} />
             {s.camera ? "关闭视频" : "开启视频"}
           </button>
+          {collabWhiteboard ? (
+            <button
+              className="control"
+              aria-pressed={!!localWhiteboard}
+              disabled={busy || s.phase !== "joined"}
+              onClick={() => void run(() => s.openCollaborativeWhiteboard())}
+            >
+              <Icon name="whiteboard" />
+              白板
+            </button>
+          ) : null}
           <button
             className="control"
             aria-pressed={sharing || !!localWhiteboard}
@@ -590,10 +603,11 @@ export function MeetingRoomHost() {
       {localWhiteboard && whiteboardPopup && !whiteboardPopup.closed ? createPortal(
         <MeetingWhiteboardStage session={localWhiteboard} pageBaseURI={document.baseURI}
           theme={document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'}
+          sync={s.whiteboardSync}
           onPublish={(id, stream) => s.publishWhiteboard(id, stream)} onFail={error => s.closeWhiteboard(error)} />,
         whiteboardPopup.document.body) : null}
       {screenRequest && !leaving ? <MeetingScreenPicker key={screenRequest} requestId={screenRequest} ownerDocument={popup?.document} onClose={closeScreenPicker}
-        onChooseWhiteboard={canShareWhiteboard ? chooseWhiteboard : undefined} /> : null}
+        onChooseWhiteboard={canShareWhiteboard && !collabWhiteboard ? chooseWhiteboard : undefined} /> : null}
       {invite ? (
         <MeetingInvitePicker
           ownerDocument={popup?.document}
