@@ -76,8 +76,12 @@ export function MeetingWhiteboardStage({ session, theme, onPublish, onFail, page
 
   useEffect(() => {
     if (!sync) return;
-    return sync.onScene((elements) => pushScene(elements));
-  }, [sync, pushScene]);
+    const offScene = sync.onScene((elements) => pushScene(elements));
+    const offState = sync.onState((state) => {
+      bridge.setReadonly?.(state.status === "readonly" || state.status === "closed");
+    });
+    return () => { offScene(); offState(); };
+  }, [sync, pushScene, bridge]);
 
   const attach = useCallback((frame: WhiteboardFrame | null) => {
     if (!frame || frame.__juggleworkWhiteboard === bridge) return;

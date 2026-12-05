@@ -72,6 +72,7 @@ test("increments before the page is ready are buffered and flushed once", async 
   let onScene: ((elements: readonly unknown[]) => void) | null = null;
   const sync = {
     onScene(listener: (elements: readonly unknown[]) => void) { onScene = listener; return () => { onScene = null; }; },
+    onState() { return () => {}; },
     setDraftIds() {},
     submit() {},
   };

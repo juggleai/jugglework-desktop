@@ -31,6 +31,8 @@ export type WhiteboardBridge = {
   markReady?(): void;
   /** Collab mode: elements the user changed, with the elements being dragged. */
   pushChanges?(elements: unknown[], draftIds: ReadonlySet<string>): void;
+  /** Collab mode: the server says the board is locked or closed for this user. */
+  setReadonly?(readonly: boolean): void;
 };
 
 // Keeps the ~2MB Excalidraw bundle out of every other entry point.
@@ -50,6 +52,7 @@ export function WhiteboardPage({ bridge }: { bridge: WhiteboardBridge }) {
   const mode = ctx.mode ?? "local";
   const [status, setStatus] = useState("");
   const [published, setPublished] = useState(false);
+  const [readonly, setReadonly] = useState(false);
   const board = useRef<MeetingWhiteboardHandle>(null);
   const canvasHost = useRef<HTMLElement>(null);
   const applied = useRef(false);
@@ -72,6 +75,11 @@ export function WhiteboardPage({ bridge }: { bridge: WhiteboardBridge }) {
     window.addEventListener("pagehide", flush);
     return () => { window.removeEventListener("pagehide", flush); bridge.setFlush(null); flush(); };
   }, [bridge, ctx.theme, mode, saver]);
+
+  useEffect(() => {
+    bridge.setReadonly = setReadonly;
+    return () => { bridge.setReadonly = undefined; };
+  }, [bridge]);
 
   // The parent buffers increments until markReady, so a scene arriving before the
   // editor exists must not be dropped.
@@ -145,7 +153,7 @@ export function WhiteboardPage({ bridge }: { bridge: WhiteboardBridge }) {
       </header>
       <main className="whiteboard-canvas" ref={canvasHost}>
         <Suspense fallback={<div className="whiteboard-message" role="status">正在加载画布…</div>}>
-          <MeetingWhiteboard ref={board} initialScene={ctx.scene} mode={mode} onReady={onApiReady}
+          <MeetingWhiteboard ref={board} initialScene={ctx.scene} mode={mode} readonly={readonly} onReady={onApiReady}
             onSceneChange={onSceneChange} onElementsChange={mode === "collab" ? onElementsChange : undefined} theme={ctx.theme} />
         </Suspense>
       </main>
