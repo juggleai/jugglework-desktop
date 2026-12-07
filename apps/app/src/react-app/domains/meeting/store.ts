@@ -125,6 +125,8 @@ type MeetingState = {
   whiteboardSync: WhiteboardSync | null;
   whiteboardSyncStatus: WhiteboardSyncStatus | null;
   whiteboardAvailableToResume: boolean;
+  /** Local share intent, independent of whether this client has collapsed the canvas. */
+  whiteboardSharingLocally: boolean;
   messages: ChatMessage[];
   chatReady: boolean;
   error: string | null;
@@ -156,6 +158,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   whiteboardSync: null,
   whiteboardSyncStatus: null,
   whiteboardAvailableToResume: false,
+  whiteboardSharingLocally: false,
   messages: [],
   chatReady: false,
   error: null,
@@ -184,6 +187,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       shareKind: "screen",
       whiteboard: null,
       whiteboardAvailableToResume: false,
+      whiteboardSharingLocally: false,
     });
     try {
       const localConfig = window.__JUGGLEWORK_ELECTRON__?.invokeDesktop
@@ -274,6 +278,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         whiteboardCollab: "unknown",
         whiteboardSync: null,
         whiteboardSyncStatus: null,
+        whiteboardSharingLocally: false,
         visible: false,
         chatReady: false,
       });
@@ -306,6 +311,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       whiteboardCollab: "unknown",
       whiteboardSync: null,
       whiteboardSyncStatus: null,
+      whiteboardSharingLocally: false,
       messages: [],
       chatReady: false,
     });
@@ -465,15 +471,19 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     if (!meeting || !current || get().phase !== "joined") return;
     if (get().whiteboard || get().whiteboardCollab !== "available" || activeScope !== meetingScope()) return;
     const run = generation;
-    const showBoard = (boardId: string) => set({ whiteboard: {
+    const showBoard = (boardId: string, startedHere = false) => set({ whiteboard: {
       meetingId: meeting.id, whiteboardId: boardId, boardId, title: meeting.title, scene: null, mode: "collab",
-    }, whiteboardAvailableToResume: false, error: null });
+    }, whiteboardAvailableToResume: false,
+      ...(startedHere ? { whiteboardSharingLocally: true } : {}), error: null });
     if (whiteboardSyncSession) {
       const { board, status } = whiteboardSyncSession.state();
       if (board && status !== "syncing" && status !== "closed" && status !== "stopped") showBoard(board.id);
       return;
     }
     const transport = createWhiteboardTransport({ http: meetingWhiteboardHttp, sessionId: current.sessionId });
+    let requestedCreation = false;
+    const create = transport.create;
+    transport.create = (...args) => { requestedCreation = true; return create(...args); };
     const sync = createWhiteboardSync({ meetingId: meeting.id, sessionId: current.sessionId, transport, board: discovered });
     whiteboardSyncSession = sync;
     set({ whiteboardSync: sync, whiteboardSyncStatus: "syncing", error: null });
@@ -484,10 +494,11 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       // The server ended the board (closed by the host or the meeting ended).
       sync.close();
       if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
-      set((store) => store.whiteboard?.mode === "collab"
-        ? { whiteboard: null, whiteboardSync: null, whiteboardSyncStatus: null,
-            ...(state.status === "closed" ? { error: "白板已关闭，可先导出再离开。" } : {}) }
-        : { whiteboardSync: null, whiteboardSyncStatus: null, whiteboardAvailableToResume: false });
+      set((store) => ({
+        whiteboardSync: null, whiteboardSyncStatus: null, whiteboardAvailableToResume: false, whiteboardSharingLocally: false,
+        ...(store.whiteboard?.mode === "collab" ? { whiteboard: null,
+          ...(state.status === "closed" ? { error: "白板已关闭，可先导出再离开。" } : {}) } : {}),
+      }));
     });
     try {
       const state = await sync.open({ createIfMissing: !discovered });
@@ -498,7 +509,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         set({ whiteboardSync: null, whiteboardSyncStatus: null, error: "白板不可用。" });
         return;
       }
-      showBoard(state.board.id);
+      showBoard(state.board.id, requestedCreation && state.board.createdByUserId === current.userId);
     } catch (error) {
       sync.close();
       if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
@@ -665,6 +676,7 @@ export function forceMeetingCleanup(error: string | null = null) {
     whiteboardSync: null,
     whiteboardSyncStatus: null,
     whiteboardAvailableToResume: false,
+    whiteboardSharingLocally: false,
     messages: [],
     chatReady: false,
     error,

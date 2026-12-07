@@ -695,7 +695,7 @@ export type DesktopCommandMap = {
   meetingMiniReady: { args: []; result: void };
   meetingShareCaptureId: { args: []; result: string | null };
   meetingShareCaptureRelease: { args: [captureId: string]; result: void };
-  meetingSharePresentation: { args: [sharing: boolean, captureId?: string]; result: void };
+  meetingSharePresentation: { args: [sharing: boolean, captureId?: string, keepMeetingVisible?: boolean]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
   /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */

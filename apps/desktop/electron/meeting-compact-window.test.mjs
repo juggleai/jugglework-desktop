@@ -51,6 +51,24 @@ test('confirmed sharing hides full and retains bottom controls when returning to
  assert.equal(mini.destroyed, true);
 });
 
+test('whiteboard sharing shows bottom controls without hiding the meeting', () => {
+ const { full, mini, control } = setup();
+ try {
+   control.setSharing(true, null, true);
+   assert.equal(full.visible, true);
+   assert.equal(full.focused, true);
+   assert.equal(mini.visible, true);
+   assert.deepEqual(mini.bounds, { x: 2330, y: 828, width: 620, height: 56 });
+   full.focused = false;
+   control.setSharing(false);
+   assert.equal(full.visible, true);
+   assert.equal(full.focused, false);
+   full.focus();
+   full.emit('focus');
+   assert.equal(mini.visible, false);
+ } finally { full.emit('closed'); }
+});
+
 test('sharing uses the selected display and keeps a manually moved bar until the source changes', () => {
   const main = new FakeWindow(), full = new FakeWindow(), mini = new FakeWindow();
   const primary = { id: 1, workArea: { x: 0, y: 0, width: 1600, height: 900 } };

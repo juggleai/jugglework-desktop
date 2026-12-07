@@ -13,6 +13,7 @@ export function installMeetingCompactWindow(main, full, mini, getWorkArea, place
   let switching = false;
   let disposed = false;
   let sharing = false;
+  let keepMeetingVisible = false;
   /** @type {SharingSource | null} */
   let source = null;
   let lookupStarted = false;
@@ -58,7 +59,7 @@ export function installMeetingCompactWindow(main, full, mini, getWorkArea, place
       mini.setAlwaysOnTop(true, "floating");
       mini.setContentProtection?.(true);
       mini.showInactive();
-      if (hideFull && full.isVisible()) full.hide();
+      if (hideFull && !keepMeetingVisible && full.isVisible()) full.hide();
       if (sharing) placeForSource();
     } finally { switching = false; }
   };
@@ -140,16 +141,21 @@ export function installMeetingCompactWindow(main, full, mini, getWorkArea, place
   return {
     isCompact: () => compact, restore, checkVisibility,
     /** @param {boolean} value @param {SharingSource | null} [nextSource] */
-    setSharing(value, nextSource = null) {
-      if (disposed || (sharing === value && (!value || source === nextSource))) return;
-      const starting = value && !sharing;
+    setSharing(value, nextSource = null, keepVisible = false) {
+      if (disposed || (sharing === value && (!value || (source === nextSource && keepMeetingVisible === keepVisible)))) return;
+      const starting = value && (!sharing || (keepMeetingVisible && !keepVisible));
+      const endingWhiteboard = !value && keepMeetingVisible;
       sharing = value;
+      keepMeetingVisible = value && keepVisible;
       source = value ? nextSource : null;
       lookupStarted = false;
       placementGeneration++;
       compact = false;
       if (sharing) enter(starting);
-      else restore();
+      else if (endingWhiteboard) {
+        if (full.isVisible() && !full.isMinimized() && full.isFocused()) focusFull();
+        else checkVisibility();
+      } else restore();
     },
     markReady() {
       ready = true;

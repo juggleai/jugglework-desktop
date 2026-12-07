@@ -831,8 +831,8 @@ export function readMeetingShareCaptureId() {
 export function releaseMeetingShareCapture(captureId: string) {
   return invokeElectronHelper("meetingShareCaptureRelease", captureId);
 }
-export function setMeetingSharePresentation(sharing: boolean, captureId?: string) {
-  return invokeElectronHelper("meetingSharePresentation", sharing, captureId);
+export function setMeetingSharePresentation(sharing: boolean, captureId?: string, keepMeetingVisible = false) {
+  return invokeElectronHelper("meetingSharePresentation", sharing, captureId, keepMeetingVisible);
 }
 
 export function listMeetingScreenSources(requestId: string) {

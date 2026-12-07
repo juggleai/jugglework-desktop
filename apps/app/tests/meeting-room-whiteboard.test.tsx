@@ -9,12 +9,14 @@ const meeting = { id: "meeting", organizationId: "org", title: "Test meeting", c
 const board: MeetingWhiteboardSession = {
   meetingId: meeting.id, whiteboardId: "board", title: meeting.title, scene: null, mode: "collab",
 };
+const toggleShare = mock(async () => {});
 const useMeetingStore = create(() => ({
   meeting, phase: "joined", tiles: [], memberDevices: {}, messages: [], mic: true, camera: true,
   whiteboard: null as MeetingWhiteboardSession | null,
-  whiteboardCollab: "available", whiteboardSync: null, whiteboardAvailableToResume: false,
+  whiteboardCollab: "available", whiteboardSync: null, whiteboardAvailableToResume: false, whiteboardSharingLocally: false,
   closeWhiteboard: () => useMeetingStore.setState({ whiteboard: null, whiteboardAvailableToResume: true }),
   resumeWhiteboard: () => useMeetingStore.setState({ whiteboard: board }),
+  toggleShare,
 }));
 
 const domain = "../src/react-app/domains/meeting";
@@ -71,8 +73,22 @@ test("a visible collaborative board stays in the existing meeting window and can
     await act(async () => { buttons("返回白板")[0].props.onClick(); });
     expect(roomFrames()).toHaveLength(1);
     expect(buttons("返回白板")).toHaveLength(0);
+
+    await act(async () => { useMeetingStore.setState({ whiteboardSharingLocally: true }); });
+    expect(buttons("正在共享白板").map(button => button.props["aria-pressed"])).toEqual([true]);
+    expect(view.root.findAllByProps({ className: "sharing-status" }).map(node => node.children)).toEqual([["你正在共享白板"]]);
+    expect(buttons("停止共享")).toHaveLength(0);
+    expect(roomFrames()).toHaveLength(1);
+    await act(async () => { buttons("收起白板")[0].props.onClick(); });
+    expect(buttons("正在共享白板").map(button => button.props["aria-pressed"])).toEqual([true]);
+    await act(async () => { buttons("正在共享白板")[0].props.onClick({ currentTarget: { ownerDocument: document } }); });
+    expect(toggleShare).toHaveBeenCalledTimes(1);
+    expect(roomFrames()).toHaveLength(0);
+    await act(async () => { buttons("返回白板")[0].props.onClick(); });
+    expect(roomFrames()).toHaveLength(1);
   } finally {
     await act(async () => { view?.unmount(); });
+    useMeetingStore.setState({ whiteboard: null, whiteboardSharingLocally: false });
     Object.assign(globalThis, previous);
   }
 });

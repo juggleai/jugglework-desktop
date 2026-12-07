@@ -2594,12 +2594,14 @@ const desktopCommandHandlers = {
   },
   "meetingShareCaptureId": async (event) => meetingScreenPicker.readCaptureId(event),
   "meetingShareCaptureRelease": async (event, captureId) => { meetingScreenPicker.releaseCapture(event, captureId); },
-  "meetingSharePresentation": async (event, sharing, captureId) => {
+  "meetingSharePresentation": async (event, sharing, captureId, keepMeetingVisible = false) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
-        typeof sharing !== 'boolean' || (captureId !== undefined && (typeof captureId !== 'string' || !sharing)))
+        typeof sharing !== 'boolean' || typeof keepMeetingVisible !== 'boolean' ||
+        (keepMeetingVisible && (!sharing || captureId !== undefined)) ||
+        (captureId !== undefined && (typeof captureId !== 'string' || !sharing)))
       throw new Error('Invalid meeting presentation request');
     if (captureId !== undefined && captureId !== meetingScreenPicker.readCaptureId(event)) return;
-    meetingCompact?.setSharing(sharing, meetingScreenPicker.sourceForCapture(captureId));
+    meetingCompact?.setSharing(sharing, meetingScreenPicker.sourceForCapture(captureId), keepMeetingVisible);
   },
   "meetingWindowState": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可读取会议窗口状态");
