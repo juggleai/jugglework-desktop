@@ -10,6 +10,20 @@ test("a remote apply does not report a change", () => {
   expect(tracker.changed(applied)).toEqual([]);
 });
 
+test.each([true, false])("a remote update preserves the live stroke through the corner (snapshot includes stroke: %s)", (includesStroke) => {
+  const tracker = createChangeTracker();
+  const stroke = { ...el("stroke", 2, 1), points: [[0, 0], [30, 0]] };
+  tracker.changed([stroke]);
+  const peer = el("peer", 1, 2);
+  const snapshot = includesStroke ? [structuredClone(stroke), peer] : [peer];
+  const scene = tracker.applyIncoming(snapshot, [stroke]);
+  expect(scene.find(x => x.id === "stroke")).toBe(stroke);
+  expect(scene.find(x => x.id === "peer")).toBe(peer);
+  stroke.points.push([30, 25]);
+  stroke.version++;
+  expect(tracker.changed(scene)).toEqual([{ id: "stroke", version: 3, versionNonce: 1, points: [[0, 0], [30, 0], [30, 25]] }]);
+});
+
 test("a user edit bumps the stamp and is reported once", () => {
   const tracker = createChangeTracker();
   tracker.markKnown([el("e", 5, 1)]);

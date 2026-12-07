@@ -87,8 +87,11 @@ export const MeetingWhiteboard = forwardRef<MeetingWhiteboardHandle, MeetingWhit
       if (!target) return;
       // Recording the stamps before updateScene keeps the resulting onChange from
       // looking like a local edit, no matter when React flushes it.
-      tracker.markKnown(elements as StampedElement[]);
-      target.updateScene({ elements: elements as never, captureUpdate: CaptureUpdateAction.NEVER });
+      // Excalidraw appends points to newElement in place. Replacing it with an
+      // equal-stamped snapshot would strand later points outside the scene.
+      const { newElement } = target.getAppState();
+      const merged = tracker.applyIncoming(elements as StampedElement[], newElement ? [newElement] : []);
+      target.updateScene({ elements: merged as never, captureUpdate: CaptureUpdateAction.NEVER });
     },
   }), [serialize, tracker]);
 

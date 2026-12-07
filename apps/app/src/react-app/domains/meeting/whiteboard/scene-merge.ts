@@ -11,6 +11,8 @@ export type StampedElement = { id: string; version: number; versionNonce: number
 type Stamp = { version: number; versionNonce: number };
 
 export type ChangeTracker = {
+  /** Apply incoming elements, retaining the live object the editor is still mutating. */
+  applyIncoming(elements: readonly StampedElement[], active: readonly StampedElement[]): StampedElement[];
   /** Record elements applied from the server or already reconciled elsewhere. */
   markKnown(elements: readonly StampedElement[]): void;
   /** Local edits not yet accounted for; also marks them known. */
@@ -26,6 +28,16 @@ function same(stamp: Stamp | undefined, element: StampedElement) {
 export function createChangeTracker(): ChangeTracker {
   let known = new Map<string, Stamp>();
   return {
+    applyIncoming(elements, active) {
+      const live = new Map(active.map(element => [element.id, element]));
+      const merged = elements.map(element => {
+        const local = live.get(element.id);
+        if (local) { live.delete(element.id); return local; }
+        known.set(element.id, { version: element.version, versionNonce: element.versionNonce });
+        return element;
+      });
+      return [...merged, ...live.values()];
+    },
     markKnown(elements) {
       for (const element of elements) known.set(element.id, { version: element.version, versionNonce: element.versionNonce });
     },
