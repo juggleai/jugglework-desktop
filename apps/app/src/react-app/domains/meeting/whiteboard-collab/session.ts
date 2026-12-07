@@ -126,11 +126,12 @@ export function createWhiteboardSync(options: {
     for (const element of outbox.pending()) {
       if (remoteWins(element, visible.get(element.id))) visible.set(element.id, element);
     }
-    return [...visible.values()];
+    // Excalidraw mutates elements in place. Never hand its canvas a reference
+    // to a confirmed element or to the payload of an outstanding write.
+    return structuredClone([...visible.values()]);
   };
   const emitScene = () => {
-    const scene = visibleScene();
-    for (const listener of sceneListeners) listener(scene);
+    for (const listener of sceneListeners) listener(visibleScene());
   };
   const setStatus = (next: WhiteboardSyncStatus, why?: string) => {
     status = next;
@@ -313,7 +314,9 @@ export function createWhiteboardSync(options: {
     },
     submit(elements) {
       if (disposed) return;
-      for (const element of elements) outbox.track(element);
+      // Take ownership before the editor can mutate the gesture's next frame.
+      // The ack must confirm the version and geometry actually sent over HTTP.
+      for (const element of elements) outbox.track(structuredClone(element));
       void pump();
     },
     setDraftIds(ids) {

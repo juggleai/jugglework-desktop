@@ -161,6 +161,72 @@ test("an older accepted receipt cannot roll back a newer version already fetched
   sync.close();
 });
 
+test("the receiver gets completed geometry when the editor mutates an in-flight element", async () => {
+  const sender = harness();
+  const receiver = harness();
+  const clock = fakeClock();
+  let stored: WhiteboardElementsPage["elements"] = [];
+  let revision = 0;
+  let release!: () => void;
+  const firstReceipt = new Promise<void>(resolve => { release = resolve; });
+  const write: (typeof sender.writes)[number] = async ({ elements }) => {
+    // Like HTTP, capture the request body before the editor can mutate it.
+    stored = JSON.parse(JSON.stringify(elements));
+    const nextRevision = ++revision;
+    if (nextRevision === 1) await firstReceipt;
+    return { revision: nextRevision, accepted: elements.map(element => element.id), rejected: [] };
+  };
+  const read = async () => page({ elements: stored, revision, throughRevision: revision });
+  sender.writes.push(write, write);
+  receiver.pages.push(read, read, read);
+  const a = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: sender.transport as never, clock: clock.clock });
+  const b = createWhiteboardSync({ meetingId: "m1", sessionId: "s2", transport: receiver.transport as never, clock: clock.clock });
+  let scene: readonly Record<string, unknown>[] = [];
+  b.onScene(elements => { scene = elements; });
+
+  try {
+    await a.open();
+    await b.open();
+    const stroke = { ...el("stroke", 1, 7), type: "freedraw", isDeleted: false, points: [[0, 0]] };
+    const rectangle = { ...el("rectangle", 1, 8), type: "rectangle", isDeleted: false, width: 0, height: 0 };
+    a.submit([stroke, rectangle]);
+    b.receiveNotice(notice(1));
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    expect(scene.find(x => x.id === "stroke")?.points).toEqual([[0, 0]]);
+    expect(scene.find(x => x.id === "rectangle")).toMatchObject({ width: 0, height: 0 });
+
+    Object.assign(stroke, { version: 3, versionNonce: 9, points: [[0, 0], [20, 30], [40, 50]] });
+    Object.assign(rectangle, { version: 3, versionNonce: 10, width: 60, height: 40 });
+    a.submit([stroke, rectangle]);
+    release();
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    b.receiveNotice(notice(2));
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    expect(scene.find(x => x.id === "stroke")?.points).toEqual([[0, 0], [20, 30], [40, 50]]);
+    expect(scene.find(x => x.id === "rectangle")).toMatchObject({ width: 60, height: 40 });
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("editing a received shape in place does not mutate the confirmed copy", async () => {
+  const h = harness();
+  const clock = fakeClock();
+  h.pages.push(async () => page({ elements: [{ ...el("rect", 1, 7), type: "rectangle", isDeleted: false, width: 10 }] }));
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: h.transport as never, clock: clock.clock });
+  let scene: readonly Record<string, unknown>[] = [];
+  sync.onScene(elements => { scene = elements; });
+  try {
+    await sync.open();
+    const rect = Object.assign(scene[0], { version: 2, versionNonce: 9, width: 60 });
+    sync.submit([rect as { id: string; version: number; versionNonce: number }]);
+    expect(h.writeCalls[0]?.elements).toMatchObject([{ id: "rect", version: 2, width: 60 }]);
+  } finally {
+    sync.close();
+  }
+});
+
 test("an unchanged submission does not block the next real edit", async () => {
   const clock = fakeClock();
   const h = harness();
