@@ -20,7 +20,7 @@ export type WhiteboardHttp = (
   init: { method: "GET" | "POST"; body?: string; signal: AbortSignal },
 ) => Promise<WhiteboardHttpResponse>;
 
-export type WhiteboardCapabilities = { enabled: boolean; files: boolean };
+export type WhiteboardCapabilities = ReturnType<typeof readWhiteboardCapabilities>;
 
 /**
  * - status 0 with `unknown_outcome`: the request may or may not have been applied.
@@ -41,6 +41,7 @@ export type WhiteboardTransport = {
   list(meetingId: string): Promise<WhiteboardView[]>;
   get(meetingId: string, boardId: string): Promise<WhiteboardView>;
   create(meetingId: string, input: { requestId: string }): Promise<WhiteboardView>;
+  present(meetingId: string, boardId: string, action: "start" | "stop", epoch: number): Promise<WhiteboardView>;
   /** `after` is the fully-synced revision; `cursor` resumes a page inside it. */
   page(meetingId: string, boardId: string, after: number, cursor: string | null): Promise<WhiteboardElementsPage>;
   write(meetingId: string, boardId: string, input: { requestId: string; baseRevision: number; elements: unknown[] }): Promise<WhiteboardWriteResult>;
@@ -107,6 +108,11 @@ export function createWhiteboardTransport(options: { http: WhiteboardHttp; sessi
     async create(meetingId, input) {
       const parsed = parseWhiteboardView(await request(boards(meetingId), "POST", { sessionId, requestId: input.requestId }));
       if (!parsed.ok || parsed.value.meetingId !== meetingId) throw invalidResponse();
+      return parsed.value;
+    },
+    async present(meetingId, boardId, action, epoch) {
+      const parsed = parseWhiteboardView(await request(`${board(meetingId, boardId)}/presentation`, "POST", { sessionId, action, epoch }));
+      if (!parsed.ok || parsed.value.meetingId !== meetingId || parsed.value.id !== boardId || !parsed.value.presentation) throw invalidResponse();
       return parsed.value;
     },
     async page(meetingId, boardId, after, cursor) {

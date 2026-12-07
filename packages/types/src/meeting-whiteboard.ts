@@ -36,6 +36,10 @@ export const whiteboardViewSchema = z.object({
   status: whiteboardStatusSchema,
   revision: revisionOrZero,
   createdByUserId: id,
+  presentation: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("idle"), epoch: revisionOrZero, startedByUserId: z.null() }),
+    z.object({ state: z.literal("presenting"), epoch: positiveRevision, startedByUserId: id }),
+  ]).optional(),
 }).strict()
 
 export const whiteboardCapabilitiesSchema = z.object({
@@ -44,6 +48,7 @@ export const whiteboardCapabilitiesSchema = z.object({
   pollIntervalMs: z.number().int().positive().optional(),
   /** Phase one never accepts uploads. */
   files: z.boolean().optional(),
+  presentation: z.boolean().optional(),
   limits: z.record(z.string(), z.number()).optional(),
 })
 
@@ -131,9 +136,10 @@ export function parseWhiteboardWriteRequest(value: unknown): ParseResult<Whitebo
  * `enabled` is true only when the server explicitly opts in for schema version 1.
  * Phase one always reports files:false; an older server omits the field.
  */
-export function readWhiteboardCapabilities(value: unknown): { enabled: boolean; files: boolean } {
+export function readWhiteboardCapabilities(value: unknown): { enabled: boolean; files: boolean; presentation?: true } {
   const parsed = parseWhiteboardCapabilities(value)
   if (!parsed.ok) return { enabled: false, files: false }
   const enabled = parsed.value.enabled === true && parsed.value.schemaVersions.includes(WHITEBOARD_SCHEMA_VERSION)
-  return { enabled, files: enabled && parsed.value.files === true }
+  return { enabled, files: enabled && parsed.value.files === true,
+    ...(enabled && parsed.value.presentation === true ? { presentation: true as const } : {}) }
 }

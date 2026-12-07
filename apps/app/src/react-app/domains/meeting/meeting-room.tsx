@@ -194,19 +194,19 @@ export function MeetingRoomHost() {
   const sharing = !!localShare;
   const shareCaptureId = localShare?.captureId;
   const visibleWhiteboard = s.whiteboard?.mode === "collab" ? s.whiteboard : null;
-  const sharingWhiteboard = s.whiteboardSharingLocally && !sharing;
-  const showingShareBar = sharing || sharingWhiteboard;
+  const canStopWhiteboard = !sharing && !!uid && !!s.whiteboardPresenter && (s.whiteboardPresenter === uid || s.meeting?.hostId === uid);
+  const sharingWhiteboard = !sharing && (s.whiteboardSharingLocally || canStopWhiteboard);
   useEffect(() => {
     if (!miniPopup || !window.__JUGGLEWORK_ELECTRON__?.invokeDesktop) return;
-    void setMeetingSharePresentation(showingShareBar, shareCaptureId, sharingWhiteboard).catch(e => setMessage(e.message));
-  }, [showingShareBar, shareCaptureId, sharingWhiteboard, miniPopup]);
+    void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
+  }, [sharing, shareCaptureId, miniPopup]);
   const collabWhiteboard = s.whiteboardCollab === "available";
   const annotation = useMeetingAnnotation(s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
   // The share button remains busy while the picker cancels its pending capture.
   // Opening the collaborative board does not use that capture or publish media.
   function chooseWhiteboard() {
     setMessage("");
-    void useMeetingStore.getState().openCollaborativeWhiteboard()
+    void useMeetingStore.getState().startWhiteboardPresentation()
       .catch((error) => setMessage(error instanceof Error ? error.message : "无法打开白板"));
   }
   function shareLabel(userId: string) {
@@ -290,15 +290,15 @@ export function MeetingRoomHost() {
       </div>
     ) : null;
   const compactContent = (
-    <div className={`meeting-ui meeting-compact${showingShareBar ? ' meeting-sharing-bar' : ''}`}>
-      {showingShareBar ? (
+    <div className={`meeting-ui meeting-compact${sharing ? ' meeting-sharing-bar' : ''}`}>
+      {sharing ? (
         <div className="sharing-drag-area">
           <span className="sharing-drag-grip" aria-hidden="true" />
           {message || s.error ? (
             <span className="sharing-status sharing-error-summary" role="alert">
               操作错误 <span>展开查看</span>
             </span>
-          ) : <span className="sharing-status">{sharingWhiteboard ? "你正在共享白板" : "你正在共享屏幕"}</span>}
+          ) : <span className="sharing-status">你正在共享屏幕</span>}
         </div>
       ) : <div className="compact-speaking">正在讲话：</div>}
       <div className="compact-controls">
@@ -315,7 +315,7 @@ export function MeetingRoomHost() {
           aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}><Icon name="users" /></button> : null}
         <button className="compact-hangup" title="离开会议" aria-label="离开会议" onClick={() => { focusWindow("meeting"); setLeaving(true); }}><Icon name="hangup" /></button>
       </div>
-      {!showingShareBar && (message || s.error) ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
+      {!sharing && (message || s.error) ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
     </div>
   );
   const content = (
@@ -525,16 +525,27 @@ export function MeetingRoomHost() {
           </button>
           <button
             className="control"
-            aria-pressed={showingShareBar}
+            aria-pressed={sharing || sharingWhiteboard}
             disabled={busy || s.phase !== "joined"}
             onClick={(event) => {
+              if (canStopWhiteboard) { void run(s.stopWhiteboardPresentation); return; }
               const devices = event.currentTarget.ownerDocument.defaultView?.navigator.mediaDevices;
               void run(() => s.toggleShare(devices));
             }}
           >
             <Icon name="screen" />
-            {sharing ? "停止共享" : sharingWhiteboard ? "正在共享白板" : "共享屏幕"}
+            {sharing ? "停止共享" : canStopWhiteboard ? "停止共享白板" : sharingWhiteboard ? "正在共享白板" : "共享屏幕"}
           </button>
+          {canStopWhiteboard ? (
+            <button className="control" disabled={busy || s.phase !== "joined"}
+              onClick={(event) => {
+                const devices = event.currentTarget.ownerDocument.defaultView?.navigator.mediaDevices;
+                void run(() => s.toggleShare(devices));
+              }}>
+              <Icon name="screen" />
+              共享屏幕
+            </button>
+          ) : null}
           {annotation.control ? (
             <button className="control" aria-pressed={annotation.active} onClick={annotation.toggle}
               disabled={annotation.control.disabled} title={annotation.control.title}>

@@ -60,6 +60,14 @@ test("write returns only slim rejections", async () => {
   expect(result.rejected[0]).toEqual({ id: "b", version: 2, versionNonce: 5 });
 });
 
+test("presentation control sends the observed epoch and reads the authoritative state", async () => {
+  const presentation = { state: "idle", epoch: 4, startedByUserId: null };
+  const { transport, calls } = transportOf(() => ({ status: 200, body: view({ presentation }) }));
+  const result = await transport.present("m1", "b1", "stop", 4);
+  expect(calls[0]).toEqual({ path: "/m1/whiteboards/b1/presentation", method: "POST", body: JSON.stringify({ sessionId: "s1", action: "stop", epoch: 4 }) });
+  expect(result.presentation).toEqual(presentation);
+});
+
 test("server error codes surface unchanged", async () => {
   const { transport } = transportOf(() => ({ status: 410, body: { error: "whiteboard_closed" } }));
   await expect(transport.get("m1", "b1")).rejects.toMatchObject({ status: 410, code: "whiteboard_closed" });

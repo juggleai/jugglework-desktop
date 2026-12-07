@@ -15,7 +15,7 @@ import { acquireMediaSession, releaseMediaSession } from "./media-session";
 import type { ChatMessage } from "../jugglechat/types";
 import { meetingAnnotationCollab, setMeetingAnnotationCollabHost } from "./collaboration/meeting-annotation-collab";
 import { subscribeMeetingCollabNotices } from "./collaboration/notices";
-import { createWhiteboardTransport, meetingWhiteboardHttp } from "./whiteboard-collab/transport";
+import { createWhiteboardTransport, meetingWhiteboardHttp, WhiteboardTransportError } from "./whiteboard-collab/transport";
 import { createWhiteboardSync, type WhiteboardSync, type WhiteboardSyncStatus } from "./whiteboard-collab/session";
 import type { WhiteboardView } from "@jugglework/types/meeting-whiteboard";
 let media: MeetingMedia | null = null;
@@ -36,6 +36,9 @@ let screenShareRequest: Promise<void> | null = null;
 let stopWindowAnnotation: (() => void) | undefined;
 let whiteboardSyncSession: WhiteboardSync | null = null;
 let whiteboardDiscovery: ReturnType<typeof createWhiteboardTransport> | null = null;
+let whiteboardPresentationCommand: ReturnType<typeof createWhiteboardTransport> | null = null;
+let presentationSupported = false;
+let presentationBoard: WhiteboardView | null = null;
 let whiteboardNoticesOff: (() => void) | null = null;
 const windowAnnotationChannel = "jugglework:meeting:window-annotation";
 function clearWindowAnnotation() {
@@ -68,6 +71,10 @@ function dispose() {
   whiteboardSyncSession = null;
   whiteboardDiscovery?.dispose();
   whiteboardDiscovery = null;
+  whiteboardPresentationCommand?.dispose();
+  whiteboardPresentationCommand = null;
+  presentationSupported = false;
+  presentationBoard = null;
   whiteboardNoticesOff?.();
   whiteboardNoticesOff = null;
   meetingAnnotationCollab.close("share-stopped");
@@ -127,6 +134,9 @@ type MeetingState = {
   whiteboardAvailableToResume: boolean;
   /** Local share intent, independent of whether this client has collapsed the canvas. */
   whiteboardSharingLocally: boolean;
+  whiteboardPresenter: string | null;
+  startWhiteboardPresentation: () => Promise<void>;
+  stopWhiteboardPresentation: () => Promise<void>;
   messages: ChatMessage[];
   chatReady: boolean;
   error: string | null;
@@ -159,6 +169,12 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   whiteboardSyncStatus: null,
   whiteboardAvailableToResume: false,
   whiteboardSharingLocally: false,
+  whiteboardPresenter: null,
+  startWhiteboardPresentation: async () => {
+    if (!presentationSupported) return get().openCollaborativeWhiteboard();
+    await changeWhiteboardPresentation("start");
+  },
+  stopWhiteboardPresentation: () => changeWhiteboardPresentation("stop"),
   messages: [],
   chatReady: false,
   error: null,
@@ -188,6 +204,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       whiteboard: null,
       whiteboardAvailableToResume: false,
       whiteboardSharingLocally: false,
+      whiteboardPresenter: null,
     });
     try {
       const localConfig = window.__JUGGLEWORK_ELECTRON__?.invokeDesktop
@@ -279,6 +296,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         whiteboardSync: null,
         whiteboardSyncStatus: null,
         whiteboardSharingLocally: false,
+        whiteboardPresenter: null,
         visible: false,
         chatReady: false,
       });
@@ -312,6 +330,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       whiteboardSync: null,
       whiteboardSyncStatus: null,
       whiteboardSharingLocally: false,
+      whiteboardPresenter: null,
       messages: [],
       chatReady: false,
     });
@@ -470,6 +489,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     const current = lease;
     if (!meeting || !current || get().phase !== "joined") return;
     if (get().whiteboard || get().whiteboardCollab !== "available" || activeScope !== meetingScope()) return;
+    if (presentationSupported && presentationBoard?.presentation?.state !== "presenting") return;
     const run = generation;
     const showBoard = (boardId: string, startedHere = false) => set({ whiteboard: {
       meetingId: meeting.id, whiteboardId: boardId, boardId, title: meeting.title, scene: null, mode: "collab",
@@ -496,6 +516,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
       set((store) => ({
         whiteboardSync: null, whiteboardSyncStatus: null, whiteboardAvailableToResume: false, whiteboardSharingLocally: false,
+        whiteboardPresenter: null,
         ...(store.whiteboard?.mode === "collab" ? { whiteboard: null,
           ...(state.status === "closed" ? { error: "白板已关闭，可先导出再离开。" } : {}) } : {}),
       }));
@@ -509,7 +530,9 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         set({ whiteboardSync: null, whiteboardSyncStatus: null, error: "白板不可用。" });
         return;
       }
-      showBoard(state.board.id, requestedCreation && state.board.createdByUserId === current.userId);
+      if (!presentationSupported || (presentationBoard?.id === state.board.id && presentationBoard.presentation?.state === "presenting")) {
+        showBoard(state.board.id, requestedCreation && state.board.createdByUserId === current.userId);
+      }
     } catch (error) {
       sync.close();
       if (whiteboardSyncSession === sync) whiteboardSyncSession = null;
@@ -564,8 +587,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       whiteboardNoticesOff?.();
       whiteboardNoticesOff = subscribeMeetingCollabNotices(lease.chatroomId, lease.meeting.id, notice => {
         if (notice.kind !== "whiteboard") return;
-        if (whiteboardSyncSession) whiteboardSyncSession.receiveNotice(notice);
-        else void discoverWhiteboard(run);
+        whiteboardSyncSession?.receiveNotice(notice);
+        if (presentationSupported || !whiteboardSyncSession) void discoverWhiteboard(run);
       });
       set({ chatReady: true });
       announceState();
@@ -589,6 +612,7 @@ async function resolveWhiteboardCollab(run: number) {
   try {
     const capabilities = await transport.capabilities(current.meeting.id);
     if (run !== generation) return;
+    presentationSupported = capabilities.presentation === true;
     useMeetingStore.setState({ whiteboardCollab: capabilities.enabled ? "available" : "disabled" });
     if (capabilities.enabled) void discoverWhiteboard(run);
   } catch {
@@ -602,19 +626,95 @@ async function discoverWhiteboard(run: number) {
   const current = lease;
   const store = useMeetingStore.getState();
   if (run !== generation || !current || activeScope !== meetingScope() || store.phase !== "joined" ||
-      store.whiteboardCollab !== "available" || whiteboardSyncSession || whiteboardDiscovery) return;
+      store.whiteboardCollab !== "available" || (!presentationSupported && whiteboardSyncSession) || whiteboardDiscovery || whiteboardPresentationCommand) return;
   const transport = createWhiteboardTransport({ http: meetingWhiteboardHttp, sessionId: current.sessionId });
   whiteboardDiscovery = transport;
   try {
     const boards = await transport.list(current.meeting.id);
-    if (run !== generation || whiteboardSyncSession) return;
+    if (run !== generation || activeScope !== meetingScope() || whiteboardDiscovery !== transport) return;
     const board = boards.find(entry => entry.status !== "closed");
-    if (board) await useMeetingStore.getState().openCollaborativeWhiteboard(board);
+    if (presentationSupported) applyWhiteboardPresentation(board ?? null);
+    else if (board && !whiteboardSyncSession) await useMeetingStore.getState().openCollaborativeWhiteboard(board);
   } catch {
     // Discovery is retried on the next notice or meeting tick.
   } finally {
     transport.dispose();
     if (whiteboardDiscovery === transport) whiteboardDiscovery = null;
+  }
+}
+
+function applyWhiteboardPresentation(board: WhiteboardView | null, explicitlyOpened = false) {
+  if (board && !board.presentation) return;
+  const previous = presentationBoard;
+  const prior = previous?.presentation;
+  const next = board?.presentation;
+  const store = useMeetingStore.getState();
+  if (previous && previous.id !== board?.id && whiteboardSyncSession) {
+    const old = whiteboardSyncSession;
+    whiteboardSyncSession = null;
+    old.close();
+    useMeetingStore.setState({ whiteboard: null, whiteboardSync: null, whiteboardSyncStatus: null });
+  }
+  presentationBoard = board;
+  if (next?.state !== "presenting") {
+    useMeetingStore.setState({ whiteboard: null, whiteboardAvailableToResume: false, whiteboardPresenter: null });
+    whiteboardSyncSession?.setDraftIds(new Set());
+    return;
+  }
+  useMeetingStore.setState({ whiteboardPresenter: next.startedByUserId });
+  const newRound = previous?.id !== board?.id || prior?.state !== "presenting" || prior.epoch !== next.epoch;
+  if (explicitlyOpened || newRound || (!store.whiteboardAvailableToResume && !store.whiteboard)) {
+    void store.openCollaborativeWhiteboard(board!);
+  }
+}
+
+async function changeWhiteboardPresentation(action: "start" | "stop") {
+  const current = lease;
+  const store = useMeetingStore.getState();
+  if (!current || !store.meeting || store.phase !== "joined" || !presentationSupported ||
+      activeScope !== meetingScope() || whiteboardPresentationCommand) return;
+  const observed = presentationBoard;
+  if (action === "stop" && (observed?.presentation?.state !== "presenting" ||
+      (observed.presentation.startedByUserId !== current.userId && store.meeting.hostId !== current.userId))) return;
+  const run = generation;
+  const meetingId = store.meeting.id;
+  const transport = createWhiteboardTransport({ http: meetingWhiteboardHttp, sessionId: current.sessionId });
+  whiteboardPresentationCommand = transport;
+  whiteboardDiscovery?.dispose();
+  whiteboardDiscovery = null;
+  const isCurrent = () => run === generation && activeScope === meetingScope() && whiteboardPresentationCommand === transport;
+  try {
+    let board = observed;
+    // Opening a round already observed as presenting must never revive it if a
+    // concurrent stop committed before this client received the notification.
+    if (action === "start" && board?.presentation?.state === "presenting") {
+      if (isCurrent()) await store.openCollaborativeWhiteboard(board);
+      return;
+    }
+    if (action === "start") {
+      board = (await transport.list(meetingId))[0] ?? null;
+      if (!isCurrent()) return;
+      if (!board) board = await transport.create(meetingId, { requestId: crypto.randomUUID() });
+    }
+    if (!isCurrent()) return;
+    if (!board?.presentation) throw new Error("暂时无法获取白板共享状态，请重试。");
+    if (action === "stop" || board.presentation.state === "idle") {
+      board = await transport.present(meetingId, board.id, action, board.presentation.epoch);
+    }
+    if (isCurrent()) applyWhiteboardPresentation(board, action === "start");
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (error instanceof WhiteboardTransportError && error.code === "whiteboard_presentation_conflict") {
+      throw new Error("白板共享状态已变化，正在刷新，请重试。");
+    }
+    if (error instanceof WhiteboardTransportError && error.status === 403) throw new Error("你没有权限执行此白板共享操作。");
+    throw new Error(action === "stop" ? "未能确认已停止共享白板，正在刷新状态。" : "未能确认已共享白板，正在刷新状态。");
+  } finally {
+    transport.dispose();
+    if (whiteboardPresentationCommand === transport) {
+      whiteboardPresentationCommand = null;
+      void discoverWhiteboard(run);
+    }
   }
 }
 
@@ -677,6 +777,7 @@ export function forceMeetingCleanup(error: string | null = null) {
     whiteboardSyncStatus: null,
     whiteboardAvailableToResume: false,
     whiteboardSharingLocally: false,
+    whiteboardPresenter: null,
     messages: [],
     chatReady: false,
     error,
