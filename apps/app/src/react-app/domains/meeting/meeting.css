@@ -325,10 +325,12 @@
 .meeting-ui .annotation-toolbar button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
 .meeting-ui .annotation-toolbar .close { margin-left: 4px; }
 .meeting-ui .annotation-toolbar .close:hover:not(:disabled) { background: #e85853; color: #fff; }
-/* The local whiteboard is drawn in place; it fills the share area like a shared screen. */
-.meeting-ui .whiteboard-stage { display: block; min-height: 420px; background: #fff; }
-.meeting-ui .stage-focus > .whiteboard-stage { min-height: 0; }
-.meeting-ui .meeting-whiteboard-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+/* The board takes the main stage without unmounting the existing video tiles. */
+.meeting-ui .stage[hidden] { display: none; }
+.meeting-ui .whiteboard-stage { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border-radius: 15px; overflow: hidden; background: var(--meet-bg); }
+.meeting-ui .whiteboard-stage-bar { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--meet-line); font-size: 12px; }
+.meeting-ui .whiteboard-stage-bar button { min-height: 30px; padding: 4px 8px; font-size: 11px; }
+.meeting-ui .whiteboard-stage-canvas { flex: 1; min-height: 0; -webkit-app-region: no-drag; }
 .meeting-ui .stage.stage-focus { grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr)); grid-template-rows: minmax(260px, 1fr); grid-auto-rows: 148px; align-content: start; }
 .meeting-ui .stage-focus > .tile { min-height: 0; }
 .meeting-ui .stage-focus > .tile[data-focused="true"] { grid-column: 1/-1; }

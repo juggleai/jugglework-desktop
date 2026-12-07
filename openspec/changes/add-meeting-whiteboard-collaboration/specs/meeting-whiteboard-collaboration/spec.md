@@ -2,17 +2,22 @@
 
 ### Requirement: 协作白板入口与开关
 
-Desktop SHALL 在会议能力接口返回 `enabled:true` 且包含 schema 版本 1 时，于会议工具栏提供「白板」入口；任一有效参会者 SHALL 能打开该会议唯一的协作白板。能力关闭、版本不匹配或接口不可用时，Desktop SHALL 保留一期「共享屏幕 → 会议白板」路径，且 SHALL NOT 显示协作入口。
+Desktop SHALL 在会议能力接口返回 `enabled:true` 且支持当前协议时，仅在 macOS 和 Windows 的「共享屏幕」选择器提供「白板」选项；任一有效参会者 SHALL 能打开该会议唯一的协作白板。能力未确认、关闭、版本不匹配或接口不可用时，Desktop SHALL NOT 显示白板选项或回退到单人白板；桌面和窗口共享不受影响。
 
 #### Scenario: 打开协作白板
-- **WHEN** 有效参会者点击会议工具栏「白板」
-- **THEN** Desktop 通过服务端取得（或创建）该会议的协作白板，并在独立同源白板窗口打开
-- **AND** Desktop 不启动 `getDisplayMedia`，不发布 `_screen` 视频轨
+- **WHEN** 有效参会者在「共享屏幕」选择器中选择白板并确认
+- **THEN** Desktop 通过服务端取得（或创建）该会议的协作白板，并在参会者现有会议主区展示；其他参会者无需操作
+- **AND** Desktop 取消选择器发起的屏幕捕获请求，不为白板发布 `_screen` 视频轨
+
+#### Scenario: 晚加入或个人收起
+- **WHEN** 参会者晚加入，或未打开白板时收到通知或触发轮询
+- **THEN** Desktop 查询服务端并展示当前白板，不被动建板
+- **AND** 个人收起不影响其他参会者，可通过「返回白板」恢复
 
 #### Scenario: 能力关闭
 - **WHEN** 白板协作能力返回 `enabled:false` 或 503 `meeting_collab_disabled`
-- **THEN** 会议工具栏不出现协作白板入口
-- **AND** 原有的共享选择器白板卡片、视频镜像与本地保存行为不变
+- **THEN** 共享选择器不显示白板选项
+- **AND** Desktop 不提供单人白板，仍可选择桌面或窗口
 
 ### Requirement: 单板身份
 

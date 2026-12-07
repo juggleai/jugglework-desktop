@@ -15,7 +15,7 @@
 - 任一参会者可打开并编辑同一块白板，三人并发、晚加入、断线重连后收敛。
 - 不依赖视频轨：每个客户端本地渲染同一份元素。
 - 状态与权限在无笔迹写入时也能及时反映。
-- 开关关闭、旧客户端、旧共享路径不受影响。
+- 不改变旧客户端的行为；新版协作不可用时隐藏白板，桌面及窗口共享不受影响。
 
 **Non-Goals**
 
@@ -42,11 +42,11 @@
 
 ### 4. 单板 + 本地渲染，去掉视频镜像
 
-开关打开时工具栏「白板」直接打开服务端板，不经过共享选择器、不调用 `captureStream`、不发布 `_screen`。开关关闭时保留一期路径。白板窗口仍是独立同源 iframe（Excalidraw 需要自己的 window/document）。
+协作可用时，macOS 与 Windows 都从「共享屏幕 → 白板」打开服务端板；确认后取消选择器的捕获请求，不调用白板 `captureStream`、不发布 `_screen`。其他参会者通过入会、通知触发的查询或轮询发现白板，并在现有会议主区显示同源 iframe，不弹新窗口。个人收起不销毁同步。协作不可用时隐藏白板，不回退到一期路径。全员停止展示与保留内容后重新共享尚待服务端支持。
 
 ### 5. 失败只降级，不阻塞
 
-`meeting_session_invalid` → 停止同步、重新入会；`whiteboard_closed` / `meeting_closed` → 关闭编辑器并提示导出；`forbidden` → 只读；429/5xx → 退避重试，保留 pending；`meeting_collab_disabled` → 回退旧入口。
+`meeting_session_invalid` → 停止同步、重新入会；`whiteboard_closed` / `meeting_closed` → 关闭编辑器并提示导出；`forbidden` → 只读；429/5xx → 退避重试，保留 pending；能力查询返回 `meeting_collab_disabled` → 隐藏白板选项。
 
 ## Risks / Trade-offs
 

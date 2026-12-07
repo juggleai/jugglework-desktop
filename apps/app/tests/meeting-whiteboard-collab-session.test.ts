@@ -120,6 +120,91 @@ test("a write receipt never advances the read watermark", async () => {
   expect(h.pageCalls.at(-1)).toEqual({ after: 10, cursor: null });
 });
 
+test("polling does not remove new elements or roll back edits while their write is pending", async () => {
+  const clock = fakeClock();
+  const h = harness();
+  h.pages.push(async () => page({ elements: [el("existing", 1, 1)], revision: 1, throughRevision: 1 }));
+  h.pages.push(async () => page({ elements: [el("remote", 1, 1)], revision: 2, throughRevision: 2 }));
+  let finish!: (result: WhiteboardWriteResult) => void;
+  h.writes.push(() => new Promise(resolve => { finish = resolve; }));
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: h.transport as never, clock: clock.clock });
+  let scene: readonly { id: string; version: number }[] = [];
+  sync.onScene(elements => { scene = elements; });
+  await sync.open();
+  sync.submit([el("existing", 2, 1), el("new", 1, 1)]);
+  await clock.advance(2_000);
+  expect(scene.map(({ id, version }) => [id, version]).sort()).toEqual([["existing", 2], ["new", 1], ["remote", 1]]);
+  finish({ revision: 3, accepted: ["existing"], rejected: [el("new", 2, 1)] });
+  h.pages.push(async () => page({ elements: [el("new", 2, 1)], revision: 4, throughRevision: 4 }));
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  expect(scene.find(element => element.id === "new")?.version).toBe(2);
+  sync.close();
+});
+
+test("an older accepted receipt cannot roll back a newer version already fetched", async () => {
+  const clock = fakeClock();
+  const h = harness();
+  h.pages.push(async () => page());
+  h.pages.push(async () => page({ elements: [el("shared", 3, 1)], revision: 3, throughRevision: 3 }));
+  let finish!: (result: WhiteboardWriteResult) => void;
+  h.writes.push(() => new Promise(resolve => { finish = resolve; }));
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: h.transport as never, clock: clock.clock });
+  let version: number | undefined;
+  sync.onScene(elements => { version = elements.find(element => element.id === "shared")?.version; });
+  await sync.open();
+  sync.submit([el("shared", 2, 1)]);
+  await clock.advance(2_000);
+  finish({ revision: 2, accepted: ["shared"], rejected: [] });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  await clock.advance(2_000);
+  expect(version).toBe(3);
+  sync.close();
+});
+
+test("an unchanged submission does not block the next real edit", async () => {
+  const clock = fakeClock();
+  const h = harness();
+  h.pages.push(async () => page({ elements: [el("confirmed", 1, 1)], revision: 1, throughRevision: 1 }));
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: h.transport as never, clock: clock.clock });
+  await sync.open();
+  sync.submit([el("confirmed", 1, 1)]);
+  sync.submit([el("next", 1, 1)]);
+  expect(h.writeCalls.map(call => call.elements.map(element => element.id))).toEqual([["next"]]);
+  sync.close();
+});
+
+test("passive discovery does not create a board when nobody has started sharing", async () => {
+  const clock = fakeClock();
+  const h = harness();
+  let creates = 0;
+  const transport = { ...h.transport, list: async () => [], create: async () => { creates++; return (await h.transport.list())[0]; } };
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: transport as never, clock: clock.clock });
+  const state = await sync.open({ createIfMissing: false });
+  expect(creates).toBe(0);
+  expect(state.board).toBeNull();
+  sync.close();
+});
+
+test("a reopened canvas gets the latest pending edits before the next scan", async () => {
+  const clock = fakeClock();
+  const h = harness();
+  let finish!: (result: WhiteboardWriteResult) => void;
+  h.writes.push(() => new Promise(resolve => { finish = resolve; }));
+  const sync = createWhiteboardSync({ meetingId: "m1", sessionId: "s1", transport: h.transport as never, clock: clock.clock });
+  await sync.open();
+  const detach = sync.onScene(() => {});
+  sync.submit([el("pending", 1, 1)]);
+  detach();
+  sync.submit([el("queued", 1, 1)]);
+  let ids: string[] = [];
+  sync.onScene(scene => { ids = scene.map(element => element.id); });
+  expect(ids).toEqual(["pending", "queued"]);
+  finish({ revision: 1, accepted: ["pending"], rejected: [] });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  expect(h.writeCalls.map(call => call.elements.map(element => element.id))).toEqual([["pending"], ["queued"]]);
+  sync.close();
+});
+
 test("a retry re-sends the same requestId and payload", async () => {
   const clock = fakeClock();
   const h = harness();

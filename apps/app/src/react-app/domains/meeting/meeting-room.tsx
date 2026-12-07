@@ -193,32 +193,18 @@ export function MeetingRoomHost() {
   const localShare = s.tiles.find((t) => t.id === "share");
   const sharing = !!localShare;
   const shareCaptureId = localShare?.captureId;
-  // The local whiteboard replaces the local share preview in the stage.
-  const localWhiteboard = s.whiteboard;
-  const [whiteboardPopup, setWhiteboardPopup] = useState<Window | null>(null);
-  useEffect(() => {
-    if (!localWhiteboard) return;
-    const child = window.open('about:blank', 'jugglework-meeting-whiteboard', 'popup,width=1200,height=800');
-    if (!child) { s.closeWhiteboard('无法打开白板窗口'); return; }
-    child.document.title = '会议白板';
-    child.document.body.style.cssText = 'margin:0;height:100vh;overflow:hidden';
-    setWhiteboardPopup(child);
-    const timer = setInterval(() => { if (child.closed) s.closeWhiteboard(); }, 500);
-    return () => { clearInterval(timer); setWhiteboardPopup(null); if (!child.closed) child.close(); };
-  }, [localWhiteboard]);
+  const visibleWhiteboard = s.whiteboard?.mode === "collab" ? s.whiteboard : null;
   useEffect(() => {
     if (!miniPopup || !window.__JUGGLEWORK_ELECTRON__?.invokeDesktop) return;
     void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
   }, [sharing, shareCaptureId, miniPopup]);
-  const canShareWhiteboard = !!window.__JUGGLEWORK_ELECTRON__?.invokeDesktop;
-  // The switch decides which whiteboard entry exists: server-synced or phase-one mirror.
   const collabWhiteboard = s.whiteboardCollab === "available";
-  const annotation = useMeetingAnnotation(!localWhiteboard && s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
-  // The share button's run() stays busy until the cancelled capture settles,
-  // so this cannot go through run(); the store waits for that capture itself.
+  const annotation = useMeetingAnnotation(s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
+  // The share button remains busy while the picker cancels its pending capture.
+  // Opening the collaborative board does not use that capture or publish media.
   function chooseWhiteboard() {
     setMessage("");
-    void useMeetingStore.getState().shareWhiteboard()
+    void useMeetingStore.getState().openCollaborativeWhiteboard()
       .catch((error) => setMessage(error instanceof Error ? error.message : "无法打开白板"));
   }
   function shareLabel(userId: string) {
@@ -342,9 +328,16 @@ export function MeetingRoomHost() {
           </div>
           <div className="row room-header-tools">
             <button className="ghost icon-button" aria-label="导出诊断" title="导出诊断" onClick={() => void run(exportMeetingDiagnostics)}><Icon name="download" width={17} height={17} /></button>
-            <button className="ghost" aria-pressed={speaker} onClick={() => setSpeaker(!speaker)}><Icon name="grid" width={16} height={16} />
-              {speaker ? "宫格布局" : "焦点布局"}
-            </button>
+            {!visibleWhiteboard ? (
+              <>
+                <button className="ghost" aria-pressed={speaker} onClick={() => setSpeaker(!speaker)}><Icon name="grid" width={16} height={16} />
+                  {speaker ? "宫格布局" : "焦点布局"}
+                </button>
+                {s.whiteboardAvailableToResume ? (
+                  <button className="ghost" onClick={() => s.resumeWhiteboard()}>返回白板</button>
+                ) : null}
+              </>
+            ) : null}
             {!popup ? (
               <button className="ghost" onClick={detach}>
                 独立窗口
@@ -370,19 +363,25 @@ export function MeetingRoomHost() {
         </div> : null}
         <div className="room-main">
           <div className="stage-area">
-            <div className={`stage${speaker ? " stage-focus" : ""}`}>
-              {localWhiteboard && !window.__JUGGLEWORK_ELECTRON__?.invokeDesktop && !whiteboardPopup ? (
-                <div className="tile share-stage whiteboard-stage" key="whiteboard" data-focused={speaker}>
-                  <MeetingWhiteboardStage session={localWhiteboard}
-                    theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
-                    onPublish={(id, stream) => s.publishWhiteboard(id, stream)}
-                    onFail={(error) => s.closeWhiteboard(error)} />
+            {visibleWhiteboard ? (
+              <section className="whiteboard-stage" aria-label="协作白板">
+                <div className="whiteboard-stage-bar">
+                  <strong>协作白板</strong>
+                  <button className="ghost" onClick={() => s.closeWhiteboard()}>收起白板</button>
                 </div>
-              ) : null}
+                <div className="whiteboard-stage-canvas">
+                  <MeetingWhiteboardStage key={visibleWhiteboard.whiteboardId} session={visibleWhiteboard}
+                    pageBaseURI={document.baseURI} theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
+                    sync={s.whiteboardSync} onPublish={(_id, stream) => stream.getTracks().forEach(track => track.stop())}
+                    onFail={error => s.closeWhiteboard(error)} />
+                </div>
+              </section>
+            ) : null}
+            <div className={`stage${speaker ? " stage-focus" : ""}`} hidden={!!visibleWhiteboard}>
               {s.tiles
-                .filter((t) => t.screen && !(localWhiteboard && t.id === "share"))
+                .filter((t) => t.screen)
                 .map((t, i) => (
-                  <div className="tile share-stage" key={t.id} data-focused={speaker && i === 0 && !localWhiteboard}>
+                  <div className="tile share-stage" key={t.id} data-focused={speaker && i === 0}>
                     <Video tile={t} />
                     {/* Remote shares only: the sharer annotates through the desktop overlay. */}
                     {t.id !== "share" && collabSession && m.participants[t.userId] ? (
@@ -412,7 +411,7 @@ export function MeetingRoomHost() {
                     className="tile"
                     key={p.userId}
                     data-camera-off={!cameraOn}
-                    data-focused={speaker && i === 0 && !localWhiteboard && !s.tiles.some(t => t.screen)}
+                    data-focused={speaker && i === 0 && !s.tiles.some(t => t.screen)}
                   >
                     <MeetingMemberAvatar contact={{ ...contact, user_id: p.userId, nickname: name,
                       avatar: p.userId === imUser?.id ? imUser.portrait || contact?.avatar : contact?.avatar }} />
@@ -522,20 +521,9 @@ export function MeetingRoomHost() {
             <Icon off={!s.camera} />
             {s.camera ? "关闭视频" : "开启视频"}
           </button>
-          {collabWhiteboard ? (
-            <button
-              className="control"
-              aria-pressed={!!localWhiteboard}
-              disabled={busy || s.phase !== "joined"}
-              onClick={() => void run(() => s.openCollaborativeWhiteboard())}
-            >
-              <Icon name="whiteboard" />
-              白板
-            </button>
-          ) : null}
           <button
             className="control"
-            aria-pressed={sharing || !!localWhiteboard}
+            aria-pressed={sharing}
             disabled={busy || s.phase !== "joined"}
             onClick={(event) => {
               const devices = event.currentTarget.ownerDocument.defaultView?.navigator.mediaDevices;
@@ -543,7 +531,7 @@ export function MeetingRoomHost() {
             }}
           >
             <Icon name="screen" />
-            {sharing || localWhiteboard ? "停止共享" : "共享屏幕"}
+            {sharing ? "停止共享" : "共享屏幕"}
           </button>
           {annotation.control ? (
             <button className="control" aria-pressed={annotation.active} onClick={annotation.toggle}
@@ -600,14 +588,8 @@ export function MeetingRoomHost() {
         ? createPortal(content, popup.document.body)
         : null}
       {miniPopup && !miniPopup.closed ? createPortal(compactContent, miniPopup.document.body) : null}
-      {localWhiteboard && whiteboardPopup && !whiteboardPopup.closed ? createPortal(
-        <MeetingWhiteboardStage session={localWhiteboard} pageBaseURI={document.baseURI}
-          theme={document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'}
-          sync={s.whiteboardSync}
-          onPublish={(id, stream) => s.publishWhiteboard(id, stream)} onFail={error => s.closeWhiteboard(error)} />,
-        whiteboardPopup.document.body) : null}
       {screenRequest && !leaving ? <MeetingScreenPicker key={screenRequest} requestId={screenRequest} ownerDocument={popup?.document} onClose={closeScreenPicker}
-        onChooseWhiteboard={canShareWhiteboard && !collabWhiteboard ? chooseWhiteboard : undefined} /> : null}
+        onChooseWhiteboard={collabWhiteboard ? chooseWhiteboard : undefined} /> : null}
       {invite ? (
         <MeetingInvitePicker
           ownerDocument={popup?.document}

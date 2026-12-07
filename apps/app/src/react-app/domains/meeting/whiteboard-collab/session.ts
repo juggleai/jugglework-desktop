@@ -9,7 +9,7 @@ import {
   type WhiteboardStatus,
   type WhiteboardView as BoardView,
 } from "@jugglework/types/meeting-whiteboard";
-import { applyPage, flushDeferred, type WireElement } from "./elements";
+import { applyPage, flushDeferred, remoteWins, type WireElement } from "./elements";
 import { createOutbox, type OutboxLimits } from "./outbox";
 import { WhiteboardTransportError, type WhiteboardTransport } from "./transport";
 
@@ -46,7 +46,7 @@ const systemClock: WhiteboardClock = {
 
 export type WhiteboardSync = {
   /** Resolves after the first scan attempt; retries continue in the background. */
-  open(): Promise<WhiteboardSyncState>;
+  open(options?: { createIfMissing?: boolean }): Promise<WhiteboardSyncState>;
   receiveNotice(notice: MeetingCollabNotice): void;
   /** Elements the user changed (already merged with the confirmed scene). */
   submit(elements: readonly WireElement[]): void;
@@ -100,7 +100,6 @@ export function createWhiteboardSync(options: {
   let confirmed = new Map<string, WireElement>();
   let deferred = new Map<string, WireElement>();
   let draftIds: ReadonlySet<string> = new Set();
-  let lastScene: WireElement[] = [];
   let disposed = false;
   let opened = false;
 
@@ -112,7 +111,7 @@ export function createWhiteboardSync(options: {
   let retryTimer: unknown;
   let retryAttempt = 0;
   let fetching: Promise<void> | null = null;
-  let pumping: Promise<void> | null = null;
+  let pumping = false;
 
   const snapshot = (): WhiteboardSyncState =>
     ({ status, board, revision: watermark, ...(reason ? { reason } : {}) });
@@ -120,9 +119,18 @@ export function createWhiteboardSync(options: {
     const next = snapshot();
     for (const listener of stateListeners) listener(next);
   };
+  const visibleScene = () => {
+    // A scan may complete before the write does. Render pending edits without
+    // treating them as confirmed or advancing the read watermark.
+    const visible = new Map(confirmed);
+    for (const element of outbox.pending()) {
+      if (remoteWins(element, visible.get(element.id))) visible.set(element.id, element);
+    }
+    return [...visible.values()];
+  };
   const emitScene = () => {
-    lastScene = [...confirmed.values()];
-    for (const listener of sceneListeners) listener(lastScene);
+    const scene = visibleScene();
+    for (const listener of sceneListeners) listener(scene);
   };
   const setStatus = (next: WhiteboardSyncStatus, why?: string) => {
     status = next;
@@ -236,57 +244,56 @@ export function createWhiteboardSync(options: {
 
   async function pump() {
     if (disposed || !board || pumping) return;
-    pumping = (async () => {
-      try {
-        for (;;) {
-          const batch = outbox.next(confirmed, WRITE_LIMITS);
-          if (!batch) return;
-          let result;
-          try {
-            result = await transport.write(meetingId, board!.id, {
-              requestId: batch.requestId, baseRevision: watermark, elements: batch.elements,
-            });
-          } catch (error) {
-            const outcome = classify(error);
-            if (outcome.kind === "retry") { outbox.markUnknown(batch.requestId); scheduleRetry(outcome.retryAfterMs); return; }
-            if (outcome.kind === "readonly") { outbox.settle(batch.requestId, [], batch.elements.map(e => e.id)); setStatus("readonly", outcome.code); return; }
-            if (outcome.kind === "stop") { teardown("stopped", outcome.code); return; }
-            if (outcome.kind === "closed") { teardown("closed", outcome.code); return; }
-            if (outcome.kind === "disposed") return;
-            // 409 idempotency_conflict / 413 / 400 mean this batch can never succeed.
-            outbox.settle(batch.requestId, [], batch.elements.map(e => e.id));
-            setStatus("offline", outcome.code);
-            return;
-          }
-          if (disposed) return;
-          const sent = new Map(batch.elements.map(element => [element.id, element]));
-          for (const id of result.accepted) {
-            const element = sent.get(id);
-            if (element) confirmed.set(id, element);
-          }
-          outbox.settle(batch.requestId, result.accepted, result.rejected.map(entry => entry.id));
-          if (result.rejected.length > 0) {
-            // The server kept a newer version of these elements; the next page fetch brings it.
-            retryAttempt = 0;
-            schedulePoll();
-            void fetchOnce();
-          }
+    pumping = true;
+    try {
+      for (;;) {
+        const batch = outbox.next(confirmed, WRITE_LIMITS);
+        if (!batch) return;
+        let result;
+        try {
+          result = await transport.write(meetingId, board.id, {
+            requestId: batch.requestId, baseRevision: watermark, elements: batch.elements,
+          });
+        } catch (error) {
+          const outcome = classify(error);
+          if (outcome.kind === "retry") { outbox.markUnknown(batch.requestId); scheduleRetry(outcome.retryAfterMs); return; }
+          if (outcome.kind === "readonly") { outbox.settle(batch.requestId, [], batch.elements.map(e => e.id)); setStatus("readonly", outcome.code); return; }
+          if (outcome.kind === "stop") { teardown("stopped", outcome.code); return; }
+          if (outcome.kind === "closed") { teardown("closed", outcome.code); return; }
+          if (outcome.kind === "disposed") return;
+          // 409 idempotency_conflict / 413 / 400 mean this batch can never succeed.
+          outbox.settle(batch.requestId, [], batch.elements.map(e => e.id));
+          setStatus("offline", outcome.code);
+          return;
         }
-      } finally {
-        pumping = null;
+        if (disposed) return;
+        const sent = new Map(batch.elements.map(element => [element.id, element]));
+        for (const id of result.accepted) {
+          const element = sent.get(id);
+          if (element && remoteWins(element, confirmed.get(id))) confirmed.set(id, element);
+        }
+        outbox.settle(batch.requestId, result.accepted, result.rejected.map(entry => entry.id));
+        if (result.rejected.length > 0) {
+          // The server kept a newer version of these elements; the next page fetch brings it.
+          retryAttempt = 0;
+          schedulePoll();
+          void fetchOnce();
+        }
       }
-    })();
-    await pumping;
+    } finally {
+      pumping = false;
+    }
   }
 
   return {
-    async open() {
+    async open({ createIfMissing = true } = {}) {
       if (opened) return snapshot();
       opened = true;
       try {
         if (!board) {
           const boards = await transport.list(meetingId);
           board = boards.find(entry => entry.status !== "closed") ?? null;
+          if (!board && !createIfMissing) return snapshot();
           board ??= await transport.create(meetingId, { requestId: newRequestId() });
         }
         emitState();
@@ -315,7 +322,7 @@ export function createWhiteboardSync(options: {
     },
     onScene(listener) {
       sceneListeners.add(listener);
-      if (lastScene.length > 0) listener(lastScene);
+      listener(visibleScene());
       return () => { sceneListeners.delete(listener); };
     },
     onState(listener) {

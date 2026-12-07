@@ -21,3 +21,13 @@ test("only the meeting whiteboard adapter imports Excalidraw", () => {
     .filter((file) => /["']@excalidraw\/excalidraw(?:\/[^"']*)?["']/.test(readFileSync(join(appRoot, file), "utf8")));
   expect(offenders).toEqual([]);
 });
+
+test("the meeting room only exposes collaborative whiteboard through the screen picker", () => {
+  const meeting = join(appRoot, "src", "react-app", "domains", "meeting");
+  const room = readFileSync(join(meeting, "meeting-room.tsx"), "utf8");
+  const store = readFileSync(join(meeting, "store.ts"), "utf8");
+  expect(room).not.toMatch(/\.shareWhiteboard\(/);
+  expect(room).not.toMatch(/<Icon name="whiteboard"/);
+  expect(room).toMatch(/onChooseWhiteboard=\{collabWhiteboard \? chooseWhiteboard : undefined\}/);
+  expect(store).not.toMatch(/\bopenMeetingWhiteboard\(/);
+});

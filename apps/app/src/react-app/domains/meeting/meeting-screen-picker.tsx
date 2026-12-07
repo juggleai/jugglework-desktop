@@ -23,7 +23,7 @@ const FILTERS = [{ key: "all", name: "全部", icon: "grid" }, { key: "screen", 
 export function MeetingScreenPicker({ requestId, ownerDocument, onClose, onChooseWhiteboard,
   listSources = listSharedScreens, chooseSource = chooseMeetingScreenSource,
 }: { requestId: string; ownerDocument?: Document; onClose: () => void;
-  /** Present when the whiteboard can be shared; the picker closes before it is called. */
+  /** Present when the collaborative board is available; called after closing the picker. */
   onChooseWhiteboard?: () => void;
   listSources?: typeof listMeetingScreenSources; chooseSource?: typeof chooseMeetingScreenSource }) {
   const [sources, setSources] = useState<MeetingScreenSource[]>([]);
@@ -89,8 +89,8 @@ export function MeetingScreenPicker({ requestId, ownerDocument, onClose, onChoos
     catch (cause) { setError(cause instanceof Error ? cause.message : "无法开始共享，请重试。"); }
     finally { setSubmitting(false); }
   }
-  return <MeetingDialog title="桌面与窗口" className="meeting-screen-dialog" ownerDocument={ownerDocument} onClose={onClose}>
-    <p className="screen-picker-hint">选择要共享的画面，其他参会者将只能看到你选择的内容</p>
+  return <MeetingDialog title={onChooseWhiteboard ? "桌面、窗口与白板" : "桌面与窗口"} className="meeting-screen-dialog" ownerDocument={ownerDocument} onClose={onClose}>
+    <p className="screen-picker-hint">{onChooseWhiteboard ? "选择要共享的画面，或打开本次会议的协作白板" : "选择要共享的画面，其他参会者将只能看到你选择的内容"}</p>
     <div className="screen-filter-row">
       <button className="ghost icon-button screen-filter-nav" aria-label="向左浏览应用" disabled={!scrollable.left} onClick={() => scrollFilters(-1)}><Icon name="chevronLeft" /></button>
       <div className="screen-filters" ref={filtersRef} role="group" aria-label="共享内容筛选">
@@ -110,14 +110,14 @@ export function MeetingScreenPicker({ requestId, ownerDocument, onClose, onChoos
       <button className="ghost icon-button screen-filter-nav" aria-label="刷新共享列表" disabled={loading || submitting} onClick={() => void refresh()}><Icon name="refresh" /></button>
     </div>
     <div className="screen-source-list" aria-busy={loading}>
-      {loading && !sources.length && filter !== "whiteboard" ? <div className="screen-picker-empty" role="status"><Icon name="monitor" /><span>正在获取可共享的画面…</span></div> :
+      {loading && !sources.length && !visible.length ? <div className="screen-picker-empty" role="status"><Icon name="monitor" /><span>正在获取可共享的画面…</span></div> :
         !visible.length ? <div className="screen-picker-empty"><Icon name="window" /><span>{error ? "暂时无法获取画面" : "没有可共享的窗口"}</span><small>打开需要共享的窗口后，点击右上角刷新</small></div> :
         <div className="screen-source-grid" role="group" aria-label="选择共享画面">{visible.map(source =>
           <button key={source.id} className={`screen-source${source.kind === "whiteboard" ? " whiteboard-source" : ""}`} aria-pressed={selected === source.id}
             disabled={submitting || (loading && source.kind !== "whiteboard")}
             onClick={() => setSelected(source.id)} title={source.name}>
             <span className="screen-source-preview">
-              {source.kind === "whiteboard" ? <span className="whiteboard-source-art"><Icon name="whiteboard" /><small>在会议窗口中打开白板</small></span>
+              {source.kind === "whiteboard" ? <span className="whiteboard-source-art"><Icon name="whiteboard" /><small>打开会议协作白板</small></span>
                 : source.thumbnail ? <img className="screen-thumbnail" src={source.thumbnail} alt="" />
                 : <span className="screen-preview-unavailable"><Icon name={source.kind === "screen" ? "monitor" : "window"} />预览不可用</span>}
               <span className="screen-source-badge">{source.appIcon ? <img src={source.appIcon} alt="" /> : <Icon name={source.kind === "screen" ? "monitor" : source.kind === "whiteboard" ? "whiteboard" : "window"} />}</span>
@@ -128,8 +128,8 @@ export function MeetingScreenPicker({ requestId, ownerDocument, onClose, onChoos
     {error ? <MeetingPermissionNotice message={error} onClose={() => setError("")} /> :
       <div className="screen-picker-status" role="status">{loading ? "正在刷新…" : ""}</div>}
     <MeetingPermissionRestart />
-    <div className="modal-foot screen-picker-foot"><span title={selection?.name}>{selection ? `已选择：${selection.name}` : "请选择一个桌面或窗口"}</span>
-      <button onClick={onClose}>取消</button><button className="primary" disabled={!selection || submitting || (loading && selection.kind !== "whiteboard")} onClick={() => void confirm()}>{submitting ? "正在共享…" : "开始共享"}</button>
+    <div className="modal-foot screen-picker-foot"><span title={selection?.name}>{selection ? `已选择：${selection.name}` : onChooseWhiteboard ? "请选择桌面、窗口或白板" : "请选择一个桌面或窗口"}</span>
+      <button onClick={onClose}>取消</button><button className="primary" disabled={!selection || submitting || (loading && selection.kind !== "whiteboard")} onClick={() => void confirm()}>{submitting ? "正在共享…" : selection?.kind === "whiteboard" ? "打开白板" : "开始共享"}</button>
     </div>
   </MeetingDialog>;
 }

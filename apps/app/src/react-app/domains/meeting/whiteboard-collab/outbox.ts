@@ -18,6 +18,8 @@ type InFlight = { elements: Map<string, WireElement>; state: "sent" | "retry" };
 export type Outbox = {
   /** Records the latest local copy of an element the user changed. */
   track(element: WireElement): void;
+  /** Latest unconfirmed copies, including those already sent and awaiting a receipt. */
+  pending(): WireElement[];
   /** Latest copies still waiting for a request, ignoring elements the server already has. */
   ready(confirmed: ReadonlyMap<string, WireElement>): WireElement[];
   /** Oldest retry or a fresh batch, or null when nothing can be sent. */
@@ -40,6 +42,9 @@ export function createOutbox(newRequestId: () => string): Outbox {
   return {
     track(element) {
       tracked.set(element.id, { element, requestId: null });
+    },
+    pending() {
+      return [...tracked.values()].map(entry => entry.element);
     },
     ready(confirmed) {
       return [...tracked.values()]
