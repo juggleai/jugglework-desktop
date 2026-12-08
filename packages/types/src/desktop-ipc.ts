@@ -624,6 +624,17 @@ export type ToonFactoryProjectOpenResult = ToonFactoryProjectState & {
 // The command map
 // ---------------------------------------------------------------------------
 
+export type MeetingWindowShareTarget = {
+  kind: "window";
+  captureId: string;
+  sourceId: string;
+  pid: number;
+} & ({ platform?: "darwin"; windowId: number } | {
+  platform: "win32";
+  windowId: string;
+  processStartedAt: string;
+});
+
 export type MeetingScreenSource = {
   id: string;
   kind: "screen" | "window";
@@ -635,16 +646,85 @@ export type MeetingScreenSource = {
   appKey: string;
 };
 
+export type MeetingSemanticPointerBatch = { sessionId: string; epoch: number; inputSeq: number; phase: "down" | "move" | "up" | "cancel"; points: { x: number; y: number }[] };
+export type MeetingSemanticKey = { captureId: string; annotationId: string; nativeSessionId: string; generation: number };
+export type MeetingSemanticTool =
+  { tool: "pointer"; color: string; size: number } |
+  { tool: "laser" | "pen" | "highlighter" | "rectangle" | "ellipse" | "arrow" | "eraser"; color: string; size: number };
+export type MeetingSemanticSceneElement =
+  { type: "stroke"; id: string; color: string; size: number; highlight: boolean; points: number[] } |
+  { type: "shape"; id: string; kind: "rectangle" | "ellipse" | "arrow"; color: string; size: number; x1: number; y1: number; x2: number; y2: number };
+export type MeetingSemanticScene = { size: { width: number; height: number }; elements: MeetingSemanticSceneElement[]; lasers: [] };
+/** The identity and unscaled coordinate space of the annotation presenter. */
+export type MeetingAnnotationDrawingSpace = { id: string; size: MeetingSemanticScene["size"] };
+/** Semantic pre-open state. These codes never contain source identity or native diagnostics. */
+export type MeetingAnnotationPreparationReason =
+  | "not-published" | "missing-window-identity" | "native-unavailable" | "unsupported-environment"
+  | "compositor-failed" | "invalid-compositor-size" | "waiting-for-geometry" | "geometry-rejected" | "geometry-timeout";
+export type MeetingWindowShareReadyInput = { captureId: string } & (
+  { ready: boolean; pixelSize?: MeetingSemanticScene["size"]; reason?: never; resizeAnnotationId?: never } |
+  { ready: false; reason: "compositor-failed"; pixelSize?: never; resizeAnnotationId?: never } |
+  /** Composited frame after a resize close or startup resize-frame request, correlated to its ID. */
+  { ready: true; pixelSize: MeetingSemanticScene["size"]; resizeAnnotationId: string; reason?: never }
+);
+export type MeetingSemanticLaser = { stroke: Extract<MeetingSemanticSceneElement, { type: "stroke" }>; opacity: number };
+export type MeetingSemanticCapabilities = {
+  backend: "windows-semantic";
+  selected: true;
+  tools: ["pointer", "laser", "pen", "highlighter", "ellipse", "rectangle", "arrow", "eraser"];
+  history: ["undo", "clear"];
+};
+/** DOM event `jugglework:meeting:annotation-collab` on the main window. */
+export type MeetingAnnotationCollabEvent = { collabId: string } & (
+  { kind: "op"; op: { kind: "stroke"; element: Extract<MeetingSemanticSceneElement, { type: "stroke" }> | Extract<MeetingSemanticSceneElement, { type: "shape" }> } |
+    { kind: "erase"; ids: string[] } | { kind: "undo" } | { kind: "clear" } } |
+  { kind: "closed" }
+);
+
+export type MeetingSemanticNativeEvent = MeetingSemanticKey & { seq: number } & (
+  { kind: "opened"; size: { width: number; height: number }; capabilities: MeetingSemanticCapabilities } |
+  { kind: "pointer"; batch: MeetingSemanticPointerBatch } |
+  { kind: "state"; state: "active" | "minimized" | "resized" | "unknown" | "closed" | "unsupported-dpi"; epoch: number; input: boolean; visible: boolean } |
+  { kind: "toolbar"; command: { type: "tool"; tool: MeetingSemanticTool } | { type: "undo" | "clear" } } |
+  { kind: "closed"; reason: "manual" | "resized" | "target-closed" | "tracking-lost" | "native-write-failed" | "toolbar-gone" | "renderer-gone" | "unsupported-dpi" }
+);
+
 export type DesktopCommandMap = {
   meetingScreenSources: { args: [requestId: string]; result: MeetingScreenSource[] };
   meetingScreenChoose: { args: [requestId: string, sourceId: string | null]; result: boolean };
   meetingMediaPermission: { args: [kind: "camera" | "microphone" | "screen", prompt?: boolean]; result: { granted: boolean; status: string; newlyGranted?: boolean } };
   meetingPrivacySettings: { args: [kind: "camera" | "microphone" | "screen"]; result: void };
   meetingMiniReady: { args: []; result: void };
+  meetingShareCaptureId: { args: []; result: string | null };
+  meetingShareCaptureRelease: { args: [captureId: string]; result: void };
+  meetingSharePresentation: { args: [sharing: boolean, captureId?: string, keepMeetingVisible?: boolean]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
-  meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string } };
+  /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */
+  meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string; collabAnnotation?: boolean } };
   meetingWindowFocus: { args: [target: "main" | "meeting"]; result: void };
+  meetingWhiteboardOpen: { args: [input: { meetingId: string }]; result: { whiteboardId: string; scene: string | null } };
+  meetingWhiteboardSave: { args: [input: { meetingId: string; whiteboardId: string; content: string }]; result: void };
+  meetingWhiteboardExport: { args: [input: { title?: string; kind: "png" | "excalidraw"; data: string }]; result: { saved: boolean } };
+  /** selected: the Windows semantic overlay handles this share (otherwise the canvas does). */
+  meetingAnnotationState: { args: []; result: { available: boolean; active: boolean; preparing?: boolean; preparationReason?: MeetingAnnotationPreparationReason; selected?: boolean; lastExitReason?: string; lastExitDetail?: string; drawingSpace?: MeetingAnnotationDrawingSpace } };
+  meetingWindowShareTarget: { args: []; result: MeetingWindowShareTarget | null };
+  meetingWindowShareReady: { args: [input: MeetingWindowShareReadyInput]; result: void };
+  meetingAnnotationOpen: { args: [expectedSpace?: MeetingAnnotationDrawingSpace]; result: void };
+  meetingAnnotationClose: { args: [input?: { shareStopped?: boolean }]; result: void };
+  meetingSemanticAnnotationWrite: { args: [input: MeetingSemanticKey & (
+    { command: "mode"; mode: "pointer" } |
+    { command: "mode"; mode: "draw"; style: { tool: "laser" | "pen" | "highlighter" | "rectangle" | "ellipse" | "arrow" | "eraser"; color: string; size: number; highlight: boolean } } |
+    { command: "abort" } |
+    { command: "apply-preview"; previewRevision: number; epoch: number; hiddenElementIds: string[]; scene: MeetingSemanticScene } |
+    { command: "apply-lasers"; laserRevision: number; epoch: number; lasers: MeetingSemanticLaser[] } |
+    { command: "apply-scene"; sceneRevision: number; scene: MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } }
+  )]; result: { ok: boolean; reason?: string } };
+  /** Collaborative mode for the whole-screen / macOS window canvas. Requires an open annotation session. */
+  meetingAnnotationCollabStart: { args: [expectedSpace?: MeetingAnnotationDrawingSpace]; result: { collabId: string } };
+  /** Resolves ok once the canvas has drawn exactly this revision. */
+  meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
+    history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
   toonFactoryOpen: { args: [workspaceId: string]; result: ToonFactoryStatus };
   toonFactoryHide: { args: []; result: void };
   toonFactoryClose: { args: []; result: void };

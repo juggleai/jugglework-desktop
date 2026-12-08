@@ -2,15 +2,19 @@ import { bindMeetingVideo } from "./video-view";
 import { exportMeetingDiagnostics } from "./diagnostics-export";
 import { bindRemoteAudio } from "./remote-audio";
 import { MeetingScreenPicker } from "./meeting-screen-picker";
+import { MeetingWhiteboardStage } from "./meeting-whiteboard-stage";
 import { MeetingMembers } from "./meeting-members";
 import { MeetingDocStage } from "./meeting-doc-stage";
 import { MeetingShareBar } from "./meeting-share-bar";
-import { startDocShare, stopDocShare, switchDocShare, useDocShareStore } from "./doc-share-controller";
+import { startDocShare, stopDocShare, switchDocShare } from "./doc-share-controller";
 import { MeetingChatToasts } from "./meeting-chat-toasts";
 import { MeetingCode } from "./meeting-code";
 import { MeetingInvitePicker, MeetingMemberAvatar } from "./meeting-invite-picker";
 import { MeetingPermissionNotice, MeetingPermissionRestart } from "./permission-notice";
-import { chooseMeetingScreenSource, focusMeetingWindow, markMeetingMiniReady } from "@/app/lib/desktop";
+import { chooseMeetingScreenSource, focusMeetingWindow, markMeetingMiniReady, setMeetingSharePresentation } from "@/app/lib/desktop";
+import { useMeetingAnnotation } from "./use-meeting-annotation";
+import { MeetingAnnotationStage } from "./collaboration/annotation-stage";
+import { meetingCollabSession } from "./collaboration/meeting-annotation-collab";
 import { syncMeetingWindowStyles } from "./window-styles";
 import { guardMeetingWindowClose } from "./window-lifecycle";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -102,6 +106,8 @@ export function MeetingRoomHost() {
   const uid = user?.id || "";
   const m = s.meeting;
   useParticipantSounds(s.phase === "joined" ? m : null, uid, prefs.participantSounds);
+  // Re-read on every render: the store renews the lease without changing this session.
+  const collabSession = s.phase === "joined" ? meetingCollabSession() : null;
   useEffect(() => { deviceRequest.current++; setDeviceBusy(false); }, [m?.id]);
   useEffect(() => {
     const open = (event: Event) => {
@@ -115,7 +121,6 @@ export function MeetingRoomHost() {
     const closed = (event: Event) => {
       if ((event as CustomEvent<{ requestId: string }>).detail?.requestId === screenRequestRef.current) {
         screenRequestRef.current = null; setScreenRequest(null);
-        if (shareDialogRef.current === "capture") setDialog(null);
       }
     };
     window.addEventListener("jugglework:meeting:screen-picker", open);
@@ -201,6 +206,30 @@ export function MeetingRoomHost() {
     catch (error) { setMessage(error instanceof Error ? error.message : "设备切换失败"); }
     finally { if (request === deviceRequest.current) setDeviceBusy(false); }
   }
+  const localShare = s.tiles.find((t) => t.id === "share");
+  const sharing = !!localShare;
+  useEffect(() => { if (sharing) closeScreenPicker(); }, [sharing, closeScreenPicker]);
+  const shareCaptureId = localShare?.captureId;
+  const visibleWhiteboard = s.whiteboard?.mode === "collab" ? s.whiteboard : null;
+  const canStopWhiteboard = !sharing && !!uid && !!s.whiteboardPresenter && (s.whiteboardPresenter === uid || s.meeting?.hostId === uid);
+  const sharingWhiteboard = !sharing && (s.whiteboardSharingLocally || canStopWhiteboard);
+  useEffect(() => {
+    if (!miniPopup || !window.__JUGGLEWORK_ELECTRON__?.invokeDesktop) return;
+    void setMeetingSharePresentation(sharing, shareCaptureId).catch(e => setMessage(e.message));
+  }, [sharing, shareCaptureId, miniPopup]);
+  const collabWhiteboard = s.whiteboardCollab === "available";
+  const annotation = useMeetingAnnotation(s.shareKind === "screen" ? localShare?.stream ?? null : null, setMessage);
+  // The share button remains busy while the picker cancels its pending capture.
+  // Opening the collaborative board does not use that capture or publish media.
+  function chooseWhiteboard() {
+    setMessage("");
+    void useMeetingStore.getState().startWhiteboardPresentation()
+      .catch((error) => setMessage(error instanceof Error ? error.message : "无法打开白板"));
+  }
+  function shareLabel(userId: string) {
+    const kind = userId === uid ? (sharing ? s.shareKind : undefined) : s.memberDevices[userId]?.shareKind;
+    return kind === "whiteboard" ? "白板共享" : "屏幕共享";
+  }
   function focusWindow(target: "main" | "meeting", child = popup) {
     if (window.__JUGGLEWORK_ELECTRON__?.invokeDesktop) {
       void focusMeetingWindow(target).catch((error) =>
@@ -264,8 +293,8 @@ export function MeetingRoomHost() {
   // Each new meeting opens its own native window through Electron's
   // named-window handler. Closing it never moves the meeting into the main UI.
   useEffect(() => {
-    if (m) { setPanel(null); detach(); }
-  }, [m?.id]);
+    if (m && s.phase === "joined") { setPanel(null); detach(); }
+  }, [m?.id, s.phase]);
   if (!m)
     return s.error ? (
       <div className="meeting-return" role="alert">
@@ -279,22 +308,40 @@ export function MeetingRoomHost() {
       </div>
     ) : null;
   const localTile = s.tiles.find(tile => tile.id === "local");
-  const screenSharing = s.tiles.some((t) => t.id === "share");
   const share = m.share;
-  const docShareActive = share?.kind === "doc";
-  const docSharing = docShareActive && share.userId === uid;
+  const docSharing = share?.kind === "doc" && share.userId === uid;
   const sharerName = share ? participantName(share.userId, m.participants[share.userId]?.name) : "";
-  const showDocs = docShareActive && !screenSharing;
+  const showDocs = share?.kind === "doc" && !sharing && !visibleWhiteboard;
+  const shareButtonLabel = sharing || docSharing ? "停止共享"
+    : !canStopWhiteboard && sharingWhiteboard ? "正在共享白板"
+    : visibleWhiteboard || canStopWhiteboard ? "共享屏幕" : "共享";
   const compactContent = (
-    <div className="meeting-ui meeting-compact">
-      <div className="compact-speaking">正在讲话：</div>
+    <div className={`meeting-ui meeting-compact${sharing ? ' meeting-sharing-bar' : ''}`}>
+      {sharing ? (
+        <div className="sharing-drag-area">
+          <span className="sharing-drag-grip" aria-hidden="true" />
+          {message || s.error ? (
+            <span className="sharing-status sharing-error-summary" role="alert">
+              操作错误 <span>展开查看</span>
+            </span>
+          ) : <span className="sharing-status">你正在共享屏幕</span>}
+        </div>
+      ) : <div className="compact-speaking">正在讲话：</div>}
       <div className="compact-controls">
+        {sharing ? <button className="sharing-stop" disabled={busy} onClick={() => void run(() => s.toggleShare())}>停止共享</button> : null}
         <button title="展开会议" aria-label="展开会议" onClick={() => focusWindow("meeting")}><Icon name="expand" /></button>
         <button className={!s.mic ? "device-off" : ""} title={s.mic ? "静音" : "开启麦克风"} aria-label={s.mic ? "静音" : "开启麦克风"} disabled={deviceBusy || s.phase !== "joined"} onClick={() => void changeDevice("mic")}><Icon name="mic" off={!s.mic} /></button>
         <button className={!s.camera ? "device-off" : ""} title={s.camera ? "关闭摄像头" : "开启摄像头"} aria-label={s.camera ? "关闭摄像头" : "开启摄像头"} disabled={deviceBusy || s.phase !== "joined"} onClick={() => void changeDevice("camera")}><Icon off={!s.camera} /></button>
+        {annotation.control ? <button className={annotation.active ? "annotation-on" : ""}
+          title={annotation.control.title} aria-label={annotation.control.label}
+          aria-pressed={annotation.active} disabled={annotation.control.disabled} onClick={annotation.toggle}><Icon name="annotate" /></button> : null}
+        {annotation.participants ? <button className={annotation.participants.allowed ? "participants-on" : ""}
+          title={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
+          aria-label={annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
+          aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}><Icon name="users" /></button> : null}
         <button className="compact-hangup" title="离开会议" aria-label="离开会议" onClick={() => { focusWindow("meeting"); setSettingsOpen(false); setLeaving(true); }}><Icon name="hangup" /></button>
       </div>
-      {message || s.error ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
+      {!sharing && (message || s.error) ? <div className="compact-error"><MeetingPermissionNotice message={message || s.error || ""} onClose={() => { setMessage(""); useMeetingStore.setState({ error: null }); }} /></div> : null}
     </div>
   );
   const content = (
@@ -311,9 +358,16 @@ export function MeetingRoomHost() {
             <button type="button" className="ghost icon-button" aria-haspopup="dialog" aria-label="会议设置" title="会议设置"
               onClick={() => setSettingsOpen(true)}><Icon name="settings" width={17} height={17} /></button>
             <button className="ghost icon-button" aria-label="导出诊断" title="导出诊断" onClick={() => void run(exportMeetingDiagnostics)}><Icon name="download" width={17} height={17} /></button>
-            <button className="ghost" aria-pressed={speaker} onClick={() => setSpeaker(!speaker)}><Icon name="grid" width={16} height={16} />
-              {speaker ? "宫格布局" : "焦点布局"}
-            </button>
+            {!visibleWhiteboard ? (
+              <>
+                <button className="ghost" aria-pressed={speaker} onClick={() => setSpeaker(!speaker)}><Icon name="grid" width={16} height={16} />
+                  {speaker ? "宫格布局" : "焦点布局"}
+                </button>
+                {s.whiteboardAvailableToResume ? (
+                  <button className="ghost" onClick={() => s.resumeWhiteboard()}>返回白板</button>
+                ) : null}
+              </>
+            ) : null}
             {!popup ? (
               <button className="ghost" onClick={detach}>
                 独立窗口
@@ -344,14 +398,33 @@ export function MeetingRoomHost() {
                 onChange={() => { setDialog("docs"); }} onError={setMessage} />
               <MeetingDocStage ownerDocument={popup?.document} />
             </div> : null}
-            <div className={`stage${speaker || showDocs ? " stage-focus" : ""}`} data-docs-rail={showDocs}>
+            {visibleWhiteboard ? (
+              <section className="whiteboard-stage" aria-label="协作白板">
+                <div className="whiteboard-stage-bar">
+                  <strong>协作白板</strong>
+                  <button className="ghost" onClick={() => s.closeWhiteboard()}>收起白板</button>
+                </div>
+                <div className="whiteboard-stage-canvas">
+                  <MeetingWhiteboardStage key={visibleWhiteboard.whiteboardId} session={visibleWhiteboard}
+                    pageBaseURI={document.baseURI} theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
+                    sync={s.whiteboardSync} onPublish={(_id, stream) => stream.getTracks().forEach(track => track.stop())}
+                    onFail={error => s.closeWhiteboard(error)} />
+                </div>
+              </section>
+            ) : null}
+            <div className={`stage${speaker || showDocs ? " stage-focus" : ""}`} data-docs-rail={showDocs} hidden={!!visibleWhiteboard}>
               {s.tiles
                 .filter((t) => t.screen)
                 .map((t, i) => (
                   <div className="tile share-stage" key={t.id} data-focused={speaker && i === 0}>
                     <Video tile={t} />
+                    {/* Remote shares only: the sharer annotates through the desktop overlay. */}
+                    {t.id !== "share" && collabSession && m.participants[t.userId] ? (
+                      <MeetingAnnotationStage tile={t} meetingId={m.id} chatroomId={collabSession.chatroomId} selfSessionId={collabSession.sessionId}
+                        owner={{ userId: t.userId, sessionId: m.participants[t.userId].sessionId }} onNotice={setMessage} />
+                    ) : null}
                     <span className="tile-label">
-                      屏幕共享 · {participantName(t.userId, m.participants[t.userId]?.name)}
+                      {shareLabel(t.userId)} · {participantName(t.userId, m.participants[t.userId]?.name)}
                     </span>
                   </div>
                 ))}
@@ -483,14 +556,21 @@ export function MeetingRoomHost() {
             <Icon off={!s.camera} />
             {s.camera ? "关闭视频" : "开启视频"}
           </button>
+          {canStopWhiteboard ? (
+            <button className="control" aria-pressed disabled={busy || s.phase !== "joined"}
+              onClick={() => void run(s.stopWhiteboardPresentation)}>
+              <Icon name="screen" />
+              停止共享白板
+            </button>
+          ) : null}
           <button
             className="control"
-            aria-pressed={screenSharing || docSharing}
+            aria-pressed={sharing || docSharing || (!canStopWhiteboard && sharingWhiteboard)}
             disabled={busy || s.phase !== "joined"}
             onClick={(event) => {
-              if (docSharing) { void run(stopDocShare); return; }
               const devices = event.currentTarget.ownerDocument.defaultView?.navigator.mediaDevices;
-              if (screenSharing) { void run(() => s.toggleShare(devices)); return; }
+              if (sharing) { void run(() => s.toggleShare(devices)); return; }
+              if (docSharing) { void run(stopDocShare); return; }
               // The capture request needs this click's user gesture; the documents tab needs none.
               if (lastShareTab.current === "docs") { setDialog("docs"); return; }
               setDialog("capture");
@@ -498,8 +578,22 @@ export function MeetingRoomHost() {
             }}
           >
             <Icon name="screen" />
-            {screenSharing || docSharing ? "停止共享" : "共享"}
+            {shareButtonLabel}
           </button>
+          {annotation.control ? (
+            <button className="control" aria-pressed={annotation.active} onClick={annotation.toggle}
+              disabled={annotation.control.disabled} title={annotation.control.title}>
+              <Icon name="annotate" />
+              {annotation.control.label}
+            </button>
+          ) : null}
+          {annotation.participants ? (
+            <button className="control" aria-pressed={annotation.participants.allowed} onClick={annotation.participants.toggle}
+              title={annotation.participants.allowed ? "禁止参会者在共享画面上标注" : "允许参会者在共享画面上标注"}>
+              <Icon name="users" />
+              {annotation.participants.allowed ? "禁止他人标注" : "允许他人标注"}
+            </button>
+          ) : null}
           <button className="control" onClick={() => setInvite(true)} title="邀请参会成员">
             <Icon name="plus" />
             邀请
@@ -546,7 +640,7 @@ export function MeetingRoomHost() {
         ? createPortal(content, popup.document.body)
         : null}
       {miniPopup && !miniPopup.closed ? createPortal(compactContent, miniPopup.document.body) : null}
-      {settingsOpen && popup && !popup.closed && !leaving && !screenRequest ? (
+      {settingsOpen && popup && !popup.closed && !leaving && !shareDialog ? (
         <MeetingDialog ownerDocument={popup.document} title="会议设置" className="meeting-settings-dialog" onClose={() => setSettingsOpen(false)}>
           <MeetingUserSettings entry="room" prefs={prefs} camera={s.camera} preview={<div className="preview effect-preview">
             {s.camera && localTile
@@ -556,8 +650,9 @@ export function MeetingRoomHost() {
           </div>} />
         </MeetingDialog>
       ) : null}
-      {shareDialog && !leaving ? <MeetingScreenPicker key={screenRequest ?? "share"}
-        requestId={screenRequest} tab={shareDialog === "docs" ? "docs" : "capture"} ownerDocument={popup?.document} onClose={closeScreenPicker}
+      {shareDialog && !leaving ? <MeetingScreenPicker
+        requestId={screenRequest} tab={shareDialog} ownerDocument={popup?.document} onClose={closeScreenPicker}
+        onChooseWhiteboard={collabWhiteboard ? chooseWhiteboard : undefined}
         onTabChange={(tab, devices) => {
           lastShareTab.current = tab;
           if (tab === "docs") { cancelCapture(); setDialog("docs"); return; }

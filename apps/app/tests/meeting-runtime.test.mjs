@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import ts from 'typescript';
+import { create } from 'zustand';
+import { createMeetingScreenPicker } from '../../desktop/electron/meeting-screen-picker.mjs';
+import { createMeetingSemanticAnnotation } from '../../desktop/electron/meeting-semantic-annotation.mjs';
 const diagnosticSource = await fs.readFile(new URL('../src/react-app/domains/meeting/diagnostics.ts', import.meta.url), 'utf8');
 const diagnosticUrl = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(diagnosticSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64');
 const deadlineSource = await fs.readFile(new URL('../src/react-app/domains/meeting/device-operation.ts', import.meta.url), 'utf8');
@@ -18,7 +26,7 @@ test.afterEach(() => setPrefs());
 function transpile(source, options) {
  // Data-URL adapter tests inject the compositor and preference event source.
  source = source.replace('import { createMeetingEffectTrack } from "./video-effects";', 'const createMeetingEffectTrack=(...args)=>globalThis.__effects.create(...args);')
-  .replace('import { readMeetingVideoEffects, subscribeMeetingVideoEffects } from "./video-effects-preferences";', `const readMeetingVideoEffects=()=>globalThis.__effects?.read() ?? {avatar:'none',background:'none',filter:'none',beauty:0}; const subscribeMeetingVideoEffects=fn=>globalThis.__effects.subscribe(fn);`);
+  .replace('import { readMeetingVideoEffects, subscribeMeetingVideoEffects } from "./video-effects-preferences";', `const readMeetingVideoEffects=()=>globalThis.__effects?.read() ?? {avatar:'none',background:'none',filter:'none',beauty:0}; const subscribeMeetingVideoEffects=fn=>globalThis.__effects?.subscribe(fn) ?? (()=>{});`);
  if (source.includes('withMeetingDeviceDeadline(') && !source.includes('function withMeetingDeviceDeadline'))
   source = `import {withMeetingDeviceDeadline} from "${deadlineUrl}";\n` + source;
   source = source.replace(/from "\.\/diagnostics"/g, `from "${diagnosticUrl}"`)
@@ -272,10 +280,28 @@ test('first unmute adds a real microphone over ZEGO silent placeholder', async (
  } finally {if(original)Object.defineProperty(globalThis,'navigator',original);else delete globalThis.navigator;}
 });
 
+function stubStoreRuntime(deps) {
+ return `const {
+  create, meetingAPI, meetingScope, meetingClosed, MeetingMedia, joinMeetingChatroom,
+  acquireMediaSession, releaseMediaSession, installDocShare = () => {}, receiveShareDocs = () => {},
+  reconcileDocShare = () => {}, uninstallDocShare = () => {}, ...desktopDeps
+ } = globalThis.${deps};
+ const {createWindowAnnotationReceiver, readMeetingDesktopConfig, readMeetingShareCaptureId,
+  releaseMeetingShareCapture, readMeetingWindowShareTarget, createWindowShareCompositor,
+  setMeetingWindowShareReady} = desktopDeps;
+ const meetingAnnotationCollab = {close(){}, pause(){}, resume(){}, semanticOptions:()=>({})};
+ const setMeetingAnnotationCollabHost = () => {};
+ const attachMeetingSemanticAnnotation = () => () => {};
+ const subscribeMeetingCollabNotices = () => () => {};
+ const createWhiteboardTransport = () => ({capabilities: async () => ({enabled:false}), dispose(){}});
+ const meetingWhiteboardHttp = {};
+ `;
+}
+
 test('lifecycle polling ends media even when chat admission is pending', async () => {
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/store.ts',import.meta.url),'utf8');
  source=source.replace(/^import .*;$/gm,'');
- source='const {create,meetingAPI,meetingScope,meetingClosed,MeetingMedia,joinMeetingChatroom,acquireMediaSession,releaseMediaSession,installDocShare,receiveShareDocs,reconcileDocShare,uninstallDocShare}=globalThis.__syncDeps;\n'+source;
+ source=stubStoreRuntime('__syncDeps')+source;
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
  const oldWindow=globalThis.window,oldInterval=globalThis.setInterval,oldClear=globalThis.clearInterval;
  let tick,releaseChat,disposed=0,renewals=0;
@@ -334,10 +360,18 @@ test('device state rejects stale sessions, duplicates and reordered signals', as
  assert.equal(acceptDeviceState({sessionId:'new',seq:5,mic:false,camera:false},'new',current).mic,false);
 });
 
+test('device state carries a validated shareKind; unknown values are dropped', async () => {
+ const {acceptDeviceState}=await load('../src/react-app/domains/meeting/device-state.ts');
+ assert.equal(acceptDeviceState({sessionId:'s',seq:1,mic:true,camera:false,shareKind:'whiteboard'},'s').shareKind,'whiteboard');
+ assert.equal(acceptDeviceState({sessionId:'s',seq:1,mic:true,camera:false,shareKind:'screen'},'s').shareKind,'screen');
+ assert.equal(acceptDeviceState({sessionId:'s',seq:1,mic:true,camera:false,shareKind:'<script>'},'s').shareKind,undefined);
+ assert.equal(acceptDeviceState({sessionId:'s',seq:1,mic:true,camera:false},'s').shareKind,undefined);
+});
+
 test('successful leave still disposes media when an in-flight renewal replaces the lease', async () => {
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/store.ts',import.meta.url),'utf8');
  source=source.replace(/^import .*;$/gm,'');
- source='const {create,meetingAPI,meetingScope,meetingClosed,MeetingMedia,joinMeetingChatroom,acquireMediaSession,releaseMediaSession,installDocShare,receiveShareDocs,reconcileDocShare,uninstallDocShare}=globalThis.__leaveRaceDeps;\n'+source;
+ source=stubStoreRuntime('__leaveRaceDeps')+source;
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
  const oldWindow=globalThis.window,oldInterval=globalThis.setInterval,oldClear=globalThis.clearInterval,oldNow=Date.now;
  let tick,finishLeave,disposed=0,renewals=0,now=1000;
@@ -555,10 +589,11 @@ test('screen sharing distinguishes capture failures and releases failed or late 
  const updates=[];
  const media=new MeetingMedia((tile,id)=>updates.push({tile,id}),()=>{},()=>{});
  media.joinInfo={roomId:'r',userId:'u',sessionId:'s'};
- let published=0,stopped=0,destroyed=0;const previews=new Set();
- media.engine={async createStream({custom}){assert.ok(custom.source instanceof MediaStream);const preview=new MediaStream(custom.source.getVideoTracks());previews.add(preview);return preview;},destroyStream(stream){destroyed++;previews.delete(stream);stream.getTracks().forEach(t=>t.stop());},startPublishingStream(id,stream){assert.ok(previews.has(stream),'must register raw capture with ZEGO before publishing');published++;return true;},stopPublishingStream(){stopped++;},logoutRoom(){},destroyEngine(){}};
- const capture=()=>{
-  const track=Object.assign(new EventTarget(),{kind:'video',contentHint:'',getSettings:()=>({width:800,height:500}),readyState:'live',stop(){this.readyState='ended';}});
+  let published=0,stopped=0,destroyed=0;const previews=new Set();
+  let publisherState;
+  media.engine={async createStream({custom}){assert.ok(custom.source instanceof MediaStream);const preview=new MediaStream(custom.source.getVideoTracks());previews.add(preview);return preview;},destroyStream(stream){destroyed++;previews.delete(stream);stream.getTracks().forEach(t=>t.stop());},startPublishingStream(id,stream){assert.ok(previews.has(stream),'must register raw capture with ZEGO before publishing');published++;queueMicrotask(()=>publisherState?.({streamID:id,state:'PUBLISHING',errorCode:0,extendedData:''}));return true;},stopPublishingStream(){stopped++;},on(name,fn){publisherState=fn;},off(){publisherState=undefined;},logoutRoom(){},destroyEngine(){}};
+  const capture=(displaySurface)=>{
+   const track=Object.assign(new EventTarget(),{kind:'video',contentHint:'',getSettings:()=>({width:800,height:500,displaySurface}),readyState:'live',stop(){this.readyState='ended';}});
   return {track,stream:{getTracks:()=>[track],getVideoTracks:()=>[track]}};
  };
  const reject=name=>({getDisplayMedia:async()=>{throw Object.assign(new Error('capture failed'),{name});}});
@@ -576,6 +611,19 @@ test('screen sharing distinguishes capture failures and releases failed or late 
    assert.equal(first.track.readyState,'ended');assert.equal(updates.at(-1).tile,null);
   }
   assert.equal(stopped,3);assert.equal(destroyed,3);assert.equal(published,3);
+   const raw=capture('window'), output=capture();
+   const overlays=[]; let disposed=0;
+   await media.startShare({getDisplayMedia:async()=>raw.stream},async source=>{
+    assert.equal(source,raw.stream);
+    return {captureId:'confirmed-window', compositor:{stream:output.stream,setOverlay:draw=>overlays.push(draw),dispose(){disposed++;output.track.stop();}}};
+   });
+   assert.equal(updates.at(-1).tile.stream.getVideoTracks()[0],output.track);
+   assert.equal(media.clearWindowShareOverlay?.('confirmed-window'),true);
+   assert.deepEqual(overlays,[null]);
+   assert.equal(media.clearWindowShareOverlay('stale-window'),false);
+   assert.equal(stopped,3);assert.equal(raw.track.readyState,'live');
+   raw.track.dispatchEvent(new Event('ended'));
+   assert.equal(stopped,4);assert.equal(disposed,1);
   for(const failure of [()=>false,()=>{throw Error('publisher failed');}]){
    const failed=capture();media.engine.startPublishingStream=failure;
    await assert.rejects(media.startShare({getDisplayMedia:async()=>failed.stream}));assert.equal(failed.track.readyState,'ended');
@@ -597,4 +645,515 @@ test('screen sharing distinguishes capture failures and releases failed or late 
   media.dispose();if(oldMediaStream===undefined)delete globalThis.MediaStream;else globalThis.MediaStream=oldMediaStream;
   if(oldNavigator)Object.defineProperty(globalThis,'navigator',oldNavigator);else delete globalThis.navigator;
  }
+});
+
+async function windowShareRuntime(t, readCaptureId, failCompositor = false, readWindowTarget, desktop) {
+ const adapterSource=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
+ const loadRuntime=source=>'data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64');
+ const {MeetingMedia}=await import(loadRuntime(adapterSource.replace(/^import .* from "\.\/media-permission";$/m,'')));
+ const {createWindowAnnotationReceiver}=await load('../src/react-app/domains/meeting/window-annotation-events.ts');
+  const listeners=new Map(), started=[], stopped=[], destroyed=[], disposed=[], readiness=[], releasedCaptures=[];
+ const storeSource=await fs.readFile(new URL('../src/react-app/domains/meeting/store.ts',import.meta.url),'utf8');
+ const meeting={id:'m',status:'live',hostId:'u',version:1,participants:{u:{sessionId:'s'}}};
+ class Stream {
+  constructor(tracks){this.tracks=tracks;}
+  getTracks(){return this.tracks;}
+  getVideoTracks(){return this.tracks;}
+ }
+ const video=(displaySurface)=>Object.assign(new EventTarget(),{
+  kind:'video',readyState:'live',getSettings:()=>({displaySurface}),stop(){this.readyState='ended';},
+ });
+ const roomWindow=Object.assign(new EventTarget(),{
+  __JUGGLEWORK_ELECTRON__:{invokeDesktop(){}},
+  ZegoExpressEngine:class {
+   on(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);}
+   off(name,fn){listeners.get(name)?.delete(fn);}
+   async loginRoom(){return true;}
+   async createStream({custom}){return new Stream(custom.source.getVideoTracks());}
+   startPublishingStream(id,stream){started.push({id,stream});return true;}
+   stopPublishingStream(id){stopped.push(id);}
+   destroyStream(stream){destroyed.push(stream);stream.getTracks().forEach(track=>track.stop());}
+   logoutRoom(){}
+   destroyEngine(){}
+  },
+ });
+ let capture;
+  const deps={create,MeetingMedia,createWindowAnnotationReceiver,
+   meetingAPI:{
+    join:async()=>({meeting,roomId:'r',userId:'u',sessionId:'s',userName:'Local',appId:1,token:'test',chatroomId:'chat'}),
+    async action(id, action, payload) {
+     assert.equal(id, meeting.id);
+     if (action === 'claim-share') {
+      assert.deepEqual(payload, {sessionId:'s',shareKind:'screen'});
+      return {meeting:{...meeting,version:2,share:{id:'share',kind:'screen',userId:'u',sessionId:'s'}}};
+     }
+     assert.equal(action, 'release-share');
+     assert.deepEqual(payload, {shareId:'share'});
+     return {meeting:{...meeting,version:3}};
+    },
+   },
+  meetingScope:()=> 'org', acquireMediaSession(){}, releaseMediaSession(){},
+  joinMeetingChatroom:async()=>({leave:async()=>{},signal:async()=>{}}),
+   readMeetingDesktopConfig:async()=>({enabled:true,appId:1,filePath:'/test/meeting.json'}),
+   readMeetingShareCaptureId:readCaptureId ?? (async()=>capture.id),
+    releaseMeetingShareCapture:async id=>{releasedCaptures.push(id);desktop?.release(id);},
+   readMeetingWindowShareTarget:readWindowTarget ?? (async()=>({captureId:capture.id,kind:'window',sourceId:'window:1:0',windowId:1,pid:1})),
+   createWindowShareCompositor:async stream=>{
+    assert.equal(stream.getVideoTracks()[0],capture.raw);
+    if(failCompositor)throw new Error('fixture: compositor unavailable');
+   const {id,output}=capture;
+     return {stream:new Stream([output]),setOverlay(){},confirmSize(){},setGeometryPending(){},setPaused(){},getPixelSize(){return {width:640,height:400}},
+       watchResizeFrames(onFrame){const listener=event=>onFrame(event.detail);output.addEventListener('frame',listener);return ()=>output.removeEventListener('frame',listener);},
+      dispose(){disposed.push(id);output.stop();}};
+  },
+    setMeetingWindowShareReady:async input=>{readiness.push(input);desktop?.ready(input);},
+ };
+ const oldWindow=globalThis.window, oldStream=globalThis.MediaStream;
+ globalThis.window=roomWindow;
+ globalThis.MediaStream=Stream;
+ globalThis.__windowShareRuntime=deps;
+   const runtimeSource=stubStoreRuntime('__windowShareRuntime')+storeSource.replace(/^import .*;$/gm,'');
+  const runtimePath=path.join(os.tmpdir(),`jugglework-meeting-runtime-${randomUUID()}.mjs`);
+  await fs.writeFile(runtimePath,transpile(runtimeSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+  const {useMeetingStore,forceMeetingCleanup}=await import(pathToFileURL(runtimePath).href+'#'+encodeURIComponent(t.name));
+  t.after(()=>{
+  forceMeetingCleanup();
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
+  if(oldStream===undefined)delete globalThis.MediaStream;else globalThis.MediaStream=oldStream;
+   delete globalThis.__windowShareRuntime;
+   return fs.rm(runtimePath,{force:true});
+ });
+ await useMeetingStore.getState().join(meeting,false,false);
+ const queueState=(streamID,state,errorCode=0,extendedData='')=>{
+  // The vendored SDK queues a call for each listener registered at dispatch time.
+  const callbacks=[...(listeners.get('publisherStateUpdate')??[])];
+  return ()=>callbacks.forEach(fn=>fn({streamID,state,errorCode,extendedData}));
+ };
+  const start=async (id,kind='window')=>{
+   capture={id,raw:video(kind==='window'?'window':'monitor'),output:video()};
+   const current=capture, count=started.length;
+    if(kind==='whiteboard')useMeetingStore.setState({whiteboard:{meetingId:'m',whiteboardId:'board',title:'Test board',scene:null,mode:'local'}});
+   const request=kind==='whiteboard'
+    ? useMeetingStore.getState().publishWhiteboard('board',new Stream([current.raw]))
+    : useMeetingStore.getState().toggleShare({getDisplayMedia:async()=>new Stream([current.raw])});
+  // Keep rejected requests observed while the test drives SDK events.
+  void request.catch(()=>{});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(started.length,count+1);
+  assert.match(started.at(-1).id,/_screen$/);
+  return {...current,request,publication:started.at(-1)};
+ };
+  return {start, queueState, readiness, stopped, destroyed, disposed, releasedCaptures, cleanup:forceMeetingCleanup, state:useMeetingStore.getState,
+    annotation: detail=>roomWindow.dispatchEvent(new CustomEvent('jugglework:meeting:window-annotation',{detail}))};
+}
+
+test('composited window readiness waits for PUBLISHING on the local screen stream', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const share=await rtc.start('first-window');
+ assert.deepEqual(rtc.readiness,[],'SDK acceptance alone must not enable Electron annotation');
+ rtc.queueState('r_u_s_camera','PUBLISHING')();
+ rtc.queueState('another_user_screen','PUBLISHING')();
+ rtc.queueState(share.publication.id,'PUBLISH_REQUESTING')();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(rtc.readiness,[]);
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+  assert.deepEqual(rtc.readiness,[{captureId:'first-window',ready:true,pixelSize:{width:640,height:400}}]);
+  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],share.output);
+  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').captureId,'first-window');
+  share.raw.dispatchEvent(new Event('ended'));
+  assert.deepEqual(rtc.releasedCaptures,['first-window']);
+});
+
+test('compositor failure is reported only after the original window stream publishes', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t,undefined,true);
+ const share=await rtc.start('raw-window');
+ assert.deepEqual(rtc.readiness,[]);
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ assert.deepEqual(rtc.readiness,[{captureId:'raw-window',ready:false,reason:'compositor-failed'}]);
+ assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],share.raw);
+ assert.equal(share.raw.readyState,'live');
+});
+
+test('unpublished fallback capture does not report a compositor failure', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t,undefined,true);
+ const share=await rtc.start('unpublished-window');
+ rtc.queueState(share.publication.id,'NO_PUBLISH',1102018)();
+ await assert.rejects(share.request,/共享发布失败/);
+ assert.deepEqual(rtc.readiness,[]);
+});
+
+test('a failed annotation-target lookup reports only against the published picker capture', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t,undefined,false,async()=>{throw new Error('fixture: target lookup failed');});
+ const share=await rtc.start('picker-capture');
+ assert.deepEqual(rtc.readiness,[]);
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ assert.deepEqual(rtc.readiness,[{captureId:'picker-capture',ready:false,reason:'compositor-failed'}]);
+ assert.equal(rtc.state().tiles[0].stream.getVideoTracks()[0],share.raw);
+});
+
+test('a valid resize reports fresh compositor size only for the still-published capture', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const publish=async id=>{
+  const share=await rtc.start(id);
+  rtc.queueState(share.publication.id,'PUBLISHING')();
+  await share.request;
+  return share;
+ };
+ const resize=(captureId,annotationId)=>{
+  rtc.annotation({captureId,annotationId,kind:'opened',seq:1});
+  rtc.annotation({captureId,annotationId,kind:'closed',reason:'resized',seq:2});
+ };
+ const frame=(share,width,height)=>share.output.dispatchEvent(new CustomEvent('frame',{detail:{width,height}}));
+ const first=await publish('first-window');
+ resize('first-window','resized-first');
+ await Promise.resolve();
+ assert.equal(rtc.readiness.length,1);
+  frame(first,640,400);
+  frame(first,960,600);
+  assert.deepEqual(rtc.readiness.slice(1),[
+   {captureId:'first-window',ready:true,pixelSize:{width:640,height:400},resizeAnnotationId:'resized-first'},
+   {captureId:'first-window',ready:true,pixelSize:{width:960,height:600},resizeAnnotationId:'resized-first'},
+  ]);
+  assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],first.output);
+  assert.equal(first.raw.readyState,'live');
+
+ resize('first-window','cancelled');
+ await rtc.state().toggleShare();
+ const second=await publish('second-window');
+ rtc.annotation({captureId:'first-window',annotationId:'cancelled',kind:'closed',reason:'resized',seq:3});
+ frame(first,1280,800);
+ frame(second,1280,800);
+  assert.deepEqual(rtc.readiness.filter(value=>value.resizeAnnotationId).map(value=>value.resizeAnnotationId),['resized-first','resized-first']);
+});
+
+test('a startup resize frame request is acknowledged by the published share without opening annotation', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const share=await rtc.start('starting-window');
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ const request={captureId:'starting-window',annotationId:'unpublished-attempt',kind:'resize-frame-request',seq:1};
+ rtc.annotation({...request,captureId:'old-window'});
+ const frame=(width,height)=>share.output.dispatchEvent(new CustomEvent('frame',{detail:{width,height}}));
+ frame(640,400);
+ assert.equal(rtc.readiness.length,1);
+ rtc.annotation(request);
+ assert.equal(rtc.readiness.length,1);
+ frame(640,400);
+ frame(960,600);
+ assert.deepEqual(rtc.readiness.slice(1),[
+  {captureId:'starting-window',ready:true,pixelSize:{width:640,height:400},resizeAnnotationId:'unpublished-attempt'},
+  {captureId:'starting-window',ready:true,pixelSize:{width:960,height:600},resizeAnnotationId:'unpublished-attempt'},
+ ]);
+ assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream.getVideoTracks()[0],share.output);
+ assert.equal(share.raw.readyState,'live');
+ await rtc.state().toggleShare();
+ frame(1280,800);
+ assert.equal(rtc.readiness.filter(value=>value.resizeAnnotationId).length,2);
+});
+
+function shareLookupClock(t) {
+ const deadlines=new Map(), realSet=globalThis.setTimeout, realClear=globalThis.clearTimeout;
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay!==500)return realSet(fn,delay,...args);
+  const timer=Symbol();deadlines.set(timer,()=>fn(...args));return timer;
+ };
+ globalThis.clearTimeout=timer=>typeof timer==='symbol'?deadlines.delete(timer):realClear(timer);
+ t.after(()=>{globalThis.setTimeout=realSet;globalThis.clearTimeout=realClear;});
+ return async ()=>{
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(deadlines.size,1);
+  const [timer,fire]=deadlines.entries().next().value;
+  deadlines.delete(timer);
+  fire();
+ };
+}
+
+function windowsCaptureFixture() {
+ let requestId;
+ const webContents=Object.assign(new EventEmitter(),{mainFrame:{},isDestroyed:()=>false,send(_channel,value){requestId=value.requestId;}});
+ const main=Object.assign(new EventEmitter(),{webContents,isDestroyed:()=>false});
+ const event={sender:webContents,senderFrame:webContents.mainFrame};
+ const invalidations=[];
+ const source={id:'window:7:0',name:'Synthetic window'};
+ const picker=createMeetingScreenPicker({platform:'win32',getMainWindow:()=>main,getMeetingWindow:()=>null,
+  desktopCapturer:{getSources:async()=>[source]},resolveWindowsIdentity:async()=>({pid:8,processStartedAt:'9'}),
+  onWindowCaptureCleared:id=>{invalidations.push(id);semantic.captureCleared(id);}});
+ const size={width:640,height:400};
+ const semantic=createMeetingSemanticAnnotation({enabled:true,getMainWindow:()=>main,getWindowCapture:picker.windowCapture,
+  screen:{getAllDisplays:()=>[{scaleFactor:1}]},ipcMain:{handle(){},on(){}},
+  BrowserWindow:function(){assert.fail('test must not open a window');},openNative:()=>assert.fail('no native helper'),
+  watchWindow:(_target,report)=>{report({status:'visible',bounds:size,actualSize:size});return ()=>{};}});
+ const select=async ()=>{
+  let selection;
+  picker.handle({frame:webContents.mainFrame,userGesture:true},result=>{selection=result;});
+  const id=requestId;
+  await picker.list(event,id);
+  assert.equal(await picker.choose(event,id,source.id),true);
+  assert.equal(selection?.video,source);
+  return id;
+ };
+ return {select,invalidations,read:()=>picker.readCaptureId(event),target:async()=>picker.readSharedWindow(event),
+  release:id=>picker.releaseCapture(event,id),ready:input=>semantic.windowShareReady(event,input),state:()=>semantic.state(event)};
+}
+
+test('a late toolbar location cannot revoke annotation on the published Windows capture', {timeout:1000}, async t=>{
+ const desktop=windowsCaptureFixture(), id=await desktop.select();
+ let reply;
+ const rtc=await windowShareRuntime(t,()=>{
+  const snapshot=desktop.read();
+  return new Promise(resolve=>{reply=()=>resolve(snapshot);});
+ },false,desktop.target,desktop);
+ const expire=shareLookupClock(t);
+ const starting=rtc.start(id);
+ await expire();
+ const share=await starting;
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ assert.equal(desktop.state().available,true);
+ assert.equal(rtc.state().tiles[0].captureId,undefined);
+ reply();
+ await Promise.resolve();
+ assert.equal(desktop.state().available,true,'the same confirmed capture must remain annotatable');
+ assert.deepEqual(desktop.invalidations,[]);
+ assert.equal(rtc.state().tiles[0].stream.getVideoTracks()[0],share.output);
+ assert.equal(rtc.state().tiles[0].captureId,undefined);
+ await rtc.state().toggleShare();
+ assert.deepEqual(rtc.releasedCaptures,[id]);
+ assert.deepEqual(desktop.invalidations,[id]);
+ assert.equal(desktop.state().selected,false);
+});
+
+test('a Windows share whose toolbar lookup never returns releases its confirmed compositor capture on stop', {timeout:1000}, async t=>{
+ const desktop=windowsCaptureFixture(), id=await desktop.select();
+ const rtc=await windowShareRuntime(t,()=>new Promise(()=>{}),false,desktop.target,desktop);
+ const expire=shareLookupClock(t);
+ const starting=rtc.start(id);
+ await expire();
+ const share=await starting;
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ assert.equal(desktop.state().available,true);
+ await rtc.state().toggleShare();
+ assert.equal(desktop.read(),null);
+ assert.deepEqual(desktop.invalidations,[id]);
+});
+
+test('a cancelled capture’s late location does not release a published replacement of the same window', {timeout:1000}, async t=>{
+ const desktop=windowsCaptureFixture(), firstId=await desktop.select();
+ const {promise:firstLocation,resolve:reply}=Promise.withResolvers();
+ const rtc=await windowShareRuntime(t,async()=>{
+  const id=desktop.read();
+  return id===firstId?firstLocation:id;
+ },false,desktop.target,desktop);
+ const expire=shareLookupClock(t);
+ const starting=rtc.start(firstId);
+ await expire();
+ const first=await starting;
+ first.raw.dispatchEvent(new Event('ended'));
+ await first.request;
+ assert.deepEqual(rtc.releasedCaptures,[firstId]);
+
+ const nextId=await desktop.select();
+ const next=await rtc.start(nextId);
+ rtc.queueState(next.publication.id,'PUBLISHING')();
+ await next.request;
+ reply(firstId);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(rtc.releasedCaptures,[firstId],'the late location must not release the same capture twice');
+ assert.equal(desktop.state().drawingSpace?.id,nextId);
+ assert.equal(rtc.state().tiles[0].captureId,nextId);
+});
+
+for(const end of ['stop','cancel','failure']) {
+ test(`a stalled screen location only releases after ${end}`, {timeout:1000}, async t=>{
+  let reply;
+  const rtc=await windowShareRuntime(t,()=>new Promise(resolve=>{reply=resolve;}));
+  const expire=shareLookupClock(t);
+  const starting=rtc.start('source','screen');
+  await expire();
+  const share=await starting;
+  if(end==='stop') {
+   rtc.queueState(share.publication.id,'PUBLISHING')();
+   await share.request;
+   reply('source');
+   await Promise.resolve();
+   assert.deepEqual(rtc.releasedCaptures,[]);
+   assert.equal(rtc.state().tiles[0].captureId,undefined);
+   await rtc.state().toggleShare();
+  } else {
+   if(end==='cancel') { rtc.cleanup(); await share.request; }
+   else { rtc.queueState(share.publication.id,'NO_PUBLISH')(); await assert.rejects(share.request,/共享发布失败/); }
+   assert.deepEqual(rtc.releasedCaptures,[]);
+   reply('source');
+   await Promise.resolve();
+  }
+  assert.deepEqual(rtc.releasedCaptures,['source']);
+  assert.equal(share.raw.readyState,'ended');
+ });
+}
+
+test('a window annotation-target lookup timeout allows ordinary sharing without trusting its late reply', {timeout:1000}, async t=>{
+ const {promise:reading,resolve:signalRead}=Promise.withResolvers();
+ const {promise:target,resolve:reply}=Promise.withResolvers();
+ const rtc=await windowShareRuntime(t,undefined,false,()=>{signalRead();return target;});
+ const expire=shareLookupClock(t);
+ const starting=rtc.start('window');
+ await reading;
+ await expire();
+ const share=await starting;
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+ reply({captureId:'window'});
+ await Promise.resolve();
+ assert.deepEqual(rtc.readiness,[{captureId:'window',ready:false,reason:'compositor-failed'}]);
+ assert.equal(rtc.state().tiles[0].stream.getVideoTracks()[0],share.raw);
+ assert.equal(share.raw.readyState,'live');
+ assert.deepEqual(rtc.releasedCaptures,[]);
+});
+
+for (const kind of ['screen','whiteboard']) {
+ test(`${kind} only exposes a share tile after the current local PUBLISHING event`, {timeout:1000}, async t=>{
+  const rtc=await windowShareRuntime(t);
+  const share=await rtc.start('source',kind);
+  assert.deepEqual(rtc.state().tiles,[]);
+  rtc.queueState('another_user_screen','PUBLISHING')();
+  rtc.queueState(share.publication.id,'PUBLISH_REQUESTING')();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(rtc.state().tiles,[]);
+  rtc.queueState(share.publication.id,'PUBLISHING')();
+  await share.request;
+   assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').stream,share.publication.stream);
+   assert.equal(rtc.state().tiles.find(tile=>tile.id==='share').captureId,kind==='screen'?'source':undefined);
+  assert.deepEqual(rtc.readiness,[]);
+ });
+
+ test(`${kind} publication failure releases media without exposing SDK credentials`, {timeout:1000}, async t=>{
+  const rtc=await windowShareRuntime(t);
+  const share=await rtc.start('source',kind);
+  const secret='token=do-not-expose-test-credential';
+  rtc.queueState(share.publication.id,'NO_PUBLISH',1102018,secret)();
+  if(kind==='whiteboard') {
+   await share.request;
+   assert.match(rtc.state().error,/共享发布失败.*1102018/);
+   assert.ok(!rtc.state().error.includes(secret));
+   assert.equal(rtc.state().whiteboard,null);
+  } else await assert.rejects(share.request,error=>/共享发布失败.*1102018/.test(error.message)&&!error.message.includes(secret));
+   assert.deepEqual(rtc.state().tiles,[]);
+   assert.deepEqual(rtc.releasedCaptures,kind==='screen'?['source']:[]);
+   assert.equal(share.raw.readyState,'ended');
+  assert.deepEqual(rtc.destroyed,[share.publication.stream]);
+  assert.deepEqual(rtc.stopped,[share.publication.id]);
+ });
+
+ test(`${kind} publication timeout cleans up and rejects queued late success`, {timeout:1000}, async t=>{
+  const rtc=await windowShareRuntime(t);
+  const timers=new Map(), realSet=globalThis.setTimeout, realClear=globalThis.clearTimeout;
+  globalThis.setTimeout=(fn,delay)=>{const timer=Symbol();timers.set(timer,{fn,delay});return timer;};
+  globalThis.clearTimeout=timer=>{timers.delete(timer);};
+  t.after(()=>{globalThis.setTimeout=realSet;globalThis.clearTimeout=realClear;});
+  const share=await rtc.start('source',kind);
+  const late=rtc.queueState(share.publication.id,'PUBLISHING');
+  for(const [timer,{fn,delay}] of timers)if(delay===15_000){timers.delete(timer);fn();}
+  if(kind==='whiteboard') {await share.request;assert.match(rtc.state().error,/超时/);}
+  else await assert.rejects(share.request,/超时/);
+  late();
+  assert.deepEqual(rtc.state().tiles,[]);
+  assert.equal(share.raw.readyState,'ended');
+  assert.deepEqual(rtc.destroyed,[share.publication.stream]);
+ });
+}
+
+test('closing a whiteboard awaiting publication cancels its media and cannot close its replacement', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const first=await rtc.start('first','whiteboard');
+ const late=rtc.queueState(first.publication.id,'PUBLISHING');
+ rtc.state().closeWhiteboard();
+ assert.equal(first.raw.readyState,'ended');
+ const next=await rtc.start('next','whiteboard');
+ await first.request;
+ late();
+ assert.ok(rtc.state().whiteboard);
+ assert.deepEqual(rtc.state().tiles,[]);
+ rtc.queueState(next.publication.id,'PUBLISHING')();
+ await next.request;
+ assert.equal(rtc.state().tiles[0].stream,next.publication.stream);
+ assert.deepEqual(rtc.destroyed,[first.publication.stream]);
+});
+
+test('a duplicate share request cannot supersede a window share awaiting publication', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const share=await rtc.start('first-window');
+ await rtc.state().toggleShare({getDisplayMedia:()=>assert.fail('duplicate picker must not open')});
+ rtc.queueState(share.publication.id,'PUBLISHING')();
+ await share.request;
+  assert.deepEqual(rtc.readiness,[{captureId:'first-window',ready:true,pixelSize:{width:640,height:400}}]);
+});
+
+test('initial NO_PUBLISH reports failure and releases the composited window share', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const share=await rtc.start('rejected-window');
+ rtc.queueState(share.publication.id,'NO_PUBLISH',1102018,'SDK error')();
+ await assert.rejects(share.request,/共享发布失败.*1102018/);
+ assert.deepEqual(rtc.readiness,[]);
+ assert.deepEqual(rtc.state().tiles,[]);
+ assert.equal(share.raw.readyState,'ended');
+ assert.equal(share.output.readyState,'ended');
+ assert.deepEqual(rtc.disposed,['rejected-window']);
+ assert.deepEqual(rtc.destroyed,[share.publication.stream]);
+});
+
+test('ending a window capture while publication is pending cannot enable annotation on a replacement', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const first=await rtc.start('cancelled-window');
+ const lateSuccess=rtc.queueState(first.publication.id,'PUBLISHING');
+ const lateFailure=rtc.queueState(first.publication.id,'NO_PUBLISH');
+ first.raw.dispatchEvent(new Event('ended'));
+ await first.request;
+ assert.equal(first.raw.readyState,'ended');
+ assert.equal(first.output.readyState,'ended');
+ assert.deepEqual(rtc.stopped,[first.publication.id]);
+ assert.deepEqual(rtc.destroyed,[first.publication.stream]);
+ const next=await rtc.start('replacement-window');
+ lateSuccess();
+ lateFailure();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(rtc.readiness,[],'cancelled and queued old events must not enable either capture');
+ assert.equal(next.raw.readyState,'live');
+ rtc.queueState(next.publication.id,'PUBLISHING')();
+ await next.request;
+  assert.deepEqual(rtc.readiness,[{captureId:'replacement-window',ready:true,pixelSize:{width:640,height:400}}]);
+});
+
+test('cancellation wins over a publication failure whose continuation has not run', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const share=await rtc.start('closing-window');
+ rtc.queueState(share.publication.id,'NO_PUBLISH',1102018,'SDK error')();
+ share.raw.dispatchEvent(new Event('ended'));
+ await share.request;
+ assert.deepEqual(rtc.readiness,[]);
+ assert.deepEqual(rtc.disposed,['closing-window']);
+ assert.deepEqual(rtc.destroyed,[share.publication.stream]);
+});
+
+test('a window publication that never confirms times out and ignores late success', {timeout:1000}, async t=>{
+ const rtc=await windowShareRuntime(t);
+ const timers=new Map(), realSet=globalThis.setTimeout, realClear=globalThis.clearTimeout;
+ globalThis.setTimeout=(fn,delay)=>{const timer=Symbol();timers.set(timer,{fn,delay});return timer;};
+ globalThis.clearTimeout=timer=>{timers.delete(timer);};
+ t.after(()=>{globalThis.setTimeout=realSet;globalThis.clearTimeout=realClear;});
+ const share=await rtc.start('timed-out-window');
+ const lateSuccess=rtc.queueState(share.publication.id,'PUBLISHING');
+ for(const [timer,{fn,delay}] of timers) if(delay<=60_000){timers.delete(timer);fn();}
+ await assert.rejects(share.request,/共享发布失败.*超时/);
+ lateSuccess();
+ assert.deepEqual(rtc.readiness,[]);
+ assert.deepEqual(rtc.state().tiles,[]);
+ assert.deepEqual(rtc.stopped,[share.publication.id]);
+ assert.deepEqual(rtc.destroyed,[share.publication.stream]);
+ assert.equal(share.raw.readyState,'ended');
+ assert.equal(share.output.readyState,'ended');
 });

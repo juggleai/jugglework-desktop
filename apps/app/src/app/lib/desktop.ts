@@ -827,10 +827,59 @@ export function readMeetingWindowState() {
 export function markMeetingMiniReady() {
   return invokeElectronHelper("meetingMiniReady");
 }
+export function readMeetingShareCaptureId() {
+  return invokeElectronHelper("meetingShareCaptureId");
+}
+export function releaseMeetingShareCapture(captureId: string) {
+  return invokeElectronHelper("meetingShareCaptureRelease", captureId);
+}
+export function setMeetingSharePresentation(sharing: boolean, captureId?: string, keepMeetingVisible = false) {
+  return invokeElectronHelper("meetingSharePresentation", sharing, captureId, keepMeetingVisible);
+}
 
 export function listMeetingScreenSources(requestId: string) {
   return invokeElectronHelper("meetingScreenSources", requestId);
 }
 export function chooseMeetingScreenSource(requestId: string, sourceId: string | null) {
   return invokeElectronHelper("meetingScreenChoose", requestId, sourceId);
+}
+
+export function openMeetingWhiteboard(input: { meetingId: string }) {
+  return invokeElectronHelper("meetingWhiteboardOpen", input);
+}
+export function saveMeetingWhiteboard(input: { meetingId: string; whiteboardId: string; content: string }) {
+  return invokeElectronHelper("meetingWhiteboardSave", input);
+}
+export function exportMeetingWhiteboard(input: { title?: string; kind: "png" | "excalidraw"; data: string }) {
+  return invokeElectronHelper("meetingWhiteboardExport", input);
+}
+export function readMeetingAnnotationState() {
+  return invokeElectronHelper("meetingAnnotationState");
+}
+export function readMeetingWindowShareTarget() {
+  return invokeElectronHelper("meetingWindowShareTarget");
+}
+export function setMeetingWindowShareReady(input: DesktopCommandArgs<"meetingWindowShareReady">[0]) {
+  return invokeElectronHelper("meetingWindowShareReady", input);
+}
+export function writeMeetingSemanticAnnotation(input: import("@jugglework/types/desktop-ipc").MeetingSemanticKey & (
+  { command: "mode"; mode: "pointer" } | { command: "mode"; mode: "draw"; style: { tool: "laser" | "pen" | "highlighter" | "rectangle" | "ellipse" | "arrow" | "eraser"; color: string; size: number; highlight: boolean } } |
+  { command: "abort" } | { command: "apply-preview"; previewRevision: number; epoch: number; hiddenElementIds: string[];
+    scene: import("@jugglework/types/desktop-ipc").MeetingSemanticScene } | { command: "apply-lasers"; laserRevision: number; epoch: number;
+    lasers: import("@jugglework/types/desktop-ipc").MeetingSemanticLaser[] } | { command: "apply-scene"; sceneRevision: number;
+    scene: import("@jugglework/types/desktop-ipc").MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } })) {
+  return invokeElectronHelper("meetingSemanticAnnotationWrite", input);
+}
+export function openMeetingAnnotation(expectedSpace?: import("@jugglework/types/desktop-ipc").MeetingAnnotationDrawingSpace) {
+  return invokeElectronHelper("meetingAnnotationOpen", expectedSpace);
+}
+export function startMeetingAnnotationCollab(expectedSpace?: import("@jugglework/types/desktop-ipc").MeetingAnnotationDrawingSpace) {
+  return invokeElectronHelper("meetingAnnotationCollabStart", expectedSpace);
+}
+export function writeMeetingAnnotationCollabScene(input: { collabId: string; revision: number;
+  scene: import("@jugglework/types/desktop-ipc").MeetingSemanticScene; history: { canUndo: boolean; canClear: boolean } }) {
+  return invokeElectronHelper("meetingAnnotationCollabScene", input);
+}
+export function closeMeetingAnnotation(input?: { shareStopped?: boolean }) {
+  return invokeElectronHelper("meetingAnnotationClose", input);
 }

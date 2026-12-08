@@ -446,6 +446,8 @@ async function afterPack(context) {
   const mediaRoot = path.join(resolvePackagedResourcesPath(context), "mediaTools");
   const target = { platform: context.electronPlatformName, arch: normalizeArch(context.arch) };
   if (target.platform === "win32") {
+    const { exeName, verifyMeetingWindowDisplayWindows } = require("./prepare-meeting-window-display-windows.cjs");
+    verifyMeetingWindowDisplayWindows(path.join(resolvePackagedResourcesPath(context), "helpers", exeName), target.arch);
     // electron-builder signs extraResources before afterPack. Validate the original
     // build, then allow only the two authenticated executable byte changes.
     const original = verifyMediaTools(path.join(context.packager.projectDir, "resources/mediaTools"), target, { phase: "built" });

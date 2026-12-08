@@ -2,8 +2,32 @@ import { createHash, randomUUID } from "node:crypto";
 
 // Own the pending Chromium request, not an independently armed source ID.
 // Confirming a thumbnail resolves this exact request; closing never captures.
-export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getMeetingWindow, timeoutMs = 120_000 }) {
+export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getMeetingWindow, getDisplays = () => [],
+  platform = process.platform,
+  onWindowCaptureCleared = (/** @type {string} */ _captureId) => {},
+  activateWindowsWindow = async (/** @type {import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget} */ _target) => false,
+  activateMacWindow = async (/** @type {{windowId: number, pid: number}} */ _target) => false,
+  resolveWindowIdentity = async (/** @type {number} */ _windowId) => /** @type {{pid: number} | null} */ (null),
+  resolveWindowsIdentity = async (/** @type {string} */ _hwnd) => /** @type {{pid: number, processStartedAt: string} | null} */ (null), timeoutMs = 120_000 }) {
   let pending = null;
+  // The renderer can read, but cannot set, the source verified by the picker.
+  /** @type {{kind: 'screen', displayId: number} | import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget | null} */
+  let shared = null;
+  /** @type {{ captureId: string, source: import('./meeting-compact-window.mjs').SharingSource | null, window: boolean, detach: () => void } | null} */
+  let confirmedCapture = null;
+  function clearWindowCapture() {
+    if (!confirmedCapture?.window || platform !== 'win32') return;
+    const capture = confirmedCapture;
+    capture.window = false;
+    if (shared?.kind === 'window' && shared.captureId === capture.captureId) shared = null;
+    onWindowCaptureCleared(capture.captureId);
+  }
+  function clearCapture() {
+    clearWindowCapture();
+    confirmedCapture?.detach();
+    confirmedCapture = null;
+  }
+  let activationAttempted = false;
   function notify(channel, requestId) {
     const main = getMainWindow();
     if (main && !main.isDestroyed() && !main.webContents.isDestroyed()) main.webContents.send(channel, { requestId });
@@ -33,10 +57,52 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
     return pending;
   }
   return {
+    /** Display id of the whole screen currently being shared, or null. */
+    sharedDisplayId: () => shared?.kind === 'screen' ? shared.displayId : null,
+    sharedTarget: () => shared && { ...shared },
+    // Main-process only: distinguish missing identity from a non-window capture.
+    windowCapture: () => platform === 'win32' && confirmedCapture?.window ? { captureId: confirmedCapture.captureId,
+      target: shared?.kind === 'window' && shared.platform === 'win32' && shared.captureId === confirmedCapture.captureId ? { ...shared } : null } : null,
+    readCaptureId(event) {
+      assertCaller(event);
+      return confirmedCapture?.captureId ?? null;
+    },
+    sourceForCapture(captureId) {
+      return confirmedCapture && captureId === confirmedCapture.captureId ? confirmedCapture.source : null;
+    },
+    isCurrentSource: source => source === confirmedCapture?.source,
+    releaseCapture(event, captureId) {
+      assertCaller(event);
+      if (!confirmedCapture || captureId !== confirmedCapture.captureId) return false;
+      clearCapture();
+      return true;
+    },
+    readSharedWindow(event) {
+      assertCaller(event);
+      return shared?.kind === 'window' ? { ...shared } : null;
+    },
+    clearShared() { shared = null; clearWindowCapture(); },
+    windowShareReady(event, { captureId, ready }) {
+      assertCaller(event);
+      if (ready !== true || activationAttempted || shared?.kind !== 'window' || shared.captureId !== captureId) return;
+      const target = { ...shared };
+      /** @type {(() => Promise<boolean>) | null} */
+      let run = null;
+      if (platform === 'win32' && target.platform === 'win32') run = () => activateWindowsWindow(target);
+      else if (platform === 'darwin' && target.platform !== 'win32') run = () => activateMacWindow(target);
+      if (!run) return;
+      // Consume before dispatch, including rejection: a capture gets one attempt only.
+      activationAttempted = true;
+      try { Promise.resolve(run()).catch(() => {}); }
+      catch { /* Foreground failure must never affect an already published share. */ }
+    },
     handle(request, callback) {
       const main = getMainWindow();
       const owner = [main, getMeetingWindow()].find(w => w && !w.isDestroyed() && request.frame === w.webContents.mainFrame);
       if (!owner || !main || !request.userGesture || pending) { callback(null); return; }
+      shared = null;
+      clearCapture();
+      activationAttempted = false;
       const current = { id: randomUUID(), owner, main, frame: request.frame, callback, allowed: new Set(), selecting: false, timer: null, cancel: null };
       current.cancel = () => finish(current);
       pending = current;
@@ -87,6 +153,45 @@ export function createMeetingScreenPicker({ desktopCapturer, getMainWindow, getM
         const source = sources.find(s => s.id === sourceId);
         if (!source) throw new Error("所选窗口已关闭，请刷新列表后重新选择。");
         if (current.owner.isDestroyed() || current.frame !== current.owner.webContents.mainFrame) { finish(current); return false; }
+        const displayId = source.id.startsWith("screen:") && typeof source.display_id === 'string' && /^-?\d+$/.test(source.display_id)
+          ? Number(source.display_id) : NaN;
+        const match = /^window:([1-9]\d*):\d+$/.exec(source.id);
+        const windowId = match?.[1];
+        /** @type {import('./meeting-compact-window.mjs').SharingSource | null} */
+        let location = null;
+        /** @type {{kind: 'screen', displayId: number} | import('@jugglework/types/desktop-ipc').MeetingWindowShareTarget | null} */
+        let target = null;
+        if (Number.isSafeInteger(displayId) && getDisplays().some(d => d.id === displayId)) {
+          target = { kind: /** @type {const} */ ('screen'), displayId };
+          location = target;
+        } else if (windowId && platform === 'win32' && windowId.length <= 20 && BigInt(windowId) <= 0xffffffffffffffffn) {
+          location = { kind: 'window', windowId };
+          try {
+            const identity = await resolveWindowsIdentity(windowId);
+            if (identity && Number.isInteger(identity.pid) && identity.pid > 0 && identity.pid <= 0x7fffffff &&
+                typeof identity.processStartedAt === 'string' && /^[1-9]\d{0,19}$/.test(identity.processStartedAt) &&
+                BigInt(identity.processStartedAt) <= 0xffffffffffffffffn)
+              target = { kind: 'window', platform: 'win32', captureId: current.id, sourceId: source.id,
+                windowId, pid: identity.pid, processStartedAt: identity.processStartedAt };
+          } catch { /* Authentication failure must not prevent ordinary sharing. */ }
+        } else if (windowId && platform === 'darwin' && Number(windowId) <= 0xffffffff) {
+          location = { kind: 'window', windowId };
+          const nativeId = Number(windowId);
+          try {
+            const identity = await resolveWindowIdentity(nativeId);
+            if (identity && Number.isSafeInteger(identity.pid) && identity.pid > 0 && identity.pid <= 0x7fffffff)
+              target = { kind: /** @type {const} */ ('window'), captureId: current.id, sourceId: source.id, windowId: nativeId, pid: identity.pid };
+          } catch { /* Identity lookup must not prevent ordinary sharing. */ }
+        }
+        if (pending !== current) return false;
+        if (current.owner.isDestroyed() || current.frame !== current.owner.webContents.mainFrame) { finish(current); return false; }
+        shared = target;
+        const cancel = () => { if (confirmedCapture?.captureId === current.id) clearCapture(); };
+        const emitters = [[current.owner, 'closed'], [current.owner.webContents, 'render-process-gone'],
+          [current.main.webContents, 'did-start-navigation'], [current.main, 'closed'], [current.main.webContents, 'render-process-gone']];
+        for (const [emitter, event] of emitters) emitter.once(event, cancel);
+        confirmedCapture = { captureId: current.id, source: location, window: source.id.startsWith('window:'),
+          detach: () => { for (const [emitter, event] of emitters) emitter.removeListener(event, cancel); } };
         finish(current, source);
         return true;
       } finally { current.selecting = false; }

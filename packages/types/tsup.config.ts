@@ -15,6 +15,8 @@ export default defineConfig({
     "jugglework-context": "src/jugglework-context.ts",
     "jugglework-provider": "src/jugglework-provider.ts",
     "media-generation": "src/media-generation.ts",
+    "meeting-annotation": "src/meeting-annotation.ts",
+    "meeting-whiteboard": "src/meeting-whiteboard.ts",
     "provider-credentials": "src/provider-credentials.ts",
     reviews: "src/reviews.ts",
     "response-language": "src/response-language.ts",

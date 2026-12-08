@@ -87,6 +87,8 @@ jobs:
         run: pnpm --filter @jugglework/desktop test
       - name: Typecheck Electron remote-control integration
         run: pnpm --filter @jugglework/desktop typecheck:electron
+      - name: Test meeting sharing bar placement and native helpers
+        run: node --test apps/desktop/electron/meeting-compact-window.test.mjs apps/desktop/electron/meeting-window-display.test.mjs apps/desktop/native/tests/meeting-window-tracker-display.test.mjs apps/desktop/scripts/meeting-window-display-windows-build.test.cjs
       - name: Run persistent busy-session reliability tests
         run: pnpm --dir apps/server exec bun test src/session-pending-operations.test.ts src/session-pending-operation-pump.test.ts src/session-mutation.e2e.test.ts
 

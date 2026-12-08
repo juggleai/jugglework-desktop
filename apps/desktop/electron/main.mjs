@@ -1,10 +1,20 @@
 import { createMeetingScreenPicker } from "./meeting-screen-picker.mjs";
 import { CALENDAR_WINDOW_GESTURE, applyCalendarWindowGesture } from "./calendar-window-gestures.mjs";
+import { createMeetingAnnotation } from "./meeting-annotation.mjs";
+import { createMeetingWindowTracker } from "./meeting-window-tracker.mjs";
+import { createWindowsAnnotationDev } from "./meeting-window-windows-dev.mjs";
+import { createSemanticOverlayDev, semanticOverlayDevEnabled } from "./meeting-semantic-overlay-dev.mjs";
+import { createMeetingSemanticAnnotation } from "./meeting-semantic-annotation.mjs";
+import { createMeetingAnnotationRouter, reportMeetingWindowShareReady } from "./meeting-annotation-router.mjs";
+import { createWhiteboardStore } from "./whiteboard-store.mjs";
+import { createWhiteboardCommands } from "./whiteboard-ipc.mjs";
 import { installMeetingDiagnostics } from "./meeting-diagnostics.mjs";
 import { installMeetingCompactWindow } from "./meeting-compact-window.mjs";
+import { createWindowDisplayLocator } from "./meeting-window-display.mjs";
 import { installMainWindowRecovery } from "./main-window-recovery.mjs";
 import { installRuntimeHealthMonitor } from "./runtime-health-monitor.mjs";
 import { readMeetingConfig } from "./meeting-config.mjs";
+import { meetingCollabAnnotationDevEnabled } from "./meeting-collab-dev.mjs";
 import { createCloudDocsPanel } from './cloud-docs-panel.mjs';
 import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
@@ -961,7 +971,86 @@ const IDLE_ROUTER_INFO = Object.freeze({
 let mainWindow = null;
 let meetingWindow = null;
 const requestMeetingPermission = createMeetingPermissionRequester(process.platform, systemPreferences, requestMainAppScreenRecording);
-const meetingScreenPicker = createMeetingScreenPicker({ desktopCapturer, getMainWindow: () => mainWindow, getMeetingWindow: () => meetingWindow });
+// The whiteboard is embedded in the meeting window; the main process only
+// stores scenes and runs the export dialog. userData is final by this point.
+const meetingWhiteboard = createWhiteboardCommands({
+  store: createWhiteboardStore({ root: path.join(app.getPath("userData"), "whiteboards") }),
+  dialog,
+  getMainWindow: () => mainWindow,
+  getMeetingWindow: () => meetingWindow,
+});
+const meetingTrackerPath = app.isPackaged ? path.join(process.resourcesPath, "helpers/MeetingWindowTracker")
+  : path.resolve(__dirname, "../resources/helpers/MeetingWindowTracker");
+const meetingWindowTracker = process.platform === "darwin" && process.env.JUGGLEWORK_WINDOW_ANNOTATION === "1"
+  ? createMeetingWindowTracker({ helperPath: meetingTrackerPath }) : null;
+const windowDisplayHelperPath = process.platform === 'darwin' ? meetingTrackerPath : process.platform === 'win32'
+  ? (app.isPackaged ? path.join(process.resourcesPath, 'helpers/MeetingWindowDisplayWindows.exe')
+    : path.resolve(__dirname, '../.dev-helpers/window-display', process.arch, 'MeetingWindowDisplayWindows.exe')) : undefined;
+const locateWindowDisplay = createWindowDisplayLocator({ platform: process.platform, helperPath: windowDisplayHelperPath, screen: {
+  getAllDisplays: () => screen.getAllDisplays(), screenToDipPoint: point => screen.screenToDipPoint(point),
+} });
+const windowsAnnotationDev = createWindowsAnnotationDev({ platform: process.platform, arch: process.arch,
+  isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_WINDOW_ANNOTATION, desktopRoot: path.resolve(__dirname, '..') });
+const semanticOverlaySelected = semanticOverlayDevEnabled({ platform: process.platform, arch: process.arch,
+  isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_SEMANTIC_OVERLAY_POC });
+const semanticOverlayDev = createSemanticOverlayDev({ platform: process.platform, arch: process.arch,
+  isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_SEMANTIC_OVERLAY_POC, desktopRoot: path.resolve(__dirname, '..') });
+const meetingScreenPicker = createMeetingScreenPicker({ desktopCapturer, getMainWindow: () => mainWindow, getMeetingWindow: () => meetingWindow,
+  getDisplays: () => screen.getAllDisplays(), resolveWindowIdentity: meetingWindowTracker?.resolveWindowIdentity,
+  onWindowCaptureCleared: captureId => semanticMeetingAnnotation.captureCleared(captureId),
+  resolveWindowsIdentity: semanticOverlaySelected ? semanticOverlayDev?.resolveWindowsIdentity : windowsAnnotationDev?.resolveWindowsIdentity,
+  activateWindowsWindow: semanticOverlaySelected ? semanticOverlayDev?.activateWindow : windowsAnnotationDev?.activateWindow,
+  activateMacWindow: meetingWindowTracker?.activateWindow });
+const legacyMeetingAnnotation = createMeetingAnnotation({
+  BrowserWindow,
+  // `screen` is only usable after app ready; resolve it lazily.
+  screen: {
+    getAllDisplays: () => screen.getAllDisplays(),
+    on: (/** @type {any} */ name, /** @type {any} */ listener) => screen.on(name, listener),
+    removeListener: (/** @type {any} */ name, /** @type {any} */ listener) => screen.removeListener(name, listener),
+  },
+  ipcMain,
+  preloadPath: path.join(__dirname, "annotation-preload.cjs"),
+  getMainWindow: () => mainWindow,
+  getMeetingWindow: () => meetingWindow,
+  getSharedDisplayId: () => meetingScreenPicker.sharedDisplayId(),
+  getSharedWindow: () => { const target = meetingScreenPicker.sharedTarget(); return target?.kind === "window" ? target : null; },
+  watchWindow: windowsAnnotationDev?.watchWindow ?? meetingWindowTracker?.watchWindow,
+  placeWindowCanvas: windowsAnnotationDev?.placeWindowCanvas,
+  getPlacementFailure: windowsAnnotationDev?.getPlacementFailure,
+  traceEvent: windowsAnnotationDev?.traceEvent,
+  getDisplayMatching: (bounds) => screen.getDisplayMatching(bounds),
+  clearShared: () => meetingScreenPicker.clearShared(),
+  loadPage: async (window, view) => {
+    const url = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+    if (url) {
+      const target = new URL("/annotation.html", url);
+      target.searchParams.set("view", view);
+      await window.loadURL(target.href);
+    } else await window.loadFile(app.isPackaged ? path.join(process.resourcesPath, "app-dist/annotation.html") : path.resolve(__dirname, "../../app/dist/annotation.html"), { query: { view } });
+  },
+});
+const semanticMeetingAnnotation = createMeetingSemanticAnnotation({
+  BrowserWindow,
+  screen: { getAllDisplays: () => screen.getAllDisplays() },
+  ipcMain,
+  preloadPath: path.join(__dirname, 'semantic-annotation-preload.cjs'),
+  getMainWindow: () => mainWindow,
+  getWindowCapture: meetingScreenPicker.windowCapture,
+  watchWindow: semanticOverlayDev?.watchWindow,
+  openNative: semanticOverlayDev?.open,
+  clearShared: () => meetingScreenPicker.clearShared(),
+  enabled: semanticOverlaySelected,
+  loadPage: async (window, view) => {
+    const url = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+    if (url) {
+      const target = new URL('/annotation.html', url);
+      target.searchParams.set('view', view);
+      await window.loadURL(target.href);
+    } else await window.loadFile(app.isPackaged ? path.join(process.resourcesPath, 'app-dist/annotation.html') : path.resolve(__dirname, '../../app/dist/annotation.html'), { query: { view } });
+  },
+});
+const meetingAnnotation = createMeetingAnnotationRouter({ legacy: legacyMeetingAnnotation, semantic: semanticMeetingAnnotation });
 /** @type {(() => {storageAvailable: boolean, records: Array<Record<string, unknown>>}) & {record?: (event: string, data?: Record<string, unknown>) => void}} */
 let readMeetingNativeDiagnostics = () => ({ storageAvailable: false, records: [] });
 let runtimeHealthMonitor = null;
@@ -2526,11 +2615,23 @@ const desktopCommandHandlers = {
   "meetingConfigGet": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可读取会议配置");
     const filePath = process.env.JUGGLEWORK_MEETING_CONFIG?.trim() || (app.isPackaged ? path.join(app.getPath("userData"), "meeting.json") : path.join(__dirname, "../config/meeting.json"));
-    return readMeetingConfig(filePath);
+    return { ...await readMeetingConfig(filePath), collabAnnotation: meetingCollabAnnotationDevEnabled({
+      platform: process.platform, isPackaged: app.isPackaged, flag: process.env.JUGGLEWORK_MEETING_COLLAB_ANNOTATION }) };
   },
   "meetingMiniReady": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可初始化会议小窗");
     meetingCompact?.markReady();
+  },
+  "meetingShareCaptureId": async (event) => meetingScreenPicker.readCaptureId(event),
+  "meetingShareCaptureRelease": async (event, captureId) => { meetingScreenPicker.releaseCapture(event, captureId); },
+  "meetingSharePresentation": async (event, sharing, captureId, keepMeetingVisible = false) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
+        typeof sharing !== 'boolean' || typeof keepMeetingVisible !== 'boolean' ||
+        (keepMeetingVisible && (!sharing || captureId !== undefined)) ||
+        (captureId !== undefined && (typeof captureId !== 'string' || !sharing)))
+      throw new Error('Invalid meeting presentation request');
+    if (captureId !== undefined && captureId !== meetingScreenPicker.readCaptureId(event)) return;
+    meetingCompact?.setSharing(sharing, meetingScreenPicker.sourceForCapture(captureId), keepMeetingVisible);
   },
   "meetingWindowState": async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可读取会议窗口状态");
@@ -2547,6 +2648,17 @@ const desktopCommandHandlers = {
     window.show();
     window.focus();
   },
+  "meetingWhiteboardOpen": (event, input) => meetingWhiteboard.open(event, input),
+  "meetingWhiteboardSave": (event, input) => meetingWhiteboard.save(event, input),
+  "meetingWhiteboardExport": (event, input) => meetingWhiteboard.exportFile(event, input),
+  "meetingAnnotationState": async (event) => meetingAnnotation.state(event),
+  "meetingWindowShareTarget": async (event) => meetingScreenPicker.readSharedWindow(event),
+  "meetingWindowShareReady": async (event, input) => reportMeetingWindowShareReady(event, input, meetingAnnotation, meetingScreenPicker),
+  "meetingAnnotationOpen": (event, expectedSpace) => meetingAnnotation.open(event, expectedSpace),
+  "meetingAnnotationClose": async (event, input) => meetingAnnotation.close(event, { shareStopped: input?.shareStopped === true }),
+  "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
+  "meetingAnnotationCollabStart": async (event, expectedSpace) => meetingAnnotation.collabStart(event, expectedSpace),
+  "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");
     return toonFactoryRuntime.open(args[0]);
@@ -3571,13 +3683,25 @@ async function createMainWindow() {
   });
 
   mainWindow.webContents.on("did-create-window", (child, details) => {
+    if (details.frameName === 'jugglework-meeting-whiteboard') {
+      child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      child.webContents.on('will-navigate', event => event.preventDefault());
+      return;
+    }
     if (!["jugglework-meeting", "jugglework-meeting-mini"].includes(details.frameName)) return;
     if (details.frameName === "jugglework-meeting") {
       meetingWindow = child;
       child.on("closed", () => { cloudDocsPanel.closeWindow(child); if (meetingWindow === child) { meetingWindow = null; meetingCompact = null; } });
     } else {
       meetingMiniWindow = child;
-      if (meetingWindow) meetingCompact = installMeetingCompactWindow(mainWindow, meetingWindow, child, (bounds) => screen.getDisplayMatching(bounds).workArea);
+      if (meetingWindow) meetingCompact = installMeetingCompactWindow(mainWindow, meetingWindow, child,
+        bounds => {
+          const display = screen.getDisplayMatching(bounds);
+          return (screen.getAllDisplays().some(connected => connected.id === display.id) ? display : screen.getPrimaryDisplay()).workArea;
+        }, { screen, locateWindowDisplay,
+          isCurrentSource: meetingScreenPicker.isCurrentSource,
+          getDisplay: id => screen.getAllDisplays().find(display => display.id === id),
+          getDisplays: () => screen.getAllDisplays() });
       child.on("closed", () => { if (meetingMiniWindow === child) meetingMiniWindow = null; });
     }
     child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -3586,6 +3710,10 @@ async function createMainWindow() {
   session.defaultSession.setDisplayMediaRequestHandler(meetingScreenPicker.handle, { useSystemPicker: false });
 
   mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === 'jugglework-meeting-whiteboard') {
+      return { action: 'allow', overrideBrowserWindowOptions: { width: 1200, height: 800, minWidth: 720, minHeight: 540, autoHideMenuBar: true,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: undefined, backgroundThrottling: false } } };
+    }
     // The meeting UI is a React portal owned by the authenticated main renderer.
     // No second app runtime, IM login or preload is loaded in the blank child.
     if (url === "about:blank" && frameName === "jugglework-meeting-mini") {

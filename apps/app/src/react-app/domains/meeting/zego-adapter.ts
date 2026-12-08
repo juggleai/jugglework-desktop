@@ -4,6 +4,7 @@ import { readMeetingPreferences } from "./meeting-preferences";
 import type { MeetingJoin } from "./types";
 import { createMeetingEffectTrack } from "./video-effects";
 import { readMeetingVideoEffects, subscribeMeetingVideoEffects } from "./video-effects-preferences";
+import type { WindowShareCompositor } from "./window-share-compositor";
 
 function wantsEffects({ background, avatar, filter, beauty }: ReturnType<typeof readMeetingVideoEffects>) {
   return background !== "none" || avatar !== "none" || filter !== "none" || beauty !== 0;
@@ -18,6 +19,9 @@ const shareProfiles = {
 } as const;
 const effectFailure = "摄像头特效未能发布，已停止输出摄像头画面。请重新开启摄像头。";
 class CameraEffectError extends Error {}
+type WindowComposition = { captureId: string; compositor: WindowShareCompositor };
+type ShareLocation = { read: () => Promise<string | null>; release: (captureId: string) => Promise<void> };
+const SHARE_PUBLICATION_TIMEOUT_MS = 15_000;
 // The vendored Web SDK is loaded once, without initializing JuggleCall.
 let loaded: Promise<void> | null = null;
 async function loadZego() {
@@ -47,13 +51,18 @@ export type MediaTile = {
   userId: string;
   stream: MediaStream;
   screen: boolean;
+  /** Opaque selection ID for the published local OS share only; not a window or display ID. */
+  captureId?: string;
 };
 export class MeetingMedia {
+  private releaseShareCapture?: () => void;
   private engine: any;
   private joinInfo?: MeetingJoin;
   private local?: MediaStream;
   private share?: MediaStream;
   private shareCapture?: MediaStream;
+  private windowComposition?: WindowComposition;
+  private cancelSharePublication?: () => void;
   private shareStarting = false;
   private shareGeneration = 0;
   // Keep SDK-created source previews alive while their tracks are published.
@@ -390,7 +399,8 @@ export class MeetingMedia {
     if (this.joinInfo && !this.disposed)
       this.engine.renewToken(token, this.joinInfo.roomId);
   }
-  async startShare(devices: MediaDevices = navigator.mediaDevices) {
+  async startShare(devices: MediaDevices = navigator.mediaDevices, prepareWindow?: (capture: MediaStream) => Promise<WindowComposition | undefined>,
+    location?: ShareLocation) {
     if (this.share || this.shareStarting || this.disposed || !this.engine) return;
     const run = ++this.shareGeneration;
     this.shareStarting = true;
@@ -421,40 +431,160 @@ export class MeetingMedia {
         capture.getTracks().forEach(track => track.stop());
         return;
       }
+      let composition: WindowComposition | undefined;
+      // Keep the original capture independently owned, including while preparation is pending.
       this.shareCapture = capture;
-      let stream: MediaStream | undefined;
-      try {
-        // ZEGO 3.12 rejects raw getDisplayMedia streams (1103044). Wrap the
-        // child-window tracks in this renderer's realm, then register a custom
-        // preview with the SDK before publishing. This does not recapture media.
-        const source = new MediaStream(capture.getVideoTracks());
-        for (const track of source.getVideoTracks()) if ("contentHint" in track) track.contentHint = hint;
-        stream = await meetingDiagnosticStep("rtc.share.register", {}, () => this.engine.createStream({
-          custom: { source, videoOptimizationMode: hint || "default" },
-        }) as Promise<MediaStream>);
-        if (this.disposed || run !== this.shareGeneration || !capture.getVideoTracks().some(t => t.readyState === "live")) {
-          if (this.shareCapture === capture) this.shareCapture = undefined;
-          this.releaseShare(stream, capture);
-          return;
-        }
-        if (this.engine.startPublishingStream(this.streamId(true), stream) === false)
-          throw new Error("共享发布失败");
-        this.share = stream;
-        this.diagnosticStreams.set("share", stream);
-        const published = stream;
-        for (const track of new Set([...capture.getVideoTracks(), ...stream.getVideoTracks()]))
-          track.addEventListener("ended", () => { if (this.share === published) this.stopShare(); }, { once: true });
-        meetingDiagnostic("rtc.share.published", { tracks: meetingTrackSnapshot(stream) });
-        this.update({ id: "share", userId: this.joinInfo!.userId, stream, screen: true }, "share");
-      } catch (error) {
-        if (this.shareCapture === capture) this.shareCapture = undefined;
-        this.releaseShare(stream, capture);
-        meetingDiagnostic("rtc.share.publish.failed", meetingDiagnosticError(error));
-        const code = (error as { errorCode?: number })?.errorCode;
-        throw new Error(`屏幕画面已采集，但共享发布失败${typeof code === "number" ? `（${code}）` : ""}，请重试。`);
+      // Toolbar positioning has a deadline; capture ownership lasts until this share ends.
+      let captureId: string | null = null;
+      let rememberCapture: ((id: string) => void) | undefined;
+      if (location) {
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        let ownedId: string | undefined;
+        let ended = false;
+        const release = () => { if (ownedId) void location.release(ownedId).catch(() => {}); };
+        this.releaseShareCapture = () => { ended = true; release(); };
+        const remember = (id: string) => {
+          if (ownedId) return;
+          ownedId = id;
+          if (ended) release();
+        };
+        rememberCapture = remember;
+        try {
+          captureId = await Promise.race([location.read().then(id => {
+            if (id) remember(id);
+            return id;
+          }), new Promise<null>(resolve => { deadline = setTimeout(() => resolve(null), 500); })]);
+        } catch { /* Desktop location is optional. */ }
+        finally { clearTimeout(deadline); }
       }
+      if (this.disposed || run !== this.shareGeneration) return;
+      if (prepareWindow && capture.getVideoTracks()[0]?.getSettings().displaySurface === "window") {
+        try { composition = await prepareWindow(capture); }
+        catch (error) { meetingDiagnostic("rtc.share.composition.unavailable", meetingDiagnosticError(error)); }
+      }
+      // A composited window can already know its picker ID even when toolbar lookup never replies.
+      if (composition) rememberCapture?.(composition.captureId);
+      if (this.disposed || run !== this.shareGeneration) {
+        composition?.compositor.dispose();
+        return;
+      }
+      this.windowComposition = composition;
+      await this.publishShare(capture, run, "屏幕画面已采集", hint, composition, captureId);
+    } finally {
+      if (run === this.shareGeneration) {
+        this.shareStarting = false;
+        if (!this.share) this.clearShareCaptureOwnership();
+      }
+    }
+  }
+  /** Publish an in-app video source (the meeting whiteboard) on the same `_screen` stream. */
+  async startCustomShare(capture: MediaStream) {
+    if (this.share || this.shareStarting || this.disposed || !this.engine) {
+      capture.getTracks().forEach(track => track.stop());
+      return;
+    }
+    const run = ++this.shareGeneration;
+    this.shareStarting = true;
+    try {
+      await this.publishShare(capture, run, "白板画面已就绪", "detail");
     } finally {
       if (run === this.shareGeneration) this.shareStarting = false;
+    }
+  }
+  getWindowShareCompositor(captureId: string) {
+    return this.share && !this.cancelSharePublication && this.windowComposition?.captureId === captureId ? this.windowComposition.compositor : undefined;
+  }
+  /** The presenter supplies the drawing size independently of capture settings. */
+  getAnnotationShareKind(): "screen" | "window" | null {
+    if (!this.share || this.cancelSharePublication || !this.shareCapture) return null;
+    return this.windowComposition ? "window" : "screen";
+  }
+  clearWindowShareOverlay(captureId: string) {
+    const compositor = this.getWindowShareCompositor(captureId);
+    if (!compositor) return false;
+    compositor.setOverlay(null);
+    return true;
+  }
+  private startSharePublication(id: string, stream: MediaStream, run: number) {
+    return new Promise<boolean>((resolve, reject) => {
+      // ZEGO 3.12 queues callbacks for the listeners present when emitting. An
+      // attempt-scoped listener rejects queued callbacks from previous attempts.
+      // If ZEGO emits an old event *after* the same ID is reused, its payload
+      // has no attempt ID with which to distinguish it from the current share.
+      const onState = (event: { streamID: string; state: string; errorCode: number }) => {
+        if (this.disposed || run !== this.shareGeneration || event?.streamID !== id) return;
+        if (event.state === "PUBLISHING") resolve(true);
+        else if (event.state === "NO_PUBLISH") reject({ errorCode: event.errorCode || undefined });
+      };
+      const timer = setTimeout(() => reject({ timedOut: true }), SHARE_PUBLICATION_TIMEOUT_MS);
+      this.cancelSharePublication = () => {
+        this.cancelSharePublication = undefined;
+        clearTimeout(timer);
+        this.engine.off("publisherStateUpdate", onState);
+        resolve(false);
+      };
+      this.engine.on("publisherStateUpdate", onState);
+      if (this.engine.startPublishingStream(id, stream) === false) throw new Error("共享发布失败");
+      // Own the accepted stream so stopShare can release it before confirmation.
+      this.share = stream;
+    });
+  }
+  private async publishShare(capture: MediaStream, run: number, capturedLabel: string, hint: "" | "detail" | "motion", composition?: WindowComposition, captureId?: string | null) {
+    this.shareCapture = capture;
+    let stream: MediaStream | undefined;
+    let confirmation: Promise<boolean> | undefined;
+    try {
+      // ZEGO 3.12 rejects raw getDisplayMedia streams (1103044). Wrap the
+      // child-window tracks in this renderer's realm, then register a custom
+      // preview with the SDK before publishing. This does not recapture media.
+      const output = composition?.compositor.stream ?? capture;
+      const source = new MediaStream(output.getVideoTracks());
+      for (const track of source.getVideoTracks()) if ("contentHint" in track) track.contentHint = hint;
+      stream = await meetingDiagnosticStep("rtc.share.register", {}, () => this.engine.createStream({
+        custom: { source, videoOptimizationMode: hint || "default" },
+      }) as Promise<MediaStream>);
+      if (this.disposed || run !== this.shareGeneration || !capture.getVideoTracks().some(t => t.readyState === "live")) {
+        this.clearShareCapture(capture, composition);
+        this.releaseShare(stream, capture);
+        return;
+      }
+      const id = this.streamId(true);
+      // SDK acceptance is not publication. Every source, including whiteboards
+      // and uncomposited screen captures, waits for the current local stream.
+      confirmation = this.startSharePublication(id, stream, run);
+      const published = stream;
+      for (const track of new Set([...capture.getVideoTracks(), ...output.getVideoTracks(), ...stream.getVideoTracks()]))
+        track.addEventListener("ended", () => { if (this.share === published) this.stopShare(); }, { once: true });
+      if (!await confirmation || this.disposed || run !== this.shareGeneration) return;
+      this.cancelSharePublication?.();
+      this.diagnosticStreams.set("share", stream);
+      meetingDiagnostic("rtc.share.published", { tracks: meetingTrackSnapshot(stream) });
+      this.update({ id: "share", userId: this.joinInfo!.userId, stream, screen: true, ...(captureId ? { captureId } : {}) }, "share");
+    } catch (error) {
+      // stopShare already released this attempt, even if a failure won the
+      // promise race just before we stopped and is only now being handled.
+      if (confirmation && run !== this.shareGeneration) return;
+      if (confirmation && this.share === stream) {
+        try { this.stopShare(); }
+        catch (error) { meetingDiagnostic("rtc.share.stop.failed", meetingDiagnosticError(error)); }
+      } else {
+        if (run === this.shareGeneration) this.cancelSharePublication?.();
+        this.clearShareCapture(capture, composition);
+        this.releaseShare(stream, capture);
+      }
+      const failure = error as { errorCode?: number; timedOut?: boolean } | null;
+      const timedOut = failure?.timedOut === true;
+      meetingDiagnostic("rtc.share.publish.failed", { ...meetingDiagnosticError(error), timedOut });
+      const code = failure?.errorCode;
+      const reason = timedOut ? "（等待发布确认超时）" : typeof code === "number" ? `（${code}）` : "";
+      throw new Error(`${capturedLabel}，但共享发布失败${reason}，请重试。`);
+    }
+  }
+  private clearShareCapture(capture: MediaStream, composition?: WindowComposition) {
+    if (this.shareCapture === capture) this.shareCapture = undefined;
+    if (composition && this.windowComposition === composition) {
+      this.windowComposition = undefined;
+      composition.compositor.dispose();
     }
   }
   private releaseShare(stream: MediaStream | undefined, capture: MediaStream | undefined) {
@@ -464,17 +594,28 @@ export class MeetingMedia {
     catch (error) { meetingDiagnostic("rtc.share.destroy.failed", meetingDiagnosticError(error)); }
     finally { stream.getTracks().forEach(track => track.stop()); }
   }
+  private clearShareCaptureOwnership() {
+    const release = this.releaseShareCapture;
+    this.releaseShareCapture = undefined;
+    release?.();
+  }
   stopShare() {
     this.shareGeneration++;
+    this.clearShareCaptureOwnership();
     this.shareStarting = false;
+    const pending = !!this.cancelSharePublication;
+    this.cancelSharePublication?.();
     const stream = this.share, capture = this.shareCapture;
+    const composition = this.windowComposition;
+    this.windowComposition = undefined;
     this.share = undefined;
     this.shareCapture = undefined;
     this.diagnosticStreams.delete("share");
     try { if (stream) this.engine.stopPublishingStream(this.streamId(true)); }
     finally {
+      composition?.compositor.dispose();
       this.releaseShare(stream, capture);
-      if (stream) this.update(null, "share");
+      if (stream && !pending) this.update(null, "share");
     }
   }
   dispose() {

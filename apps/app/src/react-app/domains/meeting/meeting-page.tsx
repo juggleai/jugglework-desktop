@@ -27,6 +27,7 @@ import { CalendarEventCreateDialog } from "../calendar/calendar-event-create-dia
 import { resolveCalendarPageGate } from "../calendar/calendar-page-gate";
 import { useCalendarBootstrapQuery, useCalendarOrganizationMembersQuery, useCalendarSchedulingEventsQuery } from "../calendar/calendar-queries";
 import { meetingAPI } from "./api";
+import { meetingDiagnosticsJson } from "./diagnostics";
 import { calendarMeetingOccurrences, meetingOverviewLists, meetingOverviewWindow, type CalendarMeetingOccurrence, type MeetingHistoryEntry } from "./meeting-overview";
 import { isMeetingRequestScopeCurrent, useMeetingRequestScope } from "./meeting-request-scope";
 import { meetingReadinessReason } from "./readiness";
@@ -811,6 +812,20 @@ export function MeetingPrejoin({ meeting, calendarTitle, startCalendarMeeting, o
   const createdMeeting = useRef<Meeting | null>(null);
   const submitting = useRef(false);
   useEffect(() => () => { submitting.current = false; }, []);
+  const [admissionDetail, setAdmissionDetail] = useState("");
+  const meetingId = meeting?.id;
+  useEffect(() => {
+    setAdmissionDetail("");
+    if (!meetingId) return;
+    let active = true;
+    void meetingAPI.get(meetingId).then(({ meeting: current }) => {
+      if (!active || submitting.current || !meetingClosed(current)) return;
+      const seconds = Math.round((Date.parse(current.endAt) - Date.now()) / 1000);
+      const endedSeconds = current.endedAt ? Math.round((Date.now() - Date.parse(current.endedAt)) / 1000) : NaN;
+      setAdmissionDetail(`服务端状态：${current.status}\n距计划结束：${Number.isFinite(seconds) ? seconds + " 秒" : "未知"}\n结束至今：${Number.isFinite(endedSeconds) ? endedSeconds + " 秒" : "未提供结束时间"}\n状态版本：${current.version}`);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [meetingId]);
   useEffect(() => {
     if (busy || (!mic && !camera) || !video) return;
     const release = startPrejoinPreview(video, mic, camera, cause => {
@@ -836,16 +851,28 @@ export function MeetingPrejoin({ meeting, calendarTitle, startCalendarMeeting, o
     submitting.current = true;
     setBusy(true);
     setError("");
+    setAdmissionDetail("");
     releasePreview.current();
+    let target = meeting;
     try {
-      const target = startCalendarMeeting
-        ? (createdMeeting.current ??= await startCalendarMeeting())
-        : meeting;
-      if (!submitting.current) return;
+      if (startCalendarMeeting) target = createdMeeting.current ??= await startCalendarMeeting();
+      if (!submitting.current || !target) return;
       await useMeetingStore.getState().join(target, mic, camera);
       if (submitting.current) onClose();
     } catch (cause) {
-      if (submitting.current) setError(cause instanceof Error ? cause.message : String(cause || "入会失败，请重试。"));
+      if (!submitting.current) return;
+      setError(cause instanceof Error ? cause.message : String(cause || "入会失败，请重试。"));
+      if (target) {
+        const log = JSON.parse(meetingDiagnosticsJson()).entries as { event: string; data: Record<string, unknown> }[];
+        const rejected = log.filter(entry => entry.event === "http.rejected").at(-1)?.data;
+        // Read-only snapshot: never renew admission or replay an action.
+        const current = await meetingAPI.get(target.id).catch(() => null);
+        if (!submitting.current) return;
+        const status = current?.meeting.status;
+        const knownStatus = status && ["scheduled", "preparing", "live", "ended", "cancelled", "expired"].includes(status) ? status : "未能读取";
+        const endOffset = current ? Math.round((Date.parse(current.meeting.endAt) - Date.now()) / 1000) : NaN;
+        setAdmissionDetail(`当前服务端状态：${knownStatus}\n拒绝类型：${rejected?.reason ?? "未记录"}\nHTTP：${rejected?.status ?? "未记录"}\n距计划结束：${Number.isFinite(endOffset) ? endOffset + " 秒" : "未知"}`);
+      }
     } finally {
       if (submitting.current) setBusy(false);
       submitting.current = false;
@@ -883,6 +910,7 @@ export function MeetingPrejoin({ meeting, calendarTitle, startCalendarMeeting, o
       {error ? (
         <MeetingPermissionNotice message={error} onClose={() => setError("")} />
       ) : null}
+      {admissionDetail ? <pre role="status" style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{admissionDetail}</pre> : null}
       <div className="modal-foot">
         {startCalendarMeeting ? devices : <button type="button" onClick={cancel} disabled={busy}>
           取消

@@ -65,6 +65,16 @@
       "development": "./src/jugglework-provider.ts",
       "default": "./dist/jugglework-provider.js"
     },
+    "./meeting-annotation": {
+      "types": "./src/meeting-annotation.ts",
+      "development": "./src/meeting-annotation.ts",
+      "default": "./dist/meeting-annotation.js"
+    },
+    "./meeting-whiteboard": {
+      "types": "./src/meeting-whiteboard.ts",
+      "development": "./src/meeting-whiteboard.ts",
+      "default": "./dist/meeting-whiteboard.js"
+    },
     "./media-generation": {
       "types": "./src/media-generation.ts",
       "development": "./src/media-generation.ts",
