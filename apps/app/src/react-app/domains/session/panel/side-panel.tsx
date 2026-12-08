@@ -7,7 +7,6 @@ import {
   Loader2,
   Plus,
   RotateCw,
-  X,
 } from "lucide-react";
 import { useDragControls } from "motion/react";
 
@@ -149,12 +148,10 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
 
 type BrowserPanelContentProps = {
   tab: BrowserPanelTab;
-  onClose: () => void;
 };
 
 function BrowserPanelContent({
   tab,
-  onClose,
 }: BrowserPanelContentProps) {
   const isAvailable = Boolean(getElectronBrowser());
   const [urlInput, setUrlInput] = React.useState(tab.url);
@@ -379,15 +376,6 @@ function BrowserPanelContent({
             Browser panel is only available in the desktop app.
           </p>
         )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          title="Close panel"
-          aria-label="Close panel"
-        >
-          <X />
-        </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">
         {isAvailable ? <div ref={contentRef} className="h-full overflow-hidden" /> : null}
@@ -628,7 +616,7 @@ export function SidePanel({
           <PanelEmpty />
         ) : null}
         {activeTab?.type === "browser" ? (
-          <BrowserPanelContent tab={activeTab} onClose={onClose} />
+          <BrowserPanelContent tab={activeTab} />
         ) : activeTab?.type === "artifact" ? (
           <div className="min-h-0 flex-1 overflow-hidden">
             <ArtifactPanel
