@@ -849,3 +849,11 @@ Operator authorization: migrate Windows stable `1.2.42` x64 and ARM64 to bucket 
 - [ ] 51.6 Execute authorized bootstrap/promotion and record actual public bytes, lock release and rollout results. No build, signing, upload, real canary or promotion completion is inferred from code tests.
 
 Preparation validation: pinned `@fission-ai/openspec@1.16.1 validate migrate-desktop-updates-to-qiniu --strict` and `git diff --check` passed. All release-side tests used local fixtures/injected Qiniu and HTTP operations; no secrets, production upload, hosted dispatch, signing operation, commit or push were performed. Concurrent updater/packaging/shared-types working changes outside the owned release-tool/tasks paths were preserved.
+
+## 52. Stable macOS ARM64 1.2.45 — source preparation (2026-12-08)
+
+- [x] 52.1 Check source ancestry and versions, historical release records, public feeds and read-only Qiniu preflight; synchronize App, Desktop and embedded Server to `1.2.45` in an isolated worktree.
+- [x] 52.2 Validate the macOS route, shared Windows changes, source builds, native media and release-focused tests; record evidence and existing failures in [the preparation record](./source-freeze-1.2.45.md).
+- [ ] 52.3 Freeze the exact source commit after prerequisite coordination, push `dev`, and fast-forward `main` after refreshing both refs.
+- [ ] 52.4 Build and verify the target package from the frozen commit, including Developer ID, app/DMG notarization, staples, Gatekeeper, final artifacts and packaged media acceptance.
+- [ ] 52.5 With a fresh predecessor/occupancy check, publish and verify immutable objects, then promote and publicly read back Stable under its own lock. Bind the scoped standing-policy dispositions to the actual release coordinates and record the observed cache policy.

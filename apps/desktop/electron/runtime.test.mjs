@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -660,6 +661,10 @@ describe("denModelsCatalogUrl", () => {
 });
 
 describe("Go toolchain on the task PATH", () => {
+  // The Unix system install is outside the temporary home. Assert its position
+  // when present without depending on whether the test runner has installed Go.
+  const systemGo = "/usr/local/go/bin";
+  const systemGoPaths = statSync(systemGo, { throwIfNoEntry: false })?.isDirectory() ? [systemGo] : [];
   const withHome = async (layout, run) => {
     const home = await mkdtemp(path.join(os.tmpdir(), "jugglework-go-path-"));
     try {
@@ -674,6 +679,7 @@ describe("Go toolchain on the task PATH", () => {
     await withHome([".local/go/bin", "go/bin"], (home) => {
       assert.deepEqual(goBinPaths(home, {}, "darwin"), [
         path.join(home, ".local", "go", "bin"),
+        ...systemGoPaths,
         path.join(home, "go", "bin"),
       ]);
     });
@@ -681,10 +687,10 @@ describe("Go toolchain on the task PATH", () => {
 
   it("only returns directories that exist", async () => {
     await withHome(["go/bin"], (home) => {
-      assert.deepEqual(goBinPaths(home, {}, "darwin"), [path.join(home, "go", "bin")]);
+      assert.deepEqual(goBinPaths(home, {}, "darwin"), [...systemGoPaths, path.join(home, "go", "bin")]);
     });
     await withHome([], (home) => {
-      assert.deepEqual(goBinPaths(home, {}, "linux"), []);
+      assert.deepEqual(goBinPaths(home, {}, "linux"), systemGoPaths);
     });
   });
 
@@ -698,6 +704,7 @@ describe("Go toolchain on the task PATH", () => {
       assert.deepEqual(goBinPaths(home, env, "darwin"), [
         path.join(home, "custom", "goroot", "bin"),
         path.join(home, ".local", "go", "bin"),
+        ...systemGoPaths,
         path.join(home, "custom", "gobin"),
         path.join(home, "gp1", "bin"),
         path.join(home, "gp2", "bin"),
@@ -710,6 +717,7 @@ describe("Go toolchain on the task PATH", () => {
     await withHome([".local/go/bin"], (home) => {
       assert.deepEqual(goBinPaths(home, { GOROOT: "  ", GOBIN: "", GOPATH: " " }, "darwin"), [
         path.join(home, ".local", "go", "bin"),
+        ...systemGoPaths,
       ]);
     });
   });

@@ -109,7 +109,7 @@ describe("staleUpdaterStatePaths", () => {
 
 describe("targetedStableUpdaterFeed", () => {
   it("routes Windows exact targets across the 1.2.42 migration boundary", () => {
-    for (const arch of ["x64", "arm64"]) {
+    for (const arch of /** @type {const} */ (["x64", "arm64"])) {
       assert.equal(targetedStableUpdaterFeed("1.2.40", "1.2.41", "win32", arch),
         "https://downloads.jugglechat.cn/jugglework/releases/v1.2.41/windows");
       assert.equal(targetedStableUpdaterFeed("1.2.41", "v1.2.42", "win32", arch),
@@ -196,7 +196,7 @@ describe("Qiniu updater configuration", () => {
 describe("Windows update inventory", () => {
   it("requires the exact version-specific origin for every architecture", () => {
     for (const version of ["1.2.41", "1.2.42", "1.2.43", "1.3.0", "2.0.0"]) {
-      for (const arch of ["x64", "arm64"]) {
+      for (const arch of /** @type {const} */ (["x64", "arm64"])) {
         const info = windowsUpdateInfo(version);
         assert.equal(selectWindowsUpdateArtifact(info, arch).arch, arch);
         const otherDomain = version === "1.2.41" ? "jugglework" : "jugglechat";
