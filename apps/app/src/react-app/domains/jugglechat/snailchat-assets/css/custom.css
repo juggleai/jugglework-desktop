@@ -1,4 +1,3 @@
-@import './iconfont.css';
 @import './custom_chat.css';
 @import './custom_header.css';
 @import './custom_conversation.css';
@@ -1041,16 +1040,6 @@
   right: -1px;
   bottom: -4px;
   color: #23ff23;
-}
-
-.form-avatar-selected::before {
-  content: "\e602";
-  color: hsl(0deg 78% 4% / 40%);
-  font-size: 54px;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  position: absolute;
 }
 
 .form-avatar-selected {
@@ -2918,10 +2907,6 @@
 
 .jg-df-modify-icon {
   display: none;
-}
-
-.jg-df-modify-icon::after {
-  content: '\e62a';
 }
 
 .jg-df-row:hover .jg-df-modify-icon {

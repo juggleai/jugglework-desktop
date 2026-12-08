@@ -1,0 +1,70 @@
+{
+  "excalidraw": {
+    "version": "0.18.1",
+    "revision": "a2ec2889babf7d2295469c6d90ebe77fae57df84",
+    "licenseSha256": "1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be",
+    "retiredWasmSha256": {
+      "woff2.wasm": "afda7e08349046612a019713c8f3baae52ee9d064c712919af020cd2634dddd6",
+      "hb-subset.wasm": "c54655a2f222cfa654bd090207777c90b7ef0df3d87dd32fe0d15d144dbc72a2"
+    },
+    "fontChunks": {
+      "prod/chunk-K2UTITRG.js": "72b54e8e9b3c17c69f1dd5e40203bfaed62313bc611b86ecb8a1625a12562e51",
+      "dev/chunk-4FTI6OG3.js": "3cfe278cb537fde73b42bbd4697b392946517d3dc02d3f3cf8487d8476f63ba2"
+    }
+  },
+  "whiteboardNpm": {
+    "packageVersionsSha256": "d3bea6ef333b73b8aa7b53b149ad823e8baca16242bce34e148d5abe4825b81e",
+    "rootNoticesSha256": "9195585319c406c897dfe07c793a2a86c3cca7be10041d33b4ec38730c0e8ddd",
+    "embeddedInputs": {
+      "@mermaid-js/parser@1.2.1": {
+        "dist/chunks/mermaid-parser.core/chunk-FOHPRMQF.mjs": "5c83305b04a62463567bdf6d82d9ba9dfc3795e516d8cc848e6981504af48068"
+      },
+      "mermaid@11.17.0": {
+        "dist/chunks/mermaid.core/chunk-LNGE3PJU.mjs": "2cb4e5f8d5fd99daccb0135fda6a5583c91f39efb0bb845af9d968ed427efcb2"
+      },
+      "pako@2.0.3": {
+        "dist/pako.esm.mjs": "5c4fb94476dea571ba33a6074b4ea25a0508b347c6f453110202ddf4ddbc6991"
+      }
+    }
+  },
+  "noticeSha256": {
+    "NOTICE.txt": "f846041fbf101f431abc9fcb2cc907dd9ad159e30fed9a210a043703b40ccd48",
+    "ComicShanns-MIT.txt": "144c4771343a7104f981d9a4d47bbdcd27459d5ef37641e805457e753923dfb0",
+    "OFL-1.1.txt": "bffec1782ed7a71dbd0ea9728b8d8aeb37f4cf69ee3773cf2717a673c40bbf50",
+    "Radix-Primitives-MIT.txt": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138",
+    "fastdom-MIT.txt": "50c0de64f5cd5e39859b43f7eca7f5843fb3c3d5ac7e34a453e27419ad51e08c",
+    "react-remove-scroll-bar-MIT.txt": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84",
+    "whiteboard-embedded-notices.txt": "2e905ff19e039d9d11b1cb216ffbb6cbb64bbaae009a94c3d4346f97f41e9518"
+  },
+  "whiteboardFonts": {
+    "Assistant": [4, "e5f45af09a160acee466796b702fa88784a692c9d4dbec202cc100304d46270c"],
+    "Cascadia": [1, "52d7e9bcce1f299fa2d3cd22576ad9a4f57157272af3de64e76e72662fead62a"],
+    "ComicShanns": [4, "9090ed26269ea581c26c1ca702cc4c9835b6476d36f53ed516d6a68c34df1605"],
+    "Excalifont": [7, "5d0183e2b3f43db04938bfa228790ca8ce56f03e5096a3226610cfce6f10d375"],
+    "Liberation": [1, "f404bfd1a741af00221bd85b822224cabcadf067dab649f0513a9dad0e21788f"],
+    "Lilita": [2, "6156079811f17bbe295cf49ffb44368b95ebbb87173686b2bb2503b5601c216b"],
+    "Nunito": [5, "057ac3d307fa1c0146c1d45dfcc980da03da24b51a2d1b9939848e8229e4c9b5"],
+    "Virgil": [1, "5095093dc1cc31560950c2f8d763262facb3e9c472cba0c238b479c8219db2bb"],
+    "Xiaolai": [209, "68840f3ebd6f14fdf10b06f05f8b0925959b500d5d0827fa7b71c5212e70a569"]
+  },
+  "fontsource": {
+    "geist": {
+      "version": "5.3.0",
+      "licenseSha256": "71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f",
+      "fonts": [5, "9a0927894a02944a79c51aaaac9ede95cd0963b7a49790521a5496e9716bbb78"]
+    },
+    "ibm-plex-sans": {
+      "version": "5.3.0",
+      "licenseSha256": "d0283623ef57e722fd0eb688a8041589670c608ab780cd3612d06ba6f153d3fd",
+      "fonts": [6, "d2e199a939380d82c1c523957414798d36d8d8ab75251e4b2b53f1d0dbd638f4"]
+    }
+  },
+  "arimoSha256": "e8bcd8a8d8686ccf4918fe42cfae32a207c8d5cbe9e2e470b452df7e50ddc79c",
+  "retiredFontSha256": [
+    "006a2b28cbbeeaec937d1b367d0949f5f48ef4b2e7b4e1d8dc7a799d2d639be8",
+    "5995f502c52935e7a16d62720fffcd5fca25518d23e18b51a3d60ebb620b858b",
+    "151f6222f67ab4484348bcc5ef0b75cb521b5e2f0ea85f116507cf4e25fac6f5",
+    "7aa163dfa690b778a09135ef291183394a7639e45aeff2395a0be031d2b25a4d"
+  ],
+  "lucide": { "version": "0.577.0", "licenseSha256": "668dcc52803480e0a026b31140a4cae668772663cd764e5991d252eef03f98db" }
+}

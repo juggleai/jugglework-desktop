@@ -580,8 +580,7 @@
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.jw-im-chat-actions .wr-more-dot::before { display: none; }
-.jw-im-chat-actions .wr-more-dot > svg {
+.jw-im-chat-actions button[aria-expanded] > svg {
   display: block;
   width: 19px;
   height: 19px;
@@ -725,7 +724,8 @@
   line-height: 1.25rem;
   cursor: pointer;
 }
-.jw-im-message-menu .tyn-list-link button::before { width: 1rem; font-size: 1rem; }
+.jw-im-message-menu .tyn-list-link button > svg,
+.jg-fav-context-menu .tyn-list-link button > svg { flex: 0 0 1rem; width: 1rem; }
 .jw-im-message-menu .tyn-list-link button.is-danger { color: #d94c62; }
 .jw-im-message-menu .jg-reaction-emoji-pn { left: auto; white-space: nowrap; }
 .jw-im-message-menu .jg-reaction-emoji-pn.jg-reaction-pn-sender { right: 0; }
@@ -951,20 +951,22 @@
   border-top-color: #fff;
   border-right-color: #fff;
 }
-.jw-im-root .jg-msg-status-box > .message-failed::before {
+.jw-im-root .jg-msg-status-box > .message-failed {
   color: #5c6269;
   font-size: 14px;
   line-height: 1;
   transition: color 160ms ease, transform 160ms ease;
 }
-.jw-im-root .jg-msg-status-box > .message-failed:hover::before {
+.jw-im-root .jg-msg-status-box > .message-failed:hover > svg {
   color: #202428;
   transform: scale(1.08);
 }
-.jw-im-root .jg-msg-status-box .jg-sent-tip .wr-done::before { color: #858b92; }
-.jw-im-root .jg-msg-status-box .jg-sent-tip .wr-done-all::before { color: #3f454b; }
-.jw-im-root .jg-msg-status-box.jg-imgmsg-stbox .jg-sent-tip .wr::before,
-.jw-im-root .jg-msg-status-box.jg-videomsg-stbox .jg-sent-tip .wr::before { color: #fff; }
+.jw-im-root .jg-msg-status-box .jg-sent-tip { color: #858b92; }
+.jw-im-root .jg-msg-status-box .jg-sent-tip.is-read { color: var(--ui-text); }
+.jw-im-root .jg-msg-status-box.jg-imgmsg-stbox .jg-sent-tip,
+.jw-im-root .jg-msg-status-box.jg-videomsg-stbox .jg-sent-tip { color: #fff; }
+.jw-im-root .jg-msg-burn-time > svg { flex: none; }
+.jw-im-root .tyn-reply-call-text > svg { display: inline-block; margin-inline-start: 6px; vertical-align: middle; }
 .jw-im-root .jg-msg-status-box.jg-imgmsg-stbox .jg-message-senttime,
 .jw-im-root .jg-msg-status-box.jg-videomsg-stbox .jg-message-senttime { color: #fff; }
 @keyframes jw-im-message-state-spin {
@@ -995,7 +997,7 @@
 .jg-top-avatar { flex: 0 0 16px; overflow: hidden; }
 .jg-pinned-tools { flex: none; margin: 0; padding: 0 8px; }
 .jg-pinned-tools > li { display: flex; align-items: center; justify-content: center; }
-.jg-pinned-box .jg-pinned-item.wr-close {
+.jg-pinned-box .jg-pinned-item.jw-im-unpin {
   display: grid;
   width: 28px;
   height: 28px;
@@ -1006,7 +1008,7 @@
   background: transparent;
   cursor: pointer;
 }
-.jg-pinned-box .jg-pinned-item.wr-close:hover { background: var(--ui-hover); }
+.jg-pinned-box .jg-pinned-item.jw-im-unpin:hover { background: var(--ui-hover); }
 
 /* Composer */
 /* footer 自身不加间距（基底 jugglechat.css 有 padding:0 18px 16px 会与卡片 margin 叠加），
@@ -1110,53 +1112,19 @@
 .jw-im-composer .tyn-composer-toolbar button { cursor: pointer; }
 /* TIPS 输入区工具栏图标颜色对齐设计稿：中性深灰 #4c4c4c（设计稿实测值，非蓝非黑），
    尺寸在 components.tsx 中统一为 17px；暗色回退主题次级文字色 */
-.jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon,
-.jw-im-composer .tyn-composer-toolbar .wr-smile,
-.jw-im-composer .tyn-composer-toolbar .wr-huixing,
-.jw-im-composer .tyn-composer-toolbar .wr-send {
+.jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon {
   color: #4c4c4c;
   background: transparent;
 }
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-smile,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-huixing,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-send {
+:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon {
   color: var(--ui-text-secondary);
-}
-.jw-im-composer .tyn-composer-toolbar .wr-smile::before,
-.jw-im-composer .tyn-composer-toolbar .wr-huixing::before,
-.jw-im-composer .tyn-composer-toolbar .wr-send::before {
-  color: #4c4c4c !important;
-  /* 对齐工作区输入栏图标规格 16px；上游 .tyn-toolbar-icon::before 是 24px，可见图标是
-     iconfont 字形而非 lucide SVG（SVG 被 display:none），必须在这里压字号 */
-  font-size: 16px;
-}
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-smile::before,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-huixing::before,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .wr-send::before {
-  filter: brightness(0) invert(1);
-  opacity: .72;
 }
 .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon:hover,
 .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon[aria-expanded="true"] {
   color: var(--ui-text);
   background: var(--ui-hover);
 }
-.jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon:hover::before,
-.jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon[aria-expanded="true"]::before {
-  color: var(--ui-text) !important;
-}
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon:hover::before,
-:host([data-theme="dark"]) .jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon[aria-expanded="true"]::before {
-  opacity: 1;
-}
-/* 附件按钮显示 lucide Paperclip SVG（回形针），隐藏 iconfont 字形；表情按钮保持 iconfont */
-/* 表情/附件统一用 lucide SVG（同为 16px、currentColor），iconfont 字形全部隐藏，
-   彻底避免字形与 SVG 的视觉尺寸差异 */
-.jw-im-composer .tyn-composer-toolbar .wr-smile::before,
-.jw-im-composer .tyn-composer-toolbar .jw-im-attach-trigger::before { display: none; }
-.jw-im-composer .tyn-composer-toolbar .wr-smile > svg,
-.jw-im-composer .tyn-composer-toolbar .jw-im-attach-trigger > svg {
+.jw-im-composer .tyn-composer-toolbar .tyn-toolbar-icon > svg {
   display: block;
   width: 17px;
   height: 17px;
@@ -1368,7 +1336,7 @@
   background: #fff;
 }
 .jw-im-favorites-surface .jg-fav-context-menu button:hover { background: #f8fafc; }
-.jw-im-favorites-surface .jg-fav-context-menu .wr-delete { color: #ef4444; }
+.jw-im-favorites-surface .jg-fav-context-menu .is-danger { color: #ef4444; }
 .jw-im-section-header { min-height: 54px; height: 54px; border-color: var(--ui-border); background: var(--ui-surface); }
 .jw-im-section-title { display: flex; align-items: center; gap: 8px; }
 .jw-im-section-title > div { display: flex; flex-direction: column; }
@@ -1623,7 +1591,7 @@
 :host([data-theme="dark"]) .jw-im-create-group-selected-item:hover {
   background: var(--ui-hover);
 }
-:host([data-theme="dark"]) .wr-checkbox-empty {
+:host([data-theme="dark"]) .jw-im-checkbox-empty {
   border-color: var(--ui-border-strong);
   background: var(--ui-surface);
 }

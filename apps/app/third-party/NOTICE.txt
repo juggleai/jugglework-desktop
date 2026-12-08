@@ -1,0 +1,71 @@
+JuggleWork — renderer third-party notices
+=========================================
+
+This file covers the Excalidraw whiteboard and the renderer's bundled web
+fonts. It supplements, and does not replace, other notices in the app.
+
+Excalidraw 0.18.1 — see Excalidraw-MIT.txt (Copyright (c) 2020 Excalidraw).
+Source: https://github.com/excalidraw/excalidraw/tree/a2ec2889babf7d2295469c6d90ebe77fae57df84
+The whiteboard fonts under ../whiteboard-assets/fonts/ are unchanged from
+that npm release except for the compatibility replacement described below.
+
+SVG export embeds matching bundled WOFF2 files unchanged. The upstream font
+subsetting worker, bindings and its two WebAssembly binaries are not shipped.
+
+Radix Primitives and FastDom — see Radix-Primitives-MIT.txt and
+fastdom-MIT.txt for the respective MIT notices.
+
+react-remove-scroll-bar 2.3.8 — see react-remove-scroll-bar-MIT.txt for the
+upstream notice accompanying source that reproduces the published JavaScript.
+Source: https://github.com/theKashey/react-remove-scroll-bar/tree/8ca9ba5ea52de03308fe8ced94f7b159a44d28ff
+
+See whiteboard-npm-notices.txt for the npm packages' root license and
+attribution texts, and whiteboard-embedded-notices.txt for the additional
+notices from source files and components embedded by upstream bundles.
+
+Assistant — OFL 1.1 (OFL-1.1.txt); includes the four copies in ../assets/.
+Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant).
+Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro), with Reserved Font Name 'Source'.
+Source is a trademark of Adobe Systems Incorporated in the United States and/or other countries.
+
+Cascadia Code — OFL 1.1 (OFL-1.1.txt).
+Copyright (c) 2019 - Present, Microsoft Corporation,
+with Reserved Font Name Cascadia Code.
+The bundled file matches the Microsoft Cascadia Code v2005.15 release.
+
+Comic Shanns — see ComicShanns-MIT.txt for the font's MIT notice.
+
+Excalifont — OFL 1.1 (OFL-1.1.txt).
+Copyright (c) 2024 by Excalidraw. All rights reserved.
+Excalifont is a trademark of Excalidraw.
+Your Own Font Foundry (Virgil); Ján Filípek / DizajnDesign (Excalifont, modifications).
+Virgil attribution: Copyright (c) 2011 by Your Own Font Foundry. All rights reserved.
+
+Lilita One — OFL 1.1 (OFL-1.1.txt).
+Copyright (c) 2011 Juan Montoreano (juan@remolacha.biz).
+Reserved name: the bundled font metadata says "Lilita One"; the Google Fonts
+OFL notice says "Lilita". Both records are preserved here.
+
+Nunito — OFL 1.1 (OFL-1.1.txt).
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+
+Virgil — OFL 1.1 (OFL-1.1.txt).
+Copyright (c) 2011 by Your Own Font Foundry. All rights reserved.
+
+Xiaolai SC — OFL 1.1 (OFL-1.1.txt).
+Copyright © 2020 LXGW. Original designer: Nozomi Seto (瀬戸のぞみ).
+Excalidraw's source documents the CJK-only subset, Hangul side-bearing
+reduction and centering adjustments for some CJK codepoints.
+
+Geist and IBM Plex Sans — see geist-OFL-1.1.txt and ibm-plex-sans-OFL-1.1.txt,
+respectively, for their separate copyright and OFL notices as distributed
+by the @fontsource-variable packages, version 5.3.0.
+
+Arimo Regular — OFL 1.1 (OFL-1.1.txt).
+Copyright 2020 The Arimo Project Authors (https://github.com/googlefonts/arimo).
+Copyright 2026 The Arimo Project Authors (https://github.com/googlefonts/Arimo).
+Arimo is a trademark of Google Inc. The unmodified Arimo face is used as a
+compatibility alias for saved whiteboard scenes that use family ID 9.
+
+Chat SVG icons — Lucide 0.577.0. See lucide-LICENSE.txt for the complete
+ISC and MIT notices. Source: https://github.com/lucide-icons/lucide/tree/0ea8780434e2b4527dc860b18ff94883d080b59c

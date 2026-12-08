@@ -13,28 +13,36 @@ import {
   AtSign,
   BellOff,
   Check,
+  CheckCheck,
   ChevronLeft,
   CircleAlert,
+  CirclePlus,
   Copy,
   FileIcon,
   Forward,
   ImageIcon,
+  Languages,
   LoaderCircle,
   Mic,
   MicOff,
   MessageCircle,
   MoreHorizontal,
   Paperclip,
+  Pencil,
+  Pin,
   PanelLeftIcon,
   Phone,
   PhoneOff,
   Plus,
   RefreshCw,
+  Reply,
   Search,
   Send,
   Settings,
   SmilePlus,
   Trash2,
+  Timer,
+  Undo2,
   UserPlus,
   UserMinus,
   Users,
@@ -575,8 +583,8 @@ function MessageMeta({ message, overlay, sticker, onResend }: { message: ChatMes
         <span>{messageClock(message.sentTime)}</span>
       </span>
       {message.sentState === 1 ? <span className="message-state message-send-loading message-sending" role="status" aria-label="发送中" title="发送中" /> : null}
-      {message.sentState === 3 ? <button className="wr wr-failed message-state message-failed" title="发送失败，点击重试" onClick={(event) => { event.stopPropagation(); onResend?.(); }} /> : null}
-      {message.isSender && message.sentState === 2 ? <div className="jg-sent-tip"><div className={cx("wr", read ? "wr-done-all" : "wr-done", "tyn-opacity1")} /></div> : null}
+      {message.sentState === 3 ? <button type="button" className="message-state message-failed" aria-label="发送失败，点击重试" title="发送失败，点击重试" onClick={(event) => { event.stopPropagation(); onResend?.(); }}><CircleAlert size={14} aria-hidden="true" /></button> : null}
+      {message.isSender && message.sentState === 2 ? <div className={cx("jg-sent-tip", read && "is-read")} role="img" aria-label={read ? "已读" : "已发送"}>{read ? <CheckCheck size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}</div> : null}
     </div>
   );
 }
@@ -623,7 +631,7 @@ function VideoMessage({ message, onResend }: { message: ChatMessage; onResend?: 
 
 function FileMessage({ message, onResend }: { message: ChatMessage; onResend?: () => void }) {
   const content = message.content || {};
-  return <div className="tyn-reply-bubble"><div className="tyn-reply-file wr" message-id={message.tid || message.messageId}><a href={content.url ? String(content.url) : undefined} className="tyn-file" download={String(content.name || "文件")} target="_blank" rel="noreferrer"><div className="tyn-media-group"><div className="tyn-filemsg-icon"><div className="wr wr-file tyb-msg-fileicon" /></div><div className="tyn-media-col"><h6 className="name jg-ellipsis">{String(content.name || "文件")}</h6><div className="meta">{formatFileSize(content.size)}</div></div></div></a><UploadProgressOverlay message={message} /><MessageMeta message={message} onResend={onResend} /></div></div>;
+  return <div className="tyn-reply-bubble"><div className="tyn-reply-file" message-id={message.tid || message.messageId}><a href={content.url ? String(content.url) : undefined} className="tyn-file" download={String(content.name || "文件")} target="_blank" rel="noreferrer"><div className="tyn-media-group"><div className="tyn-filemsg-icon"><FileIcon size={25} aria-hidden="true" /></div><div className="tyn-media-col"><h6 className="name jg-ellipsis">{String(content.name || "文件")}</h6><div className="meta">{formatFileSize(content.size)}</div></div></div></a><UploadProgressOverlay message={message} /><MessageMeta message={message} onResend={onResend} /></div></div>;
 }
 
 function StickerMessage({ message, onResend }: { message: ChatMessage; onResend?: () => void }) {
@@ -670,7 +678,7 @@ function ChainMessage({ message }: { message: ChatMessage }) {
   const reactionId = message.messageId || "";
   const participants = message.reactions?.[reactionId] ?? [];
   const joined = participants.some((item) => item.value === currentUser?.id);
-  return <div className="tyn-reply-bubble" message-id={message.messageId || message.tid}><div className="tyn-reply-text tyn-chain-content"><div className="title">群接龙</div><div className="content">{String(message.content?.content || "")}</div><div className="tyn-chain-reactions">{participants.map((item, index) => { const user = item.user ?? {}; const name = user.name || user.id || item.value; return <div className="tyn-chain-reaction-item" key={item.value}><span className="jg-chain-reaction-num">{index + 1}.</span><div className="tyn-chain-reaction-user"><ChatAvatar className="jg-chain-user-avatar" name={name} userId={user.id} src={user.portrait} size="sm" /><span>{name}</span></div></div>; })}{!joined && reactionId ? <button className="tyn-chain-reaction-item tyn-chain-btn" onClick={() => void toggleReaction(message, reactionId)}><span className="wr wr-add-cirlcle" /><span>参加接龙</span></button> : null}</div><MessageMeta message={message} /></div></div>;
+  return <div className="tyn-reply-bubble" message-id={message.messageId || message.tid}><div className="tyn-reply-text tyn-chain-content"><div className="title">群接龙</div><div className="content">{String(message.content?.content || "")}</div><div className="tyn-chain-reactions">{participants.map((item, index) => { const user = item.user ?? {}; const name = user.name || user.id || item.value; return <div className="tyn-chain-reaction-item" key={item.value}><span className="jg-chain-reaction-num">{index + 1}.</span><div className="tyn-chain-reaction-user"><ChatAvatar className="jg-chain-user-avatar" name={name} userId={user.id} src={user.portrait} size="sm" /><span>{name}</span></div></div>; })}{!joined && reactionId ? <button type="button" className="tyn-chain-reaction-item tyn-chain-btn" onClick={() => void toggleReaction(message, reactionId)}><CirclePlus size={14} aria-hidden="true" /><span>参加接龙</span></button> : null}</div><MessageMeta message={message} /></div></div>;
 }
 
 function callFinishedText(message: ChatMessage) {
@@ -698,7 +706,7 @@ function MessageBubble({ message, onResend }: { message: ChatMessage; onResend?:
   if (message.name === MESSAGE_NAMES.contactCard) return <ContactCardMessage message={message} />;
   if (message.name === MESSAGE_NAMES.chain) return <ChainMessage message={message} />;
   if (message.name === MESSAGE_NAMES.automationNotification) return <AutomationTriggerNotificationBubble message={message} />;
-  if (message.name === MESSAGE_NAMES.callFinished) return <div className="tyn-reply-bubble"><div className="tyn-reply-text tyn-reply-call-text wr wr-rtc-status-hangup">{callFinishedText(message)}</div></div>;
+  if (message.name === MESSAGE_NAMES.callFinished) return <div className="tyn-reply-bubble"><div className="tyn-reply-text tyn-reply-call-text">{callFinishedText(message)}<PhoneOff size={14} aria-hidden="true" /></div></div>;
   if (message.name === MESSAGE_NAMES.streamText) {
     const stream = `${String(message.content?.content || "")}${String(message.streamMsg?.streams || "")}`;
     const html = DOMPurify.sanitize(markdownHtml(stream), { ADD_ATTR: ["target", "rel"] });
@@ -818,7 +826,7 @@ function BurnCountdown({ message }: { message: ChatMessage }) {
   const hours = Math.floor(totalSeconds / 3600) % 24;
   const minutes = Math.floor(totalSeconds / 60) % 60;
   const seconds = totalSeconds % 60;
-  return <span className="jg-msg-burn-time"><span className="wr wr-burn-timer" />{days ? <><span className="jg-msg-burn-days">{days}d</span><span className="jg-msg-burn-colon">:</span></> : null}<span className="jg-msg-burn-hours">{String(hours).padStart(2, "0")}</span>h<span className="jg-msg-burn-colon">:</span><span className="jg-msg-burn-minutes">{String(minutes).padStart(2, "0")}</span>m<span className="jg-msg-burn-colon">:</span><span className="jg-msg-burn-seconds">{String(seconds).padStart(2, "0")}</span>s</span>;
+  return <span className="jg-msg-burn-time"><Timer size={14} aria-hidden="true" />{days ? <><span className="jg-msg-burn-days">{days}d</span><span className="jg-msg-burn-colon">:</span></> : null}<span className="jg-msg-burn-hours">{String(hours).padStart(2, "0")}</span>h<span className="jg-msg-burn-colon">:</span><span className="jg-msg-burn-minutes">{String(minutes).padStart(2, "0")}</span>m<span className="jg-msg-burn-colon">:</span><span className="jg-msg-burn-seconds">{String(seconds).padStart(2, "0")}</span>s</span>;
 }
 
 function MessageReactions({ message }: { message: ChatMessage }) {
@@ -897,13 +905,13 @@ function MessageItem({ message, onEdit, onReply, selectionMode, selected, onTogg
               <div className="jg-pn-reactions">{QUICK_REACTIONS.map((reaction) => <button className="jg-reaction-item" key={reaction.id} onClick={() => menuAction(() => void toggleReaction(message, reaction.id))}>{reaction.emoji}</button>)}</div>
             </div>
             <ul className="tyn-list-links">
-              {message.name === MESSAGE_NAMES.text ? <><li className="tyn-list-link"><button className="wr wr-copy" onClick={() => menuAction(() => void copyText(mentionText(message)))}><span>{t("chat.message_menu_copy")}</span></button></li><li className="tyn-list-link"><button className="wr wr-translate" onClick={() => menuAction(() => void translate(message))}><span>{message.translation && message.isShowTranslation ? t("chat.message_menu_cancel_translation") : t("chat.message_menu_translate")}</span></button></li><li className="tyn-list-link"><div className="jg-bottom-line" /></li></> : null}
-              {message.isSender ? <li className="tyn-list-link"><button className="wr wr-recall" onClick={() => menuAction(() => void recall(message))}><span>{t("chat.message_menu_recall")}</span></button></li> : null}
-              <li className="tyn-list-link"><button className="wr wr-top" onClick={() => menuAction(() => void pin(message))}><span>{t("chat.message_menu_pin")}</span></button></li>
-              <li className="tyn-list-link"><button className="wr wr-reply" onClick={() => menuAction(() => { if (onReply) onReply(message); else setReply(message); })}><span>{t("chat.message_menu_reply")}</span></button></li>
+              {message.name === MESSAGE_NAMES.text ? <><li className="tyn-list-link"><button onClick={() => menuAction(() => void copyText(mentionText(message)))}><Copy size={14} aria-hidden="true" /><span>{t("chat.message_menu_copy")}</span></button></li><li className="tyn-list-link"><button onClick={() => menuAction(() => void translate(message))}><Languages size={14} aria-hidden="true" /><span>{message.translation && message.isShowTranslation ? t("chat.message_menu_cancel_translation") : t("chat.message_menu_translate")}</span></button></li><li className="tyn-list-link"><div className="jg-bottom-line" /></li></> : null}
+              {message.isSender ? <li className="tyn-list-link"><button onClick={() => menuAction(() => void recall(message))}><Undo2 size={14} aria-hidden="true" /><span>{t("chat.message_menu_recall")}</span></button></li> : null}
+              <li className="tyn-list-link"><button onClick={() => menuAction(() => void pin(message))}><Pin size={14} aria-hidden="true" /><span>{t("chat.message_menu_pin")}</span></button></li>
+              <li className="tyn-list-link"><button onClick={() => menuAction(() => { if (onReply) onReply(message); else setReply(message); })}><Reply size={14} aria-hidden="true" /><span>{t("chat.message_menu_reply")}</span></button></li>
               <li className="tyn-list-link"><div className="jg-bottom-line" /></li>
-              {message.isSender && message.name === MESSAGE_NAMES.text && onEdit ? <li className="tyn-list-link"><button className="wr wr-edit" onClick={() => menuAction(() => onEdit(message))}><span>{t("chat.edit_message")}</span></button></li> : null}
-              <li className="tyn-list-link"><button className="wr wr-delete is-danger" onClick={() => menuAction(() => void remove(message))}><span>{t("chat.message_menu_delete")}</span></button></li>
+              {message.isSender && message.name === MESSAGE_NAMES.text && onEdit ? <li className="tyn-list-link"><button onClick={() => menuAction(() => onEdit(message))}><Pencil size={14} aria-hidden="true" /><span>{t("chat.edit_message")}</span></button></li> : null}
+              <li className="tyn-list-link"><button className="is-danger" onClick={() => menuAction(() => void remove(message))}><Trash2 size={14} aria-hidden="true" /><span>{t("chat.message_menu_delete")}</span></button></li>
             </ul>
           </div>
         </li></ul>
@@ -1032,7 +1040,7 @@ function ComposerMessagePanel({ mode, message, onClose }: { mode: "reply" | "edi
         <div className="flex-grow-1">
           <div className="form-control-wrap form-control-plaintext-wrap">
             <div className="tyn-form-wrapper">
-              <div className="tyn-form-wrapper-icon"><span className={cx("wr", mode === "edit" ? "wr-edit" : "wr-reply")} /></div>
+              <div className="tyn-form-wrapper-icon">{mode === "edit" ? <Pencil size={14} aria-hidden="true" /> : <Reply size={14} aria-hidden="true" />}</div>
               <div className="tyn-form-wrapper-content">
                 <div className="title">{mode === "edit" ? "修改消息" : senderName}</div>
                 <div className="content">{renderedMessage.name === MESSAGE_NAMES.text ? mentionText(renderedMessage) : messageText(renderedMessage)}</div>
@@ -1040,7 +1048,7 @@ function ComposerMessagePanel({ mode, message, onClose }: { mode: "reply" | "edi
             </div>
           </div>
         </div>
-        <ul className="tyn-list-inline"><li><button type="button" className="btn wr wr-close" aria-label={mode === "edit" ? "取消编辑" : "取消回复"} onClick={onClose} /></li></ul>
+        <ul className="tyn-list-inline"><li><button type="button" className="btn" aria-label={mode === "edit" ? "取消编辑" : "取消回复"} onClick={onClose}><X size={14} aria-hidden="true" /></button></li></ul>
       </> : null}
     </div>
   );
@@ -1405,11 +1413,11 @@ export function ConversationSurface({ sidebarOpen = true, onToggleSidebar }: { s
         <div className="jw-im-chat-title tyn-media-col tyn-conver-header-title"><div className="tyn-media-row"><h2 className="name">{name}</h2></div></div>
         <ul className="jw-im-chat-actions tyn-list-inline gap gap-1 ms-auto jg-conversation-header-tools">
           <li><MeetingChatEntry conversation={conversation}/></li>
-          <li ref={actionsMenuRef}><button type="button" className="tool btn btn-icon btn-light wr wr-more-dot" onClick={(event) => { event.stopPropagation(); setActionsOpen((current) => !current); }} title={t("chat.conversation_settings")} aria-expanded={actionsOpen}><MoreHorizontal aria-hidden="true" /></button>
+          <li ref={actionsMenuRef}><button type="button" className="tool btn btn-icon btn-light" onClick={(event) => { event.stopPropagation(); setActionsOpen((current) => !current); }} title={t("chat.conversation_settings")} aria-label={t("chat.conversation_settings")} aria-expanded={actionsOpen}><MoreHorizontal aria-hidden="true" /></button>
             {actionsOpen ? <ConversationActions conversation={conversation} onClose={() => setActionsOpen(false)} onManageGroup={conversation.conversationType === 2 ? openGroupManager : undefined} /> : null}
           </li>
         </ul>
-        {visiblePinnedMessage ? <div className="jg-pinned-box"><div className="jg-pinned-info"><div className="jg-pinned-icon wr wr-top-s" /><ul className="jg-pinned-content"><li className="jg-pinned-item content"><ChatAvatar className="jg-top-avatar" name={visiblePinnedMessage.message.sender?.name || visiblePinnedMessage.message.sender?.id || "用户"} userId={visiblePinnedMessage.message.sender?.id} src={visiblePinnedMessage.message.sender?.portrait} /><div>{visiblePinnedMessage.message.sender?.name || "用户"}：<span>{messageText(visiblePinnedMessage.message)}</span></div></li><li className="jg-pinned-item operator">由 <span className="name">{visiblePinnedMessage.operator?.name || "你"}</span> 置顶</li></ul></div><ul className="jg-pinned-tools"><li><button type="button" className="jg-pinned-item wr wr-close" title="取消置顶" aria-label="取消置顶" onClick={() => void pinMessage(visiblePinnedMessage.message, false)}><span className="sr-only">取消置顶</span></button></li></ul></div> : null}
+        {visiblePinnedMessage ? <div className="jg-pinned-box"><div className="jg-pinned-info"><div className="jg-pinned-icon"><Pin size={16} aria-hidden="true" /></div><ul className="jg-pinned-content"><li className="jg-pinned-item content"><ChatAvatar className="jg-top-avatar" name={visiblePinnedMessage.message.sender?.name || visiblePinnedMessage.message.sender?.id || "用户"} userId={visiblePinnedMessage.message.sender?.id} src={visiblePinnedMessage.message.sender?.portrait} /><div>{visiblePinnedMessage.message.sender?.name || "用户"}：<span>{messageText(visiblePinnedMessage.message)}</span></div></li><li className="jg-pinned-item operator">由 <span className="name">{visiblePinnedMessage.operator?.name || "你"}</span> 置顶</li></ul></div><ul className="jg-pinned-tools"><li><button type="button" className="jg-pinned-item jw-im-unpin" title="取消置顶" aria-label="取消置顶" onClick={() => void pinMessage(visiblePinnedMessage.message, false)}><X size={14} aria-hidden="true" /></button></li></ul></div> : null}
       </header>
       <div className="jw-im-message-scroll tyn-chat-body scroll-container" ref={scrollRef} onScroll={(event) => void handleMessageScroll(event)}>
         <div className="tyn-reply">
@@ -1440,12 +1448,11 @@ export function ConversationSurface({ sidebarOpen = true, onToggleSidebar }: { s
           <div className="tyn-composer-toolbar"><div className="tyn-composer-left tyn-composer-toolbar-left">
           <input ref={fileRef} className="sr-only" type="file" onChange={(event) => { const file = event.target.files?.[0]; if (file) void sendFile(file); event.target.value = ""; }} />
           <div className="tyn-toolbar-icon-wrap tyn-toolbar-emoji-wrap">
-            <button className="btn btn-icon btn-light btn-md wr wr-smile tyn-toolbar-icon" title="表情" aria-expanded={emojiOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setEmojiOpen((current) => !current)}><SmilePlus size={17} /></button>
+            <button type="button" className="btn btn-icon btn-light btn-md tyn-toolbar-icon" title="表情" aria-label="表情" aria-expanded={emojiOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setEmojiOpen((current) => !current)}><SmilePlus size={17} aria-hidden="true" /></button>
             {/* 选中一个表情后立即收起面板，与主流 IM 的单选行为一致 */}
             {emojiOpen ? <EmojiPicker onClose={() => setEmojiOpen(false)} onSelect={(emoji) => { insertEmoji(emoji); setEmojiOpen(false); }} /> : null}
           </div>
-          {/* 附件按钮：回形针图标用 lucide Paperclip SVG（iconfont 字形被 bridge 隐藏） */}
-          <button className="btn btn-icon btn-light btn-md wr wr-huixing tyn-toolbar-icon jw-im-attach-trigger" onClick={() => fileRef.current?.click()} disabled={sending} title="发送文件"><Paperclip size={17} /></button>
+          <button type="button" className="btn btn-icon btn-light btn-md tyn-toolbar-icon jw-im-attach-trigger" onClick={() => fileRef.current?.click()} disabled={sending} title="发送文件" aria-label="发送文件"><Paperclip size={17} aria-hidden="true" /></button>
           </div>
           </div>
         </div>
@@ -1565,7 +1572,7 @@ export function FavoritesSurface() {
   };
   return <aside className="jw-im-favorites-surface tyn-common-aside show-caside"><header className="tyn-common-header tyn-settings-header"><ul className="tools"><li className="tool close" onClick={() => setView("settings")}><span className="tyn-aside-back-icon" /></li></ul><div className="title">我的收藏</div><div className="title-none" /></header>
     <div className="tyn-common-body tyn-settings-body"><div className="jg-aside-favorite-body">{loading && !items.length ? <div className="loading-container"><div className="loading-spinner" /><div className="loading-text">加载中</div></div> : null}{!loading && !items.length && !error ? <div className="favorite-body-none"><div className="tyn-blank-box"><div className="icon" /><div className="title">没有收藏消息</div></div></div> : null}<ul className="jg-fav-list">{items.map((message) => <li className="jg-fav-item" key={message.messageId || message.tid} onContextMenu={(event) => { event.preventDefault(); setMenu({ message, x: event.clientX, y: event.clientY }); }}><div className="jg-fav-msg"><div className="jg-fav-msg-text"><MessageContent message={message} /></div></div><div className="jg-fav-info"><div className="jg-fav-title"><ChatAvatar className="jg-fav-avatar tyn-sd-avatar" name={message.sender?.name || message.sender?.id || "用户"} userId={message.sender?.id} src={message.sender?.portrait} size="sm" /><div className="jg-fav-label jg-ellipsis">{message.sender?.name || message.sender?.id || "用户"} | 收藏消息</div></div><div className="jg-fav-time">{formatTime(message.sentTime)}</div></div></li>)}{!finished ? <li><button className="jw-im-load-earlier" disabled={loading} onClick={() => void load()}>{loading ? <LoaderCircle className="is-spinning" size={14} /> : null}加载更多</button></li> : null}</ul></div></div>
-    {menu ? <><div className="fade-bg fade-bg-conversationlist" onClick={() => setMenu(null)} /><div className="dropdown-menu dropdown-menu-xxs fadein-o4 jg-fav-context-menu show" style={{ left: menu.x, top: menu.y }}><ul className="tyn-list-links"><li className="tyn-list-link"><button className="wr wr-share" onClick={() => { setForwarding([menu.message]); setMenu(null); }}><span>转发…</span></button></li><li className="tyn-list-link"><button className="wr wr-delete" onClick={() => { void remove(menu.message); setMenu(null); }}><span>删除</span></button></li></ul></div></> : null}
+    {menu ? <><div className="fade-bg fade-bg-conversationlist" onClick={() => setMenu(null)} /><div className="dropdown-menu dropdown-menu-xxs fadein-o4 jg-fav-context-menu show" style={{ left: menu.x, top: menu.y }}><ul className="tyn-list-links"><li className="tyn-list-link"><button onClick={() => { setForwarding([menu.message]); setMenu(null); }}><Forward size={14} aria-hidden="true" /><span>转发…</span></button></li><li className="tyn-list-link"><button className="is-danger" onClick={() => { void remove(menu.message); setMenu(null); }}><Trash2 size={14} aria-hidden="true" /><span>删除</span></button></li></ul></div></> : null}
     {forwarding ? <ForwardModal messages={forwarding} conversations={conversations} onClose={() => setForwarding(null)} /> : null}
   </aside>;
 }
@@ -1946,11 +1953,6 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
     } catch (createError) { setError(toError(createError)); setBusy(false); }
   };
 
-  const checkboxClass = (userId: string) => {
-    if (isSelected(userId)) return "wr-checkbox-checked jw-im-checkbox-checked";
-    return "wr-checkbox-empty";
-  };
-
   return (
     <ChatRootPortal>
       <div className="jw-im-modal-backdrop jw-im-create-group-backdrop" onMouseDown={onClose}>
@@ -1987,13 +1989,16 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
                     <div className="jw-im-create-group-letter">{letter}</div>
                     {items.map((contact) => {
                       const label = contactLabel(contact);
+                      const checked = isSelected(contact.user_id);
                       return (
                         <button
+                          type="button"
                           key={contact.user_id}
-                          className={cx("jw-im-create-group-contact", isSelected(contact.user_id) && "is-selected")}
+                          className={cx("jw-im-create-group-contact", checked && "is-selected")}
+                          aria-pressed={checked}
                           onClick={() => toggleContact(contact)}
                         >
-                          <span className={checkboxClass(contact.user_id)} />
+                          <span className={checked ? "jw-im-checkbox-checked" : "jw-im-checkbox-empty"} aria-hidden="true" />
                           <ChatAvatar name={label} userId={contact.user_id} src={contact.avatar} size="sm" />
                           <span className="jw-im-create-group-contact-name">{label}</span>
                         </button>
@@ -2061,7 +2066,7 @@ export function SettingsSurface() {
       <header className="tyn-common-header tyn-settings-header"><ul className="tools"><li className="tool close" onClick={() => setView("conversations")}><span className="tyn-aside-back-icon" /></li></ul><div className="title">用户设置</div><div className="title-none" /></header>
       <div className="tyn-common-body tyn-settings-body"><div className="jg-aside-userst-body jg-setting-aside"><div className="jg-setting-panel">
         <section className="jg-setting-profile-card">
-          <div className="jg-setting-profile-main"><div className="jg-setting-profile-avatar-wrap"><ChatAvatar className="tyn-ss-avatar jg-setting-profile-avatar" name={user?.name || user?.id || "?"} userId={user?.id} src={user?.portrait} size="lg" /><button className="jg-setting-profile-avatar-action" title="更换头像"><ImageIcon size={13} /></button></div><div className="jg-setting-profile-namebox"><div className="jg-setting-profile-name-row"><div className="jg-setting-profile-name-tooltip"><div className="jg-setting-profile-name" data-title={user?.name || user?.id}>{user?.name || "JuggleChat 用户"}</div></div><button className="jg-setting-profile-name-action" title="编辑昵称"><span className="wr wr-edit" /></button></div></div></div>
+          <div className="jg-setting-profile-main"><div className="jg-setting-profile-avatar-wrap"><ChatAvatar className="tyn-ss-avatar jg-setting-profile-avatar" name={user?.name || user?.id || "?"} userId={user?.id} src={user?.portrait} size="lg" /><button className="jg-setting-profile-avatar-action" title="更换头像"><ImageIcon size={13} aria-hidden="true" /></button></div><div className="jg-setting-profile-namebox"><div className="jg-setting-profile-name-row"><div className="jg-setting-profile-name-tooltip"><div className="jg-setting-profile-name" data-title={user?.name || user?.id}>{user?.name || "JuggleChat 用户"}</div></div><button className="jg-setting-profile-name-action" title="编辑昵称" aria-label="编辑昵称"><Pencil size={14} aria-hidden="true" /></button></div></div></div>
           <div className="jg-setting-profile-meta"><span className="jg-setting-profile-label">用户 ID</span><span className="jg-setting-profile-id">{user?.id}</span></div>
         </section>
         {settingGroups.map((group, index) => <section className="jg-setting-group" key={index}>{group.map((item) => <div className={cx("jg-setting-row", item.value && "jg-setting-row-info")} key={item.label} onClick={item.action}><div className="jg-setting-row-main"><span className={cx("jg-setting-row-icon", item.icon)} /><span className="jg-setting-row-text">{item.label}</span></div>{item.value ? <span className="jg-setting-row-value">{item.value}</span> : <span className="jg-setting-row-chevron" />}</div>)}</section>)}

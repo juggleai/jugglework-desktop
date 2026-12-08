@@ -11,11 +11,9 @@ import conversationCss from "./snailchat-assets/css/newui-conversation.css?inlin
 import aiCss from "./snailchat-assets/css/newui-ai.css?inline";
 import loginCss from "./snailchat-assets/css/newui.css?inline";
 import cardBackgroundUrl from "./snailchat-assets/images/card-bg.png";
-import iconFontUrl from "./snailchat-assets/icon/iconfont.woff2?url";
 import bridgeCss from "./snailchat-theme.css?inline";
 import listPanelHeaderCss from "../../shell/list-panel-header.css?inline";
 
-const iconFontFaceCss = `@font-face{font-family:'wr';src:url('${iconFontUrl}') format('woff2');font-style:normal;font-weight:normal;font-display:swap;}`;
 
 const sourceCss = [bundleCss, appCss, customCss, conversationCss, aiCss, loginCss]
   .join("\n")
@@ -35,11 +33,6 @@ export function ChatStyleScope({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <>
-      {/* Chromium does not reliably register @font-face declarations scoped
-          inside a Shadow Root. Register only the font globally; all wr icon
-          selectors remain isolated in the chat shadow tree. */}
-      <style>{iconFontFaceCss}</style>
       <div
         ref={mount}
         className="isolate h-full min-h-0 w-full min-w-0 overflow-hidden"
@@ -61,6 +54,5 @@ export function ChatStyleScope({ children }: { children: ReactNode }) {
             )
           : null}
       </div>
-    </>
   );
 }
