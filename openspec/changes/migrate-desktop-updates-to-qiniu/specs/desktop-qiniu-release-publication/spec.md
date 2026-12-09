@@ -341,6 +341,12 @@ A rollout-eligible Windows version SHALL publish Authenticode-signed x64 and arm
 - **THEN** the shared Windows manifest is not published
 - **AND** the stable Windows channel is not promoted
 
+#### Scenario: ARM64 NSIS can silently skip incompatible compressed files
+- **WHEN** preparing a Windows ARM64 NSIS artifact from 1.2.45 onward
+- **THEN** the build SHALL select a compression filter supported by the bundled NSIS decoder and reject an installer whose actual embedded payload uses incompatible methods or lacks critical files
+- **AND** verification SHALL inspect the embedded application's PE machine (`0xAA64`), not the installer bootstrapper, and bind the result to the SHA-256 of the final signed EXE before publication
+- **AND** a successful installer exit code, registration entry, or extraction by a newer 7-Zip MUST NOT substitute for the native ARM64 installation and launch checks in release acceptance
+
 ### Requirement: Promotion continuation provides read-only staged diagnostics
 The historical macOS continuation SHALL provide read-only `--verify-only` CLI and default-false `verification_only` workflow modes requiring `promote=false`. It SHALL preserve candidate, package trust and immutable/CDN gates and return before promotion without lock access, remote writes or CDN refresh. It SHALL reject attempts to promote through the legacy route. Historical exception and promotion evidence remains valid only within its recorded scope.
 

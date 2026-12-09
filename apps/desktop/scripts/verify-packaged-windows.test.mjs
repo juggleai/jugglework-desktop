@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -158,6 +158,7 @@ function options(fixture, overrides = {}) {
 
 function dependencies(overrides = {}) {
   return {
+    verifyInstaller: (_file, arch) => ({ arch, machine: arch === "arm64" ? "0xaa64" : "0x8664" }),
     inspectSignature: () => signature(),
     inspectSignatureDetails: () => ({ digestAlgorithm: "SHA256" }),
     inspectTimestamp: (_filePath, inspectedSignature) => ({
@@ -292,6 +293,8 @@ describe("Windows packaged release verifier", () => {
       result.localVerification.artifacts.filter((artifact) => artifact.type === "exe").map((artifact) => artifact.peArchitecture),
       ["arm64", "x64"],
     );
+    const arm64 = result.localVerification.artifacts.find(({ arch, type }) => arch === "arm64" && type === "exe");
+    assert.deepEqual(arm64.nsisPayload, { status: "verified", machine: "0xaa64", executableSha256: arm64.sha256 });
     assert.deepEqual(result.architectureResults.map(({ arch, toonFactory }) => ({ arch, executable: toonFactory.executable })), [
       { arch: "arm64", executable: { platform: "win32", arch: "arm64", format: "pe" } },
       { arch: "x64", executable: { platform: "win32", arch: "x64", format: "pe" } },
@@ -332,12 +335,18 @@ describe("Windows packaged release verifier", () => {
     await assert.rejects(verifyPackagedWindows(options(fixture), dependencies({ verifyMediaTools: undefined })), /media-tools.*重新构建/);
   });
 
-  it("rejects a wrong PE machine", async (t) => {
+  it("blocks publication evidence when the final ARM64 installer fails its NSIS payload check", async (t) => {
     const fixture = createFixture(t);
+    const output = path.join(fixture.root, "windows-local-verification.json");
     await assert.rejects(
-      verifyPackagedWindows(options(fixture), dependencies({ inspectMachine: () => 0x8664 })),
-      /PE machine mismatch for arm64/,
+      verifyPackagedWindows(options(fixture, { verificationOutput: output }), dependencies({ verifyInstaller: (file, arch) => {
+        assert.equal(file, fixture.artifacts.arm64.executablePath);
+        assert.equal(arch, "arm64");
+        throw new Error("Unsupported NSIS compression: ARM64");
+      } })),
+      /Unsupported NSIS compression: ARM64/,
     );
+    assert.equal(existsSync(output), false);
   });
 
   it("rejects invalid, unallowlisted, or untimestamped Authenticode signatures", async (t) => {

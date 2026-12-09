@@ -77,6 +77,8 @@ describe("Qiniu packaged updater configuration", () => {
     assert.equal(config.nsis.script, null);
     assert.equal(config.nsis.guid, "6fbd4568-b529-5610-b7ba-24eb7d10b064");
     assert.equal(config.nsis.include, "build/installer.nsh");
+    assert.equal(config.nsis.buildUniversalInstaller, false);
+    assert.equal(config.artifactBuildCompleted, "scripts/electron-verify-windows-installer.cjs");
   });
 
   it("migrates only the exact legacy 1.2.18 Windows installation", () => {

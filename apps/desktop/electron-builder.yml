@@ -51,6 +51,7 @@ npmRebuild: true
 beforePack: scripts/electron-before-pack-windows.cjs
 afterPack: scripts/electron-after-pack.cjs
 afterSign: scripts/electron-after-sign.cjs
+artifactBuildCompleted: scripts/electron-verify-windows-installer.cjs
 mac:
   fileAssociations:
     - ext: docx
@@ -180,4 +181,6 @@ nsis:
   script: null
   guid: 6fbd4568-b529-5610-b7ba-24eb7d10b064
   include: build/installer.nsh
+  # Verify one embedded payload per installer; never ship an ambiguous multi-arch EXE.
+  buildUniversalInstaller: false
 artifactName: jugglework-${os}-${arch}-${version}.${ext}

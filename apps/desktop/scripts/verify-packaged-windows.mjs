@@ -1,12 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import {
-  closeSync,
   existsSync,
   mkdtempSync,
-  openSync,
   readFileSync,
-  readSync,
   readdirSync,
   rmSync,
   statSync,
@@ -21,9 +18,9 @@ import { assertWindowsReleaseVersion, CDN_ORIGIN, RELEASE_CDN_ORIGIN, RELEASE_RO
 import { inspectArtifact } from "./qiniu-release/metadata.mjs";
 import { verifyToonFactoryBundle } from "../electron/toonFactoryBundle.mjs";
 import { verifyMediaTools } from "../electron/mediaTools.mjs";
+import windowsInstaller from "./electron-verify-windows-installer.cjs";
 
 const ARCHITECTURES = ["arm64", "x64"];
-const PE_MACHINE = { x64: 0x8664, arm64: 0xaa64 };
 const LOCAL_VERIFICATION_SCHEMA = "com.juggleai.jugglework.windows-local-verification";
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -74,33 +71,7 @@ export function expectedPublisherNames(args = process.argv.slice(2), environment
   }
 }
 
-export function readPeMachine(filePath) {
-  const descriptor = openSync(filePath, "r");
-  try {
-    const dosHeader = Buffer.alloc(64);
-    if (readSync(descriptor, dosHeader, 0, dosHeader.length, 0) !== dosHeader.length || dosHeader.toString("ascii", 0, 2) !== "MZ") {
-      fail(`Invalid DOS header in PE executable: ${filePath}`);
-    }
-    const peOffset = dosHeader.readUInt32LE(0x3c);
-    const peHeader = Buffer.alloc(6);
-    if (readSync(descriptor, peHeader, 0, peHeader.length, peOffset) !== peHeader.length || peHeader.toString("binary", 0, 4) !== "PE\0\0") {
-      fail(`Invalid PE header in executable: ${filePath}`);
-    }
-    return peHeader.readUInt16LE(4);
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
-export function verifyPeArchitecture(filePath, arch, inspectMachine = readPeMachine) {
-  const expected = PE_MACHINE[arch];
-  if (!expected) fail(`Unsupported Windows architecture: ${arch}`);
-  const actual = inspectMachine(filePath);
-  if (actual !== expected) {
-    fail(`PE machine mismatch for ${arch}: expected 0x${expected.toString(16)}, found 0x${actual.toString(16)}`);
-  }
-  return { arch, machine: `0x${actual.toString(16)}` };
-}
+export const { readPeMachine } = windowsInstaller;
 
 function powershellAuthenticodeSignature(filePath) {
   const script = String.raw`
@@ -420,6 +391,9 @@ export function createWindowsLocalVerificationRecord({
         name: executable.name,
         ...executable.metadata,
         peArchitecture: pe.arch,
+        ...(arch === "arm64" ? {
+          nsisPayload: { status: "verified", machine: pe.machine, executableSha256: executable.metadata.sha256 },
+        } : {}),
         authenticode: {
           status: "valid",
           digestAlgorithm: signature.digestAlgorithm,
@@ -449,7 +423,7 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
   const inspectSignature = dependencies.inspectSignature ?? powershellAuthenticodeSignature;
   const inspectTimestamp = dependencies.inspectTimestamp ?? signToolAuthenticodeTimestamp;
   const inspectSignatureDetails = dependencies.inspectSignatureDetails ?? signToolAuthenticodeSignatureDetails;
-  const inspectMachine = dependencies.inspectMachine ?? readPeMachine;
+  const verifyInstaller = dependencies.verifyInstaller ?? windowsInstaller.verifyWindowsInstaller;
   const generateBlockmap = dependencies.generateBlockmap ?? regenerateBlockmap;
   const verifyBundle = dependencies.verifyToonFactoryBundle ?? verifyToonFactoryBundle;
   const version = String(options.version ?? "").trim();
@@ -482,7 +456,8 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
       `${arch} packaged toonFactoryV2 bundle`,
     );
 
-    const pe = verifyPeArchitecture(executablePath, arch, inspectMachine);
+    // An NSIS bootstrapper can be x86 even when its installed application is ARM64.
+    const pe = await verifyInstaller(executablePath, arch);
     const toonFactory = verifyBundle(toonFactoryRoot, { platform: "win32", arch }, dependencies.trustedBunRelease);
     // No approved Windows native recipe yet: fail closed, never accept a macOS/x64 fallback.
     const mediaTools = (dependencies.verifyMediaTools ?? verifyMediaTools)(path.join(path.dirname(toonFactoryRoot), "mediaTools"), { platform: "win32", arch });

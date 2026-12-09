@@ -150,6 +150,9 @@ function windowsLocalVerification(releasePlan = windowsPlan()) {
       name: object.name, arch: object.arch, type: object.type, size: object.size, sha256: object.sha256, sha512: object.sha512, etag: object.etag,
       ...(object.type === "exe" ? {
         peArchitecture: object.arch,
+        ...(object.arch === "arm64" ? {
+          nsisPayload: { status: "verified", machine: "0xaa64", executableSha256: object.sha256 },
+        } : {}),
         authenticode: {
           status: "valid",
           digestAlgorithm: "SHA256",
@@ -914,6 +917,20 @@ test("Windows local verification binds signing, publisher input, PE architecture
     const missingSignerField = windowsLocalVerification(releasePlan);
     delete missingSignerField.artifacts[0].authenticode.signerCertificate[field];
     assert.throws(() => assertLocalVerification(releasePlan, missingSignerField), /signer certificate/i);
+  }
+});
+
+test("Windows 1.2.45 and later require ARM64 NSIS verification bound to the exact signed EXE", () => {
+  for (const version of ["1.2.44", "1.2.45", "1.3.0"]) {
+    const plan = windowsPlan(version);
+    const evidence = windowsLocalVerification(plan);
+    const arm64 = evidence.artifacts.find(({ arch, type }) => arch === "arm64" && type === "exe");
+    assert.equal(assertLocalVerification(plan, evidence).result, "passed");
+    arm64.nsisPayload.executableSha256 = "0".repeat(64);
+    if (version !== "1.2.44") assert.throws(() => assertLocalVerification(plan, evidence), /ARM64 NSIS payload verification/);
+    delete arm64.nsisPayload;
+    if (version === "1.2.44") assert.equal(assertLocalVerification(plan, evidence).result, "passed");
+    else assert.throws(() => assertLocalVerification(plan, evidence), /ARM64 NSIS payload verification/);
   }
 });
 

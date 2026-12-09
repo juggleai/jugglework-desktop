@@ -235,6 +235,12 @@ function assertWindowsLocalVerification(plan, verification, { stable }) {
         throw new Error(`Windows EXE timestamp is outside the signer certificate validity period for ${object.name}`);
       }
       if (verified.peArchitecture !== object.arch) throw new Error(`Windows PE architecture does not match ${object.arch} for ${object.name}`);
+      if (object.arch === "arm64" && compareSemver(plan.version, "1.2.45") >= 0) {
+        const payload = verified.nsisPayload;
+        if (payload?.status !== "verified" || payload.machine !== "0xaa64" || payload.executableSha256 !== object.sha256) {
+          throw new Error(`ARM64 NSIS payload verification is missing or does not match ${object.name}`);
+        }
+      }
     } else {
       const executable = plan.objects.find((candidate) => candidate.arch === object.arch && candidate.type === "exe");
       if (verified.postSign?.status !== "verified" || verified.postSign.executableName !== executable?.name
