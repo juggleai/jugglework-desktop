@@ -39,6 +39,14 @@ The Windows desktop workspace shell SHALL display the full JuggleWork name in th
 - **WHEN** the workspace sidebar is expanded at desktop width on Windows
 - **THEN** the center of the first navigation rail icon aligns vertically with the center of the workspace heading
 
+### Requirement: Windows packages include a default runtime icon
+The Windows desktop package SHALL include the default runtime icon for the main window and notification-area tray, in addition to the icon embedded in the executable.
+
+#### Scenario: Starting the installed app without an organization icon
+- **WHEN** the installed Windows app starts without a cached organization icon
+- **THEN** the default JuggleWork icon is available to the window and tray
+- **AND** closing the main window hides it when the tray is available, preserving a way to reopen it
+
 ### Requirement: Windows interactive controls stay clickable under the hidden title bar
 Because the hidden Windows title bar makes `app-region` effective, the desktop app SHALL mark drag and no-drag regions identically on Windows and macOS.
 

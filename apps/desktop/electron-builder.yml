@@ -157,6 +157,11 @@ win:
   signExts:
     - "!bun.exe"
   extraResources:
+    # The PE icon is for Explorer; BrowserWindow loads this separate runtime image.
+    - from: resources/icons
+      to: icons
+      filter:
+        - icon.png
     - from: .dev-helpers/window-display/${arch}
       to: helpers
       filter:

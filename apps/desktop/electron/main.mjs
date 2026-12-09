@@ -276,8 +276,7 @@ function resolveAppIconPath() {
       : []),
     // Repo-relative path to the Electron resource icon set.
     path.resolve(__dirname, "../resources/icons/icon.png"),
-    // Packaged: electron-builder copies extraResources but we fall back to this
-    // if custom packaging ever exposes the icon here.
+    // Windows packages ship this separately from the icon embedded in the EXE.
     path.join(process.resourcesPath ?? "", "icons", "icon.png"),
   ];
   for (const candidate of candidates) {

@@ -62,6 +62,17 @@ describe("Qiniu packaged updater configuration", () => {
     assert.deepEqual(config.win.signExts, ["!bun.exe"]);
   });
 
+  it("ships the Windows runtime window icon in addition to the embedded executable icon", () => {
+    assert.equal(config.win.icon, "resources/icons/icon.ico");
+    assert.deepEqual(config.win.extraResources.find((entry) => entry.to === "icons"), {
+      from: "resources/icons",
+      to: "icons",
+      filter: ["icon.png"],
+    });
+    const icon = readFileSync(new URL("../resources/icons/icon.png", import.meta.url));
+    assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  });
+
   it("passes an unprefixed certificate name to electron-builder while keeping the full helper identity", () => {
     assert.match(macReleaseWrapper, /CSC_NAME:\s*electronBuilderIdentity/);
     assert.match(macReleaseWrapper, /electronBuilderIdentity !== EXPECTED_CERTIFICATE_NAME/);
