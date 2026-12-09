@@ -2,6 +2,7 @@ import type { SettingsTab } from "../../app/types";
 
 export type WorkspaceAppPath =
   | { view: "cloud-docs"; workspaceId: null; tenantId: string }
+  | { view: "opengame"; workspaceId: string }
   | { view: "toon-factory"; workspaceId: string }
   | { view: "session"; workspaceId: string; sessionId: string | null }
   | { view: "settings"; workspaceId: string | null }
@@ -27,6 +28,11 @@ export function parseWorkspaceAppPath(pathname: string): WorkspaceAppPath {
   if (/^\/meetings\/?$/.test(pathname)) return { view: "meetings", workspaceId: null };
   const docs = pathname.match(/^\/cloud-docs\/([^/]+)\/?$/);
   if (docs) return { view: "cloud-docs", workspaceId: null, tenantId: decodeRoutePart(docs[1]) };
+  const game = pathname.match(/^\/workspace\/([^/]+)\/opengame\/?$/);
+  if (game) {
+    const workspaceId = decodeRoutePart(game[1]);
+    return workspaceId ? { view: "opengame", workspaceId } : null;
+  }
   const workspaceToonFactory = pathname.match(/^\/workspace\/([^/]+)\/toon-factory\/?$/);
   if (workspaceToonFactory) {
     const workspaceId = decodeRoutePart(workspaceToonFactory[1]);
@@ -135,6 +141,11 @@ export function workspaceReviewsRoute(workspaceId: string, reviewId?: string | n
   return review
     ? `/workspace/${workspace}/reviews/${encodeURIComponent(review)}`
     : `/workspace/${workspace}/reviews`;
+}
+
+export function workspaceOpenGameRoute(workspaceId: string) {
+  if (!workspaceId.trim()) throw new Error("workspaceId is required for OpenGame");
+  return `/workspace/${encodeURIComponent(workspaceId.trim())}/opengame`;
 }
 
 export function workspaceToonFactoryRoute(workspaceId: string) {

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
+import { OpenGamePage } from "./openGamePage";
 import { ToonFactoryPage } from "./toonFactoryPage";
 import { AppsPage } from "./apps-page";
 import { CloudDocsPage } from "../domains/cloud-docs/cloud-docs-page";
@@ -150,7 +151,8 @@ function WorkspaceAppRouteContent() {
   const appsWorkspaceId = appPath?.view === "apps" ? appPath.workspaceId : null;
   const reviewsWorkspaceId = appPath?.view === "reviews" ? appPath.workspaceId : null;
   const toonFactoryWorkspaceId = appPath?.view === "toon-factory" ? appPath.workspaceId : null;
-  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId;
+  const gameWorkspaceId = appPath?.view === "opengame" ? appPath.workspaceId : null;
+  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId;
 
   useEffect(() => {
     const next = currentSession ?? (
@@ -205,6 +207,7 @@ function WorkspaceAppRouteContent() {
   const automationsVisible = appPath.view === "automations";
   const tasksVisible = appPath.view === "tasks";
   const reviewsVisible = appPath.view === "reviews";
+  const openGameVisible = appPath.view === "opengame";
   const toonFactoryVisible = appPath.view === "toon-factory";
   const calendarVisible = appPath.view === "calendar";
   const cloudDocsVisible = appPath.view === "cloud-docs";
@@ -218,7 +221,7 @@ function WorkspaceAppRouteContent() {
       routeSessionId={displayedSession.sessionId}
       embedded={automationSessionVisible}
       onSessionTargetChange={automationSessionVisible ? openAutomationSession : undefined}
-      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
+      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
     />
   );
 
@@ -242,12 +245,12 @@ function WorkspaceAppRouteContent() {
     <div className="relative h-dvh min-h-screen w-full overflow-hidden">
       <div
         ref={retainedSessionHost}
-        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
+        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
           ? navigationPreview.workspaceTarget
             ? "invisible absolute inset-0 z-50 h-full min-h-0 pointer-events-none [&_[data-session-list-preview=true]]:visible [&_[data-session-list-preview=true]]:pointer-events-auto [&_[data-session-preview-title-hover-guard]]:visible"
             : "hidden"
           : "h-full min-h-0"}
-        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
+        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
         data-testid="retained-session-surface"
       >
         {/* surfaceVisible gates behavior, not paint. Only the preview list and
@@ -379,6 +382,17 @@ function WorkspaceAppRouteContent() {
             onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)}
           />
         </div>
+      ) : null}
+
+      {openGameVisible ? (
+        <OpenGamePage key={appPath.workspaceId} workspaceId={appPath.workspaceId}
+          onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
+          onOpenHome={() => navigate(sessionPath)}
+          onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))}
+          onOpenChat={() => navigate(workspaceChatRoute(activeSession.workspaceId))}
+          onOpenReviews={() => navigate(workspaceReviewsRoute(activeSession.workspaceId))}
+          onOpenSettings={() => openSurfaceSettings("connect", location.pathname)}
+          onOpenTaskSearch={workspaceShellActions.openTaskSearch} />
       ) : null}
 
       {toonFactoryVisible ? (

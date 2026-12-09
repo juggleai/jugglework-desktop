@@ -590,6 +590,13 @@ export type DesktopRemoteControlPolicyScope = {
   organizationId: string;
 };
 
+export type OpenGameProject = { id: string; title: string; speed: number; revision: string };
+export type OpenGameAction =
+  | { kind: "remix"; title: string }
+  | { kind: "open" | "export"; id: string }
+  | { kind: "tune"; id: string; revision: string; speed: number };
+export type OpenGameResult = { projects?: OpenGameProject[]; project?: OpenGameProject; exported?: boolean };
+
 export type ToonFactoryStatus = {
   running: boolean;
   workspaceId: string | null;
@@ -725,6 +732,10 @@ export type DesktopCommandMap = {
   /** Resolves ok once the canvas has drawn exactly this revision. */
   meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
     history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
+  openGameOpen: { args: [workspaceId: string, lease: string]; result: { projects: OpenGameProject[] } };
+  openGameAction: { args: [lease: string, action: OpenGameAction]; result: OpenGameResult };
+  openGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
+  openGameClose: { args: [lease?: string]; result: void };
   toonFactoryOpen: { args: [workspaceId: string]; result: ToonFactoryStatus };
   toonFactoryHide: { args: []; result: void };
   toonFactoryClose: { args: []; result: void };

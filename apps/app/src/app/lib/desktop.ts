@@ -694,6 +694,10 @@ const {
   desktopRemoteControlReregisterAndEnable,
   desktopRemoteControlCredentialDelete,
   desktopRemoteControlStatusRead,
+  openGameOpen,
+  openGameAction,
+  openGameLayout,
+  openGameClose,
   toonFactoryOpen,
   toonFactoryHide,
   toonFactoryClose,
@@ -712,6 +716,10 @@ const {
 } = desktopBridge;
 
 export {
+  openGameOpen,
+  openGameAction,
+  openGameLayout,
+  openGameClose,
   toonFactoryOpen,
   toonFactoryHide,
   toonFactoryClose,
