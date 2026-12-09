@@ -3438,6 +3438,7 @@ export default {
   "workspace_list.session_unread": "Unread result",
   "workspace_list.session_completed_unseen": "Completed, not yet viewed",
   "workspace_list.session_streaming": "Session streaming",
+  "workspace_list.session_checking_status": "Checking session status",
   "workspace_list.clear_session_filter": "Clear filter",
   "workspace_list.no_matching_sessions": "No sessions match your search.",
   "workspace_list.search_sessions": "Search sessions",

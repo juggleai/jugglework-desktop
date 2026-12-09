@@ -132,6 +132,14 @@ describe("workspace session indicator", () => {
     expect(resolveWorkspaceSessionIndicator(sessions, status, new Set(["session-a"]))).toBe("running");
   });
 
+  test("shows status checking only while the coordinator is reconciling the same session", () => {
+    const statuses = { "session-a": "idle", "session-b": "idle" };
+    const checking = new Set(["session-a", "session-b"]);
+    expect(overlayCoordinatorSessionRuns(statuses, new Set(["session-a"]), checking))
+      .toEqual({ "session-a": "checking", "session-b": "idle" });
+    expect(overlayCoordinatorSessionRuns(statuses, new Set(), checking)).toEqual(statuses);
+  });
+
   test("shows unread after every session becomes idle", () => {
     expect(resolveWorkspaceSessionIndicator(
       sessions,

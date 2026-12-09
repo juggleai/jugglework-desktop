@@ -93,6 +93,7 @@ interface RegisterSessionRoutesOptions {
   dispatchSessionAbort: (config: ServerConfig, workspace: WorkspaceInfo, sessionId: string) => Promise<boolean>;
   sessionMutations: SessionMutationCoordinator;
   readRunTerminalStatus?: (workspaceId: string, sessionId: string, runId: string) => "completed" | "failed" | "aborted" | null;
+  hasRecordedTerminal?: import("../session-run-journal.js").SessionRunJournal["hasRecordedTerminal"];
   listRunTerminals?: import("../session-run-journal.js").SessionRunJournal["listTerminals"];
   listLifecycleFeed?: import("../session-run-journal.js").SessionRunJournal["listFeed"];
   ackLifecycleFeed?: import("../session-run-journal.js").SessionRunJournal["ackFeed"];
@@ -568,7 +569,8 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       // state instead of blocking runtime shutdown forever.
       const restoredStarting = active.status === "starting" &&
         sessionMutations.isRestored(workspace.id, active.sessionId, active.runId);
-      if (active.status === "starting" && !restoredStarting) continue;
+      const recordedTerminal = options.hasRecordedTerminal?.(active);
+      if (active.status === "starting" && !restoredStarting && !recordedTerminal) continue;
       let engineStatus: NormalizedEngineSessionStatus;
       try {
         engineStatus = await readEngineSessionStatus(workspace, active.sessionId, signal);
@@ -577,13 +579,29 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         continue;
       }
       try {
+        signal?.throwIfAborted();
+        if (recordedTerminal) {
+          // An older runtime may have closed the shared row while our engine
+          // kept working. Only release admission once our engine is also idle.
+          if (engineStatus === "idle" && sessionMutations.discardRun(active)) {
+            finalizeClearedRun(workspace.id, active.sessionId, active.runId);
+          }
+          continue;
+        }
         if (engineStatus === "idle") {
           const terminalRead = active.status === "aborting"
             ? { available: true as const, status: null }
             : await readCurrentRunTerminalStatus(workspace, active, signal);
           if (!terminalRead.available) continue;
-          const terminal = terminalRead.status;
           signal?.throwIfAborted();
+          if ("sessionMissing" in terminalRead && terminalRead.sessionMissing &&
+            sessionMutations.isRestored(workspace.id, active.sessionId, active.runId)) {
+            // A different engine's 404 is not evidence that the owning engine
+            // stopped a run restored from a shared journal.
+            sessionMutations.discardRun(active);
+            continue;
+          }
+          const terminal = terminalRead.status;
           if (terminal === "failed" || terminal === "aborted") {
             sessionMutations.observe({ workspaceId: workspace.id, sessionId: active.sessionId, runId: active.runId, status: terminal });
             finalizeClearedRun(workspace.id, active.sessionId, active.runId);
@@ -1267,6 +1285,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         ? await readCurrentRunTerminalStatus(workspace, active)
         : { available: true as const, status: null };
       const terminal = terminalRead.available ? terminalRead.status : null;
+      if (active && engineStatus === "idle" && options.hasRecordedTerminal?.(active)) {
+        if (sessionMutations.discardRun(active)) finalizeClearedRun(workspace.id, input.sessionId, active.runId);
+        active = sessionMutations.getActive(workspace.id, input.sessionId);
+        if (active) throw new SessionMutationError("session_busy", active.runId);
+      }
+      if (active && "sessionMissing" in terminalRead && terminalRead.sessionMissing &&
+        sessionMutations.isRestored(workspace.id, input.sessionId, active.runId)) {
+        sessionMutations.discardRun(active);
+        throw new ApiError(404, "session_not_found", "Session not found");
+      }
       if (active && (terminal === "failed" || terminal === "aborted")) {
         sessionMutations.observe({ workspaceId: workspace.id, sessionId: input.sessionId, runId: active.runId, status: terminal });
         finalizeClearedRun(workspace.id, input.sessionId, active.runId);
@@ -1572,7 +1600,13 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       // Another observer/pump may already have cleared this exact run. Return
       // persisted authority, never infer completion from an empty active list.
       const terminalStatus = options.readRunTerminalStatus?.(workspace.id, input.sessionId, input.runId);
-      if (terminalStatus) return jsonResponse({ cleared: true, run: null, terminalStatus });
+      if (terminalStatus) {
+        if (current && await readEngineSessionStatus(workspace, current.sessionId) !== "idle") {
+          return jsonResponse({ cleared: false, run: current, terminalStatus: null });
+        }
+        if (current && sessionMutations.discardRun(current)) finalizeClearedRun(workspace.id, current.sessionId, current.runId);
+        return jsonResponse({ cleared: true, run: null, terminalStatus });
+      }
       if (input.status === "idle" || input.status === "completed") {
         const active = sessionMutations.getActive(workspace.id, input.sessionId);
         if (!active || active.runId !== input.runId) {
@@ -1590,6 +1624,10 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         const terminalRead = await readCurrentRunTerminalStatus(workspace, active);
         if (!terminalRead.available) {
           return jsonResponse({ cleared: false, run: active, terminalStatus: null });
+        }
+        if (terminalRead.sessionMissing && sessionMutations.isRestored(workspace.id, active.sessionId, active.runId)) {
+          sessionMutations.discardRun(active);
+          throw new SessionMutationError("run_mismatch", null);
         }
         const terminal = terminalRead.status;
         if (!terminal) {
@@ -1734,7 +1772,11 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
   addRoute(routes, "GET", "/workspace/:id/session-runs", "client", async (ctx) => {
     requireClientScope(ctx, "collaborator");
     const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
-    return jsonResponse({ items: sessionMutations.listActive(workspace.id) });
+    const checkingSessionIds = new Set(sessionMutations.listCheckingSessionIds(workspace.id));
+    return jsonResponse({
+      items: sessionMutations.listActive(workspace.id).map((run) =>
+        checkingSessionIds.has(run.sessionId) ? { ...run, checkingStatus: true } : run),
+    });
   });
 
   addRoute(routes, "GET", "/session-lifecycle/feed", "client", async (ctx) => {

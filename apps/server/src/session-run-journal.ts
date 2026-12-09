@@ -357,6 +357,13 @@ export async function createSessionRunJournal(options: {
     return reason === "completed" || reason === "failed" || reason === "aborted" ? reason : null;
   };
 
+  const hasRecordedTerminal = (run: Pick<ActiveSessionMutation, "workspaceId" | "sessionId" | "runId" | "generation">): boolean => {
+    const rows = statement(sqlite, `SELECT 1 FROM session_runs
+      WHERE workspace_id = ? AND session_id = ? AND run_id = ? AND generation = ?
+      AND terminal_reason IS NOT NULL`).all(run.workspaceId, run.sessionId, run.runId, run.generation) as unknown[];
+    return rows.length > 0;
+  };
+
   const listTerminals = (workspaceId: string, after = 0, limit = 100) => {
     const items = statement(sqlite, `SELECT id, workspace_id AS workspaceId,
       session_id AS sessionId, run_id AS runId, generation,
@@ -370,7 +377,7 @@ export async function createSessionRunJournal(options: {
     return { items, cursor: items.at(-1)?.id ?? after };
   };
 
-  return Object.freeze({ allocateGeneration, record, list, listActive, listFeed, ackFeed, listTerminals, terminalStatus, purge, close: runtime.close });
+  return Object.freeze({ allocateGeneration, record, list, listActive, listFeed, ackFeed, listTerminals, terminalStatus, hasRecordedTerminal, purge, close: runtime.close });
 }
 
 export type SessionRunJournal = Awaited<ReturnType<typeof createSessionRunJournal>>;

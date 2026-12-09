@@ -757,6 +757,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const seedWorkspaceActivitySessions = useSessionActivityStore((state) => state.seedWorkspaceSessions);
   const sessionActivityByWorkspaceId = useSessionActivityStore((state) => state.statusesByWorkspaceId);
   const [coordinatorSessionIdsByWorkspace, setCoordinatorSessionIdsByWorkspace] = useState<Record<string, string[]>>({});
+  const [coordinatorCheckingIdsByWorkspace, setCoordinatorCheckingIdsByWorkspace] = useState<Record<string, string[]>>({});
   const [coordinatorProbeSessionIdsByWorkspace, setCoordinatorProbeSessionIdsByWorkspace] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
@@ -850,6 +851,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
           return {
             workspaceId,
             sessionIds: Array.from(new Set(response.items.map((run) => run.sessionId.trim()).filter(Boolean))).sort(),
+            checkingSessionIds: response.items.filter((run) => run.checkingStatus === true).map((run) => run.sessionId).sort(),
             observedRunGenerations,
           };
         } catch {
@@ -884,6 +886,20 @@ export function SessionRoute(props: SessionRouteProps = {}) {
           changed = true;
           if (sessionIds.length > 0) next[result.workspaceId] = sessionIds;
           else delete next[result.workspaceId];
+        }
+        return changed ? next : current;
+      });
+      setCoordinatorCheckingIdsByWorkspace((current) => {
+        const next = { ...current };
+        let changed = false;
+        for (const result of results) {
+          if (result.sessionIds === null) continue;
+          const checking = result.checkingSessionIds ?? [];
+          const previous = current[result.workspaceId] ?? [];
+          if (previous.length === checking.length && previous.every((id, index) => id === checking[index])) continue;
+          if (checking.length > 0) next[result.workspaceId] = checking;
+          else delete next[result.workspaceId];
+          changed = true;
         }
         return changed ? next : current;
       });
@@ -928,6 +944,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
           ...(coordinatorProbeSessionIdsByWorkspace[group.workspace.id] ?? []),
           ...(coordinatorSessionIdsByWorkspace[group.workspace.id] ?? []),
         ]),
+        new Set(coordinatorCheckingIdsByWorkspace[group.workspace.id] ?? []),
       );
       for (const session of group.sessions) {
         const status = effectiveStatuses[session.id];
@@ -935,7 +952,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       }
     }
     return next;
-  }, [coordinatorProbeSessionIdsByWorkspace, coordinatorSessionIdsByWorkspace, sessionActivityByWorkspaceId, workspaceSessionGroups]);
+  }, [coordinatorProbeSessionIdsByWorkspace, coordinatorSessionIdsByWorkspace, coordinatorCheckingIdsByWorkspace, sessionActivityByWorkspaceId, workspaceSessionGroups]);
 
   const workspaceConnectionStateById = useMemo(() => {
     const next: Record<string, WorkspaceConnectionState> = { ...workspaceConnectionOverrides };

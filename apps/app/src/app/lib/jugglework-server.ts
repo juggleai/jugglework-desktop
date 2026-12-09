@@ -2959,7 +2959,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       { token, hostToken, method: "POST", body: input, timeoutMs: timeouts.sessionRead },
     ),
     listActiveSessionRuns: (workspaceId: string) => requestJson<{
-      items: JuggleWorkSessionRun[];
+      items: Array<JuggleWorkSessionRun & { checkingStatus?: boolean }>;
     }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/session-runs`, {
       token,
       hostToken,

@@ -171,9 +171,11 @@ interface SessionLoadingIndicatorProps {
 function SessionLoadingIndicator({ status, isActiveWork }: SessionLoadingIndicatorProps) {
   if (!isActiveWork) return null;
 
-  const title = isSessionActivityStatus(status) && status !== "idle"
-    ? getSessionActivityStatusLabel(status)
-    : t("workspace_list.session_streaming");
+  const title = status === "checking"
+    ? t("workspace_list.session_checking_status")
+    : isSessionActivityStatus(status) && status !== "idle"
+      ? getSessionActivityStatusLabel(status)
+      : t("workspace_list.session_streaming");
 
   return (
     <span
@@ -181,6 +183,7 @@ function SessionLoadingIndicator({ status, isActiveWork }: SessionLoadingIndicat
       className="absolute right-2.5 top-1/2 z-10 flex size-5 -translate-y-1/2 items-center justify-center transition-opacity duration-150 group-hover/menu-sub-item:opacity-0 group-has-data-popup-open/menu-sub-item:opacity-0 group-has-[:focus-visible]/menu-sub-item:opacity-0"
       role="status"
       aria-label={title}
+      title={title}
     >
       <SessionCircularProgress className="dark:text-white" />
     </span>

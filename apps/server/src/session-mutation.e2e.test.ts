@@ -1918,6 +1918,67 @@ describe("authoritative session mutation APIs", () => {
     expect(await harness.server.reconcileActiveSessionRuns!()).toMatchObject([{ sessionId }]);
   });
 
+  test("reconciles a run closed by another journal writer once its own engine is idle", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_terminal_written_elsewhere";
+    const started = await fetch(`${runPath(harness.base, sessionId)}/start`, {
+      method: "POST",
+      headers: harness.collaboratorHeaders,
+      body: JSON.stringify({
+        origin: "local-renderer",
+        startCommandCorrelationId: "cmd_terminal_written_elsewhere",
+        prompt: { parts: [{ type: "text", text: "Run" }] },
+      }),
+    });
+    expect(started.status).toBe(202);
+    const { run } = await started.json();
+    engine.statuses.set(sessionId, { type: "busy" });
+    const journal = await createSessionRunJournal({ config: harness.config });
+    try {
+      journal.record({ event: "run_terminal", run, terminalReason: "aborted" });
+      expect(await harness.server.reconcileActiveSessionRuns!()).toMatchObject([{ runId: run.runId }]);
+      engine.statuses.delete(sessionId);
+      expect(await harness.server.reconcileActiveSessionRuns!()).toEqual([]);
+      expect(journal.listTerminals("ws_1").items).toMatchObject([{ runId: run.runId, terminalReason: "aborted" }]);
+      expect(journal.list("ws_1", sessionId).filter((event) => event.event === "run_terminal")).toHaveLength(1);
+    } finally {
+      journal.close();
+    }
+  });
+
+  test("a replacement engine that cannot find a restored session leaves the owning journal intact", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_restored_under_different_engine";
+    const started = await fetch(`${runPath(harness.base, sessionId)}/start`, {
+      method: "POST",
+      headers: harness.collaboratorHeaders,
+      body: JSON.stringify({
+        origin: "local-renderer",
+        startCommandCorrelationId: "cmd_different_engine",
+        prompt: { parts: [{ type: "text", text: "Run" }] },
+      }),
+    });
+    expect(started.status).toBe(202);
+    const { run } = await started.json();
+    await harness.server.stop(true);
+    stops.pop();
+    engine.missingMessageReads.add(sessionId);
+    engine.sessions.delete(sessionId);
+    const restarted = await startServer(harness.config);
+    stops.push(() => restarted.stop());
+    expect(await restarted.reconcileActiveSessionRuns()).toEqual([]);
+
+    const journal = await createSessionRunJournal({ config: harness.config });
+    try {
+      expect(journal.listActive()).toMatchObject([{ runId: run.runId }]);
+      expect(journal.listTerminals("ws_1").items).toEqual([]);
+    } finally {
+      journal.close();
+    }
+  });
+
   test("an idle engine with no terminal evidence settles the run as failed only after 60 seconds", async () => {
     const engine = startMockOpencode();
     const harness = await startHarness(engine.server.port);
@@ -1947,6 +2008,8 @@ describe("authoritative session mutation APIs", () => {
       // Window math is covered by the coordinator tests; this proves the route
       // reaches it: no terminal evidence keeps the run inside the window ...
       expect(await sample()).toBe(1);
+      const checking = await fetch(`${harness.base}/workspace/ws_1/session-runs`, { headers: harness.collaboratorHeaders });
+      expect(await checking.json()).toMatchObject({ items: [{ sessionId, checkingStatus: true }] });
       offset += 30_000;
       expect(await sample()).toBe(1);
       // ... and once the window has elapsed the run is settled as failed.

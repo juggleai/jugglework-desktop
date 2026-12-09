@@ -3647,6 +3647,7 @@ function createRoutes(
     sessionModelPreferences,
     goals,
     readRunTerminalStatus: sessionRunJournal.terminalStatus,
+    hasRecordedTerminal: sessionRunJournal.hasRecordedTerminal,
     listRunTerminals: sessionRunJournal.listTerminals,
     listLifecycleFeed: sessionRunJournal.listFeed,
     ackLifecycleFeed: sessionRunJournal.ackFeed,

@@ -32,6 +32,7 @@ export const isActiveWorkSessionStatus = (status: string | undefined) =>
   status === "thinking" ||
   status === "responding" ||
   status === "retrying" ||
+  status === "checking" ||
   status === "stalled" ||
   status === "compacting";
 
@@ -56,10 +57,13 @@ export type WorkspaceSessionIndicator = "running" | "completed" | null;
 export function overlayCoordinatorSessionRuns(
   statusBySessionId: Record<string, string>,
   coordinatorSessionIds: ReadonlySet<string>,
+  checkingSessionIds?: ReadonlySet<string>,
 ): Record<string, string> {
   if (coordinatorSessionIds.size === 0) return statusBySessionId;
   const next = { ...statusBySessionId };
-  for (const sessionId of coordinatorSessionIds) next[sessionId] = "running";
+  for (const sessionId of coordinatorSessionIds) {
+    next[sessionId] = checkingSessionIds?.has(sessionId) ? "checking" : "running";
+  }
   return next;
 }
 
