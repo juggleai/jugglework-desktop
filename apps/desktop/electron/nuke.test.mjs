@@ -215,6 +215,25 @@ test("buildNukeManifest redirects HOME/XDG paths in dev mode", () => {
   assert.ok(!manifest.deletePaths.some((targetPath) => targetPath.startsWith("/Users/alice/")));
 });
 
+test("buildNukeManifest only targets isolated app data for the Windows dev runtime", () => {
+  const homedir = "C:\\Users\\Alice";
+  const appData = path.win32.join(homedir, "AppData", "Roaming");
+  const userDataPath = path.win32.join(appData, "com.juggleai.jugglework.dev");
+  const devConfigDir = path.win32.join(userDataPath, "jugglework-dev-data", "home", "AppData", "Roaming", "jugglework");
+  const manifest = buildNukeManifest({
+    env: { JUGGLEWORK_DEV_MODE: "1", APPDATA: appData },
+    homedir,
+    platform: "win32",
+    userDataPath,
+  });
+
+  for (const name of ["server.json", "runtime.sqlite", "runtime-opencode-config.json", "env.json"]) {
+    assert.ok(manifest.deletePaths.includes(path.win32.join(devConfigDir, name)));
+  }
+  assert.ok(!manifest.deletePaths.includes(path.win32.join(appData, "opencode")));
+  assert.ok(!manifest.deletePaths.some((targetPath) => targetPath.startsWith(path.win32.join(appData, "jugglework"))));
+});
+
 test("buildNukeManifest excludes paths that would remove ~/.opencode/bin", () => {
   const manifest = buildNukeManifest({
     env: { OPENCODE_CONFIG_DIR: "/Users/alice/.opencode" },

@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveDevModePaths } from "./runtime-config-paths.mjs";
+
 const BROWSER_SESSION_PARTITION = "persist:jugglework-browser";
 const NUKE_PARTITIONS = ["default", BROWSER_SESSION_PARTITION];
 const PENDING_NUKE_FILENAME = ".nuke-pending.json";
@@ -70,16 +72,9 @@ function resolveNukeEnvironment({ env = {}, homedir, platform, userDataPath }) {
   const resolvedUserDataPath = userDataOverride || userDataPath;
 
   if (isTruthyDevMode(env)) {
-    const root = paths.join(resolvedUserDataPath, "jugglework-dev-data");
-    resolvedHome = paths.join(root, "home");
-    resolvedEnv.HOME = resolvedHome;
-    resolvedEnv.USERPROFILE = resolvedHome;
-    resolvedEnv.XDG_CONFIG_HOME = paths.join(root, "xdg", "config");
-    resolvedEnv.XDG_DATA_HOME = paths.join(root, "xdg", "data");
-    resolvedEnv.XDG_CACHE_HOME = paths.join(root, "xdg", "cache");
-    resolvedEnv.XDG_STATE_HOME = paths.join(root, "xdg", "state");
-    resolvedEnv.OPENCODE_CONFIG_DIR = paths.join(root, "config", "opencode");
-    resolvedEnv.OPENCODE_TEST_HOME = resolvedHome;
+    const devPaths = resolveDevModePaths(resolvedUserDataPath, normalizedPlatform);
+    Object.assign(resolvedEnv, devPaths);
+    resolvedHome = devPaths.HOME;
   }
 
   return {

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { juggleworkWorkspaceDisplayName, selectJuggleWorkWorkspaceForConnection } from "./remote-workspace.mjs";
+import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { exportWorkspaceConfig, importWorkspaceConfig } from "./workspace-archive.mjs";
 
 const EMPTY_WORKSPACE_LIST = Object.freeze({
@@ -178,9 +179,10 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
   }
 
   function juggleworkServerConfigPath() {
-    if (process.env.JUGGLEWORK_SERVER_CONFIG?.trim()) return path.resolve(process.env.JUGGLEWORK_SERVER_CONFIG.trim());
-    if (process.platform === "win32") return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "jugglework", "server.json");
-    return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "jugglework", "server.json");
+    const env = process.env.JUGGLEWORK_DEV_MODE === "1"
+      ? { ...process.env, ...resolveDevModePaths(app.getPath("userData")) }
+      : process.env;
+    return resolveJuggleWorkServerConfigPath(env);
   }
 
   // Earlier Electron alpha builds copied Tauri's jugglework-workspaces.json into

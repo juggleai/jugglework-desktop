@@ -9,6 +9,7 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 
+import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { createSandboxRuntime } from "./sandbox-runtime.mjs";
 
 const __runtimeDir = path.dirname(fileURLToPath(import.meta.url));
@@ -62,19 +63,6 @@ export function prioritizeWorkspacePaths(preferredPath, workspacePaths = []) {
   add(preferred);
   for (const workspacePath of workspacePaths) add(workspacePath);
   return paths;
-}
-
-export function resolveJuggleWorkServerConfigPath(env = process.env) {
-  const override = String(env.JUGGLEWORK_SERVER_CONFIG ?? "").trim();
-  if (override) return path.resolve(override);
-  if (process.platform === "win32") {
-    const appData = String(env.APPDATA ?? "").trim();
-    const root = appData || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(root, "jugglework", "server.json");
-  }
-  const xdgConfigHome = String(env.XDG_CONFIG_HOME ?? "").trim();
-  const root = xdgConfigHome || path.join(os.homedir(), ".config");
-  return path.join(root, "jugglework", "server.json");
 }
 
 export function seedWorkspacePathsForEmbeddedServer(workspacePaths, serverConfigExists) {
@@ -548,15 +536,15 @@ async function fetchJson(url, options = {}, timeoutMs = 3000) {
 // Resolves ~/.config/jugglework/env.json (or %APPDATA%\jugglework\env.json on
 // Windows) — must agree byte-for-byte with apps/server/src/env-file.ts and
 // the Server environment loader. Honor JUGGLEWORK_ENV_STORE override.
-function resolveUserEnvFilePath() {
-  const override = String(process.env.JUGGLEWORK_ENV_STORE ?? "").trim();
+function resolveUserEnvFilePath(env, home) {
+  const override = String(env.JUGGLEWORK_ENV_STORE ?? "").trim();
   if (override) return path.resolve(override);
   if (process.platform === "win32") {
-    const appData = String(process.env.APPDATA ?? "").trim();
-    const root = appData || path.join(os.homedir(), "AppData", "Roaming");
+    const appData = String(env.APPDATA ?? "").trim();
+    const root = appData || path.join(home, "AppData", "Roaming");
     return path.join(root, "jugglework", "env.json");
   }
-  return path.join(os.homedir(), ".config", "jugglework", "env.json");
+  return path.join(home, ".config", "jugglework", "env.json");
 }
 
 const USER_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -566,9 +554,9 @@ const USER_ENV_OWNED_MIRROR_PREFIX = "MCP_GATEWAY_KEY_V2_";
 
 // Synchronous, best-effort; absent or malformed returns {}. Reserved prefixes
 // are stripped so a tampered file can never shadow JUGGLEWORK_* / OPENCODE_*.
-function loadUserEnvFile() {
+function loadUserEnvFile(env, home) {
   try {
-    const raw = readFileSync(resolveUserEnvFilePath(), "utf8");
+    const raw = readFileSync(resolveUserEnvFilePath(env, home), "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.variables)) return {};
     const out = {};
@@ -808,31 +796,24 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
   }
 
   async function ensureDevModePaths() {
-    const root = path.join(userDataDir, "jugglework-dev-data");
-    const paths = {
-      homeDir: path.join(root, "home"),
-      xdgConfigHome: path.join(root, "xdg", "config"),
-      xdgDataHome: path.join(root, "xdg", "data"),
-      xdgCacheHome: path.join(root, "xdg", "cache"),
-      xdgStateHome: path.join(root, "xdg", "state"),
-      opencodeConfigDir: path.join(root, "config", "opencode"),
-    };
-
-    for (const dir of Object.values(paths)) {
+    const paths = resolveDevModePaths(userDataDir);
+    for (const dir of new Set(Object.values(paths))) {
       await mkdir(dir, { recursive: true });
     }
-    await mkdir(path.join(paths.xdgDataHome, "opencode"), { recursive: true });
+    await mkdir(path.join(paths.XDG_DATA_HOME, "opencode"), { recursive: true });
     return paths;
   }
 
   async function buildChildEnv(extra = {}) {
+    const devPaths = process.env.JUGGLEWORK_DEV_MODE === "1" ? await ensureDevModePaths() : {};
+    const runtimeEnv = { ...process.env, ...devPaths };
     /** @type {NodeJS.ProcessEnv} */
     // User env is layered first so process.env + any caller overrides always
     // win. See apps/server/src/env-file.ts —
     // all loaders must agree on path + reserved-keys policy.
     const baseEnv = {
-      ...loadUserEnvFile(),
-      ...process.env,
+      ...loadUserEnvFile(runtimeEnv, devPaths.HOME ?? os.homedir()),
+      ...runtimeEnv,
       BUN_CONFIG_DNS_RESULT_ORDER: "verbatim",
     };
     const caEnv = Object.prototype.hasOwnProperty.call(baseEnv, "NODE_EXTRA_CA_CERTS") ? {} : await systemCaEnv();
@@ -847,18 +828,6 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const pathEnv = enrichedPath(sidecarDirs, env[pathKey]);
     if (pathEnv) {
       env[pathKey] = pathEnv;
-    }
-    if (process.env.JUGGLEWORK_DEV_MODE === "1") {
-      const devPaths = await ensureDevModePaths();
-      env.JUGGLEWORK_DEV_MODE = "1";
-      env.HOME = devPaths.homeDir;
-      env.USERPROFILE = devPaths.homeDir;
-      env.XDG_CONFIG_HOME = devPaths.xdgConfigHome;
-      env.XDG_DATA_HOME = devPaths.xdgDataHome;
-      env.XDG_CACHE_HOME = devPaths.xdgCacheHome;
-      env.XDG_STATE_HOME = devPaths.xdgStateHome;
-      env.OPENCODE_CONFIG_DIR = devPaths.opencodeConfigDir;
-      env.OPENCODE_TEST_HOME = devPaths.homeDir;
     }
     return env;
   }
