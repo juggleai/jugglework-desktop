@@ -1,6 +1,5 @@
-// Development gate for multi-user annotation. Off by default; packaged builds
-// never enable it. The renderer additionally requires the server's
-// annotation-capabilities to report enabled:true before using it.
+// Packaged clients defer to the server capabilities. Unpackaged clients
+// additionally require an explicit opt-in for development.
 export function meetingCollabAnnotationDevEnabled({ platform, isPackaged, flag }) {
-  return typeof platform === 'string' && isPackaged === false && flag === '1';
+  return typeof platform === 'string' && (isPackaged === true || (isPackaged === false && flag === '1'));
 }

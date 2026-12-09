@@ -700,7 +700,7 @@ export type DesktopCommandMap = {
   meetingSharePresentation: { args: [sharing: boolean, captureId?: string, keepMeetingVisible?: boolean]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
-  /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */
+  /** collabAnnotation: packaged clients may check server support; unpackaged clients require JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1. */
   meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string; collabAnnotation?: boolean } };
   meetingWindowFocus: { args: [target: "main" | "meeting"]; result: void };
   meetingWhiteboardOpen: { args: [input: { meetingId: string }]; result: { whiteboardId: string; scene: string | null } };
