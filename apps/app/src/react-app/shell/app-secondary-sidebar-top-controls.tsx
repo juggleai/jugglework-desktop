@@ -25,7 +25,7 @@ export function AppSecondarySidebarTopControls(props: {
   const controlStyle = {
     left: props.sidebarOpen
       ? `calc(${expandedBoundary} - ${controlGroupWidth}px)`
-      : `${COLLAPSED_CONTROL_LEFT}px`,
+      : `var(--workspace-brand-end, ${COLLAPSED_CONTROL_LEFT}px)`,
     WebkitAppRegion: "no-drag",
   } as CSSProperties;
 

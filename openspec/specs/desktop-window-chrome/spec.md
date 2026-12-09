@@ -28,6 +28,17 @@ The Windows desktop main window SHALL render the native minimize, maximize/resto
 - **WHEN** the desktop main window runs on macOS or Linux
 - **THEN** its existing title-bar and window-decoration behavior remains unchanged
 
+### Requirement: Workspace branding and navigation align in the Windows shell
+The Windows desktop workspace shell SHALL display the full JuggleWork name in the upper-left title-bar area without truncation and SHALL reserve space so the name does not cover title-bar controls.
+
+#### Scenario: Navigating within the workspace shell
+- **WHEN** a user switches workspace destinations or collapses the workspace sidebar on Windows
+- **THEN** the full product name remains visible
+
+#### Scenario: Expanded workspace sidebar at desktop width
+- **WHEN** the workspace sidebar is expanded at desktop width on Windows
+- **THEN** the center of the first navigation rail icon aligns vertically with the center of the workspace heading
+
 ### Requirement: Windows interactive controls stay clickable under the hidden title bar
 Because the hidden Windows title bar makes `app-region` effective, the desktop app SHALL mark drag and no-drag regions identically on Windows and macOS.
 

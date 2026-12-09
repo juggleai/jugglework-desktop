@@ -4,6 +4,8 @@ import { compile } from "tailwindcss";
 
 const sessionPage = readFileSync(new URL("../src/react-app/domains/session/chat/session-page.tsx", import.meta.url), "utf8");
 const appSidebar = readFileSync(new URL("../src/react-app/domains/session/sidebar/app-sidebar.tsx", import.meta.url), "utf8");
+const appNavigationRail = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
+const workspaceAppRoute = readFileSync(new URL("../src/react-app/shell/workspace-app-route.tsx", import.meta.url), "utf8");
 const listPanelHeader = readFileSync(new URL("../src/react-app/shell/list-panel-header.tsx", import.meta.url), "utf8");
 const listPanelHeaderCss = readFileSync(new URL("../src/react-app/shell/list-panel-header.css", import.meta.url), "utf8");
 const appStyles = readFileSync(new URL("../src/app/index.css", import.meta.url), "utf8");
@@ -16,7 +18,7 @@ const controlTag = (marker: string) => {
   expect(sessionPage).toContain(marker);
   return sessionPage.slice(0, sessionPage.indexOf(marker)).split("<").at(-1)!;
 };
-const controlClasses = (marker: string) => controlTag(marker).match(/className="([^"]+)"/)![1];
+const controlClasses = (marker: string) => controlTag(marker).match(/className=(?:\{cn\(\s*)?"([^"]+)"/)![1];
 const platformVariants = appStyles.slice(appStyles.indexOf("@custom-variant windows"), appStyles.indexOf("@custom-variant linux"));
 const compilePlatformClasses = async (candidates: string[]) => {
   const noDragUtility = appStyles.match(/@utility titlebar-no-drag\s*\{[^}]+\}/)![0];
@@ -70,6 +72,22 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('shellConfig.sidebar && sidebarOpen');
   });
 
+  test("aligns the first Rail button center with the workspace heading on Windows desktop", async () => {
+    const railClasses = appNavigationRail.match(/data-app-navigation-rail\s+className="([^"]+)"/)![1].split(" ");
+    expect(railClasses).toContain("pt-2");
+    expect(railClasses).toContain("windows:max-md:pt-9");
+    const titleHeight = Number(listPanelHeaderCss.match(/\.jw-list-panel-header\.is-mac\.is-title-only\s*\{\s*height: (\d+)px/)![1]);
+    const railButtonSize = 4 * Number(appNavigationRail.match(/"relative flex size-(\d+) items-center justify-center rounded-xl/)![1]);
+    const railOffset = 1 + (titleHeight - railButtonSize) / 2; // Panel top border + difference between the two centerlines.
+    expect(railClasses).toContain(`windows:md:pt-[calc(var(--session-shell-top-inset,44px)+${railOffset}px)]`);
+    expect(railClasses).toContain("mac:pt-[52px]");
+
+    const css = await compilePlatformClasses(railClasses);
+    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*@media \(width < 48rem\)\s*\{\s*padding-top: calc\(var\(--spacing\) \* 9\);/);
+    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*@media \(width >= 48rem\)\s*\{\s*padding-top: calc\(var\(--session-shell-top-inset,\s*44px\) \+ 7px\);/);
+    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-mac &\s*\{\s*padding-top: 52px;/);
+  });
+
   test("keeps the sidebar toggle in one stable top-chrome position", () => {
     expect(sessionPage).toContain('data-session-sidebar-controls');
     expect(appSidebar).toContain('data-session-list-title-search');
@@ -86,13 +104,34 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('data-session-expanded-drag-region');
     expect(sessionPage).toContain('left-12 top-0 z-20 hidden h-[var(--session-shell-top-inset)] w-[calc(var(--sidebar-width)-7rem)]');
     expect(sessionPage).toContain('WebkitAppRegion: "drag"');
-    expect(sessionPage).toContain('shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[76px]"');
+    expect(sessionPage).toContain('shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[var(--workspace-brand-end,76px)]"');
     expect(sessionPage).toContain('pointer-events-auto');
     expect(sessionPage).toContain('WebkitAppRegion: "no-drag"');
     expect(appSidebar).toContain('onClick={props.onOpenTaskSearch}');
     expect(sessionPage).not.toContain('data-session-task-search');
     expect(sessionPage).not.toContain('!sidebarOpen ? <span className="hidden size-8 shrink-0 mac:block"');
     expect(appSidebar).not.toContain('titleEnd={<SidebarTrigger');
+  });
+
+  test("shows the full Windows-only product name in the original title-bar position", async () => {
+    const classes = workspaceAppRoute.match(/className="([^"]+)"\s+data-workspace-product-name/)![1].split(" ");
+    expect(classes).toContain("hidden");
+    expect(classes).toContain("left-4");
+    expect(classes).toContain("top-3");
+    expect(classes).toContain("text-[15px]");
+    expect(classes).toContain("leading-5");
+    expect(classes).toContain("w-max");
+    expect(classes).toContain("whitespace-nowrap");
+    expect(classes.some(name => /^(truncate|overflow-|text-ellipsis|max-w-)/.test(name))).toBe(false);
+    expect(classes).toContain("text-black");
+    expect(classes).toContain("dark:text-white");
+    expect(classes).toContain("windows:titlebar-drag");
+    expect(sessionPage).not.toContain("data-session-product-name");
+    const brandInset = workspaceAppRoute.match(/windows:\[--workspace-brand-end:\d+px\]/)![0];
+    const css = await compilePlatformClasses([...classes, brandInset]);
+    expect(css).toMatch(/\.windows\\:block\s*\{\s*html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*display: block;/);
+    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*--workspace-brand-end: 120px;/);
+    expect(css).toContain("width: max-content;");
   });
 
   test("reveals one Windows desktop toggle outside the Rail and keeps its no-drag hit target", async () => {
@@ -114,18 +153,19 @@ describe("desktop session shell layout", () => {
     expect(dragRegion).toContain("left-12");
     expect(dragRegion).toContain("w-[calc(var(--sidebar-width)-7rem)]");
     expect(sessionPage).toContain('<SidebarTrigger className="mac:hidden windows:md:hidden windows:titlebar-no-drag" />');
-    expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[76px]"');
+    expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[var(--workspace-brand-end,76px)]"');
     const secondaryControls = readFileSync(new URL("../src/react-app/shell/app-secondary-sidebar-top-controls.tsx", import.meta.url), "utf8");
     expect(secondaryControls).toContain("COLLAPSED_CONTROL_LEFT = 76");
+    expect(secondaryControls).toContain("var(--workspace-brand-end, ${COLLAPSED_CONTROL_LEFT}px)");
 
-    const css = await compilePlatformClasses(["windows:md:flex", "windows:md:block", "windows:md:hidden", "windows:pl-[76px]", "windows:titlebar-no-drag"]);
+    const css = await compilePlatformClasses(["windows:md:flex", "windows:md:block", "windows:md:hidden", "windows:pl-[var(--workspace-brand-end,76px)]", "windows:titlebar-no-drag"]);
     for (const display of ["flex", "block", "hidden"]) {
       const rule = css.slice(css.indexOf(`.windows\\:md\\:${display} {`)).split("\n.")[0];
       expect(rule).toContain("html.jugglework-electron.jugglework-platform-windows &");
       expect(rule).toContain("@media (width >= 48rem)");
       expect(rule).toContain(`display: ${display === "hidden" ? "none" : display};`);
     }
-    expect(css).toContain("padding-left: 76px;");
+    expect(css).toMatch(/padding-left: var\(--workspace-brand-end,\s*76px\);/);
     expect(css).toMatch(/\.windows\\:titlebar-no-drag\s*\{\s*html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*app-region: no-drag;/);
   });
 
@@ -137,7 +177,7 @@ describe("desktop session shell layout", () => {
     expect(title.split(" ")).toContain("windows:max-md:min-w-9");
     expect(actions.split(" ")).toContain("gap-1.5");
     expect(actions.split(" ")).toContain("windows:max-md:gap-0");
-    expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && "windows:max-md:pl-[76px]"');
+    expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]"');
     expect(sessionPage).toContain('inline-flex size-2.5 shrink-0 rounded-full windows:max-md:hidden');
     expect(sessionPage).toContain('sm:block windows:max-md:hidden" aria-hidden="true"');
     expect(sessionPage).toContain('className="windows:max-md:size-8 windows:max-md:px-0 mac:titlebar-no-drag"');
@@ -155,10 +195,10 @@ describe("desktop session shell layout", () => {
       "min-w-9": "min-width: calc(var(--spacing) * 9);",
       "size-8": "width: calc(var(--spacing) * 8);",
       "px-0": "padding-inline: calc(var(--spacing) * 0);",
-      "pl-[76px]": "padding-left: 76px;",
+      "pl-[var(--workspace-brand-end,76px)]": "padding-left: var(--workspace-brand-end,76px);",
     };
     for (const candidate of candidates) {
-      const selector = candidate.replace(/[:\[\]]/g, "\\$&");
+      const selector = candidate.replace(/[^\w-]/g, "\\$&");
       expect(css).toContain(`.${selector} {`);
       const rule = css.slice(css.indexOf(`.${selector} {`)).split("\n.")[0];
       expect(rule).toContain("html.jugglework-electron.jugglework-platform-windows &");
@@ -167,25 +207,29 @@ describe("desktop session shell layout", () => {
     }
   });
 
-  test("fits Voice and optional sign-in alongside native Windows caption buttons", () => {
+  test("fits the product name, Voice and optional sign-in alongside native Windows caption buttons", async () => {
     const title = controlClasses("data-session-topbar-title");
     const actions = controlClasses("data-session-topbar-actions");
     const header = sessionPage.slice(sessionPage.indexOf("const sessionTopBar"), sessionPage.indexOf("data-session-shell-topbar"));
     const button = readFileSync(new URL("../src/components/ui/button.tsx", import.meta.url), "utf8");
     const spacing = 4;
-    const buttonWidth = Number(button.match(/"icon-sm": "size-(\d+)"/)![1]) * spacing;
+    const toggleWidth = Number(button.match(/"icon-sm": "size-(\d+)"/)![1]) * spacing;
+    const compactActionClass = controlTag("data-session-topbar-actions").match(/windows:max-md:\[&>button\]:size-\[(\d+)px\]/)!;
+    const buttonWidth = Number(compactActionClass[1]);
     const titleMinimum = Number(title.match(/windows:max-md:min-w-(\d+)/)![1]) * spacing;
     const titleGap = Number(title.match(/windows:max-md:gap-(\d+)/)![1]) * spacing;
     const actionGap = Number(actions.match(/windows:max-md:gap-(\d+)/)![1]) * spacing;
-    const leftInset = Number(header.match(/windows:max-md:pl-\[(\d+)px\]/)![1]);
+    const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
     const rightPadding = Number(actions.match(/windows:mr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
     expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(6);
     expect(header).toContain("px-4 md:px-6");
     expect(header).toContain("windows:pr-0");
     expect(rightPadding).toBe(138);
-    expect(titleMinimum).toBeGreaterThanOrEqual(buttonWidth + titleGap);
-    expect(leftInset).toBe(76);
+    expect(titleMinimum).toBeGreaterThanOrEqual(toggleWidth + titleGap);
+    expect(leftInset).toBe(120);
+    const css = await compilePlatformClasses([compactActionClass[0]]);
+    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*@media \(width < 48rem\)\s*\{\s*&\s*>\s*button\s*\{\s*width: 26px;/);
 
     for (const width of [480, 640, 767]) {
       for (const sidebarOpen of [false, true]) {
@@ -196,13 +240,13 @@ describe("desktop session shell layout", () => {
           const actionsStart = width - rightPadding - actionsWidth;
           const context = JSON.stringify({ width, sidebarOpen, signIn });
           expect(leftInset + titleMinimum, context).toBeLessThanOrEqual(actionsStart);
-          expect(leftInset + buttonWidth + titleGap, context).toBeLessThanOrEqual(actionsStart);
+          expect(leftInset + toggleWidth + titleGap, context).toBeLessThanOrEqual(actionsStart);
           expect(actionsStart + actionsWidth, context).toBe(width - rightPadding);
         }
       }
     }
     // Reserve the native caption buttons instead of the former 16px padding.
-    expect(leftInset + titleMinimum + 7 * buttonWidth + 6 * actionGap + rightPadding).toBe(474);
+    expect(leftInset + titleMinimum + 7 * buttonWidth + 6 * actionGap + rightPadding).toBeLessThanOrEqual(480);
   });
 
   test("uses a full-height content divider and an inset top-chrome divider", () => {

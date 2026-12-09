@@ -581,7 +581,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     <aside
       aria-label={t("navigation.primary")}
       data-app-navigation-rail
-      className="flex h-full w-12 shrink-0 flex-col items-center bg-dls-sidebar px-1 pb-2.5 pt-2 mac:titlebar-drag mac:pt-[52px]"
+      className="flex h-full w-12 shrink-0 flex-col items-center bg-dls-sidebar px-1 pb-2.5 pt-2 windows:max-md:pt-9 windows:md:pt-[calc(var(--session-shell-top-inset,44px)+7px)] mac:titlebar-drag mac:pt-[52px]"
     >
       <nav className="flex flex-col items-center gap-2" data-rail-order={APP_PRIMARY_RAIL_ORDER.join(",")}>
         <RailButton

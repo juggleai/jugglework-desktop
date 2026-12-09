@@ -92,6 +92,8 @@ test("retains the session and draft while only the list is revealed over every d
   try {
     await act(async () => { renderer!.root.findByType("input").props.onChange({ target: { value: "unsent draft" } }); });
     const instance = renderer!.root.findByProps({ "data-surface-visible": true }).props["data-session-instance"];
+    const productName = renderer!.root.findByProps({ "data-workspace-product-name": true });
+    expect(productName.props.children).toBe("JuggleWork");
     for (const path of [
       "/workspace/workspace-1/settings/preferences",
       "/workspace/workspace-1/apps",
@@ -103,6 +105,7 @@ test("retains the session and draft while only the list is revealed over every d
       "/workspace/workspace%201/toon-factory",
     ]) {
       await act(async () => { navigate!(path); });
+      expect(renderer!.root.findByProps({ "data-workspace-product-name": true })).toBe(productName);
       const wrapper = () => renderer!.root.findByProps({ "data-testid": "retained-session-surface" });
       expect(wrapper().props.className).toBe("hidden");
       if (path.endsWith("/toon-factory")) {

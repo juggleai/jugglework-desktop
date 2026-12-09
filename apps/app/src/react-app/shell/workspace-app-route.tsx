@@ -239,7 +239,14 @@ function WorkspaceAppRouteContent() {
   };
 
   return (
-    <div className="relative h-dvh min-h-screen w-full overflow-hidden">
+    <div className="relative h-dvh min-h-screen w-full overflow-hidden windows:[--workspace-brand-end:120px]">
+      {/* Reserve the wordmark width plus a gap before collapsed title-bar controls. */}
+      <span
+        className="absolute left-4 top-3 z-[55] hidden w-max whitespace-nowrap text-[15px] leading-5 font-semibold tracking-tight text-black windows:block windows:titlebar-drag dark:text-white"
+        data-workspace-product-name
+      >
+        JuggleWork
+      </span>
       <div
         ref={retainedSessionHost}
         className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
