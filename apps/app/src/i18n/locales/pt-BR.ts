@@ -204,7 +204,7 @@ export default {
   "dashboard.connect_remote_button": "Conectar remoto",
   "dashboard.connected": "Conectado",
   "dashboard.connecting": "Conectando...",
-  "dashboard.create_local_workspace_subtitle": "Crie um workspace neste dispositivo e, opcionalmente, comece a partir de um template de equipe.",
+  "dashboard.create_local_workspace_subtitle": "Escolha uma pasta neste dispositivo para usar como workspace.",
   "dashboard.create_local_workspace_title": "Workspace local",
   "dashboard.create_remote_custom_subtitle": "Conecte a um worker JuggleWork auto-hospedado.",
   "dashboard.create_remote_custom_title": "Conectar remoto personalizado",

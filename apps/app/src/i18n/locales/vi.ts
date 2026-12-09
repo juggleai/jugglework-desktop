@@ -204,7 +204,7 @@ export default {
   "dashboard.connect_remote_button": "Kết nối từ xa",
   "dashboard.connected": "Đã kết nối",
   "dashboard.connecting": "Đang kết nối...",
-  "dashboard.create_local_workspace_subtitle": "Tạo workspace trên thiết bị này và tùy chọn bắt đầu từ mẫu nhóm.",
+  "dashboard.create_local_workspace_subtitle": "Chọn một thư mục trên thiết bị này để dùng làm workspace.",
   "dashboard.create_local_workspace_title": "Workspace nội bộ",
   "dashboard.create_remote_custom_subtitle": "Kết nối worker JuggleWork tự lưu trữ.",
   "dashboard.create_remote_custom_title": "Kết nối từ xa tùy chỉnh",

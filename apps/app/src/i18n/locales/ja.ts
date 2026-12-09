@@ -203,7 +203,7 @@ export default {
   "dashboard.connect_remote_button": "リモート接続",
   "dashboard.connected": "接続済み",
   "dashboard.connecting": "接続中…",
-  "dashboard.create_local_workspace_subtitle": "このデバイスにワークスペースを作成し、チームテンプレートから開始することもできます。",
+  "dashboard.create_local_workspace_subtitle": "このデバイス上のフォルダを選んでワークスペースにします。",
   "dashboard.create_local_workspace_title": "ローカルワークスペース",
   "dashboard.create_remote_custom_subtitle": "セルフホストのJuggleWorkワーカーに接続します。",
   "dashboard.create_remote_custom_title": "カスタムリモートに接続",

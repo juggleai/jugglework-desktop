@@ -204,7 +204,7 @@ export default {
   "dashboard.connect_remote_button": "เชื่อมต่อระยะไกล",
   "dashboard.connected": "เชื่อมต่อแล้ว",
   "dashboard.connecting": "กำลังเชื่อมต่อ...",
-  "dashboard.create_local_workspace_subtitle": "สร้างพื้นที่ทำงานบนอุปกรณ์นี้และเลือกเริ่มจากเทมเพลตทีม",
+  "dashboard.create_local_workspace_subtitle": "เลือกโฟลเดอร์บนอุปกรณ์นี้เพื่อใช้เป็นพื้นที่ทำงาน",
   "dashboard.create_local_workspace_title": "พื้นที่ทำงานภายในเครื่อง",
   "dashboard.create_remote_custom_subtitle": "แนบกับ JuggleWork worker ที่โฮสต์เอง",
   "dashboard.create_remote_custom_title": "เชื่อมต่อ remote กำหนดเอง",

@@ -204,7 +204,7 @@ export default {
   "dashboard.connect_remote_button": "Connecter un accès distant",
   "dashboard.connected": "Connecté",
   "dashboard.connecting": "Connexion...",
-  "dashboard.create_local_workspace_subtitle": "Créez un espace de travail sur cet appareil et démarrez éventuellement à partir d'un modèle d'équipe.",
+  "dashboard.create_local_workspace_subtitle": "Choisissez un dossier sur cet appareil à utiliser comme espace de travail.",
   "dashboard.create_local_workspace_title": "Espace de travail local",
   "dashboard.create_remote_custom_subtitle": "Attachez-vous à un worker JuggleWork auto-hébergé.",
   "dashboard.create_remote_custom_title": "Connecter un accès distant personnalisé",

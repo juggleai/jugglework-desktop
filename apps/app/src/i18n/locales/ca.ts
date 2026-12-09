@@ -204,7 +204,7 @@ export default {
   "dashboard.connect_remote_button": "Connecta un worker remot",
   "dashboard.connected": "Connectat",
   "dashboard.connecting": "S'està connectant...",
-  "dashboard.create_local_workspace_subtitle": "Crea un workspace en aquest dispositiu i, si vols, parteix d'una plantilla d'equip.",
+  "dashboard.create_local_workspace_subtitle": "Tria una carpeta d'aquest dispositiu per fer-la servir com a workspace.",
   "dashboard.create_local_workspace_title": "Workspace local",
   "dashboard.create_remote_custom_subtitle": "Connecta't a un worker JuggleWork autoallotjat.",
   "dashboard.create_remote_custom_title": "Connecta un worker remot personalitzat",

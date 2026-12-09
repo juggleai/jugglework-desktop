@@ -933,7 +933,7 @@ export default {
   "dashboard.connect_remote_button": "连接远程",
   "dashboard.connected": "已连接",
   "dashboard.connecting": "正在连接…",
-  "dashboard.create_local_workspace_subtitle": "在此设备上创建工作区，可选择从团队模板开始。",
+  "dashboard.create_local_workspace_subtitle": "选择本机上的一个文件夹作为工作区。",
   "dashboard.create_local_workspace_title": "本地工作区",
   "dashboard.create_remote_custom_subtitle": "连接自托管的JuggleWork工作区。",
   "dashboard.create_remote_custom_title": "连接自定义远程",

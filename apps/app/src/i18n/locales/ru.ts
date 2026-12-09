@@ -205,7 +205,7 @@ export default {
   "dashboard.connect_remote_button": "Подключиться удаленно",
   "dashboard.connected": "Подключено",
   "dashboard.connecting": "Подключение...",
-  "dashboard.create_local_workspace_subtitle": "Создайте рабочее пространство на этом устройстве.",
+  "dashboard.create_local_workspace_subtitle": "Выберите папку на этом устройстве, чтобы использовать её как рабочее пространство.",
   "dashboard.create_local_workspace_title": "Локальное рабочее пространство",
   "dashboard.create_remote_custom_subtitle": "Подключитесь к self-hosted JuggleWork воркеру.",
   "dashboard.create_remote_custom_title": "Подключить свой удаленный сервер",
