@@ -105,9 +105,7 @@ async function seedDesktopSession(ctx) {
       latestAppVersion: '0.17.30',
       publishedDesktopVersions: ['0.17.30'],
     });
-    // Only branding the running process cannot finish applying earns a restart
-    // prompt, and a branded app name is one of those on Windows and Linux. Pin
-    // the host so this flow exercises that path from any dev machine.
+    // Exercise the Windows onboarding policy from any dev host.
     window.__juggleworkOnboardingPlatformEvalOverride = 'windows';
     window.__juggleworkOnboardingUpdaterEvalBridge = {
       getChannel: async () => ({ channel: 'stable', feedUrl: 'eval', currentVersion: '0.17.29' }),
@@ -137,7 +135,7 @@ async function seedDesktopSession(ctx) {
 
 export default {
   id: "app-icon-auto-reload",
-  title: "Branded cloud onboarding prepares one restart before entering the workspace",
+  title: "Windows cloud onboarding enters the workspace without a branding restart",
   kind: "user-facing",
   steps: [
     {
@@ -174,24 +172,23 @@ export default {
       },
     },
     {
-      name: "Brand identity prepared",
+      name: "Enter the workspace without restarting",
       run: async (ctx) => {
-        await ctx.prove("JuggleWork fetches and prepares the selected organization's desktop identity", {
+        await ctx.prove("Windows applies and saves branding without interrupting onboarding for a restart", {
           voiceover: vo[1],
           action: async () => {
             await ctx.clickText("Continue to workspace", { timeoutMs: 10_000 });
-            await ctx.waitForText("Preparing workspace identity", { timeoutMs: 10_000 });
-            await ctx.waitFor("document.body.innerText.trim() !== 'Preparing workspace'", {
-              timeoutMs: 45_000,
-              label: "branding preparation page visible",
-            });
+            await ctx.waitFor("location.hash.includes('/session')", { timeoutMs: 45_000, label: "workspace session route" });
             await ctx.waitFor(`(() => {
               const overlay = document.querySelector('[role="status"][aria-live="polite"]');
               return !overlay || getComputedStyle(overlay).opacity === '0';
-            })()`, { timeoutMs: 45_000, label: "boot overlay hidden during branding preparation" });
+            })()`, { timeoutMs: 45_000, label: "boot overlay hidden in workspace" });
           },
           assert: async () => {
-            await ctx.expectText("Preparing workspace identity");
+            await ctx.expectNoText("Restart JuggleWork");
+            await ctx.expectNoText("Continue without restarting");
+            ctx.assert(await ctx.eval("window.__juggleworkUpdateDownloadedForOnboarding === false"), "Onboarding unexpectedly staged an update for a branding restart.");
+            ctx.assert(await ctx.eval("window.__juggleworkOnboardingInstallCalled === false"), "Onboarding unexpectedly installed an update.");
             const config = await ctx.eval(`(() => {
               const suffix = '::' + ${JSON.stringify(ctx.org.id)};
               const key = Object.keys(localStorage).find((candidate) => candidate.startsWith('jugglework.den.desktopConfig:') && candidate.endsWith(suffix));
@@ -199,80 +196,18 @@ export default {
             })()`);
             ctx.assert(config.brandAppName === "Acme Work", "Fresh desktop config did not cache the branded app name.");
             ctx.assert(typeof config.brandIconUrl === "string", "Fresh desktop config did not cache the app icon.");
-          },
-          screenshot: {
-            name: "brand-identity-ready",
-            requireText: ["Preparing workspace identity", "Preparing workspace..."],
-          },
-        });
-      },
-    },
-    {
-      name: "Update staged",
-      run: async (ctx) => {
-        await ctx.prove("An eligible application update is downloaded before restart is offered", {
-          voiceover: vo[2],
-          action: async () => {
-            await ctx.waitForText("Workspace name is ready", { timeoutMs: 60_000 });
-          },
-          assert: async () => {
-            ctx.assert(await ctx.eval("window.__juggleworkUpdateDownloadedForOnboarding === true"), "The update was not downloaded.");
-            await ctx.expectText("Application update downloaded");
-          },
-          screenshot: {
-            name: "application-update-downloaded",
-            requireText: ["Application update downloaded", "Restart JuggleWork"],
-          },
-        });
-      },
-    },
-    {
-      name: "One restart choice",
-      run: async (ctx) => {
-        await ctx.prove("The member gets one clear restart choice without being trapped", {
-          voiceover: vo[3],
-          action: async () => {
-            await ctx.clickText("Why restart?", { selector: "summary", timeoutMs: 10_000 });
-          },
-          assert: async () => {
-            await ctx.expectText("Restart JuggleWork");
-            await ctx.expectText("Continue without restarting");
-            await ctx.expectText("the application name your operating system reads");
-          },
-          screenshot: {
-            name: "one-restart-choice",
-            requireText: ["Restart JuggleWork", "Continue without restarting", "the application name your operating system reads"],
-          },
-        });
-      },
-    },
-    {
-      name: "Direct workspace resume",
-      run: async (ctx) => {
-        await ctx.prove("The coordinated restart resumes directly into the selected branded workspace", {
-          voiceover: vo[4],
-          action: async () => {
-            await ctx.clickText("Restart JuggleWork", { timeoutMs: 10_000 });
-            await ctx.waitFor("window.__juggleworkOnboardingInstallCalled === true", {
-              timeoutMs: 10_000,
-              label: "coordinated updater install",
-            });
-            await ctx.eval("location.reload()");
-            await ctx.waitFor("Boolean(window.__juggleworkControl)", { timeoutMs: 45_000, label: "app after restart" });
-            await ctx.waitFor("location.hash.includes('/session')", { timeoutMs: 45_000, label: "workspace session route" });
-          },
-          assert: async () => {
-            await ctx.expectNoText("Choose your organization");
-            await ctx.expectNoText("Workspace name is ready");
+            const bootstrap = await ctx.eval("window.__JUGGLEWORK_ELECTRON__.invokeDesktop('getDesktopBootstrapConfig')", { awaitPromise: true });
+            ctx.assert(bootstrap.brandAppName === config.brandAppName, "The name was not saved for the next launch.");
+            ctx.assert(bootstrap.brandIconUrl === config.brandIconUrl, "The icon URL was not saved for the next launch.");
             ctx.assert(
               await ctx.eval("localStorage.getItem('jugglework.den.brandingRestartResume') === null"),
-              "The one-shot restart resume marker was not consumed.",
+              "Onboarding unexpectedly wrote a restart resume marker.",
             );
             await new Promise((resolve) => ctx.brandingServer.close(resolve));
           },
           screenshot: {
-            name: "workspace-after-one-restart",
-            rejectText: ["Choose your organization", "Workspace name is ready"],
+            name: "workspace-without-branding-restart",
+            rejectText: ["Choose your organization", "Restart JuggleWork"],
             hashIncludes: "/session",
           },
         });

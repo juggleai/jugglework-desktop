@@ -88,6 +88,8 @@ On Windows, JuggleWork briefly removes the live taskbar button, stages the new i
 
 ## Relaunch and offline behavior
 
+On Windows and macOS, signing in does not prompt you to restart for organization branding. JuggleWork applies what it can to the running app and lets the next normal launch finish any deferred branding changes. Software updates can still ask you to restart to finish installation.
+
 After the first successful download, the desktop caches a normalized PNG and, on Windows, a multi-resolution ICO. A relaunch applies that cached identity before the first window becomes visible. The branded icon therefore survives a desktop restart and can appear while Den is temporarily unreachable.
 
 Windows also creates or replaces a per-user `JuggleWork Organization` Start Menu shortcut with the same AppUserModelID and icon. This does not require administrator access. Microsoft uses the AppUserModelID and [`RelaunchIconResource`](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-appusermodel-relaunchiconresource) to associate taskbar grouping, pinning, relaunch information, and the icon. See Microsoft's [Application User Model ID guidance](https://learn.microsoft.com/en-us/windows/win32/shell/appids) for the underlying Windows behavior.
