@@ -38,6 +38,7 @@ import {
   filterProviderList,
 } from "../../../../app/utils/providers";
 import { getReactQueryClient } from "../../../infra/query-client";
+import { beginPickerPreview, clearPickerPreview, reconcilePickerPreviewGrants } from "../../../infra/model-picker-preview";
 import { cloudGroupCatalogKey, ensureProviderListQuery, removeDeletedProviderFromQueries, restoreRecreatedProvider, writePersistedCloudGroupCatalog } from "../../../infra/provider-list-query";
 import { confirmManagedProviderScope, isManagedProviderAuthorityRejected, managedProviderConfirmationCurrent, managedProviderEpoch, managedProviderHost, notifyManagedProviderCatalogChanged } from "../../../../app/lib/managed-provider-scope";
 import type { JuggleWorkServerStoreSnapshot } from "../jugglework-server-store";
@@ -1126,6 +1127,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
         if (getCloudOrgProvidersKey() !== loadKey) {
           return supportedProviders;
         }
+        reconcilePickerPreviewGrants(supportedProviders);
         mutateState((current) => ({
           ...current,
           cloudOrgProviders: supportedProviders,
@@ -1137,6 +1139,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       })
       .catch((error) => {
         if (getCloudOrgProvidersKey() === loadKey) {
+          clearPickerPreview();
           if (shouldClearCloudOrgProvidersAfterFailure(cloudOrgProvidersContextKey, contextKey)) {
             setStateField("cloudOrgProviders", []);
             cloudOrgProvidersContextKey = contextKey;
@@ -2245,6 +2248,8 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       throw new Error("This cloud provider has not been imported into the workspace.");
     }
 
+    clearPickerPreview();
+
     try {
       await cleanupCloudProviderIndependently({
         mirror: async () => {
@@ -2603,12 +2608,14 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     const catalogKey = cloudGroupCatalogKey();
     const hideManagedCatalog = () => {
       if (epoch !== managedProviderEpoch()) return;
+      clearPickerPreview();
       getReactQueryClient().setQueryData(catalogKey, []);
       writePersistedCloudGroupCatalog(null);
       notifyManagedProviderCatalogChanged();
     };
     const fenceRejectedAuthority = async (revision: string, error: unknown) => {
       if (!managedProviderConfirmationCurrent(epoch) || !isManagedProviderAuthorityRejected(error)) return;
+      clearPickerPreview();
       const { revision: fenced } = await host.fenceManagedProviderAuthority(revision);
       if (fenced) hideManagedCatalog();
     };
@@ -2658,6 +2665,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     if (ownerAction !== "keep") {
       writeWorkspaceCloudStateOwner(target.juggleworkWorkspaceId, currentOwnerId);
     }
+    const publishPreview = beginPickerPreview(host.baseUrl);
     const liveProviders = await refreshCloudOrgProviders({ force: true }).catch(async (error) => {
       assertCurrentAuthority();
       await fenceRejectedAuthority(authorityId, error);
@@ -2863,6 +2871,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     const enabledGroupIds = liveProviders.map(getCloudManagedProviderId);
     getReactQueryClient().setQueryData(catalogKey, enabledGroupIds);
     writePersistedCloudGroupCatalog(enabledGroupIds);
+    publishPreview(liveProviders, finalInventory);
     notifyManagedProviderCatalogChanged();
     return true;
   }

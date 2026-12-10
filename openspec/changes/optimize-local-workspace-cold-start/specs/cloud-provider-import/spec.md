@@ -17,3 +17,18 @@ Desktop SHALL treat an imported cloud provider as applied only when the engine p
 #### Scenario: A provider is connected outside a sync
 - **WHEN** a user or repair flow connects a single cloud provider outside the batched sync
 - **THEN** Desktop disposes the engine and marks the reload as before
+
+## ADDED Requirements
+
+### Requirement: New local workspaces prefetch their own model inventory
+Desktop SHALL request the new workspace's model inventory in the background once its connection is available. The session picker SHALL reuse that workspace-scoped query without treating a pending request as an empty inventory.
+
+#### Scenario: The target inventory is still loading
+- **WHEN** a new workspace has no inventory response yet
+- **THEN** the picker shows a loading state and MAY preview permitted organization model names from the same authenticated scope and server
+- **AND** preview entries are read-only and do not authorize selection or task submission
+
+#### Scenario: The target inventory arrives
+- **WHEN** the new workspace returns its own inventory
+- **THEN** the picker uses that inventory rather than supplementing it with preview entries
+- **AND** loading failures are distinguished from a verified empty list

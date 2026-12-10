@@ -9,6 +9,7 @@ import { getMcpServerName, SUGGESTED_PLUGINS, type McpDirectoryInfo } from "@/ap
 import type { EnablementContext } from "@/app/enablement";
 import { createClient, unwrap } from "@/app/lib/opencode";
 import { createLocalWorkspaceForRuntime } from "@/app/lib/local-workspace-create";
+import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import {
   createJuggleWorkServerClient,
   isLoopbackJuggleWorkServerUrl,
@@ -1172,7 +1173,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     toast.error(error instanceof Error ? error.message : t("app.unknown_error"));
   }, []);
   const handleModelPickerOpen = useCallback(() => {
-    void providerAuthStore.runCloudProviderSync("model_picker_open");
+    return providerAuthStore.runCloudProviderSyncForReadiness("model_picker_open");
   }, [providerAuthStore]);
   const modelPicker = useModelPicker({
     client: opencodeClient,
@@ -2796,11 +2797,12 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       if (!juggleworkClient) {
         throw new Error("JuggleWork server is unavailable. Start or reconnect the server before creating a workspace.");
       }
-      await createLocalWorkspaceForRuntime(juggleworkClient, {
+      const created = await createLocalWorkspaceForRuntime(juggleworkClient, {
         folderPath: folder,
         name: workspaceName,
         preset,
       });
+      void prefetchCreatedWorkspaceProviders(created.workspace, { baseUrl, token });
       setCreateWorkspaceOpen(false);
       await refreshRouteState();
     } catch (error) {
@@ -3743,6 +3745,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       <ModelPickerModal
         open={modelPicker.open}
         options={modelPicker.options}
+        loadState={modelPicker.loadState}
+        preview={modelPicker.preview?.filter(row => !disabledProviders.includes(row.providerID))}
         query={modelPicker.query}
         setQuery={modelPicker.setQuery}
         target="default"

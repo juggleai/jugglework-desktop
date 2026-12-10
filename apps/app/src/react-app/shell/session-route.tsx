@@ -15,6 +15,7 @@ import type {
 
 import { captureAnalyticsEvent } from "@/app/lib/analytics";
 import { createLocalWorkspaceForRuntime } from "@/app/lib/local-workspace-create";
+import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import { buildDiagnosticsBundleJson } from "@/app/lib/diagnostics-bundle";
 import { downloadTextAsFile } from "@/app/lib/download";
 import { createClient, unwrap } from "@/app/lib/opencode";
@@ -1003,8 +1004,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     setProviderConnectedIds,
     setDisabledProviderIds,
   });
-  const handleModelPickerOpen = useCallback(() => {
-    void refreshCloudProviderReadiness("model_picker_open");
+  const handleModelPickerOpen = useCallback(async () => {
+    return Boolean(await refreshCloudProviderReadiness("model_picker_open"));
   }, [refreshCloudProviderReadiness]);
   const modelPicker = useModelPicker({
     client: opencodeClient,
@@ -1371,6 +1372,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         modelPicker.setOpen(true);
       },
       modelPickerOpen: modelPicker.compactOpen,
+      modelPickerSyncState: modelPicker.syncState,
+      modelPickerDisabledProviders: disabledProviderIds,
       modelUnavailable: selectedModelUnavailable && !replacement,
       promptSuggestionsProviderReady: !loading && providerListQuery.isSuccess && Boolean(activeModel) &&
         !selectedModelUnavailable && isManagedModelReady(activeModel),
@@ -1383,9 +1386,6 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       ),
       onModelPickerOpenChange: (open: boolean) => {
         modelPicker.setCompactOpen(open);
-        if (open) {
-          void refreshCloudProviderReadiness("model_picker_open");
-        }
       },
       onModelChange: (model: ModelRef) => {
         applyModelSelection(model, selectedSessionId);
@@ -1420,9 +1420,6 @@ export function SessionRoute(props: SessionRouteProps = {}) {
           onModelPickerOpenChange: (open: boolean) => {
             setModelPickerSessionId(open ? paneSessionId : null);
             modelPicker.setCompactOpen(open);
-            if (open) {
-              void refreshCloudProviderReadiness("model_picker_open");
-            }
           },
           onModelClick: () => {
             setModelPickerSessionId(paneSessionId);
@@ -1627,7 +1624,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     loading,
     providerListQuery.isSuccess,
     modelPicker.compactOpen,
-    refreshCloudProviderReadiness,
+    modelPicker.syncState,
+    disabledProviderIds,
     handleOpenSettings,
     hasUsableModel,
     handleApplyEnvironmentChanges,
@@ -2392,12 +2390,17 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       // engine-less (it only spawns OpenCode at boot when a workspace already
       // exists), so sessions would hang forever. This boots the engine when
       // it isn't running, same as the old /welcome flow did.
-      if (targetWorkspace && isDesktopRuntime()) {
-        await ensureDesktopLocalJuggleWorkConnection({
+      if (isDesktopRuntime()) {
+        const info = await ensureDesktopLocalJuggleWorkConnection({
           route: "session",
           workspace: targetWorkspace,
           allWorkspaces: list.workspaces,
         }).catch(() => undefined);
+        if (info) void prefetchCreatedWorkspaceProviders(targetWorkspace, {
+          baseUrl: info.baseUrl, token: info.ownerToken?.trim() || info.clientToken,
+        });
+      } else {
+        void prefetchCreatedWorkspaceProviders(targetWorkspace, { baseUrl, token });
       }
       setCreateWorkspaceOpen(false);
       // Mark onboarding complete so the /welcome redirect never fires again.
@@ -2421,7 +2424,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     } finally {
       setCreateWorkspaceBusy(false);
     }
-  }, [client, local, navigateToWorkspaceSession, refreshRouteState]);
+  }, [baseUrl, token, client, local, navigateToWorkspaceSession, refreshRouteState]);
 
   const createWorkspaceControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "workspace.create",
@@ -2911,7 +2914,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     <ModelPickerModal
       open={modelPicker.open}
       options={modelPicker.options}
-
+      loadState={modelPicker.loadState}
+      preview={modelPicker.preview}
       query={modelPicker.query}
       setQuery={modelPicker.setQuery}
       subtitle={selectedModelUnavailable ? t("model_picker.unavailable_subtitle") : undefined}

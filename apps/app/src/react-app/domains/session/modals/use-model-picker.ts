@@ -6,6 +6,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { parseNormalizedModelCapabilities } from "@jugglework/types/media-generation";
 import { isDesktopModelBlocked } from "@/app/cloud/desktop-app-restrictions";
+import { readDenSettings } from "@/app/lib/den";
+import { managedProviderSwitchPending, useManagedProviderEpoch } from "@/app/lib/managed-provider-scope";
+import { pickerLoadState, type PickerLoadState } from "./model-picker-status";
+import { usePickerPreview } from "@/react-app/infra/model-picker-preview";
 import type { Client, ModelOption } from "@/app/types";
 import {
   useCheckDesktopRestriction,
@@ -26,7 +30,7 @@ export type UseModelPickerInput = {
   baseUrl: string;
   workspaceRoot: string;
   /** Called when the picker opens so callers can reconcile remote assignments. */
-  onOpen?: () => void;
+  onOpen: () => Promise<boolean>;
   /** Optional: surface option-load failures (settings shows a toast; the session route stays silent). */
   onLoadError?: (error: unknown) => void;
   /**
@@ -47,7 +51,7 @@ export function useModelPicker(input: UseModelPickerInput) {
   const allowedModels = useDesktopAllowedModels();
 
   const [open, setOpenState] = useState(false);
-  const [compactOpen, setCompactOpen] = useState(false);
+  const [compactOpen, setCompactOpenState] = useState(false);
   const [query, setQuery] = useState("");
   // Provider IDs that were just added — used to highlight them as
   // "Recently added" in the model picker even after they've been
@@ -59,12 +63,33 @@ export function useModelPicker(input: UseModelPickerInput) {
     directory: workspaceRoot || undefined,
     enabled: open,
   });
+  const epoch = useManagedProviderEpoch();
+  const syncScope = useMemo(() => ({ client, baseUrl, workspaceRoot, epoch, onOpen }),
+    [client, baseUrl, workspaceRoot, epoch, onOpen]);
+  const [completed, setCompleted] = useState<{ scope: typeof syncScope; state: PickerLoadState } | null>(null);
+  const setCompactOpen = useCallback((nextOpen: boolean) => {
+    if (!nextOpen) setCompleted(null);
+    setCompactOpenState(nextOpen);
+  }, []);
   const setOpen = useCallback((nextOpen: boolean) => {
+    if (!nextOpen) setCompleted(null);
     setOpenState(nextOpen);
-    if (nextOpen) {
-      onOpen?.();
-    }
-  }, [onOpen]);
+  }, []);
+  useEffect(() => {
+    if ((!open && !compactOpen) || !client || managedProviderSwitchPending()) return;
+    let active = true;
+    const settings = readDenSettings();
+    const expectsCloud = Boolean(settings.authToken?.trim() && settings.activeOrgId?.trim());
+    void onOpen().then((confirmed) => {
+      if (active) setCompleted({ scope: syncScope, state: confirmed || !expectsCloud ? "ready" : "error" });
+    }, () => {
+      if (active) setCompleted({ scope: syncScope, state: "error" });
+    });
+    return () => { active = false; };
+  }, [open, compactOpen, client, onOpen, syncScope]);
+  const syncState = completed?.scope === syncScope ? completed.state : "loading";
+  const preview = usePickerPreview({ endpoint: baseUrl, allowedModels, checkRestriction: checkDesktopRestriction,
+    waiting: open && Boolean(client && workspaceRoot) && providerListQuery.status === "pending" && syncState !== "error" });
 
   // Open model picker when the global toast's "Pick a new default?" is clicked
   useEffect(() => {
@@ -193,6 +218,9 @@ export function useModelPicker(input: UseModelPickerInput) {
     query,
     setQuery,
     options,
+    preview,
+    syncState,
+    loadState: pickerLoadState(providerListQuery, syncState),
     setRecentProviderIds,
   };
 }

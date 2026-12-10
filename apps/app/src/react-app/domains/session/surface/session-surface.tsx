@@ -243,6 +243,8 @@ export type SessionSurfaceProps = {
   modelLabel: string;
   onModelClick: () => void;
   modelPickerOpen: boolean;
+  modelPickerDisabledProviders?: readonly string[];
+  modelPickerSyncState?: import("../modals/model-picker-status").PickerLoadState;
   modelUnavailable?: boolean;
   promptSuggestionsProviderReady?: boolean;
   taskSubmissionDisabled?: boolean;
@@ -2960,6 +2962,8 @@ export function SessionSurface(props: SessionSurfaceProps) {
         modelUnavailable={Boolean(props.modelUnavailable)}
         statusLabel={statusLabel(snapshot ?? undefined, chatStreaming)}
         modelPickerOpen={props.modelPickerOpen}
+        modelPickerDisabledProviders={props.modelPickerDisabledProviders}
+        modelPickerSyncState={props.modelPickerSyncState}
         selectedModel={props.selectedModel}
         contextUsageMessages={snapshot?.messages ?? []}
         contextUsageTranscript={contextEstimationMessages}

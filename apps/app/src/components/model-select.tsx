@@ -37,6 +37,9 @@ import { isDesktopModelBlocked } from "@/app/cloud/desktop-app-restrictions";
 import { openModelPickerEvent } from "@/react-app/shell/new-providers-listener";
 import { newProvidersEvent } from "@/app/lib/provider-events";
 import { t } from "@/i18n";
+import { ModelPreviewList } from "./model-preview-list";
+import { usePickerPreview } from "@/react-app/infra/model-picker-preview";
+import { pickerLoadState, pickerStatusMessage, type PickerLoadState } from "@/react-app/domains/session/modals/model-picker-status";
 
 function getProviderDisplayName(providerId: string) {
   return providerId
@@ -46,17 +49,20 @@ function getProviderDisplayName(providerId: string) {
     .join(" ");
 }
 
-function useModelOptions(open: boolean, fileWindow: boolean) {
+function useModelOptions(open: boolean, fileWindow: boolean, syncState: PickerLoadState) {
   const { client, opencodeBaseUrl, selectedWorkspaceRoot } = useWorkspace();
   const checkDesktopRestriction = useCheckDesktopRestriction();
   const allowedModels = useDesktopAllowedModels();
 
-  const { data, refetch } = useProviderListQuery({
+  const query = useProviderListQuery({
     client,
     baseUrl: opencodeBaseUrl,
     directory: selectedWorkspaceRoot,
     enabled: Boolean(client),
   });
+  const { data, refetch } = query;
+  const preview = usePickerPreview({ endpoint: opencodeBaseUrl, allowedModels, checkRestriction: checkDesktopRestriction,
+    waiting: open && !fileWindow && Boolean(client && selectedWorkspaceRoot) && query.status === "pending" && syncState !== "error" });
 
   React.useEffect(() => {
     if (!open || !client) return;
@@ -83,7 +89,7 @@ function useModelOptions(open: boolean, fileWindow: boolean) {
   //     catalog the connected cloud supports. Providers the user declared in
   //     their own OpenCode config are exempt (the catalog cannot list them)
   //     and fall under `allowCustomProviders` instead.
-  return React.useMemo(() => {
+  const modelOptions = React.useMemo(() => {
     const restrictToCloud = checkDesktopRestriction({
       restriction: "allowCustomProviders",
     });
@@ -130,6 +136,7 @@ function useModelOptions(open: boolean, fileWindow: boolean) {
       return true;
     });
   }, [allowedModels, checkDesktopRestriction, pickerProviders]);
+  return { modelOptions, preview, loadState: pickerLoadState(query, client ? syncState : "loading") };
 }
 
 type ModelSelectModelItem = {
@@ -176,6 +183,8 @@ function isSameModel(a: ModelRef, b: ModelRef) {
 }
 
 interface ModelSelectProps {
+  disabledProviderIds?: readonly string[];
+  syncState?: PickerLoadState;
   restrictedHost?: boolean;
   open: boolean;
   value: ModelRef;
@@ -187,6 +196,8 @@ interface ModelSelectProps {
 
 export function ModelSelect({
   restrictedHost = false,
+  disabledProviderIds,
+  syncState = "ready",
   open,
   value,
   onOpenChange,
@@ -196,7 +207,7 @@ export function ModelSelect({
 }: ModelSelectProps) {
   const [search, setSearch] = React.useState("");
   const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const modelOptions = useModelOptions(open, restrictedHost);
+  const { modelOptions, preview, loadState } = useModelOptions(open, restrictedHost, syncState);
 
   const focusSearchInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -227,6 +238,7 @@ export function ModelSelect({
   );
 
   const groups = React.useMemo(() => groupByProvider(modelOptions), [modelOptions]);
+  const message = pickerStatusMessage(loadState, groups.length, search);
 
   const handleSelect = (option: ModelOption) => {
     onChange({ providerID: option.providerID, modelID: option.modelID });
@@ -280,7 +292,9 @@ export function ModelSelect({
               placeholder={t("model_picker.search_placeholder")}
             />
           </CommandHeader>
-          <CommandEmpty>{t("model_picker.no_results")}</CommandEmpty>
+          {loadState === "ready" ? (
+            <CommandEmpty>{t(search.trim() ? "model_picker.no_results" : "model_picker.no_models_available")}</CommandEmpty>
+          ) : message && <div role="status" className="px-3 py-2 text-xs text-muted-foreground">{t(message)}</div>}
           <CommandList>
             {(group: ModelSelectGroup) => (
               <CommandGroup
@@ -326,6 +340,7 @@ export function ModelSelect({
               </CommandGroup>
             )}
           </CommandList>
+          <ModelPreviewList rows={preview.filter(row => !disabledProviderIds?.includes(row.providerID))} query={search} />
           {/* Link to full model picker */}
           {!restrictedHost && <div className="border-t border-border px-2 py-1.5">
             <div className="flex items-center gap-1">

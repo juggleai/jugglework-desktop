@@ -9,12 +9,12 @@ import {
   workspaceCreateRemote,
   workspaceSetRuntimeActive,
   workspaceSetSelected,
-  type WorkspaceInfo,
   type WorkspaceList,
 } from "../../app/lib/desktop";
 import { isDesktopRuntime } from "../../app/utils";
 import { createClient, unwrap } from "../../app/lib/opencode";
-import { createLocalWorkspaceForRuntime } from "../../app/lib/local-workspace-create";
+import { createLocalWorkspaceForRuntime, type LocalWorkspaceCreateResult } from "../../app/lib/local-workspace-create";
+import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import { useLocal } from "../kernel/local-provider";
 import { usePlatform } from "../kernel/platform";
 import { WelcomePage } from "../domains/onboarding/welcome-page";
@@ -172,7 +172,7 @@ export function WelcomeRoute() {
       dispatch({ type: "create:start" });
       try {
         const workspaceName = folderNameFromPath(folder);
-        let list: WorkspaceList | null = null;
+        let created: LocalWorkspaceCreateResult | null = null;
         let sessionBaseUrl = "";
         let sessionToken = "";
         try {
@@ -184,23 +184,21 @@ export function WelcomeRoute() {
               token: resolvedToken || undefined,
               hostToken: resolvedHostToken || undefined,
             });
-            const created = await createLocalWorkspaceForRuntime(juggleworkClient, {
+            created = await createLocalWorkspaceForRuntime(juggleworkClient, {
               folderPath: folder,
               name: workspaceName,
               preset: "starter",
             });
-            list = created.list;
             sessionBaseUrl = normalizedBaseUrl;
             sessionToken = resolvedToken;
           }
         } catch {
-          list = null;
+          created = null;
         }
-        if (!list) {
+        if (!created) {
           throw new Error("JuggleWork server is unavailable. Start or reconnect the server before creating a workspace.");
         }
-        const targetWorkspaceId = list.activeId || list.selectedId || list.workspaces[list.workspaces.length - 1]?.id || "";
-        const targetWorkspace = list.workspaces.find((workspace: WorkspaceInfo) => workspace.id === targetWorkspaceId) ?? null;
+        const { workspaceId: targetWorkspaceId, workspace: targetWorkspace, list } = created;
         let targetSessionId: string | null = null;
         if (targetWorkspaceId) {
           writeActiveWorkspaceId(targetWorkspaceId);
@@ -218,6 +216,7 @@ export function WelcomeRoute() {
           }
         }
         if (targetWorkspaceId && sessionBaseUrl && sessionToken) {
+          void prefetchCreatedWorkspaceProviders(targetWorkspace, { baseUrl: sessionBaseUrl, token: sessionToken });
           try {
             const workspacePath = targetWorkspace?.path?.trim() || folder;
             const session = unwrap(await createClient(

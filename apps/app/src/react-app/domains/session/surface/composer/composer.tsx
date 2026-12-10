@@ -198,6 +198,8 @@ export type ComposerProps = {
   modelUnavailable?: boolean;
   statusLabel: string;
   modelPickerOpen: boolean;
+  modelPickerDisabledProviders?: readonly string[];
+  modelPickerSyncState?: import("../../modals/model-picker-status").PickerLoadState;
   selectedModel: ModelRef;
   /** 当前会话的原始消息，用于读取引擎返回的真实 token 计量。 */
   contextUsageMessages: JuggleWorkSessionMessage[];
@@ -2092,6 +2094,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                   <ModelSelect
                     restrictedHost={props.restrictedHost}
                     open={props.modelPickerOpen}
+                    disabledProviderIds={props.modelPickerDisabledProviders}
+                    syncState={props.modelPickerSyncState}
                     value={props.selectedModel}
                     onOpenChange={props.onModelPickerOpenChange}
                     onChange={(model) => {
