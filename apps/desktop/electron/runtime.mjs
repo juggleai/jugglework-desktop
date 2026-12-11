@@ -67,12 +67,17 @@ export function prioritizeWorkspacePaths(preferredPath, workspacePaths = []) {
 export function resolveJuggleWorkServerConfigPath(env = process.env) {
   const override = String(env.JUGGLEWORK_SERVER_CONFIG ?? "").trim();
   if (override) return path.resolve(override);
+  const xdgConfigHome = String(env.XDG_CONFIG_HOME ?? "").trim();
+  // The embedded server keeps runtime state beside server.json. Dev mode
+  // supplies an isolated config home; don't fall back to the production state on Windows.
+  if (env.JUGGLEWORK_DEV_MODE === "1" && xdgConfigHome) {
+    return path.join(xdgConfigHome, "jugglework", "server.json");
+  }
   if (process.platform === "win32") {
     const appData = String(env.APPDATA ?? "").trim();
     const root = appData || path.join(os.homedir(), "AppData", "Roaming");
     return path.join(root, "jugglework", "server.json");
   }
-  const xdgConfigHome = String(env.XDG_CONFIG_HOME ?? "").trim();
   const root = xdgConfigHome || path.join(os.homedir(), ".config");
   return path.join(root, "jugglework", "server.json");
 }

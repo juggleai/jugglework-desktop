@@ -600,6 +600,23 @@ describe("resolveJuggleWorkServerConfigPath", () => {
       "/tmp/xdg/jugglework/server.json",
     );
   });
+
+  it("uses the isolated config home for development even when APPDATA is set", () => {
+    const home = path.join(os.tmpdir(), "jugglework-dev-config");
+    assert.equal(
+      resolveJuggleWorkServerConfigPath({ JUGGLEWORK_DEV_MODE: "1", APPDATA: os.tmpdir(), XDG_CONFIG_HOME: home }),
+      path.join(home, "jugglework", "server.json"),
+    );
+  });
+
+  it("keeps the Windows production config in APPDATA", () => {
+    if (process.platform !== "win32") return;
+    const appData = os.tmpdir();
+    assert.equal(
+      resolveJuggleWorkServerConfigPath({ JUGGLEWORK_DEV_MODE: "0", APPDATA: appData, XDG_CONFIG_HOME: path.join(appData, "xdg") }),
+      path.join(appData, "jugglework", "server.json"),
+    );
+  });
 });
 
 describe("snapshotEngineState", () => {
