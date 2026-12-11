@@ -139,9 +139,15 @@ export function registerProviderAuthRoutes(options: RegisterProviderAuthRoutesOp
     return jsonResponse({ id: active.id });
   });
   addRoute(routes, "PUT", "/workspace/:id/managed-provider-readiness", "host-token", async (ctx) => {
-    const { authorityId, ready } = await readJsonBody(ctx.request);
+    const { authorityId, ready, providerIds } = await readJsonBody(ctx.request);
+    if (providerIds !== undefined && (ready !== false || !Array.isArray(providerIds) ||
+      !providerIds.length || !providerIds.every((id) => typeof id === "string" && id.trim()))) {
+      throw new ApiError(400, "invalid_managed_provider_readiness", "Provider suspension requires provider IDs and ready=false");
+    }
     if (typeof authorityId !== "string" || typeof ready !== "boolean" || !config.workspaces.some((ws) => ws.id === ctx.params.id && ws.workspaceType !== "remote") ||
-      !authority.setWorkspaceReady(authorityId, ctx.params.id, ready)) {
+      !(Array.isArray(providerIds)
+        ? authority.suspendWorkspaceProviders(authorityId, ctx.params.id, providerIds)
+        : authority.setWorkspaceReady(authorityId, ctx.params.id, ready))) {
       throw new ApiError(409, "stale_managed_provider_authority", "Managed provider scope changed");
     }
     return jsonResponse({ ok: true });

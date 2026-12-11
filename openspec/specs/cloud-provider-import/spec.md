@@ -59,7 +59,12 @@ Desktop SHALL keep Cloud-managed model discovery and new requests scoped to the 
 #### Scenario: Background refresh for a verified workspace
 - **WHEN** provider synchronization refreshes an already verified, unchanged account, organization and workspace
 - **THEN** the existing verified grants remain usable during the refresh
-- **AND** a confirmed authorization rejection or a changed or withdrawn existing grant is fenced before further reconciliation
+- **AND** a confirmed session authorization rejection invalidates all grants in that session before further reconciliation
+
+#### Scenario: One provider changes during a verified workspace refresh
+- **WHEN** Cloud reports that an existing managed provider has changed or been withdrawn under the same verified session and organization
+- **THEN** Desktop suspends that provider before further reconciliation
+- **AND** requests through other verified providers in the workspace remain authorized
 
 ### Requirement: Desktop recognizes both managed router generations
 Desktop SHALL recognize `managedIdentity=jwork_router` as the canonical managed routing identity and SHALL recognize the legacy `juggle_router` managed discriminator when the canonical field is absent.

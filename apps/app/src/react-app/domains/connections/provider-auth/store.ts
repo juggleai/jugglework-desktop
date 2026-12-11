@@ -2673,17 +2673,17 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     });
     assertCurrentAuthority();
     const liveProviderMap = new Map(liveProviders.map((provider) => [provider.id, provider]));
-    // Keep a verified, unchanged workspace available during background reads.
-    // Once Den confirms a change to an existing grant, fence before any
-    // inventory read or write so old imports cannot authorize further calls.
-    if (Object.values(importedProviders).some((imported) => {
+    // Suspend changed or withdrawn providers before any inventory read or write.
+    // Requests using other confirmed providers can continue during reconciliation.
+    const suspendedProviderIds = Object.values(importedProviders).filter((imported) => {
       const live = liveProviderMap.get(imported.cloudProviderId);
       return !live || imported.authorityId !== authorityId ||
         isCloudProviderOutOfSync(live, imported, settings.activeOrgId);
-    })) {
-      await host.setManagedProviderReadiness(workspaceId, authorityId, false);
-      hideManagedCatalog();
+    }).map((imported) => imported.providerId);
+    if (suspendedProviderIds.length > 0) {
+      await host.setManagedProviderReadiness(workspaceId, authorityId, false, suspendedProviderIds);
       assertCurrentAuthority();
+      notifyManagedProviderCatalogChanged();
     }
     // The import baseline only says that we *previously* wrote a cloud
     // provider. It is not proof that its runtime config block still exists:

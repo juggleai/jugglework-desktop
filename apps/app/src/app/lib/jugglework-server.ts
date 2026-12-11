@@ -2457,8 +2457,8 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
     fenceManagedProviderAuthority: (revision?: string) => requestJson<{ revision: string | null }>(baseUrl, `/managed-provider-authority${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`, { hostToken, method: "DELETE", timeoutMs: timeouts.config }),
     confirmManagedProviderAuthority: (input: { revision: string; deployment: string; userId: string; organizationId: string; session: string }) =>
       requestJson<{ id: string }>(baseUrl, "/managed-provider-authority", { hostToken, method: "PUT", body: input, timeoutMs: timeouts.config }),
-    setManagedProviderReadiness: (workspaceId: string, authorityId: string, ready: boolean) =>
-      requestJson<{ ok: boolean }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-readiness`, { hostToken, method: "PUT", body: { authorityId, ready }, timeoutMs: timeouts.config }),
+    setManagedProviderReadiness: (workspaceId: string, authorityId: string, ready: boolean, providerIds?: string[]) =>
+      requestJson<{ ok: boolean }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-readiness`, { hostToken, method: "PUT", body: { authorityId, ready, providerIds }, timeoutMs: timeouts.config }),
     managedProviderInventory: (workspaceId: string) =>
       requestJson<import("@opencode-ai/sdk/v2/client").ProviderListResponse>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-inventory`, { hostToken, timeoutMs: timeouts.config }),
     // TIPS: 这是 GitHub 事件触发自动化 resolveAuth 的真实生产落点——apps/server 自己

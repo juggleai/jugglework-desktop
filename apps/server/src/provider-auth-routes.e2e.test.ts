@@ -148,7 +148,8 @@ describe("workspace provider auth routes", () => {
     const providerConfig = { npm: "@ai-sdk/openai-compatible", env: [cloudGatewayCredentialEnvName(id)], options: { baseURL: gateway }, models: { chat: {} } };
     const put = (url: string, body: unknown, headers = hostHeaders()) => fetch(url, { method: "PUT", headers, body: JSON.stringify(body) });
     const confirm = (revision: string, organizationId: string) => put(authority, { revision, deployment: "https://cloud.example.test/jwork/api", userId: "user", organizationId, session: "a".repeat(64) });
-    const ready = (authorityId: string, isReady: boolean) => put(`${prefix}/managed-provider-readiness`, { authorityId, ready: isReady });
+    const ready = (authorityId: string, isReady: boolean, providerIds?: string[]) =>
+      put(`${prefix}/managed-provider-readiness`, { authorityId, ready: isReady, providerIds });
     const visible = async (expected: unknown[]) => {
       const response = await fetch(`${prefix}/opencode/provider`, { headers: client });
       expect(response.status).toBe(200);
@@ -183,7 +184,16 @@ describe("workspace provider auth routes", () => {
     const activeList = [local, { id, models: { chat: {} } }];
     await visible(activeList);
     expect(await allowed()).toBe(true);
+    expect((await ready(firstId, false, ["lpr_unrelated"])).status).toBe(200);
+    await visible(activeList);
+    expect(await allowed()).toBe(true);
     expect((await submit("message", { model: { providerID: id, modelID: "chat" }, parts: [] })).status).toBe(200);
+    expect((await ready(firstId, false, [id])).status).toBe(200);
+    await visible([local]);
+    expect(await allowed()).toBe(false);
+    expect((await submit("message", { model: { providerID: id, modelID: "chat" }, parts: [] })).status).toBe(403);
+    expect((await ready(firstId, true)).status).toBe(200);
+    expect(await allowed()).toBe(true);
     expect((await ready(firstId, false)).status).toBe(200);
     await visible([local]);
     expect(await allowed()).toBe(false);
@@ -203,6 +213,7 @@ describe("workspace provider auth routes", () => {
 
     const orgRevision = await fence();
     expect((await ready(firstId, true)).status).toBe(409);
+    expect((await ready(firstId, false, [id])).status).toBe(409);
     const org = await confirm(orgRevision, "organization");
     expect(org.status).toBe(200);
     expect((await ready((await org.json() as { id: string }).id, true)).status).toBe(200);

@@ -26,6 +26,7 @@ export class ManagedProviderAuthorityStore {
   private revision = randomUUID();
   private active: ManagedProviderAuthority | null = null;
   private fenceGeneration = 0;
+  private readonly suspendedProviders = new Map<string, Set<string>>();
   private readonly workspaces = new Map<string, ManagedProviderAuthority>();
 
   snapshot() { return this.active; }
@@ -36,6 +37,7 @@ export class ManagedProviderAuthorityStore {
     this.fenceGeneration += 1;
     this.active = null;
     this.workspaces.clear();
+    this.suspendedProviders.clear();
     return this.revision = randomUUID();
   }
   confirm(revision: string, scope: ManagedProviderScope) {
@@ -45,18 +47,31 @@ export class ManagedProviderAuthorityStore {
       current.organizationId === scope.organizationId && current.session === scope.session) return current;
     this.revision = randomUUID();
     this.workspaces.clear();
+    this.suspendedProviders.clear();
     return this.active = { ...scope, id: managedProviderAuthorityId(scope, this.fenceGeneration) };
   }
   currentRevision() { return this.revision; }
   setWorkspaceReady(id: string, workspaceId: string, ready: boolean) {
     if (this.active?.id !== id) return false;
+    this.suspendedProviders.delete(workspaceId);
     if (ready) {
       if (!this.workspaces.has(workspaceId)) this.workspaces.set(workspaceId, { ...this.active });
     }
     else this.workspaces.delete(workspaceId);
     return true;
   }
-  forWorkspace(workspaceId: string) { return this.workspaces.get(workspaceId) ?? null; }
+  suspendWorkspaceProviders(id: string, workspaceId: string, providerIds: string[]) {
+    if (this.active?.id !== id) return false;
+    if (!this.workspaces.has(workspaceId)) return true;
+    const suspended = this.suspendedProviders.get(workspaceId) ?? new Set<string>();
+    for (const providerId of providerIds) suspended.add(providerId);
+    this.suspendedProviders.set(workspaceId, suspended);
+    return true;
+  }
+  forWorkspace(workspaceId: string, providerId?: string) {
+    if (providerId && this.suspendedProviders.get(workspaceId)?.has(providerId)) return null;
+    return this.workspaces.get(workspaceId) ?? null;
+  }
 }
 
 const stores = new WeakMap<ServerConfig, ManagedProviderAuthorityStore>();
