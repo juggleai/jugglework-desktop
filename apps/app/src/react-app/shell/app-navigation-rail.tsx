@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
   Clapperboard,
+  Gamepad2,
   ArrowUpRight,
   Check,
   Coins,
@@ -68,7 +69,8 @@ import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, orga
 import { ChatRailIcon, CodeReviewRailIcon, ContactsRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
-import { parseWorkspaceAppPath, workspaceToonFactoryRoute } from "./workspace-routes";
+import { useOpenGameEnabled } from "./useOpenGameEnabled";
+import { parseWorkspaceAppPath, workspaceOpenGameRoute, workspaceToonFactoryRoute } from "./workspace-routes";
 import { useDesktopPet } from "@/react-app/domains/pet/use-desktop-pet";
 
 export { APP_PRIMARY_RAIL_ORDER } from "./app-navigation-order";
@@ -477,6 +479,15 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const toggleCloudDocsPinned = () => {
     setPinnedNavigationItems(setAppNavigationItemPinned("cloud-docs", !cloudDocsPinned));
   };
+  const openGameEnabled = useOpenGameEnabled();
+  const openGameActive = appPath?.view === "opengame" && appPath.workspaceId === workspaceId;
+  const openGamePinned = openGameEnabled && pinnedNavigationItems.includes("opengame");
+  const openGame = () => {
+    if (!workspaceId) return;
+    setNavigationMenuOpen(false);
+    navigate(workspaceOpenGameRoute(workspaceId));
+  };
+  const toggleOpenGamePinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("opengame", !openGamePinned));
   const toonFactoryActive = appPath?.view === "toon-factory" && appPath.workspaceId === workspaceId;
   const toonFactoryPinned = pinnedNavigationItems.includes("toon-factory");
   const openToonFactory = () => {
@@ -653,13 +664,13 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                   aria-label={t("navigation.more")}
                   data-testid="app-rail-more"
                   data-app-rail-button
-                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
+                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (openGameActive && !openGamePinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
                   className={cn(
                     "relative flex size-9 items-center justify-center rounded-xl text-dls-secondary/80 transition-[background-color,color,transform] duration-150 mac:titlebar-no-drag",
                     "hover:bg-dls-hover hover:text-dls-text active:scale-[0.96]",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-dls-sidebar",
                     "data-popup-open:bg-dls-active data-popup-open:text-dls-text",
-                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
+                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (openGameActive && !openGamePinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
                   )}
                 >
                   <Ellipsis className="size-5" strokeWidth={2} />
@@ -917,9 +928,49 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 <Pin className={cn("size-4", toonFactoryPinned && "fill-current")} />
               </button>
             </div>
+            {openGameEnabled && (
+            <div
+              className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
+              data-testid="app-navigation-more-opengame-row"
+            >
+              <DropdownMenuItem
+                onClick={openGame}
+                disabled={!workspaceId}
+                className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
+                data-testid="app-navigation-more-opengame"
+              >
+                <Gamepad2 />
+                <span className="truncate">{t("navigation.opengame")}</span>
+              </DropdownMenuItem>
+              <button
+                type="button"
+                aria-label={openGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                title={openGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                tabIndex={0}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleOpenGamePinned();
+                }}
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-[background-color,color,opacity,transform] duration-150",
+                  "hover:text-popover-foreground active:scale-[0.94]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35",
+                  openGamePinned
+                    ? "text-popover-foreground opacity-100"
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus:opacity-100 focus:pointer-events-auto",
+                )}
+                data-testid="app-navigation-pin-opengame"
+                data-pinned={openGamePinned ? "true" : undefined}
+              >
+                <Pin className={cn("size-4", openGamePinned && "fill-current")} />
+              </button>
+            </div>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        {tasksPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned ? (
+        {tasksPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || openGamePinned ? (
           <div className="mt-0.5 flex flex-col items-center gap-2" data-app-navigation-pinned-items>
             <div
               className="h-px w-6 rounded-full bg-dls-secondary/20"
@@ -984,6 +1035,12 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             >
               <CodeReviewRailIcon />
             </RailButton>
+            ) : null}
+            {openGamePinned ? (
+              <RailButton label={t("navigation.opengame")} active={openGameActive} disabled={!workspaceId}
+                onClick={openGame} testId="app-rail-pinned-opengame" onPreviewMenuChange={props.onPreviewMenuChange}>
+                <Gamepad2 />
+              </RailButton>
             ) : null}
             {toonFactoryPinned ? (
             <RailButton

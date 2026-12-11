@@ -5,6 +5,7 @@ apps/desktop/dist-electron/
 apps/desktop/dist-electron-jugglechat-cn/
 apps/desktop/dist-electron-demo-a/
 apps/desktop/dist-electron-demo-b/
+/apps/desktop/dist-electron-local-dev-*/
 packages/*/node_modules/
 apps/*/node_modules/
 .next/
@@ -91,6 +92,7 @@ evals/results/
 !.github/workflows/release-cli.yml
 .devcontainer
 
+/apps/desktop/resources/openGame/
 /apps/desktop/resources/toonFactoryV2/
 /apps/desktop/resources/mediaTools/
 /apps/desktop/.media-tools-cache/

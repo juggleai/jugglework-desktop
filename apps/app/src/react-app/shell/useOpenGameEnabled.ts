@@ -1,0 +1,22 @@
+import { useSyncExternalStore } from "react";
+import { JUGGLEWORK_EXTENSION_CATALOG } from "@/app/constants";
+import { isDesktopRuntime } from "@/app/lib/runtime-env";
+import { useDesktopRestriction } from "../domains/cloud/desktop-config-provider";
+import { isJuggleWorkExtensionEnabled, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "../domains/settings/extension-state";
+
+const entry = JUGGLEWORK_EXTENSION_CATALOG.find(item => item.id === "opengame");
+function subscribe(update: () => void) {
+  window.addEventListener(JUGGLEWORK_EXTENSION_STATE_CHANGED, update);
+  window.addEventListener("storage", update);
+  return () => {
+    window.removeEventListener(JUGGLEWORK_EXTENSION_STATE_CHANGED, update);
+    window.removeEventListener("storage", update);
+  };
+}
+const enabled = () => Boolean(entry && isDesktopRuntime() && isJuggleWorkExtensionEnabled(entry));
+
+export function useOpenGameEnabled() {
+  const restricted = useDesktopRestriction("allowBuiltInExtensions");
+  const active = useSyncExternalStore(subscribe, enabled, () => false);
+  return active && !restricted;
+}

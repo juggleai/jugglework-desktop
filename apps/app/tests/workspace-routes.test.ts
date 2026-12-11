@@ -17,9 +17,16 @@ import {
   workspaceAppsRoute,
   workspaceReviewsRoute,
   workspaceToonFactoryRoute,
+  workspaceOpenGameRoute,
 } from "../src/react-app/shell/workspace-routes";
 
 describe("workspace app path parsing", () => {
+  test("round-trips a local game workshop workspace without accepting a global route", () => {
+    expect(parseWorkspaceAppPath(workspaceOpenGameRoute(" workspace a "))).toEqual({ view: "opengame", workspaceId: "workspace a" });
+    expect(parseWorkspaceAppPath("/opengame")).toBeNull();
+    expect(() => workspaceOpenGameRoute("  ")).toThrow();
+  });
+
   test("parses modern and legacy session routes", () => {
     expect(parseWorkspaceAppPath("/workspace/workspace-a/session/session-a")).toEqual({
       view: "session",

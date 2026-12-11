@@ -8,8 +8,8 @@ import {
   setAppNavigationItemPinned,
 } from "../src/react-app/shell/app-navigation-pins";
 
-const originalWindow = globalThis.window;
-const originalCustomEvent = globalThis.CustomEvent;
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+const originalCustomEvent = Object.getOwnPropertyDescriptor(globalThis, "CustomEvent");
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -24,8 +24,10 @@ function memoryStorage(): Storage {
 }
 
 afterEach(() => {
-  Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
-  Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: originalCustomEvent });
+  if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+  if (originalCustomEvent) Object.defineProperty(globalThis, "CustomEvent", originalCustomEvent);
+  else Reflect.deleteProperty(globalThis, "CustomEvent");
 });
 
 describe("app navigation pins", () => {
@@ -87,6 +89,8 @@ describe("app navigation pins", () => {
     expect(setAppNavigationItemPinned("meetings", false)).toEqual(["tasks", "reviews"]);
     expect(events.at(-1)).toEqual({ type: appNavigationPinsChangedEvent, detail: ["tasks", "reviews"] });
 
+    expect(setAppNavigationItemPinned("opengame", true)).toEqual(["tasks", "reviews", "opengame"]);
+    expect(setAppNavigationItemPinned("opengame", false)).toEqual(["tasks", "reviews"]);
     expect(setAppNavigationItemPinned("toon-factory", true)).toEqual(["tasks", "reviews", "toon-factory"]);
     expect(setAppNavigationItemPinned("toon-factory", false)).toEqual(["tasks", "reviews"]);
     expect(setAppNavigationItemPinned("reviews", false)).toEqual(["tasks"]);

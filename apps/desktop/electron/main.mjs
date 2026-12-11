@@ -20,6 +20,7 @@ import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
 import { createNativeActionsApi } from "./native-actions-api.mjs";
 import "./socket-tos-compat.mjs";
+import { createOpenGameRuntime } from "./openGameRuntime.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -1607,6 +1608,23 @@ const toonFactoryRuntime = createToonFactoryRuntime({
   moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2"),
   packaged: app.isPackaged,
 });
+const openGameRuntime = createOpenGameRuntime({
+  getWindow: () => mainWindow,
+  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "openGame") : path.resolve(__dirname, "../resources/openGame"),
+  async resolveWorkspace(id) {
+    const { workspaces } = await workspaceStore.readWorkspaceState();
+    const workspace = workspaces.find(item => item.id === id);
+    if (!workspace || workspace.workspaceType !== "local" || !path.isAbsolute(workspace.path)) {
+      throw new Error("游戏工坊需要本地工作区");
+    }
+    return workspace.path;
+  },
+});
+function assertOpenGameHost(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    throw new Error("仅主窗口可访问游戏工坊");
+  }
+}
 const runtimeIpcHandlers = createRuntimeIpcHandlers(runtimeManager);
 const fileHostClient = createManagedRuntimeClient({
   getAccess: () => runtimeManager.managedServerAccess(),
@@ -2658,6 +2676,22 @@ const desktopCommandHandlers = {
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
   "meetingAnnotationCollabStart": async (event, expectedSpace) => meetingAnnotation.collabStart(event, expectedSpace),
   "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
+  "openGameOpen": async (event, workspaceId, lease) => {
+    assertOpenGameHost(event);
+    return openGameRuntime.open(workspaceId, lease);
+  },
+  "openGameAction": async (event, lease, input) => {
+    assertOpenGameHost(event);
+    return openGameRuntime.act(lease, input);
+  },
+  "openGameLayout": async (event, lease, rect) => {
+    assertOpenGameHost(event);
+    openGameRuntime.layout(lease, rect);
+  },
+  "openGameClose": async (event, lease) => {
+    assertOpenGameHost(event);
+    openGameRuntime.close(lease);
+  },
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");
     return toonFactoryRuntime.open(args[0]);
@@ -2810,6 +2844,7 @@ const desktopCommandHandlers = {
   },
   "workspaceForget": async (event, ...args) => {
       const workspaceId = String(args[0] ?? "").trim();
+      openGameRuntime.forget(workspaceId);
       if (toonFactoryRuntime.state().workspaceId === workspaceId) await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearProjectGrants(workspaceId);
       return workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId));
@@ -3225,6 +3260,7 @@ const desktopCommandHandlers = {
       );
   },
   "resetJuggleWorkState": async (event, ...args) => {
+      openGameRuntime.close();
       await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearAllProjectGrants();
       return workspaceActivityWatcher.mutate(() => workspaceStore.resetJuggleWorkState());
@@ -3599,6 +3635,8 @@ async function createMainWindow() {
       plugins: true,
     },
   });
+  mainWindow.webContents.on("render-process-gone", () => openGameRuntime.close());
+  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) openGameRuntime.close(); });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
     record: (event, data) => readMeetingNativeDiagnostics.record?.(event, data),
   });
@@ -3677,6 +3715,7 @@ async function createMainWindow() {
     officeSelectionBridge.cancel(officeComposerContents);
     cloudDocsPanel.closeWindow(docsOwnerWindow);
     browserPanel.destroy();
+    openGameRuntime.close();
     void toonFactoryRuntime.close().catch(() => {});
     mainWindow = null;
   });
@@ -3919,6 +3958,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
         remoteSessionEventBridge?.stop(),
         remoteControlAgent?.stop(),
         remoteEventDiagnostics.flush(),
+        openGameRuntime.close(),
         toonFactoryRuntime.dispose(),
         disposeRuntimeBeforeQuit(),
         uiControlServer.stop(),

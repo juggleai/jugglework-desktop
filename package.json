@@ -11,7 +11,7 @@
     "demo:electron:reset": "node scripts/dev-two-electron-demo.mjs --reset-only",
     "demo:reset": "pnpm demo:electron:reset",
     "dev:sandbox": "bash .devcontainer/dev-sandbox.sh",
-    "dev:ui": "JUGGLEWORK_DEV_MODE=1 pnpm --filter @jugglework/app dev",
+    "dev:ui": "pnpm --filter @jugglework/app dev",
     "dev:ui-demo": "pnpm --filter @jugglework/ui-demo dev",
     "email:dev": "pnpm --filter @jugglework/email dev",
     "dev:headless-web": "JUGGLEWORK_DEV_MODE=1 bun scripts/dev-headless-web.ts",
