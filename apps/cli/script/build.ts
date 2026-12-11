@@ -75,9 +75,11 @@ export function stageDistribution(input: {
   cliBinary: string;
   opencodeBinary: string;
   pluginSource: string;
+  pin?: Pick<typeof OPENCODE_DISTRIBUTION, "version" | "release" | "sourceCommit">;
 }): DistributionManifest {
   assertDescriptor();
   const { target, root, cliBinary, opencodeBinary, pluginSource } = input;
+  const pin = input.pin ?? OPENCODE_DISTRIBUTION;
   requireFile(cliBinary, "CLI binary");
   requireFile(opencodeBinary, "OpenCode sidecar");
   rmSync(root, { recursive: true, force: true });
@@ -100,7 +102,9 @@ export function stageDistribution(input: {
   const licenseSource = join(packageRoot, "distribution", "licenses", "OpenCode-LICENSE.txt");
   const noticeDestination = join(root, "THIRD_PARTY_NOTICES.md");
   const licenseDestination = join(licenseDir, "OpenCode-LICENSE.txt");
-  copyFileSync(noticeSource, noticeDestination);
+  if (input.pin) {
+    writeFileSync(noticeDestination, `# Third-Party Notices\n\nOpenCode ${pin.version} (unmodified sidecar)\nRelease: ${pin.release}\nSource commit: ${pin.sourceCommit}\nLicense: MIT (licenses/OpenCode-LICENSE.txt)\n`);
+  } else copyFileSync(noticeSource, noticeDestination);
   copyFileSync(licenseSource, licenseDestination);
   const manifest: DistributionManifest = {
     schemaVersion: 1,
@@ -108,8 +112,8 @@ export function stageDistribution(input: {
     cli: { version: packageJson.version, file: integrityFile(root, cliDestination) },
     server: { version: serverPackageJson.version },
     opencode: {
-      version: OPENCODE_DISTRIBUTION.version,
-      source: OPENCODE_DISTRIBUTION.release,
+      version: pin.version,
+      source: pin.release,
       file: integrityFile(root, sidecarDestination),
     },
     plugins: {

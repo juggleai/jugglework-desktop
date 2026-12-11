@@ -126,6 +126,26 @@ function initialize(sqlite: Sqlite) {
   `);
 }
 
+/** Shared by host run ledgers. Both operations require the caller's write transaction. */
+export function initializeSessionRunGeneration(sqlite: Sqlite) {
+  sqlite.exec(`CREATE TABLE IF NOT EXISTS session_run_generation (
+    singleton INTEGER PRIMARY KEY, value INTEGER NOT NULL
+  )`);
+  if ((statement(sqlite, "SELECT 1 FROM session_run_generation WHERE singleton = 1").all() as unknown[]).length) return;
+  const legacy = (statement(sqlite, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_run_journal'").all() as unknown[]).length;
+  sqlite.exec(`INSERT INTO session_run_generation(singleton, value) SELECT 1, ${legacy
+    ? "MAX(COALESCE((SELECT MAX(generation) FROM session_run_journal), 0), COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'session_run_journal'), 0))"
+    : "0"}`);
+}
+
+export function incrementSessionRunGeneration(sqlite: Sqlite): number {
+  const rows = statement(sqlite, `UPDATE session_run_generation SET value = value + 1
+    WHERE singleton = 1 AND value < 9007199254740991 RETURNING value`).all() as { value: number }[];
+  const value = rows[0]?.value;
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error("session_run_generation_exhausted");
+  return value;
+}
+
 export async function createSessionRunJournal(options: {
   config?: ServerConfig;
   path?: string;
@@ -145,13 +165,7 @@ export async function createSessionRunJournal(options: {
   sqlite.exec("PRAGMA busy_timeout = 5000");
   sqlite.exec("BEGIN IMMEDIATE");
   try {
-    sqlite.exec(`CREATE TABLE IF NOT EXISTS session_run_generation (
-      singleton INTEGER PRIMARY KEY, value INTEGER NOT NULL
-    );
-    INSERT INTO session_run_generation(singleton, value)
-      SELECT 1, MAX(COALESCE((SELECT MAX(generation) FROM session_run_journal), 0),
-        COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'session_run_journal'), 0))
-      WHERE NOT EXISTS (SELECT 1 FROM session_run_generation WHERE singleton = 1);`);
+    initializeSessionRunGeneration(sqlite);
     // A one-time transactional backfill cannot replay pruned outbox rows on reopen.
     sqlite.exec(`CREATE TABLE IF NOT EXISTS session_run_migrations (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS session_run_terminals (
@@ -188,10 +202,7 @@ export async function createSessionRunJournal(options: {
   const allocateGeneration = () => {
     sqlite.exec("BEGIN IMMEDIATE");
     try {
-      const rows = statement(sqlite, `UPDATE session_run_generation SET value = value + 1
-        WHERE singleton = 1 AND value < 9007199254740991 RETURNING value`).all() as { value: number }[];
-      const value = rows[0]?.value;
-      if (!Number.isSafeInteger(value) || value <= 0) throw new Error("session_run_generation_exhausted");
+      const value = incrementSessionRunGeneration(sqlite);
       sqlite.exec("COMMIT");
       return value;
     } catch (error) {

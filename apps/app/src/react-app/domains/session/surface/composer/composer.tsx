@@ -151,6 +151,8 @@ function isComposerExtensionAvailable(entry: McpDirectoryInfo) {
 
 export type ComposerProps = {
   restrictedHost?: boolean;
+  /** Host supplies only text submission; don't mount controls backed by the legacy runtime. */
+  textOnly?: boolean;
   sessionId: string;
   officeGroups?: OfficeComposerGroup[];
   createVoiceRealtimeSession: JuggleWorkServerClient["createVoiceRealtimeSession"] | null;
@@ -638,14 +640,15 @@ export function ReactSessionComposer(props: ComposerProps) {
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
-  const draftWithoutAttachments = props.draft.replace(ATTACHMENT_TOKEN_RE, "");
+  const draftWithoutAttachments = props.textOnly ? props.draft : props.draft.replace(ATTACHMENT_TOKEN_RE, "");
   const handleEditorDraftChange = useCallback((text: string) => {
+    if (props.textOnly) { props.onDraftChange(text); return; }
     const stripped = text.replace(ATTACHMENT_TOKEN_RE, "");
     const tokens = props.attachments.map((attachment) => `[attachment ${attachment.id}]`).join("");
     props.onDraftChange(`${stripped}${tokens}`);
-  }, [props.onDraftChange, props.attachments]);
+  }, [props.onDraftChange, props.attachments, props.textOnly]);
 
-  const slashCommandQuery = getSlashCommandQuery(props.draft);
+  const slashCommandQuery = props.textOnly ? null : getSlashCommandQuery(props.draft);
   const slashOpenNext = slashCommandQuery !== null;
   const slashQuery = slashCommandQuery ?? "";
   const mentionMatch = props.restrictedHost ? null : props.draft.match(/@([^\s@]*)$/);
@@ -895,7 +898,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     };
   }, [slashOpen, loadCommands]);
 
-  const docsTenantId = useCloudDocsTenantId(!props.isRemoteWorkspace && !props.isSandboxWorkspace);
+  const docsTenantId = useCloudDocsTenantId(!props.textOnly && !props.isRemoteWorkspace && !props.isSandboxWorkspace);
   /** 复用就绪页面或后台产品页，失败只影响云文档分组。 */
   const requestDocs = async (op: "search" | "read", params: Record<string, unknown>) => {
     const bridge = window.__JUGGLEWORK_ELECTRON__?.cloudDocs;
@@ -1390,7 +1393,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     }
     // Escape-to-stop remains after menus and suggestion dismissal.
     // First press arms a prompt for 3s; a second press stops the agent.
-    if (event.key === "Escape" && props.busy && !anyMenuOpen) {
+    if (!props.textOnly && event.key === "Escape" && props.busy && !anyMenuOpen) {
       event.preventDefault();
       if (escapeArmed) {
         disarmEscape();
@@ -1930,7 +1933,8 @@ export function ReactSessionComposer(props: ComposerProps) {
             <div className={props.compact ? "order-2 min-w-0" : undefined}>
             <LexicalPromptEditor
               key={props.sessionId}
-              officeSessionId={props.sessionId}
+               textOnly={props.textOnly}
+               officeSessionId={props.textOnly ? undefined : props.sessionId}
               officeGroups={props.officeGroups}
               ref={editorRef}
               value={draftWithoutAttachments}
@@ -2041,6 +2045,7 @@ export function ReactSessionComposer(props: ComposerProps) {
             {/* Action row — add menu, model controls, and send */}
             <div className={props.compact ? "contents" : "mt-2 flex flex-wrap items-end justify-between gap-2"}>
               <div className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-1.5", props.compact && "order-1 flex-none flex-nowrap gap-0.5")}>
+                {!props.textOnly && <>
                 <input
                   ref={(element) => {
                     fileInput = element ?? undefined;
@@ -2122,6 +2127,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   }}
                   disabled={props.steering}
                 /> : null}
+                </>}
               </div>
 
               {/*
@@ -2133,7 +2139,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   to stop the agent" prompt.
               */}
               <div className={cn("ml-auto flex shrink-0 items-end gap-1.5", props.compact && "order-3 ml-0 gap-0.5")}>
-                <Tooltip>
+                {!props.textOnly && <Tooltip>
                   <TooltipTrigger render={<span className={`inline-flex ${voiceServiceDisabled ? "cursor-not-allowed" : ""}`} />}>
                     <button
                       type="button"
@@ -2160,8 +2166,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                     </button>
                   </TooltipTrigger>
                   <TooltipContent>{voiceButtonLabel}</TooltipContent>
-                </Tooltip>
-                {props.busy ? (
+                </Tooltip>}
+                {props.busy && !props.textOnly ? (
                   <>
                     {escapeArmed ? (
                       <span className="self-center pr-1 text-[12px] font-medium text-gray-10">

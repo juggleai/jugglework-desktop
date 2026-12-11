@@ -5,7 +5,10 @@ import { isAbsolute, relative, resolve } from "node:path";
 import descriptorJson from "../distribution/opencode-v1.19.6.json" with { type: "json" };
 
 export const DISTRIBUTION_MANIFEST = "manifest.json";
-export const OPENCODE_VERSION = "1.19.6";
+// Only defined by the offline candidate compiler; not a runtime environment override.
+declare const __JUGGLEWORK_BUILD_PIN__: typeof descriptorJson;
+const buildPin = typeof __JUGGLEWORK_BUILD_PIN__ === "undefined" ? null : __JUGGLEWORK_BUILD_PIN__;
+export const OPENCODE_VERSION = buildPin?.version ?? "1.19.6";
 export const REQUIRED_PLUGIN_FILES = [
   "jugglework-extensions-preview.js",
   "jugglework-capabilities-knowledge.js",
@@ -53,7 +56,7 @@ type OpenCodeDescriptor = {
   }>;
 };
 
-export const OPENCODE_DISTRIBUTION = descriptorJson as OpenCodeDescriptor;
+export const OPENCODE_DISTRIBUTION = (buildPin ?? descriptorJson) as OpenCodeDescriptor;
 
 export function isDistributionTarget(value: string): value is DistributionTarget {
   return (DISTRIBUTION_TARGETS as readonly string[]).includes(value);

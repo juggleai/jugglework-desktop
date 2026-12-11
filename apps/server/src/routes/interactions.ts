@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseIdentifier(value: unknown, field: string): string {
+export function parseIdentifier(value: unknown, field: string): string {
   const parsed = identifierSchema.safeParse(value);
   if (!parsed.success) throw new ApiError(400, "invalid_payload", `${field} is invalid`);
   return parsed.data;
@@ -119,7 +119,7 @@ export function parsePermissionBody(body: Record<string, unknown>) {
   return parsed.data;
 }
 
-function parseQuestionBody(body: Record<string, unknown>) {
+export function parseQuestionBody(body: Record<string, unknown>) {
   const parsed = questionReplySchema.safeParse(body);
   if (!parsed.success) throw new ApiError(400, "invalid_payload", "Question reply payload is invalid");
   return parsed.data;
@@ -367,7 +367,7 @@ export async function readInteractionSnapshot(
   };
 }
 
-function parseIncludeDescendants(value: string | null): boolean {
+export function parseIncludeDescendants(value: string | null): boolean {
   if (value === null) return false;
   const normalized = value.trim().toLowerCase();
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
@@ -483,7 +483,7 @@ function validateQuestionAnswers(
   });
 }
 
-function remapResolutionError(error: unknown): never {
+export function remapResolutionError(error: unknown): never {
   if (error instanceof InteractionResolutionError) {
     if (error.code === "already_resolved") {
       throw new ApiError(409, error.code, "The interaction is already reserved or resolved");

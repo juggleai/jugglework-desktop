@@ -89,15 +89,24 @@ const snapshotResponseSchema = z.object({
     session: sessionSchema,
     messages: z.array(messageSchema).max(SNAPSHOT_MESSAGE_LIMIT),
     todos: z.array(todoSchema).max(10_000),
-    status: statusSchema,
+    // Product snapshots normalize engine activity. Retry metadata is required
+    // for the legacy retry variant; the candidate emits only idle or busy.
+    status: z.discriminatedUnion("type", [
+      z.object({ type: z.literal("idle") }),
+      z.object({ type: z.literal("busy") }),
+      z.object({ type: z.literal("retry"), attempt: z.number(), message: z.string(), next: z.number() }),
+    ]),
     // The managed server returns the persisted preference envelope, which also
     // carries workspace/session identity. Accept those transport fields while
     // projecting only the revisioned preference into the remote snapshot.
-    modelPreference: z.object({ revision: z.number().int().nonnegative(), mode: z.enum(["auto", "explicit"]), model: z.object({ providerID: identifierSchema, modelID: identifierSchema }).strict().nullable(), updatedAt: z.number().int().nonnegative() }).passthrough(),
+    modelPreference: z.object({ revision: z.number().int().nonnegative(), mode: z.enum(["auto", "explicit"]), model: z.object({ providerID: identifierSchema, modelID: identifierSchema }).strict().nullable(), updatedAt: z.number().int().nonnegative() }).passthrough().optional(),
     modelVariants: desktopRemoteModelVariantsSchema.optional(),
     // Paged session history (desktop older-history loading). Remote snapshots
     // keep their own fixed window, so this is accepted but never forwarded.
-    messagePage: z.object({ olderCursor: z.string().nullable(), hasOlder: z.boolean() }).strict().optional(),
+    messagePage: z.discriminatedUnion("hasOlder", [
+      z.strictObject({ hasOlder: z.literal(true), olderCursor: z.string().min(1) }),
+      z.strictObject({ hasOlder: z.literal(false), olderCursor: z.null() }),
+    ]).optional(),
   }).strict(),
 }).strict();
 
@@ -660,6 +669,12 @@ export function createRemoteControlReadRegistrations({ workspaceStore, managedRu
       if (response.item.session.id !== args.sessionId || canonicalPath(response.item.session.directory) !== workspace.path) {
         throw new RemoteControlOperationExecutionError("session_not_found");
       }
+      // Never return a partial "authoritative" snapshot after a scope mismatch.
+      if (response.item.messages.some(({ info, parts }) => info.sessionID !== args.sessionId ||
+        parts.some(part => part.sessionID !== args.sessionId || part.messageID !== info.id))) {
+        throw new RemoteControlOperationExecutionError("snapshot_required");
+      }
+      const messages = new Map(response.item.messages.map(message => [message.info.id, message]));
 
       const contextGates = context && typeof context === "object" && context.featureGates && typeof context.featureGates === "object"
         ? context.featureGates
@@ -693,7 +708,7 @@ export function createRemoteControlReadRegistrations({ workspaceStore, managedRu
         schemaVersion: 1,
         workspace: workspaceSummary(workspace),
         session: withActiveRun({ ...summary, status: sessionStatus(response.item.status) }, runs.get(args.sessionId)),
-        messages: boundedTranscript(response.item.messages.flatMap((message) => {
+        messages: boundedTranscript([...messages.values()].flatMap((message) => {
           const normalized = normalizeRemoteMessage(message, args.sessionId);
           return normalized ? [thumbnailSnapshotImages(normalized, imageThumbnailer)] : [];
         })),

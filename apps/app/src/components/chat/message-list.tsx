@@ -675,7 +675,7 @@ type AssistantMessageProps = {
 
 const AssistantMessage = React.memo(
   ({ message, isStreaming, presentation = "default" }: AssistantMessageProps) => {
-    const { showThinking, highlightQuery } = useMessageList()
+    const { showThinking, highlightQuery, textOnly } = useMessageList()
     const isProcess = presentation === "process"
     const assistantRenderGroups = React.useMemo(
       () => getAssistantRenderGroups(message.parts, showThinking),
@@ -705,10 +705,10 @@ const AssistantMessage = React.memo(
                       ? "text-[15px] leading-6 tracking-normal text-foreground/90 [&_li]:my-0.5 [&_p]:my-2 [&_p]:leading-6"
                       : "text-[15px] leading-6 tracking-normal [&_li]:my-0.5 [&_p]:my-3 [&_p]:leading-6",
                   )}
-                  markdown
+                   markdown={!textOnly}
                   highlightQuery={highlightQuery}
                 >
-                  {group.text}
+                   {textOnly ? <span className="whitespace-pre-wrap">{group.text}</span> : group.text}
                 </MessageContent>
               )
             }
@@ -838,7 +838,7 @@ function renderUserTextWithSkillChips(text: string, highlightQuery: string | und
 
 const UserMessage = React.memo(
   ({ message, isStreaming }: UserMessageProps) => {
-    const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, onEditUserMessage, editDisabled, historyEditor, highlightQuery } = useMessageList()
+    const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, onEditUserMessage, editDisabled, historyEditor, highlightQuery, textOnly } = useMessageList()
     const deliveries = useFileDeliveries()
     const officeHistory = deliveries?.data?.turns.find((turn) => turn.turnId === message.id)?.officeSelection
     const messageText = React.useMemo(() => getMessagesText([message]), [message])
@@ -884,6 +884,7 @@ const UserMessage = React.memo(
                     </span> : null}
                     {inlineParts.map((part, index) => {
                       if (part.type === "text") {
+                        if (textOnly) return <span key={index} className="whitespace-pre-wrap">{part.text}</span>
                         const selection = part.providerMetadata?.opencode?.officeSelection as { text: string; selections: Array<{ label: string; name: string; range: string; text: string }> } | undefined;
                         if (selection && typeof selection.text === "string" && Array.isArray(selection.selections)) return (
                           <div key={`office-${index}`} className="my-0.5 inline-flex w-full flex-wrap items-start gap-1.5">
@@ -1182,7 +1183,7 @@ function MessageGroup({
   messages,
   isStreaming,
 }: AssistantMessageGroupProps) {
-  const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, client, workspaceId, sessionId, cloudDocsBusy } = useMessageList()
+  const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, client, workspaceId, sessionId, cloudDocsBusy, textOnly } = useMessageList()
   const artifactActions = useArtifactActions()
   const lastItem = items[items.length - 1]
   // Branch/revert must target a real server-side message id. Synthetic
@@ -1328,15 +1329,14 @@ function MessageGroup({
         {summaryItems.map((item, groupIndex) => renderItem(item, processItems.length + groupIndex, "summary"))}
         {errorItems.map((item, groupIndex) => renderItem(item, processItems.length + summaryItems.length + groupIndex, "summary"))}
       </div>
-      {turnId && <CloudDocsTurnCard client={client} workspaceId={workspaceId} sessionId={sessionId} messageId={turnId} busy={cloudDocsBusy || isStreaming} />}
-      {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
-      {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
-      {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
-      <GeneratedImageResultList messages={items.map((item) => item.message)} />
-      <GeneratedVideoResultList
-        messages={items.map((item) => item.message)}
-        allMessages={messages}
-      />
+      {!textOnly && <>
+        {turnId && <CloudDocsTurnCard client={client} workspaceId={workspaceId} sessionId={sessionId} messageId={turnId} busy={cloudDocsBusy || isStreaming} />}
+        {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
+        {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
+        {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
+        <GeneratedImageResultList messages={items.map((item) => item.message)} />
+        <GeneratedVideoResultList messages={items.map((item) => item.message)} allMessages={messages} />
+      </>}
       {/* 用分组级 isLiveGroup 而非列表级 isStreaming：流式期间历史任务块
           仍要能 hover 出复制/分支/撤销/时间，只有正在输出的块隐藏操作栏。 */}
       {lastTextMessage && !isLiveGroup && (
@@ -1348,7 +1348,7 @@ function MessageGroup({
         >
           <MessageActions className="flex gap-0">
             <CopyMessageButton messages={renderableItems.map((item) => item.message)} />
-            {lastRealItem ? (
+            {lastRealItem && (!textOnly || historyActionsEnabled) ? (
               <>
                 <MessageAction tooltip={t("session.branch_new_chat")}>
                   <Button
@@ -1407,7 +1407,7 @@ function ModelSwitchNotice({ change }: { change: ModelSwitch }) {
 }
 
 export function MessageList({ messages, status, activityStatus = "idle", retryActivity, compactionRunning = false }: MessageListProps) {
-  const { workspaceId, sessionId } = useMessageList()
+  const { workspaceId, sessionId, textOnly } = useMessageList()
   const interactions = useQueryCacheState<WorkspaceInteractionState>(
     workspaceInteractionsKey(workspaceId),
     EMPTY_WORKSPACE_INTERACTIONS,
@@ -1437,7 +1437,7 @@ export function MessageList({ messages, status, activityStatus = "idle", retryAc
 
   return (
     <div className={cn("flex flex-col gap-2 @container/message-list")}>
-      {messages.length === 0 && <TaskSuggestions className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 md:px-5 md:pb-5 grow" />}
+      {!textOnly && messages.length === 0 && <TaskSuggestions className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 md:px-5 md:pb-5 grow" />}
 
       {items.map((item) => {
         if (isMessageGroup(item)) {
@@ -1465,8 +1465,8 @@ export function MessageList({ messages, status, activityStatus = "idle", retryAc
               isStreaming={isLastMessage && isStreaming}
               isLastStep={isLastStep}
             />
-            <GeneratedImageResultList messages={[item.message]} />
-            <GeneratedVideoResultList messages={[item.message]} allMessages={messages} />
+            {!textOnly && <GeneratedImageResultList messages={[item.message]} />}
+            {!textOnly && <GeneratedVideoResultList messages={[item.message]} allMessages={messages} />}
           </div>
         )
       })}

@@ -226,7 +226,7 @@ export async function runAcceptance({ preJsProbe = false } = {}) {
       return;
     }
     // No build or alternate loader. Missing artifacts must remain explicit failures.
-    for (const artifact of ["electron/main.mjs", "electron/preload.mjs", "dist/preload/file-window-preload.cjs", "server/dist/embedded.js"])
+    for (const artifact of ["electron/main.mjs", "electron/main-legacy.mjs", "electron/preload.mjs", "dist/preload/file-window-preload.cjs", "server/dist/embedded.js"])
       await access(path.join(desktop, artifact)).catch(() => { throw Error(`Missing artifact: ${artifact}; production main NOT launched`); });
     console.info("SCOPE startup smoke; source index.html via isolated Vite; existing staged server + file preload; unpackaged Electron; no complete-build claim");
     const result = await runChild("/usr/bin/sandbox-exec", ["-p", profile, electron, fileURLToPath(new URL("./production-main-acceptance-electron.mjs", import.meta.url))], { root, env });

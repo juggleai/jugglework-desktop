@@ -53,7 +53,7 @@ function uiMessage(id: string, role: "user" | "assistant", text: string, created
     id,
     role,
     ...(typeof created === "number" ? { metadata: { opencode: { created } } } : {}),
-    parts: [{ type: "text", text, state: "done" }],
+    parts: [{ type: "text", text, state: "done", providerMetadata: { opencode: { partId: `part_${id}` } } }],
   };
 }
 
@@ -296,9 +296,11 @@ describe("deriveRenderedSessionMessages", () => {
 
   it("does not use a cached snapshot from a different session", () => {
     const snapshot = resolveRenderedSessionSnapshot({
+      workspaceId: "ws",
       sessionId: "ses_next",
       currentSnapshot: null,
       cachedRendered: {
+        workspaceId: "ws",
         sessionId: "ses_previous",
         snapshot: snapshotWithText("previous session", "ses_previous"),
       },
@@ -314,9 +316,11 @@ describe("deriveRenderedSessionMessages", () => {
   it("keeps a cached snapshot for the current session while live cache is empty", () => {
     const cached = snapshotWithText("current session", "ses_current");
     const snapshot = resolveRenderedSessionSnapshot({
+      workspaceId: "ws",
       sessionId: "ses_current",
       currentSnapshot: null,
       cachedRendered: {
+        workspaceId: "ws",
         sessionId: "ses_current",
         snapshot: cached,
       },

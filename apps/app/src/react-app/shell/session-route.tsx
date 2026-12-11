@@ -199,6 +199,7 @@ import { generationDraftAvailableInCache, mediaModelQueryScope } from "@/react-a
 import { useSessionControlActions } from "@/react-app/domains/session/control/session-control-actions";
 import { sessionSettingsNavigation, mergeWorkspaceRouteSession, workspaceAppsRoute, workspaceChatRoute, workspaceReviewsRoute, workspaceSessionRoute } from "./workspace-routes";
 import { WorkspaceProvider } from "./workspace-provider";
+import { SessionRouteRuntimeBoundary, type ProductSessionRouteHost } from "./session-route-runtime-boundary";
 import { SessionSurfaceVisibilityProvider } from "@/react-app/domains/session/session-surface-visibility";
 import type { OpenTarget } from "@/react-app/domains/session/artifacts/open-target";
 import { SettingsSurface } from "./settings-route";
@@ -259,6 +260,8 @@ function nextEvalUnavailableModel(current: ModelRef | null | undefined) {
 export type SessionRouteProps = {
   routeWorkspaceId?: string;
   routeSessionId?: string | null;
+  /** Candidate hosts supply their resolved workspace and IPC-safe surface. */
+  productSession?: ProductSessionRouteHost;
   /** Host-owned frame and selection; suppress automatic browser redirects. */
   embedded?: boolean;
   /** The host must feed the new target back through the route props. */
@@ -271,7 +274,16 @@ export type SessionRouteProps = {
   surfaceVisible?: boolean;
 };
 
-export function SessionRoute(props: SessionRouteProps = {}) {
+export function SessionRoute({ productSession, ...props }: SessionRouteProps = {}) {
+  return <SessionRouteRuntimeBoundary
+    routeWorkspaceId={props.routeWorkspaceId}
+    routeSessionId={props.routeSessionId}
+    productSession={productSession}
+    renderLegacy={() => <LegacySessionRoute {...props} />}
+  />;
+}
+
+function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   const navigate = useNavigate();
   const location = useLocation();
   const platform = usePlatform();

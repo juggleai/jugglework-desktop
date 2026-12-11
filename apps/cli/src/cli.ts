@@ -543,7 +543,7 @@ async function cleanupOwnedCloudProvidersForLogout(options: CliOptions, renderer
   }
 }
 
-export async function main(argv = process.argv.slice(2)): Promise<number> {
+export async function main(argv = process.argv.slice(2), candidateDispatch?: (options: CliOptions) => Promise<number>): Promise<number> {
   let base: CliOptions;
   try {
     base = parseCliArgs(argv);
@@ -572,6 +572,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   try {
+    // The offline candidate has no product runtime binding. Dispatch before
+    // loading user configuration, onboarding, Cloud, or the stable manager.
+    if (candidateDispatch) return await candidateDispatch(base);
     const config = await readConfig(base.configPath);
     const options = applyConfig(base, config);
     renderer.registerSecretValues([options.token, options.hostToken, options.cloudToken]);

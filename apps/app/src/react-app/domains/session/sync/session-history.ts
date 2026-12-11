@@ -111,7 +111,11 @@ export function appendSessionHistoryPage(input: {
   }));
   entries.push({ page: input.page, pageParam: input.cursor, stableIndex: entries.length });
   const detached = [...(input.data.detached ?? [])];
-  const generationIndex = detached.findIndex((generation) => overlappingPageIndex(generation, input.page) >= 0);
+  // An explicit end on the active chain outranks any continuation cached
+  // before the snapshot root changed, even if the pages overlap.
+  const generationIndex = input.page.page.hasOlder
+    ? detached.findIndex((generation) => overlappingPageIndex(generation, input.page) >= 0)
+    : -1;
   if (generationIndex >= 0) {
     const [overlap] = detached.splice(generationIndex, 1);
     const pageIndex = overlappingPageIndex(overlap!, input.page);

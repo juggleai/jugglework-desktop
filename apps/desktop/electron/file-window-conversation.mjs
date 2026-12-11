@@ -196,7 +196,14 @@ export function authorizeConversationRequest(entry, url, prefix, method, body) {
   const noQuery = () => { if (url.search) throw conversationDenied(); };
   if (method === "GET" && [session, `${session}/messages`, `${session}/snapshot`].includes(url.pathname)) {
     if (url.pathname === session) noQuery();
-    else if (url.search && ([...query.keys()].length !== 1 || !query.has("limit") || !/^[1-9]\d{0,3}$/.test(query.get("limit")) || Number(query.get("limit")) > 1000)) throw conversationDenied();
+    else {
+      for (const [name, value] of query) {
+        if (query.getAll(name).length !== 1) throw conversationDenied();
+        if (name === "limit" && /^[1-9]\d{0,3}$/.test(value) && Number(value) <= 1000) continue;
+        if (name === "before" && url.pathname === `${session}/messages` && value.length > 0 && value.length <= 4096) continue;
+        throw conversationDenied();
+      }
+    }
     return { kind: url.pathname === session ? "session" : url.pathname.endsWith("/snapshot") ? "snapshot" : "messages" };
   }
   if (method === "GET" && url.pathname === `${prefix}/session-runs`) { noQuery(); return { kind: "runs" }; }
@@ -323,8 +330,9 @@ export function projectConversationResponse(entry, request, value) {
   if (request.kind === "snapshot" && value.item?.session?.id !== entry.sessionId) throw conversationDenied();
   if (["messages", "snapshot"].includes(request.kind)) {
     const messages = request.kind === "messages" ? value.items : value.item.messages;
-    if (!Array.isArray(messages) || messages.some((message) => message.info?.sessionID !== entry.sessionId ||
-      message.parts?.some((part) => part.sessionID !== entry.sessionId))) throw conversationDenied();
+    if (!Array.isArray(messages) || messages.some((message) => message?.info?.sessionID !== entry.sessionId ||
+      typeof message.info.id !== "string" || !Array.isArray(message.parts) || message.parts.some((part) => part?.sessionID !== entry.sessionId ||
+        part.messageID !== message.info.id))) throw conversationDenied();
   }
   if (["start", "abort"].includes(request.kind) && !ownedRun(entry, value.run)) throw conversationDenied();
   if (request.kind === "reply" && value.interactionId !== request.interactionId) throw conversationDenied();

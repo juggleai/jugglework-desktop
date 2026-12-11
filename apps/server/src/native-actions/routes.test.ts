@@ -30,8 +30,15 @@ function setup(workspaceType: "local" | "remote" = "local") {
     const url = new URL(`http://localhost${path}`);
     return route.handler({ url, params: route.params, request: new Request(url, { method: "POST", body: JSON.stringify(body) }) } as any);
   };
-  return { turns, requests, call };
+  return { turns, requests, call, routes };
 }
+
+test("proposal settlement requires the dedicated host credential, not an owner bearer", () => {
+  const { routes } = setup();
+  for (const verb of ["claim", "cancel", "complete"]) {
+    expect(matchRoute(routes, "POST", `/workspace/local/native-actions/proposals/nap_example/${verb}`)?.auth).toBe("host-token");
+  }
+});
 
 test("each tool call runs under the identity frozen on its own user turn", async () => {
   const { turns, requests, call } = setup();

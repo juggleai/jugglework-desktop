@@ -127,7 +127,7 @@ for (const finish of ["responsive", "did-finish-load", "closed"]) {
 
 test("main integration never restarts a session runtime on renderer pressure", async () => {
   const { readFile } = await import("node:fs/promises");
-  const main = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+  const main = await readFile(new URL("./main-legacy.mjs", import.meta.url), "utf8");
   const integration = main.slice(main.indexOf("const windowRecovery ="), main.indexOf("ensureJuggleChatRouterServer();", main.indexOf("const windowRecovery =")));
   assert.match(integration, /installMainWindowRecovery/);
   assert.doesNotMatch(integration, /engineRestart|juggleworkServerRestart|beforeReload/);

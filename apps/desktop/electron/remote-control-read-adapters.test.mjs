@@ -39,11 +39,12 @@ function session(id = "ses_1", directory = WORKSPACE_PATH) {
   return { id, title: "Session", directory, time: { created: 1_000, updated: 2_000 } };
 }
 
-function snapshotBody(directory = WORKSPACE_PATH) {
+/** @param {string} [directory] @param {{ type: "idle" | "busy" } | { type: "retry", attempt: number, message: string, next: number }} [status] */
+function snapshotBody(directory = WORKSPACE_PATH, status = { type: "retry", attempt: 2, message: "retry later", next: 5_000 }) {
   return {
     item: {
       session: session("ses_1", directory),
-      status: { type: "retry", attempt: 2 },
+      status,
       messages: [
         {
           info: { id: "msg_1", sessionID: "ses_1", role: "assistant", time: { created: 3_000, completed: 4_000 } },
@@ -398,17 +399,70 @@ describe("remote-control read adapters", () => {
     desktopRemoteOperationResultSchema.parse({ operation: "session.snapshot", payloadVersion: 1, result: result.value });
   });
 
-  it("accepts the managed snapshot message page without forwarding it", async () => {
-    // The managed server added item.messagePage for paged session history.
-    // A strict item schema must not turn that into internal_error for remote.
+  it("projects busy then idle product snapshots without forwarding cursors", async () => {
     const body = snapshotBody();
-    body.item = { ...body.item, messagePage: { olderCursor: "cur_1", hasOlder: true } };
+    body.item.status = { type: "busy" };
+    body.item.messagePage = { olderCursor: "fixture-opaque+/==", hasOlder: true };
+    body.item.modelPreference = { workspaceId: "ws_local", sessionId: "ses_1", revision: 1, mode: "auto", model: null, updatedAt: 2 };
     const testHarness = harness({ responses: { [SNAPSHOT_PATH]: body } });
-    const result = await dispatch(testHarness.registry, "session.snapshot", { workspaceId: "ws_local", sessionId: "ses_1" });
+    const read = () => dispatch(testHarness.registry, "session.snapshot", { workspaceId: "ws_local", sessionId: "ses_1" });
+    const busy = await read();
+    assert.equal(busy.ok, true, JSON.stringify(busy.error));
+    assert.equal(busy.value.session.status, "running");
+    assert.doesNotMatch(JSON.stringify(busy), /messagePage|fixture-opaque/);
+
+    body.item.status = { type: "idle" };
+    body.item.messagePage = { olderCursor: null, hasOlder: false };
+    const replay = structuredClone(body.item.messages[0]);
+    replay.parts[0].text = "recovered answer";
+    body.item.messages.push(replay);
+    const idle = await read();
+    assert.equal(idle.ok, true, JSON.stringify(idle.error));
+    assert.equal(idle.value.session.status, "idle");
+    assert.equal(idle.value.session.activeRunId, null);
+    assert.deepEqual(idle.value.messages.map(({ id }) => id), ["msg_1"]);
+    assert.equal(idle.value.messages[0].parts[0].text, "recovered answer");
+    assert.equal(Object.hasOwn(idle.value, "messagePage"), false);
+    desktopRemoteOperationResultSchema.parse({ operation: "session.snapshot", payloadVersion: 1, result: idle.value });
+  });
+
+  it("accepts an older unpaged snapshot without preference metadata", async () => {
+    const body = snapshotBody();
+    delete body.item.modelPreference;
+    const { registry } = harness({ responses: { [SNAPSHOT_PATH]: body } });
+    const result = await dispatch(registry, "session.snapshot", { workspaceId: "ws_local", sessionId: "ses_1" });
     assert.equal(result.ok, true, JSON.stringify(result.error));
-    assert.equal(Object.hasOwn(result.value, "messagePage"), false);
-    assert.equal(result.value.modelPreference.revision, 0);
-    desktopRemoteOperationResultSchema.parse({ operation: "session.snapshot", payloadVersion: 1, result: result.value });
+    assert.equal(result.value.session.status, "retrying");
+    assert.deepEqual(result.value.modelPreference, { revision: 0, mode: "auto", model: null, updatedAt: 0 });
+    assert.doesNotMatch(JSON.stringify(result), /retry later/);
+  });
+
+  it("rejects invalid product page/status pairs and never projects a mis-scoped transcript", async () => {
+    const args = { workspaceId: "ws_local", sessionId: "ses_1" };
+    for (const patch of [
+      { status: undefined }, { status: { type: "running" } }, { status: { type: "retry", attempt: 2 } },
+      { messagePage: { hasOlder: true, olderCursor: null } }, { messagePage: { hasOlder: false, olderCursor: "cursor" } },
+    ]) {
+      const body = snapshotBody();
+      Object.assign(body.item, patch);
+      const { registry } = harness({ responses: { [SNAPSHOT_PATH]: body } });
+      const result = await dispatch(registry, "session.snapshot", args);
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, "internal_error");
+    }
+    for (const scope of ["message session", "part session", "part message"]) {
+      const body = snapshotBody();
+      const replay = structuredClone(body.item.messages[0]);
+      replay.parts[0].text = "foreign fixture";
+      if (scope === "message session") replay.info.sessionID = "other";
+      if (scope === "part session") replay.parts[0].sessionID = "other";
+      if (scope === "part message") replay.parts[0].messageID = "other";
+      body.item.messages.push(replay);
+      const { registry } = harness({ responses: { [SNAPSHOT_PATH]: body } });
+      const result = await dispatch(registry, "session.snapshot", args);
+      assert.equal(result.error?.code, "snapshot_required");
+      assert.doesNotMatch(JSON.stringify(result), /foreign fixture/);
+    }
   });
 
   it("accepts persisted model preference identity fields without leaking them", async () => {

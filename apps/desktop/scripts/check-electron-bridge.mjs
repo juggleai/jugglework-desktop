@@ -7,7 +7,7 @@ const desktopRoot = resolve(__dirname, "..");
 const repoRoot = resolve(desktopRoot, "../..");
 
 const desktopBridgePath = resolve(repoRoot, "apps/app/src/app/lib/desktop.ts");
-const electronMainPath = resolve(desktopRoot, "electron/main.mjs");
+const electronMainPath = resolve(desktopRoot, "electron/main-legacy.mjs");
 
 const desktopBridgeSource = readFileSync(desktopBridgePath, "utf8");
 const electronMainSource = readFileSync(electronMainPath, "utf8");

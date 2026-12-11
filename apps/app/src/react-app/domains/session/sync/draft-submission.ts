@@ -23,12 +23,21 @@ import { trackSessionActive, trackTaskStarted } from "@/app/lib/den-telemetry";
 import { readWorkspaceProjectDimension } from "@/react-app/shell/session-memory";
 import { clearSessionTodos } from "./session-sync";
 import { liveNativeActionScope } from "../../native-actions/native-actions-responder";
+import { submitProductDraft, type ProductDraftSubmission } from "./product-draft-submission";
 
 export type SessionDraftSubmissionInput = {
-  draft: ComposerDraft; sessionId: string; workspaceId: string; workspaceRoot: string;
-  client: Client; host: JuggleWorkServerClient; endpoint: ResolvedWorkspaceEndpoint | null;
-  runtimeKey?: string; workspaceType?: string; submission?: ComposerSubmissionOptions;
+  draft: ComposerDraft; sessionId: string; submission?: ComposerSubmissionOptions;
   isCurrent: () => boolean;
+} & (LegacyDraftSubmissionInput | {
+  productSubmission: ProductDraftSubmission;
+  hostKind?: "main";
+});
+
+type LegacyDraftSubmissionInput = {
+  productSubmission?: never;
+  workspaceId: string; workspaceRoot: string;
+  client: Client; host: JuggleWorkServerClient; endpoint: ResolvedWorkspaceEndpoint | null;
+  runtimeKey?: string; workspaceType?: string;
   /** 目标项目的模型可用性、Connect恢复及插件准备。 */
   prepare: () => Promise<{ model: ModelRef | null; variant: string | null } | CloudMcpSubmissionResult>;
   cloudSubmit: CloudMcpSubmitReadiness["submit"];
@@ -63,6 +72,7 @@ function describeUnconfirmedCause(error: unknown) {
 
 /** 主输入栏与后台队列共用完整提交链路；异步准备期间目标项目和原会话固定。 */
 export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
+  if (input.productSubmission) return submitProductDraft(input);
   const { draft, sessionId, workspaceId, client, host } = input;
   const scopeEpoch = managedProviderEpoch();
   // TIPS: 兼容旧队列时只恢复显式标签，不能借用发送时才打开的文档。

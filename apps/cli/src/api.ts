@@ -69,6 +69,18 @@ export type SessionMessage = {
 export type SessionSnapshot = {
   session: SessionInfo;
   messages: SessionMessage[];
+  /** Absent on older Servers. CLI reads the latest window without following the cursor. */
+  messagePage?:
+    | { hasOlder: true; olderCursor: string }
+    | { hasOlder: false; olderCursor: null };
+  modelPreference?: {
+    workspaceId: string;
+    sessionId: string;
+    revision: number;
+    mode: "auto" | "explicit";
+    model: { providerID: string; modelID: string } | null;
+    updatedAt: number;
+  };
   todos: Array<{ content: string; status: string; priority: string } & JsonRecord>;
   status: { type: "idle" | "busy" | "running" | "retry" | "retrying" | "waiting"; attempt?: number; message?: string; next?: number };
 };

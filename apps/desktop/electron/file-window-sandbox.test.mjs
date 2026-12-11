@@ -58,7 +58,7 @@ if (process.versions.electron) {
         } },
       });
       // Derive the path from the actual Main wiring, including for an asar layout.
-      const source = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+      const source = await readFile(new URL("./main-legacy.mjs", import.meta.url), "utf8");
       const relative = source.match(/preloadPath: path\.join\(__dirname, "([^"\n]*file-window-preload\.cjs)"\)/)?.[1];
       assert.ok(relative, "Main must point at bundled CJS");
       const devPreload = fileURLToPath(new URL(relative, import.meta.url));

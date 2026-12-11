@@ -1,0 +1,46 @@
+{
+  "name": "OpenCode",
+  "version": "2.5.0",
+  "repository": "https://github.com/anomalyco/opencode",
+  "release": "https://github.com/anomalyco/opencode/releases/tag/v2.5.0",
+  "sourceCommit": "e6b216fd824d02493c7696e0dd012ddead3e6135",
+  "license": "MIT",
+  "targets": {
+    "bun-darwin-arm64": {
+      "archive": "opencode-darwin-arm64.zip",
+      "format": "zip",
+      "sha256": "992307bd3be830513e7b4825865e2b73b26f246231aec5fe13f21f09297744e8",
+      "executable": "opencode"
+    },
+    "bun-darwin-x64": {
+      "archive": "opencode-darwin-x64.zip",
+      "format": "zip",
+      "sha256": "521fc6ab35719bae8a7e2713f7ad990db857b1798b324dce88e49923890cbaf6",
+      "executable": "opencode"
+    },
+    "bun-linux-arm64": {
+      "archive": "opencode-linux-arm64.tar.gz",
+      "format": "tar.gz",
+      "sha256": "23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c",
+      "executable": "opencode"
+    },
+    "bun-linux-x64": {
+      "archive": "opencode-linux-x64.tar.gz",
+      "format": "tar.gz",
+      "sha256": "2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128",
+      "executable": "opencode"
+    },
+    "bun-windows-arm64": {
+      "archive": "opencode-windows-arm64.zip",
+      "format": "zip",
+      "sha256": "7345871b2d571c550822a097446b2e54d549e95156d77a9366a015e1384e194a",
+      "executable": "opencode.exe"
+    },
+    "bun-windows-x64": {
+      "archive": "opencode-windows-x64.zip",
+      "format": "zip",
+      "sha256": "fd11c8b03af5d443ffea1173b4e991e91aedafcc34005d2580cc51fbe1a35ed6",
+      "executable": "opencode.exe"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+:root { color-scheme: light dark; font: 16px/1.55 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 56rem; margin: auto; padding: 1.5rem; }
+ol { padding-left: 1.5rem; }
+li p { white-space: pre-wrap; overflow-wrap: anywhere; }

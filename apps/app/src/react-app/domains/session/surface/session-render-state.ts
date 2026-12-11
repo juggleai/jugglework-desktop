@@ -9,15 +9,17 @@ import { toCompactionPresentationMessage } from "../../../../app/lib/session-com
 import { applyRawMessageRevertCursor, mergeHistoricalSessionMessages } from "../sync/session-history";
 
 export function resolveRenderedSessionSnapshot(input: {
+  workspaceId: string;
   sessionId: string;
   currentSnapshot: JuggleWorkSessionSnapshot | null | undefined;
-  cachedRendered: { sessionId: string; snapshot: JuggleWorkSessionSnapshot } | null | undefined;
+  cachedRendered: { workspaceId: string; sessionId: string; snapshot: JuggleWorkSessionSnapshot } | null | undefined;
 }) {
   if (input.currentSnapshot?.session.id === input.sessionId) {
     return input.currentSnapshot;
   }
   if (
-    input.cachedRendered?.sessionId === input.sessionId &&
+    input.cachedRendered?.workspaceId === input.workspaceId &&
+    input.cachedRendered.sessionId === input.sessionId &&
     input.cachedRendered.snapshot.session.id === input.sessionId
   ) {
     return input.cachedRendered.snapshot;

@@ -302,20 +302,40 @@ export type JuggleWorkSessionMessage = {
   parts: Part[];
 };
 
-export type JuggleWorkSessionMessagePage = {
-  olderCursor: string | null;
-  hasOlder: boolean;
-};
+export type JuggleWorkSessionMessagePage =
+  | { hasOlder: true; olderCursor: string }
+  | { hasOlder: false; olderCursor: null };
 
 export type JuggleWorkSessionMessagesResponse = {
   items: JuggleWorkSessionMessage[];
   page: JuggleWorkSessionMessagePage;
 };
 
+// Validate ownership before data can enter a shared transcript/query cache.
+function assertSessionMessagesScope(messages: JuggleWorkSessionMessage[] | undefined, sessionId: string) {
+  if (!Array.isArray(messages) || messages.some(message => message?.info?.sessionID !== sessionId ||
+    typeof message.info.id !== "string" || !Array.isArray(message.parts) ||
+    message.parts.some(part => part?.sessionID !== sessionId || part.messageID !== message.info.id))) {
+    throw new Error("Session transcript scope mismatch");
+  }
+}
+
+function assertSessionMessagePage(page: JuggleWorkSessionMessagePage) {
+  if (page?.hasOlder === false && page.olderCursor === null) return;
+  if (page?.hasOlder === true && typeof page.olderCursor === "string" && page.olderCursor.length > 0) return;
+  throw new Error("Invalid session history page");
+}
+
 export type JuggleWorkSessionStatus =
   | { type: "idle" }
   | { type: "busy" }
   | { type: "retry"; attempt: number; message: string; next: number };
+
+function assertSessionSnapshotStatus(status: JuggleWorkSessionStatus) {
+  if (status?.type === "idle" || status?.type === "busy") return;
+  if (status?.type === "retry" && Number.isFinite(status.attempt) && typeof status.message === "string" && Number.isFinite(status.next)) return;
+  throw new Error("Invalid session snapshot status");
+}
 
 export type JuggleWorkSessionListItem = Session & {
   /** Added by current JuggleWork servers; optional for older remote workers. */
@@ -329,7 +349,18 @@ export type JuggleWorkSessionSnapshot = {
   messagePage?: JuggleWorkSessionMessagePage;
   todos: Todo[];
   status: JuggleWorkSessionStatus;
+  modelPreference?: JuggleWorkSessionModelPreference;
 };
+
+export function validateSessionSnapshot(value: unknown, sessionId: string) {
+  const response = value as { item: JuggleWorkSessionSnapshot } | null;
+  if (response?.item?.session?.id !== sessionId) throw new Error("Session snapshot scope mismatch");
+  assertSessionMessagesScope(response.item.messages, sessionId);
+  assertSessionSnapshotStatus(response.item.status);
+  if (!Array.isArray(response.item.todos)) throw new Error("Invalid session snapshot todos");
+  if (response.item.messagePage !== undefined) assertSessionMessagePage(response.item.messagePage);
+  return response;
+}
 
 export type JuggleWorkSessionRunOrigin = "local-renderer" | "remote-control";
 export type JuggleWorkSessionRunStatus = "starting" | "running" | "waiting" | "retrying" | "aborting";
@@ -359,6 +390,42 @@ export type JuggleWorkSessionRun = {
 export type JuggleWorkSessionStartResult =
   | { disposition: "started"; run: JuggleWorkSessionRun }
   | { disposition: "steered"; admissionId: string };
+
+export type JuggleWorkVerifiedRunIdentity = {
+  workspaceId: string;
+  sessionId: string;
+  runId: string;
+  generation: number;
+  requestId: string;
+};
+
+export type JuggleWorkVerifiedRunRead = JuggleWorkVerifiedRunIdentity & {
+  messageId: string;
+  startedAt: number;
+  updatedAt: number;
+  revision: number;
+  state: "unconfirmed" | "admitted" | "delivered" | "completed" | "failed" | "aborted";
+};
+
+const verifiedRunId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const verifiedRunStates = new Set(["unconfirmed", "admitted", "delivered", "completed", "failed", "aborted"]);
+
+export function isVerifiedSessionRunId(id: unknown): id is string {
+  return typeof id === "string" && verifiedRunId.test(id);
+}
+
+export function validateVerifiedSessionRun(response: unknown, expected: JuggleWorkVerifiedRunIdentity) {
+  const item = (response as { item?: JuggleWorkVerifiedRunRead } | null)?.item;
+  const { workspaceId, sessionId, runId, generation, requestId } = expected;
+  if (!item || item.workspaceId !== workspaceId || item.sessionId !== sessionId || item.runId !== runId ||
+      item.generation !== generation || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
+      item.requestId !== requestId || !verifiedRunStates.has(item.state) ||
+      typeof item.messageId !== "string" || !/^msg_[a-f0-9]{64}$/.test(item.messageId) ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1 || item.revision > 3 ||
+      !Number.isSafeInteger(item.startedAt) || item.startedAt < 1 ||
+      !Number.isSafeInteger(item.updatedAt) || item.updatedAt < item.startedAt) throw new Error("Invalid verified run evidence");
+  return item;
+}
 
 export type JuggleWorkGoalStatus = "active" | "paused" | "blocked" | "completed" | "cancelled";
 export type JuggleWorkGoalExecution = "idle" | "queued" | "running" | "waiting_user" | "retrying" | "usage_limited";
@@ -2164,28 +2231,38 @@ async function fetchWithTimeout(
 async function requestJson<T>(
   baseUrl: string,
   path: string,
-  options: { method?: string; token?: string; hostToken?: string; body?: unknown; timeoutMs?: number; signal?: AbortSignal; cancellable?: boolean } = {},
+  options: { method?: string; token?: string; hostToken?: string; body?: unknown; timeoutMs?: number; signal?: AbortSignal; cancellable?: boolean; localSessionRead?: boolean } = {},
 ): Promise<T> {
   const url = `${baseUrl}${path}`;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS;
   // __fetch IPC only rejects the renderer's wait on abort; it cannot cancel
   // main-process I/O. Cancellable side requests use the native transport through
   // this same authenticated client, just as event streams do.
-  const fetchImpl = options.cancellable
+  const fetchImpl = options.cancellable || options.localSessionRead
     ? (typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch)
     : resolveFetch(url);
-  const response = await fetchWithTimeout(
-    fetchImpl,
-    url,
-    {
+  const headers = buildHeaders(options.token, options.hostToken);
+  let response: Response;
+  let localReadSignal: AbortSignal | undefined;
+  if (options.localSessionRead) {
+    // Keep the deadline active through body consumption, and never send this
+    // request (including the host header) to a redirect target.
+    const deadline = AbortSignal.timeout(timeoutMs);
+    localReadSignal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    response = await fetchImpl(url, {
+      method: "GET", headers, signal: localReadSignal,
+      redirect: "error", cache: "no-store", credentials: "omit",
+    });
+  } else {
+    response = await fetchWithTimeout(fetchImpl, url, {
       method: options.method ?? "GET",
-      headers: buildHeaders(options.token, options.hostToken),
+      headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
       signal: options.signal,
-    },
-    options.timeoutMs ?? DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS,
-  );
-
+    }, timeoutMs);
+  }
   const text = await response.text();
+  localReadSignal?.throwIfAborted();
   let json: any = null;
   try { json = text ? JSON.parse(text) : null; }
   catch (error) { if (response.ok) throw error; }
@@ -2857,26 +2934,46 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}`,
         { token, hostToken, timeoutMs: timeouts.sessionRead, signal: requestOptions?.signal },
       ),
-    getSessionMessages: (workspaceId: string, sessionId: string, options?: { limit?: number; before?: string; signal?: AbortSignal }) => {
+    getSessionReadCapabilities: async (workspaceId: string, signal: AbortSignal): Promise<{ mode: "product-snapshot" } | null> => {
+      let result: { mode?: unknown } | null;
+      try {
+        result = await requestJson<{ mode?: unknown } | null>(
+          baseUrl,
+          `/workspace/${encodeURIComponent(workspaceId)}/session-read-capabilities`,
+          { token, hostToken, timeoutMs: timeouts.capabilities, signal, localSessionRead: true },
+        );
+      } catch (error) {
+        if (!signal.aborted && error instanceof JuggleWorkServerError && error.status === 404) return null;
+        throw error;
+      }
+      if (result?.mode !== "product-snapshot") throw new Error("Invalid session read capabilities");
+      return { mode: result.mode };
+    },
+    getSessionMessages: async (workspaceId: string, sessionId: string, options?: { limit?: number; before?: string; signal?: AbortSignal }) => {
       const query = new URLSearchParams();
       if (typeof options?.limit === "number") query.set("limit", String(options.limit));
       if (typeof options?.before === "string") query.set("before", options.before);
       const suffix = query.size ? `?${query.toString()}` : "";
-      return requestJson<JuggleWorkSessionMessagesResponse>(
+      // Older workers return only { items }; only a paginated read can require page metadata.
+      const response = await requestJson<{ items: JuggleWorkSessionMessage[]; page?: JuggleWorkSessionMessagePage }>(
         baseUrl,
         `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/messages${suffix}`,
         { token, hostToken, timeoutMs: timeouts.sessionRead, signal: options?.signal },
       );
+      assertSessionMessagesScope(response?.items, sessionId);
+      if (response.page !== undefined) assertSessionMessagePage(response.page);
+      return response;
     },
-    getSessionSnapshot: (workspaceId: string, sessionId: string, options?: { limit?: number; signal?: AbortSignal }) => {
+    getSessionSnapshot: async (workspaceId: string, sessionId: string, options?: { limit?: number; signal?: AbortSignal; localSessionRead?: boolean }) => {
       const query = new URLSearchParams();
       if (typeof options?.limit === "number") query.set("limit", String(options.limit));
       const suffix = query.size ? `?${query.toString()}` : "";
-      return requestJson<{ item: JuggleWorkSessionSnapshot }>(
+      const response = await requestJson<{ item: JuggleWorkSessionSnapshot }>(
         baseUrl,
         `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/snapshot${suffix}`,
-        { token, hostToken, timeoutMs: timeouts.sessionRead, signal: options?.signal },
+        { token, hostToken, timeoutMs: timeouts.sessionRead, signal: options?.signal, localSessionRead: options?.localSessionRead },
       );
+      return validateSessionSnapshot(response, sessionId);
     },
     forkSession: (workspaceId: string, sessionId: string, input: { messageId?: string }) =>
       requestJson<{ item: Session }>(
@@ -2901,13 +2998,24 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         responseLanguage?: ResponseLanguageSignal;
         whenBusy?: "reject" | "steer";
       },
+      requestOptions?: { signal?: AbortSignal },
     ) => requestJson<JuggleWorkSessionStartResult>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/runs/start`, {
       token,
       hostToken,
       method: "POST",
       body: input,
       timeoutMs: 0,
+      signal: requestOptions?.signal,
     }),
+    getVerifiedSessionRun: async (expected: JuggleWorkVerifiedRunIdentity, signal: AbortSignal) => {
+      const { workspaceId, sessionId, runId } = expected;
+      if (!isLoopbackJuggleWorkServerUrl(baseUrl) || !isVerifiedSessionRunId(runId)) throw new Error("Invalid verified run read target");
+      const result = await requestJson<unknown>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/runs/${runId}`,
+        { token, timeoutMs: timeouts.sessionRead, signal, localSessionRead: true },
+      );
+      return validateVerifiedSessionRun(result, expected);
+    },
     getSessionGoal: (workspaceId: string, sessionId: string, requestOptions?: { signal?: AbortSignal }) =>
       requestJson<{ item: JuggleWorkSessionGoal | null }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal`, { token, hostToken, signal: requestOptions?.signal }),
     createSessionGoal: (workspaceId: string, sessionId: string, input: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; start?: boolean; run?: JuggleWorkGoalRunOptions }) =>

@@ -51,7 +51,7 @@ test("confirm, cancel and receipts are host-only; the model's client token canno
   const f = setup();
   const { body } = await f.prepare("im", { to: ref, text: "hi" });
   for (const verb of ["claim", "cancel", "complete"] as const)
-    expect(matchRoute(f.routes, "POST", `/workspace/local/native-actions/proposals/${body.id}/${verb}`)!.auth).toBe("host");
+    expect(matchRoute(f.routes, "POST", `/workspace/local/native-actions/proposals/${body.id}/${verb}`)!.auth).toBe("host-token");
   const status = await f.call("POST", "/workspace/local/native-actions/status", { sessionId: "s1", proposalId: body.id });
   expect(status.auth).toBe("client");
   // No model-facing argument can mark it confirmed.

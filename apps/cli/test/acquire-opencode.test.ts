@@ -27,6 +27,7 @@ test("OpenCode acquisition extracts a digest-verified local fixture without netw
   const root = await mkdtemp(join(tmpdir(), "jugglework-acquire-fixture-"));
   const source = join(root, "source");
   const archive = join(root, "fixture.tar.gz");
+  const outdir = join(root, "out");
   const target = "bun-linux-x64" as const;
   const descriptor = OPENCODE_DISTRIBUTION.targets[target];
   const original = { ...descriptor };
@@ -38,8 +39,26 @@ test("OpenCode acquisition extracts a digest-verified local fixture without netw
     descriptor.archive = "fixture.tar.gz";
     descriptor.format = "tar.gz";
     descriptor.sha256 = createHash("sha256").update(await readFile(archive)).digest("hex");
-    const output = await acquireOpenCode({ target, outdir: join(root, "out"), archivePath: archive });
+    const output = await acquireOpenCode({ target, outdir, archivePath: archive });
+    assert.equal(output, join(outdir, target, "opencode"));
     assert.equal(await readFile(output, "utf8"), "fixture sidecar\n");
+
+    // Exercise v1's download URL override and replacement semantics without a network request.
+    const originalFetch = globalThis.fetch;
+    const stale = join(outdir, target, "stale");
+    await writeFile(stale, "old output");
+    try {
+      globalThis.fetch = async (url, options) => {
+        assert.equal(url, "https://example.invalid/release/fixture.tar.gz");
+        assert.equal(options?.redirect, "follow");
+        return new Response(await readFile(archive));
+      };
+      assert.equal(await acquireOpenCode({ target, outdir, releaseBaseUrl: "https://example.invalid/release" }), output);
+      assert.equal(await readFile(output, "utf8"), "fixture sidecar\n");
+      await assert.rejects(readFile(stale), { code: "ENOENT" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   } finally {
     Object.assign(descriptor, original);
     await rm(root, { recursive: true, force: true });

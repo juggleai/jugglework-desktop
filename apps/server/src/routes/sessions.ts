@@ -151,7 +151,7 @@ function sessionCreateTitleScalarCount(value: string): number | null {
   return count;
 }
 
-function parseSessionCreateTitle(value: unknown): string {
+export function parseSessionCreateTitle(value: unknown): string {
   if (typeof value !== "string" || sessionCreateTitleScalarCount(value) === null) {
     throw new ApiError(400, "invalid_payload", "title contains invalid Unicode characters");
   }

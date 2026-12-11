@@ -3,10 +3,70 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import type { JuggleWorkServerClient, JuggleWorkSessionMessagesResponse } from "../src/app/lib/jugglework-server";
+import { createJuggleWorkServerClient, type JuggleWorkServerClient, type JuggleWorkSessionMessagesResponse } from "../src/app/lib/jugglework-server";
+import { deriveRenderedSessionMessages } from "../src/react-app/domains/session/surface/session-render-state";
 import { useSessionOlderHistory } from "../src/react-app/domains/session/surface/use-session-older-history";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+test("the product history hook follows opaque continuations, renders ordered history, and stops only at a valid end", async () => {
+  const client = createJuggleWorkServerClient({ baseUrl: "http://history.fixture.invalid" });
+  const queryClient = new QueryClient();
+  const originalFetch = globalThis.fetch;
+  const cursors = ["opaque+/newest==", "unrelated.cursor-2"];
+  const calls: Array<string | null> = [];
+  const message = (id: string) => ({
+    info: { id, sessionID: "session", role: "user" },
+    parts: [{ id: `${id}:text`, messageID: id, sessionID: "session", type: "text", text: id }],
+  });
+  globalThis.fetch = (async input => {
+    const url = new URL(String(input));
+    expect(url.pathname.startsWith("/workspace/workspace/sessions/session/")).toBe(true);
+    if (url.pathname.endsWith("/snapshot")) return Response.json({ item: {
+      session: { id: "session" }, status: { type: "busy" }, messages: [message("m4")], todos: [],
+      messagePage: { hasOlder: true, olderCursor: cursors[0] },
+    } });
+    expect(url.pathname.endsWith("/messages")).toBe(true);
+    expect(url.searchParams.get("limit")).toBe("100");
+    calls.push(url.searchParams.get("before"));
+    if (calls.length === 1) return Response.json({ items: [message("m3")] }); // pre-paging worker behind the same endpoint
+    if (calls.length === 2) return Response.json({ items: [message("m2"), message("m3")], page: { hasOlder: true, olderCursor: cursors[1] } });
+    return Response.json({ items: [message("m1")], page: { hasOlder: false, olderCursor: null } });
+  }) as typeof fetch;
+
+  let view: TestRenderer.ReactTestRenderer | undefined;
+  let state!: ReturnType<typeof useSessionOlderHistory>;
+  try {
+    const { item: snapshot } = await client.getSessionSnapshot("workspace", "session", { limit: 140 });
+    function Probe() {
+      state = useSessionOlderHistory({ client, workspaceId: "workspace", sessionId: "session", initialPage: snapshot.messagePage });
+      return null;
+    }
+    await act(async () => { view = TestRenderer.create(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>); });
+    const load = async (expected: boolean) => {
+      await act(async () => { expect(await state.loadOlder()).toBe(expected); });
+      // TanStack batches cache observer notifications on a timer.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    };
+    await load(false);
+    expect(state.error?.message).toBe("Missing session history page");
+    expect(state.pages).toEqual([]);
+    expect(state.hasOlder).toBe(true);
+    await load(true);
+    expect(state.hasOlder).toBe(true);
+    await load(true);
+    expect(state.hasOlder).toBe(false);
+    expect(state.error).toBeNull();
+    await load(false);
+    expect(calls).toEqual([cursors[0], cursors[0], cursors[1]]);
+    expect(deriveRenderedSessionMessages({ snapshot, transcriptState: [], historyPages: state.pages }).map(item => item.id))
+      .toEqual(["m1", "m2", "m3", "m4"]);
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    queryClient.clear();
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("older-history query coalesces one cursor request and aborts it on unmount", async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

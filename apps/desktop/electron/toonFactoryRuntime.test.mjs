@@ -13,7 +13,7 @@ import { runInNewContext } from "node:vm";
 import { createToonFactoryMediaRequests, createToonFactoryRuntime, terminateSidecarProcess, TOON_FACTORY_IDLE_TIMEOUT_MS, toonFactoryWorkspaceScopeKey } from "./toonFactoryRuntime.mjs";
 import { mediaRun, verifyMediaTools } from "./mediaTools.mjs";
 
-const mainSource = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+const mainSource = await readFile(new URL("./main-legacy.mjs", import.meta.url), "utf8");
 
 describe("restricted media request ownership", () => {
   it("records cancellation before start, rejects reuse and never cancels a different ID or directory", async () => {

@@ -119,7 +119,7 @@ function isOversizedInlineImageAttachment(value: unknown): boolean {
     && attachment.url.length > MAX_INLINE_READ_ATTACHMENT_CHARS;
 }
 
-function boundReadToolPayload(messages: SessionMessageReadModel[]): SessionMessageReadModel[] {
+export function boundReadToolPayload(messages: SessionMessageReadModel[]): SessionMessageReadModel[] {
   return messages.map((message) => {
     let changed = false;
     const parts = message.parts.map((part) => {

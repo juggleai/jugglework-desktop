@@ -21,6 +21,7 @@
     "test:mac-release": "node --test scripts/macos-notary.test.cjs scripts/finalize-macos-artifacts.test.mjs scripts/verify-packaged-macos.test.mjs",
     "electron": "pnpm exec electron ./electron/main.mjs",
     "check:electron": "node ./scripts/check-electron-bridge.mjs",
+    "test:isolated-session-read": "node --test electron/isolated-session-read.test.mjs",
     "test:file-window-preload": "node --test scripts/build-file-window-preload.test.mjs electron/file-window-preload.test.mjs electron/file-window-sandbox.test.mjs",
     "typecheck:electron": "pnpm --filter @jugglework/types build:electron-runtime && pnpm --dir ../server exec tsc -p ../desktop/tsconfig.electron.json --noEmit",
     "prepare:sidecar": "node ./scripts/prepare-sidecar.mjs",

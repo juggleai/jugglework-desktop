@@ -2,8 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { randomUUID } from "node:crypto";
 import { invokeOptionalCloudDocs } from "./cloud-docs-optional-ipc.mjs";
 import { CALENDAR_WINDOW_GESTURE, installCalendarWindowGestures } from "./calendar-window-gestures.mjs";
+import { v2MainWindowArg } from "./v2-main-window-channels.mjs";
+import { exposeV2MainWindowBridge } from "./v2-main-window-preload.mjs";
 
-if (process.platform === "darwin" && process.isMainFrame) {
+const candidatePreload = process.argv?.includes(v2MainWindowArg);
+if (candidatePreload && process.isMainFrame) exposeV2MainWindowBridge({ ipcRenderer, contextBridge });
+
+if (!candidatePreload && process.platform === "darwin" && process.isMainFrame) {
   installCalendarWindowGestures((action, position) => ipcRenderer.send(CALENDAR_WINDOW_GESTURE, action, position));
 }
 
@@ -112,13 +117,15 @@ function installMenuOverlayDismissListeners() {
 }
 
 let desktopBootstrap = null;
-try {
-  desktopBootstrap = ipcRenderer.sendSync("jugglework:desktop-bootstrap-sync");
-} catch {
-  desktopBootstrap = null;
+if (!candidatePreload) {
+  try {
+    desktopBootstrap = ipcRenderer.sendSync("jugglework:desktop-bootstrap-sync");
+  } catch {
+    desktopBootstrap = null;
+  }
 }
 
-contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
+if (!candidatePreload) contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   invokeDesktop(command, ...args) {
     return ipcRenderer.invoke("jugglework:desktop", command, ...args);
   },
@@ -579,6 +586,6 @@ if (!applyShellDocumentMarkers() && typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", applyShellDocumentMarkers, { once: true });
 }
 
-if (!installMenuOverlayDismissListeners() && typeof document !== "undefined") {
+if (!candidatePreload && !installMenuOverlayDismissListeners() && typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", installMenuOverlayDismissListeners, { once: true });
 }

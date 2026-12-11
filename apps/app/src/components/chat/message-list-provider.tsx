@@ -23,6 +23,7 @@ interface HistoryEditProps {
 }
 
 interface MessageListContextValue extends HistoryEditProps {
+  textOnly: boolean
   historyActionsEnabled: boolean
   cloudDocsBusy: boolean
   client: JuggleWorkServerClient | null
@@ -49,6 +50,8 @@ interface MessageListContextValue extends HistoryEditProps {
 const MessageListContext = React.createContext<MessageListContextValue | null>(null)
 
 interface MessageListProviderProps extends HistoryEditProps {
+  /** Snapshot text can be shown without mounting external resource or host actions. */
+  textOnly?: boolean
   historyActionsEnabled?: boolean
   /** 会话在提交、执行或重试期间禁止撤销云文档。 */
   cloudDocsBusy?: boolean
@@ -82,6 +85,7 @@ export interface DispatchAction {
 
 export function MessageListProvider({
   historyActionsEnabled = true,
+  textOnly = false,
   editDisabled, historyEditor,
   cloudDocsBusy = false,
   children,
@@ -102,10 +106,11 @@ export function MessageListProvider({
   onMcpReopenAuthorization,
   onMcpRetry,
 }: MessageListProviderProps) {
-  const cloudDocsTenantId = useCloudDocsTenantId()
+  const cloudDocsTenantId = useCloudDocsTenantId(!textOnly)
   const value = React.useMemo(
     () => ({
       historyActionsEnabled,
+      textOnly,
       editDisabled, historyEditor,
       cloudDocsBusy,
       client,
@@ -127,6 +132,7 @@ export function MessageListProvider({
     }),
     [
       historyActionsEnabled,
+      textOnly,
       editDisabled, historyEditor,
       cloudDocsBusy,
       client,
@@ -150,9 +156,9 @@ export function MessageListProvider({
 
   return (
     <MessageListContext.Provider value={value}>
-      <CloudDocChangesProvider client={cloudDocsTenantId ? client : null} workspaceId={workspaceId} sessionId={sessionId} busy={cloudDocsBusy}>
+      {textOnly ? children : <CloudDocChangesProvider client={cloudDocsTenantId ? client : null} workspaceId={workspaceId} sessionId={sessionId} busy={cloudDocsBusy}>
         <NativeActionProposalsProvider client={client} workspaceId={workspaceId} sessionId={sessionId} busy={cloudDocsBusy}>{children}</NativeActionProposalsProvider>
-      </CloudDocChangesProvider>
+      </CloudDocChangesProvider>}
     </MessageListContext.Provider>
   )
 }

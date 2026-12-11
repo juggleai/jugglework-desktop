@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { UIMessage } from "ai";
 import type { JuggleWorkSessionMessage, JuggleWorkSessionMessagesResponse, JuggleWorkSessionSnapshot } from "../src/app/lib/jugglework-server";
 
-import { captureSessionHistoryEdit, deriveRenderedSessionMessages } from "../src/react-app/domains/session/surface/session-render-state";
+import { captureSessionHistoryEdit, deriveRenderedSessionMessages, resolveRenderedSessionSnapshot } from "../src/react-app/domains/session/surface/session-render-state";
 import { createSessionCompactionUIPart, getSessionCompactionFromMessage } from "../src/app/lib/session-compaction";
 import { groupMessages, isMessageGroup, splitAssistantTaskMessages } from "../src/components/chat/utils";
 import { createSessionErrorUIMessage } from "../src/react-app/domains/session/sync/usechat-adapter";
@@ -26,6 +26,16 @@ const snapshotWith = (messages: JuggleWorkSessionMessage[]): JuggleWorkSessionSn
 }) as JuggleWorkSessionSnapshot;
 
 describe("session render state", () => {
+  test("a cached transcript and cursor are reused only in their own workspace and session", () => {
+    const snapshot = snapshotWith([rawMessage("reply", "assistant", "workspace A", 1)]);
+    snapshot.messagePage = { hasOlder: true, olderCursor: "workspace-a-cursor" };
+    const cachedRendered = { workspaceId: "a", sessionId: "root", snapshot };
+    const input = { workspaceId: "a", sessionId: "root", currentSnapshot: null, cachedRendered };
+    expect(resolveRenderedSessionSnapshot(input)).toBe(snapshot);
+    expect(resolveRenderedSessionSnapshot({ ...input, sessionId: "other" })).toBeNull();
+    expect(resolveRenderedSessionSnapshot({ ...input, workspaceId: "b" })).toBeNull();
+  });
+
   test("history edits capture the persisted tail even when only its synthetic error card is rendered", () => {
     const user = rawMessage("user", "user", "generate an image", 1);
     const failed = rawMessage("failed", "assistant", "", 2, {

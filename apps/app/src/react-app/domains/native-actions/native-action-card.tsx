@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { JuggleWorkServerClient, NativeActionProposalView } from "@/app/lib/jugglework-server";
 import { t } from "@/i18n";
-import { executeConfirmedProposal } from "./native-execute";
+import { executeConfirmedProposal, type ExecuteDeps } from "./native-execute";
 import { liveNativeActionScope } from "./native-actions-responder";
 import { useNativeActionProposals } from "./native-action-proposals-provider";
 
@@ -75,8 +75,9 @@ function Receipt({ steps }: { steps: NativeActionProposalView["steps"] }) {
 const ICON = { "calendar.create": CalendarPlus, "meeting.create": Video, "im.send": MessageSquareText } as const;
 
 /** Confirmation card for one prepared native write. The click here is the only path that performs it. */
-export function NativeActionCard({ client, workspaceId, sessionId, proposal }: {
+export function NativeActionCard({ client, workspaceId, sessionId, proposal, executeDeps }: {
   client: JuggleWorkServerClient | null; workspaceId: string; sessionId: string; proposal: NativeActionProposalView;
+  executeDeps?: ExecuteDeps;
 }) {
   const { replace } = useNativeActionProposals();
   const [working, setWorking] = React.useState(false);
@@ -96,8 +97,8 @@ export function NativeActionCard({ client, workspaceId, sessionId, proposal }: {
       const claimed = await client.nativeActionClaim(workspaceId, sessionId, proposal.id);
       replace(claimed.proposal);
       // TIPS: 执行依赖含 IM SDK，按需加载，避免消息列表一渲染就初始化聊天 SDK。
-      const { defaultExecuteDeps } = await import("./native-execute-deps");
-      const steps = await executeConfirmedProposal(proposal.action, claimed.scope, claimed.execution, defaultExecuteDeps(liveNativeActionScope));
+      const deps = executeDeps ?? (await import("./native-execute-deps")).defaultExecuteDeps(liveNativeActionScope);
+      const steps = await executeConfirmedProposal(proposal.action, claimed.scope, claimed.execution, deps);
       replace(await client.nativeActionComplete(workspaceId, sessionId, proposal.id, steps));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

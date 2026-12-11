@@ -13,6 +13,8 @@
     "build:bin": "pnpm --filter jugglework-server build && bun ./script/build.ts --outdir dist/bin",
     "build:bin:all": "pnpm --filter jugglework-server build && bun ./script/build.ts --outdir dist/bin --target bun-darwin-arm64 --target bun-darwin-x64 --target bun-linux-x64 --target bun-linux-arm64 --target bun-windows-x64 --target bun-windows-arm64",
     "acquire:opencode": "bun ./script/acquire-opencode.ts",
+    "acquire:opencode:candidate": "bun ./script/acquire-opencode-candidate.ts",
+    "package:candidate": "bun ./script/package-candidate.ts",
     "release:validate": "bun ./script/release.ts validate",
     "release:smoke": "bun ./script/release.ts smoke",
     "release:archive": "bun ./script/release.ts archive",

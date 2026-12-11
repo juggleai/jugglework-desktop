@@ -77,6 +77,7 @@ export type ComposerAttachmentToken = {
 };
 
 type EditorProps = {
+  textOnly?: boolean;
   officeSessionId?: string;
   officeGroups?: OfficeComposerGroup[];
   value: string;
@@ -750,11 +751,16 @@ function setPrompt(
   pastedText?: ComposerPastePart[],
   attachments?: ComposerAttachmentToken[],
   officeGroups?: OfficeComposerGroup[],
+  textOnly?: boolean,
 ) {
   const root = $getRoot();
   root.clear();
   let paragraph = $createParagraphNode();
   root.append(paragraph);
+  if (textOnly) {
+    appendSegmentWithNewlines(paragraph, value);
+    return;
+  }
 
   const slashMatch = value.match(/^\/(\S+)\s(.*)$/s);
   if (slashMatch?.[1]) {
@@ -874,6 +880,7 @@ function OfficeSelectionEditingPlugin(props: { sessionId?: string; groups?: Offi
 }
 
 function SyncPlugin(props: {
+  textOnly?: boolean;
   officeGroups?: OfficeComposerGroup[];
   value: string;
   mentions: Record<string, ComposerMentionKind>;
@@ -912,7 +919,7 @@ function SyncPlugin(props: {
       // Double-check inside the update in case another queued update
       // changed the state between the read above and this callback.
       if (!forceRebuild && serializePromptFromRoot() === props.value) return;
-      setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups);
+      setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly);
       // $getRoot().selectEnd() doesn't work when the last node is a
       // token (chip) — Lexical can't position a cursor inside a token,
       // so the selection collapses to position 0. Use element-level
@@ -927,7 +934,7 @@ function SyncPlugin(props: {
         $getRoot().selectEnd();
       }
     }, { tag: EXTERNAL_SYNC_TAG });
-  }, [editor, props.attachments, props.mentions, props.pastedText, props.value, props.officeGroups]);
+  }, [editor, props.attachments, props.mentions, props.pastedText, props.value, props.officeGroups, props.textOnly]);
 
   return null;
 }
@@ -1337,7 +1344,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         editable: !props.disabled,
         nodes: [HeadingNode, ListNode, ListItemNode, LinkNode, ComposerCloudDocNode, ComposerMentionNode, ComposerSlashCommandNode, ComposerSkillNode, ComposerPastedTextNode, ComposerAttachmentNode, ComposerOfficeInstructionNode, ComposerOfficeSelectionTagNode],
         editorState: () => {
-          setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups);
+          setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly);
         },
       }),
     [],
@@ -1427,8 +1434,9 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         <OnChangePlugin onChange={syncPromptFromEditorState} />
         <HistoryPlugin />
         {!props.disabled && <ComposerSelectionToolbar />}
-        <OfficeSelectionEditingPlugin sessionId={props.officeSessionId} groups={props.officeGroups} />
+        {!props.textOnly && <OfficeSelectionEditingPlugin sessionId={props.officeSessionId} groups={props.officeGroups} />}
         <SyncPlugin
+          textOnly={props.textOnly}
           officeGroups={props.officeGroups}
           value={props.value}
           mentions={props.mentions}
@@ -1440,7 +1448,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         <PasteChipPlugin createPastePart={props.createPastePart} />
         <PastedTextExpandPlugin />
         <AttachmentRemovePlugin onRemoveAttachment={props.onRemoveAttachment} />
-        <CloudDocClickPlugin sessionId={props.officeSessionId} />
+        {!props.textOnly && <CloudDocClickPlugin sessionId={props.officeSessionId} />}
         <MentionChipNavigationPlugin />
         <ImperativeHandlePlugin editorRef={ref} canAcceptPromptSuggestion={draftEmpty} />
       </div>

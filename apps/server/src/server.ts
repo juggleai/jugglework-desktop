@@ -1,5 +1,5 @@
 import { normalizeCloudDocPromptParts } from "./cloud-docs/prompt.js";
-import { readFile, writeFile, rm, stat } from "node:fs/promises";
+import { readFile, realpath, writeFile, rm, stat } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createSessionCreationLedger } from "./session-create-idempotency.js";
@@ -32,6 +32,8 @@ import { checkSkillWorkspacePolicy, readSkillWorkspacePolicy, writeSkillWorkspac
 import { deleteCommand, listCommands, repairCommands, upsertCommand } from "./commands.js";
 import { ApiError, formatError } from "./errors.js";
 import { admitOpencodePrompt } from "./opencode-admission.js";
+import { bindV2Workspace, type V2WorkspaceOptions } from "./opencode-v2-workspace.js";
+import { workspaceInboxRoutes } from "./routes/workspace-inbox.js";
 import { readJsoncFile, updateJsoncTopLevel, writeJsoncFile } from "./jsonc.js";
 import { recordAudit, readAuditEntries, readLastAudit } from "./audit.js";
 import { ReloadEventStore } from "./events.js";
@@ -115,16 +117,18 @@ import { requestCloudDocsViaDesktop } from "./cloud-docs/bridge.js";
 import { CloudDocsService } from "./cloud-docs/service.js";
 import { CloudDocTurns } from "./cloud-docs/turns.js";
 import { requestNativeActionViaDesktop } from "./native-actions/bridge.js";
+import { createExclusiveV2Prepare, type ExclusiveV2Prepare, type ExclusiveV2PrepareOptions } from "./native-actions/exclusive-v2-prepare.js";
 import { NativeActionsService } from "./native-actions/service.js";
 import { NativeActionTurns } from "./native-actions/turns.js";
 import type { NativeActionScope } from "./native-actions/schema.js";
 import { registerNativeActionRoutes } from "./routes/native-actions.js";
-import { runtimeStorageDir } from "./runtime-db.js";
+import { runtimeDbPath, runtimeStorageDir } from "./runtime-db.js";
 import { FileDeliveryService } from "./artifacts/delivery.js";
 import { registerFileDeliveryRoutes } from "./routes/file-deliveries.js";
 import { registerOperationRoutes } from "./routes/operations.js";
 import { addRoute, matchRoute, type AuthMode, type RequestContext, type Route } from "./routes/registry.js";
-import { registerSessionRoutes, type StartGoalRunInternally } from "./routes/sessions.js";
+import { parseSessionCreateTitle, registerSessionRoutes, type StartGoalRunInternally } from "./routes/sessions.js";
+import type { VerifiedWorkspaceOptions } from "./opencode-v2-verified-workspace.js";
 import { createSessionPendingOperationStore, type SessionPendingOperationStore } from "./session-pending-operations.js";
 import { createSessionModelPreferenceStore, type SessionModelPreferenceStore } from "./session-model-preferences.js";
 import { createGoalStore, type GoalStore } from "./goal-store.js";
@@ -1000,12 +1004,19 @@ async function readSessionActivity(config: ServerConfig, workspace: WorkspaceInf
 }
 
 export type JuggleWorkServerHandle = ServeResult & {
+  exclusiveV2Prepare?: ExclusiveV2Prepare["host"];
   hasActiveSessionRuns: () => boolean;
   listActiveSessionRuns: () => ActiveSessionMutation[];
   reconcileActiveSessionRuns: () => Promise<ActiveSessionMutation[]>;
 };
 
 export async function startServer(config: ServerConfig, options: {
+  /** Dedicated loopback listener: no legacy routes, watchers or coordinator. */
+  verifiedWorkspace?: VerifiedWorkspaceOptions;
+  /** Host-only opt-in for an isolated, newly spawned workspace candidate. */
+  workspaceCandidate?: V2WorkspaceOptions;
+  /** Host-only opt-in for a pinned proposal plugin on a private, single-input engine. */
+  exclusiveV2Prepare?: ExclusiveV2PrepareOptions;
   /** 隔离验收使用的文件助手目录；桌面默认使用 Documents/JuggleWork/FileAssistant。 */
   fileAssistantRoot?: string;
   /** 显式 Office SDK 本地资源目录；桌面安装包优先使用自身资源。 */
@@ -1015,6 +1026,39 @@ export async function startServer(config: ServerConfig, options: {
   reviewService?: ReviewReadService;
   auditWriter?: (workspaceRoot: string, entry: AuditEntry) => Promise<void>;
 } = {}): Promise<JuggleWorkServerHandle> {
+  if (options.verifiedWorkspace !== undefined) {
+    if (options.workspaceCandidate || options.exclusiveV2Prepare) throw new Error("Conflicting candidate modes");
+    return startVerifiedWorkspaceHttp(config, options.verifiedWorkspace);
+  }
+  if (options.workspaceCandidate && config.host !== "127.0.0.1") throw new Error("Workspace candidate requires loopback");
+  const interactionResolutions = options.interactionResolutions ?? createInteractionResolutionCoordinator();
+  const workspaceCandidate = options.workspaceCandidate && await bindV2Workspace(options.workspaceCandidate,
+    await resolveWorkspaceWithoutBootstrap(config, options.workspaceCandidate.workspaceId), runtimeDbPath(config), () => config.authorizedRoots,
+    { resolutions: interactionResolutions, evaluatePermissionCeiling: createInteractionPermissionCeiling(config) });
+  const candidateRoutes = workspaceCandidate && workspaceInboxRoutes(workspaceCandidate, {
+    jsonResponse, readJsonBody,
+    readModelPreference: (workspaceId, sessionId) => sessionModelPreferences.get(workspaceId, sessionId),
+    async authorize(ctx, access) {
+      requireClientScope(ctx, access === "read" ? "viewer" : "collaborator");
+      if (access === "write") ensureWritable(config);
+      return resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
+    },
+  });
+  const selectsCandidate = (id?: string) => !!workspaceCandidate && id !== undefined &&
+    (id.trim() === workspaceCandidate.workspaceId || (id.trim() === `rem_${workspaceCandidate.workspaceId}` && !config.workspaces.some(w => w.id === id.trim())));
+  const nativeActionTurns = new NativeActionTurns();
+  const nativeActions = new NativeActionsService(nativeActionTurns, requestNativeActionViaDesktop);
+  let exclusiveV2Prepare: ExclusiveV2Prepare | undefined;
+  if (options.exclusiveV2Prepare) {
+    const workspace = await resolveWorkspaceWithoutBootstrap(config, options.exclusiveV2Prepare.workspaceId);
+    if (workspace.workspaceType !== "local" || workspace.id !== options.exclusiveV2Prepare.workspaceId || config.host !== "127.0.0.1")
+      throw new Error("Exclusive v2 prepare requires a loopback server and a fixed local workspace");
+    const directory = await realpath(workspace.path);
+    const roots = await Promise.all(config.authorizedRoots.map(root => realpath(root).catch(() => null)));
+    if (!await isAuthorizedRoot(directory, roots.filter(root => root !== null)))
+      throw new Error("Exclusive v2 prepare workspace is not authorized");
+    exclusiveV2Prepare = createExclusiveV2Prepare(options.exclusiveV2Prepare, nativeActions.proposals, directory);
+  }
   const approvals = new ApprovalService(config.approval);
   const reloadEvents = new ReloadEventStore();
   const tokens = new TokenService(config);
@@ -1097,8 +1141,6 @@ export async function startServer(config: ServerConfig, options: {
   let officeDocuments: OfficeDocuments | undefined;
   const cloudDocTurns = new CloudDocTurns(500, join(runtimeStorageDir(config), "cloud-doc-changes.json"));
   const cloudDocs = new CloudDocsService(cloudDocTurns, requestCloudDocsViaDesktop);
-  const nativeActionTurns = new NativeActionTurns();
-  const nativeActions = new NativeActionsService(nativeActionTurns, requestNativeActionViaDesktop);
   const sessionMutations = createSessionMutationCoordinator({
     allocateGeneration: sessionRunJournal.allocateGeneration,
     initialRuns: sessionRunJournal.listActive(),
@@ -1361,7 +1403,6 @@ export async function startServer(config: ServerConfig, options: {
     sessionPendingOperations.close();
     sessionModelPreferences.close();
   };
-  const interactionResolutions = options.interactionResolutions ?? createInteractionResolutionCoordinator();
   const automationRepository = await AutomationRepository.open(config);
   const mediaGenerationRepository = await MediaGenerationRepository.open(config);
   const imageGenerationRepository = await ImageGenerationRepository.open(config);
@@ -1762,6 +1803,7 @@ export async function startServer(config: ServerConfig, options: {
     cloudDocs,
     nativeActionTurns,
     nativeActions,
+    exclusiveV2Prepare,
     localOfficeFiles,
     (automationId, prepareOptions) => automationExecutor.prepareSession(automationId, prepareOptions),
     goalStore,
@@ -1777,14 +1819,18 @@ export async function startServer(config: ServerConfig, options: {
     port: config.port,
     fetch: async (request: Request) => {
       const url = new URL(request.url);
+      const readCapabilities = /^(?:\/w\/([^/]+))?\/workspace\/([^/]+)\/session-read-capabilities$/.exec(url.pathname);
       const startedAt = Date.now();
       let authMode: AuthMode = "none";
       let proxyService: "opencode" | undefined;
       let proxyBaseUrl: string | undefined;
       let errorMessage: string | undefined;
+      let candidateRead = false;
       const requestDiagnostics: NonNullable<RequestContext["requestDiagnostics"]> = {};
 
       const finalize = (response: Response) => {
+        // A cached success or failure is not evidence after a reconnect.
+        if (readCapabilities || candidateRead) response.headers.set("Cache-Control", "no-store");
         const wrapped = withCors(response, request, config);
         if (config.logRequests) {
             logRequest({
@@ -1806,6 +1852,7 @@ export async function startServer(config: ServerConfig, options: {
         authMode = "client";
         try {
           const actor = await requireClient(request, config, tokens);
+          if (selectsCandidate(mount.workspaceId)) throw new ApiError(404, "not_found", "Not found");
           assertOpencodeProxyAllowed(actor, request.method, mount.restPath);
           const workspace = await resolveWorkspace(config, mount.workspaceId);
           proxyService = "opencode";
@@ -1835,8 +1882,22 @@ export async function startServer(config: ServerConfig, options: {
         return finalize(new Response(null, { status: 204 }));
       }
 
+      if (readCapabilities) {
+        // Discovery is for the exact host-bound workspace only, never an alias
+        // or a nested workspace different from the mount. No upstream probing.
+        let exactBinding = false;
+        try {
+          const id = decodeURIComponent(readCapabilities[2]);
+          exactBinding = id === workspaceCandidate?.workspaceId &&
+            (readCapabilities[1] === undefined || decodeURIComponent(readCapabilities[1]) === id);
+        } catch { /* malformed identifiers do not match a binding */ }
+        if (!exactBinding) return finalize(jsonResponse({ code: "not_found", message: "Not found" }, 404));
+      }
+
       const canonicalOpencodeMount = parseWorkspaceOpencodeMount(url.pathname);
-      if (canonicalOpencodeMount) {
+      const isCandidateStatusRead = (mount: ReturnType<typeof parseWorkspaceOpencodeMount>) =>
+        request.method === "GET" && mount?.restPath === "/opencode/session/status" && selectsCandidate(mount.workspaceId);
+      if (canonicalOpencodeMount && !isCandidateStatusRead(canonicalOpencodeMount)) {
         return proxyWorkspaceOpencodeMount(canonicalOpencodeMount);
       }
 
@@ -1867,6 +1928,7 @@ export async function startServer(config: ServerConfig, options: {
         proxyBaseUrl = config.workspaces[0]?.baseUrl?.trim() || undefined;
         try {
           const actor = await requireClient(request, config, tokens);
+          if (selectsCandidate(config.workspaces[0]?.id)) throw new ApiError(404, "not_found", "Not found");
           assertOpencodeProxyAllowed(actor, request.method, url.pathname);
           proxyService = "opencode";
           const response = await proxyOpencodeRequest({
@@ -1889,7 +1951,13 @@ export async function startServer(config: ServerConfig, options: {
         }
       }
 
-      const route = matchRoute(routes, request.method, url.pathname);
+      // Select before matching a command, never on an upstream error. All
+      // session operations not yet qualified stay closed for this workspace.
+      const candidateStatusRead = isCandidateStatusRead(parseWorkspaceOpencodeMount(url.pathname));
+      const sessionWorkspace = candidateRoutes && /^\/workspace\/([^/]+)\/(?:sessions(?:\/|$)|session-runs(?:\/|$)|session-run-terminals\/?$|blueprint\/sessions\/materialize\/?$)/.exec(url.pathname);
+      const table = candidateRoutes && (readCapabilities || candidateStatusRead || (sessionWorkspace && selectsCandidate(decodeURIComponent(sessionWorkspace[1])))) ? candidateRoutes : routes;
+      candidateRead = request.method === "GET" && table === candidateRoutes;
+      const route = matchRoute(table, request.method, url.pathname);
       if (!route) {
         errorMessage = "not_found";
         return finalize(jsonResponse({ code: "not_found", message: "Not found" }, 404));
@@ -1905,6 +1973,9 @@ export async function startServer(config: ServerConfig, options: {
               : route.auth === "client"
                 ? await requireClient(request, config, tokens)
                 : undefined;
+        if (workspaceCandidate && route.params.id !== workspaceCandidate.workspaceId &&
+            [route.params.sessionId, route.params.parentSessionId, route.params.childSessionId].some(id => id && workspaceCandidate.owns(id.trim())))
+          throw new ApiError(404, "session_not_found", "Session not found");
         const response = await route.handler({
           request,
           url,
@@ -1982,6 +2053,9 @@ export async function startServer(config: ServerConfig, options: {
     store: sessionPendingOperations,
     sessionMutations,
     async getSessionStatus(workspaceId, sessionId, signal) {
+      // Pre-existing v1 records do not belong to the isolated candidate. Keep
+      // both the pump and explicit re-enable from driving them via v1 here.
+      if (selectsCandidate(workspaceId)) throw new ApiError(409, "candidate_remote_read_unsupported", "Remote session coordinator is unavailable");
       const workspace = await resolveWorkspaceWithoutBootstrap(config, workspaceId);
       const statuses = unwrapOpencodeResult(await createWorkspaceOpencodeClient(config, workspace).session.status(undefined, { signal }), "/session/status");
       if (!isRecord(statuses)) throw new ApiError(502, "opencode_invalid_response", "OpenCode returned invalid session status");
@@ -1999,6 +2073,7 @@ export async function startServer(config: ServerConfig, options: {
       return "idle";
     },
     async admit(operation, signal) {
+      if (selectsCandidate(operation.workspaceId)) throw new ApiError(409, "candidate_remote_read_unsupported", "Remote session coordinator is unavailable");
       const workspace = await resolveWorkspaceWithoutBootstrap(config, operation.workspaceId);
       if (workspace.workspaceType !== "remote") fileDeliveries.prepareAdmission({ workspaceId: workspace.id, sessionId: operation.sessionId, source: "remote-pending", id: operation.id });
       await admitOpencodePrompt(createWorkspaceOpencodeClient(config, workspace), {
@@ -2085,6 +2160,7 @@ export async function startServer(config: ServerConfig, options: {
     // are repaired once, after the registry has stabilized, during startup.
     const workspaceIds = new Set(sessionMutations.listActive().map((active) => active.workspaceId));
     for (const workspaceId of workspaceIds) {
+      if (selectsCandidate(workspaceId)) continue;
       try {
         const workspace = await resolveWorkspaceWithoutBootstrap(config, workspaceId);
         await reconcileWorkspaceActiveRuns(workspace, AbortSignal.timeout(5_000));
@@ -2101,15 +2177,18 @@ export async function startServer(config: ServerConfig, options: {
 
   return {
     ...server,
+    ...(exclusiveV2Prepare && { exclusiveV2Prepare: exclusiveV2Prepare.host }),
     hasActiveSessionRuns: () => sessionMutations.listActive().length > 0,
     listActiveSessionRuns: () => sessionMutations.listActive(),
     reconcileActiveSessionRuns,
     stop: async () => {
+      exclusiveV2Prepare?.host.close();
       clearInterval(lifecycleObserver);
       invalidateEngineMcpServerState(config, engineMcpServerState);
       watcherHandle.close();
       internalReloadDispatchers.delete(config);
       const errors: unknown[] = [];
+      try { await workspaceCandidate?.close(); } catch (error) { errors.push(error); }
       automationExecutor.dispose();
       sessionPermissionBroker.stop();
       try { await automationEventPoller.dispose(); } catch (error) { errors.push(error); }
@@ -3471,6 +3550,7 @@ function createRoutes(
   cloudDocs: CloudDocsService,
   nativeActionTurns: NativeActionTurns,
   nativeActions: NativeActionsService,
+  exclusiveV2Prepare: ExclusiveV2Prepare | undefined,
   localOfficeFiles: LocalOfficeFiles,
   prepareAutomationSession: (
     automationId: string,
@@ -4646,7 +4726,7 @@ function createRoutes(
     resolveTurn: async (workspaceId, sessionId, messageId) =>
       (await fileDeliveries!.messageOrigin(workspaceId, sessionId, messageId))?.turnId ?? null,
   });
-  registerNativeActionRoutes({ routes, config, service: nativeActions, jsonResponse, readJsonBody, resolveWorkspace,
+  registerNativeActionRoutes({ routes, config, service: nativeActions, exclusiveV2Prepare, jsonResponse, readJsonBody, resolveWorkspace,
     resolveTurn: async (workspaceId, sessionId, messageId) =>
       (await fileDeliveries!.messageOrigin(workspaceId, sessionId, messageId))?.turnId ?? null,
   });
@@ -5518,6 +5598,154 @@ async function isAuthorizedRoot(workspacePath: string, roots: string[]): Promise
   return false;
 }
 
+async function startVerifiedWorkspaceHttp(config: ServerConfig, options: VerifiedWorkspaceOptions): Promise<JuggleWorkServerHandle> {
+  const tokens = new TokenService(config);
+  const { openVerifiedOpencodeV2Workspace } = await import("./opencode-v2-verified-workspace.js");
+  const workspace = await openVerifiedOpencodeV2Workspace(options, config);
+  const base = `/workspace/${workspace.workspaceId}/sessions`;
+  const capability = `/workspace/${workspace.workspaceId}/session-read-capabilities`;
+  const isolatedRead = workspace.isolated;
+  const mainWindowRead = workspace.mainWindowRead;
+  const runs = workspace.runs;
+  let boundPort: number;
+  function readQuery(params: URLSearchParams, allowed: string[]) {
+    const seen = new Set<string>();
+    for (const key of params.keys()) {
+      if (!allowed.includes(key) || seen.has(key)) throw new ApiError(400, "invalid_query", "Unexpected query");
+      seen.add(key);
+    }
+  }
+  function readInteger(params: URLSearchParams, key: string, min: number, max = Number.MAX_SAFE_INTEGER) {
+    const raw = params.get(key);
+    if (raw === null) return undefined;
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min || value > max)
+      throw new ApiError(400, "invalid_query", `${key} must be an integer between ${min} and ${max}`);
+    return value;
+  }
+  function isolatedStatus() {
+    const active = config.workspaces[0];
+    if ((!workspace.prompt && !runs && !config.readOnly) || config.host !== "127.0.0.1" || config.workspaces.length !== 1 || active?.id !== workspace.workspaceId ||
+        active.workspaceType !== "local" || active.path !== workspace.directory || active.fileAssistantManaged || active.baseUrl ||
+        config.authorizedRoots.length !== 1 || config.authorizedRoots[0] !== workspace.directory) throw new ApiError(404, "not_found", "Not found");
+    // Explicit projection: the general workspace serializer includes engine connection settings.
+    return { readOnly: config.readOnly, workspaceCount: config.workspaces.length, authorizedRoots: config.authorizedRoots,
+      workspace: { id: active.id, path: active.path, workspaceType: active.workspaceType },
+      server: { host: config.host, port: boundPort, configPath: config.configPath ?? null } };
+  }
+  try {
+    const server = await serve({ hostname: "127.0.0.1", port: config.port, async fetch(request) {
+      let response: Response;
+      try {
+        const url = new URL(request.url);
+        const create = request.method === "POST" && url.pathname === base;
+        const id = url.pathname.startsWith(base + "/") ? url.pathname.slice(base.length + 1) : "";
+        const list = mainWindowRead && request.method === "GET" && url.pathname === base;
+        const messages = mainWindowRead && request.method === "GET" && /^(ses_[a-zA-Z0-9_-]{1,252})\/messages$/.exec(id);
+        const snapshot = /^(ses_[a-zA-Z0-9_-]{1,252})\/snapshot$/.exec(id);
+        const prompt = workspace.prompt && request.method === "POST" && /^(ses_[a-zA-Z0-9_-]{1,252})\/prompt$/.exec(id);
+        const runStart = runs && request.method === "POST" && /^(ses_[a-zA-Z0-9_-]{1,252})\/runs\/start$/.exec(id);
+        const runRead = runs && request.method === "GET" && /^(ses_[a-zA-Z0-9_-]{1,252})\/runs\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(id);
+        const desktop = isolatedRead && request.method === "GET" && (snapshot || ["/status", "/whoami", capability].includes(url.pathname));
+        if (!list && !messages && !desktop && !create && !prompt && !runStart && !runRead && !(request.method === "GET" && /^ses_[a-zA-Z0-9_-]{1,252}$/.test(id)))
+          throw new ApiError(404, "not_found", "Not found");
+        // Reload the token store on main-window reads so revocation also
+        // applies to saved cursors and to the same transcript via snapshot.
+        const actor = await requireClient(request, config, mainWindowRead && request.method === "GET" ? new TokenService(config) : tokens);
+        requireClientScope({ actor }, create || prompt || runStart ? "collaborator" : "viewer");
+        if (!list && !messages && url.search !== (snapshot ? "?limit=100" : "")) throw new ApiError(400, "invalid_query", "Unexpected query");
+        if (list && mainWindowRead) {
+          const query = url.searchParams;
+          readQuery(query, ["roots", "start", "search", "limit"]);
+          // Accept the product filter without expanding the verified root-only scope.
+          parseOptionalBoolean(query.get("roots"), "roots");
+          response = jsonResponse({ items: await mainWindowRead.list({ start: readInteger(query, "start", 0),
+            search: query.get("search")?.trim(), limit: readInteger(query, "limit", 1) }, request.signal) });
+        } else if (messages && mainWindowRead) {
+          const query = url.searchParams;
+          readQuery(query, ["limit", "before"]);
+          response = jsonResponse(await mainWindowRead.messages(messages[1]!, readInteger(query, "limit", 1, 1_000) ?? 100,
+            query.get("before"), request.signal));
+        } else if (desktop) {
+          await isolatedRead.authorize();
+          const status = isolatedStatus();
+          if (url.pathname === "/whoami") response = jsonResponse({ ok: true, actor });
+          else if (url.pathname === "/status") response = jsonResponse(status);
+          else if (!snapshot) response = jsonResponse({ mode: "product-snapshot" });
+          else {
+            const item = await isolatedRead.snapshot(snapshot[1]!, request.signal);
+            isolatedStatus();
+            response = jsonResponse({ item });
+          }
+        } else if (runStart && runs) {
+          ensureWritable(config);
+          const sessionId = runStart[1]!;
+          let receipt: Awaited<ReturnType<typeof runs.start>>;
+          try { receipt = await runs.start(sessionId, await readJsonBody(request), request.signal); }
+          catch (error) {
+            if (error instanceof ApiError) throw error;
+            if (request.signal.aborted) throw new ApiError(499, "request_cancelled", "Candidate start was cancelled");
+            throw new ApiError(409, "outcome_unconfirmed", "Admission unconfirmed; retain the original request ID");
+          }
+          const { state, runId, generation, requestId, startedAt, updatedAt, revision } = receipt;
+          if (state === "completed" || state === "failed" || state === "aborted")
+            throw new ApiError(409, "run_already_terminal", "Request already has a terminal run; read it by run ID", { runId, generation, state });
+          // The receipt identifies a real reservation but does not establish the
+          // engine is actively executing this specific run.
+          response = jsonResponse({ disposition: "started", run: {
+            workspaceId: workspace.workspaceId, sessionId, runId, generation, revision, origin: "local-renderer",
+            startCommandCorrelationId: requestId, abortCommandCorrelationId: null, status: "starting",
+            observedActive: false, startedAt, updatedAt, activeObservedAt: null, abortRequestedAt: null,
+          } }, 202);
+        } else if (runRead && runs) {
+          const sessionId = runRead[1]!;
+          try {
+            const item = await runs.observe(sessionId, runRead[2]!, request.signal);
+            response = jsonResponse({ item: { workspaceId: workspace.workspaceId, sessionId, ...item } });
+          } catch (error) {
+            if (error instanceof ApiError) throw error;
+            if (request.signal.aborted) throw new ApiError(499, "request_cancelled", "Candidate observation was cancelled");
+            throw new ApiError(502, "candidate_run_read_unavailable", "Candidate run evidence unavailable");
+          }
+        } else if (prompt && workspace.prompt) {
+          ensureWritable(config);
+          if (actor.scope !== "collaborator") throw new ApiError(403, "forbidden", "Collaborator required");
+          const body = await readJsonBody(request);
+          if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(body.requestId)
+            || typeof body.text !== "string" || !body.text.trim() || body.text.length > 4096) throw new ApiError(400, "invalid_payload", "Expected requestId and text");
+          try { await workspace.prompt(prompt[1]!, body.requestId, body.text, request.signal); }
+          catch { throw new ApiError(409, "prompt_unconfirmed", "Prompt not confirmed"); }
+          response = jsonResponse({ accepted: true }, 202);
+        } else if (create) {
+          if (isolatedRead && !workspace.prompt && !runs) throw new ApiError(403, "read_only", "Server is read-only");
+          ensureWritable(config);
+          const body = await readJsonBody(request);
+          if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.title !== "string")
+            throw new ApiError(400, "invalid_payload", "Expected a session title");
+          const title = parseSessionCreateTitle(body.title);
+          const root = await workspace.createRoot(workspace.workspaceId, title, request.signal);
+          response = jsonResponse({ item: { id: root.id, title: root.title }, started: false }, 201);
+        } else {
+          response = jsonResponse({ item: await workspace.readRoot(workspace.workspaceId, id, request.signal) });
+        }
+      } catch (error) {
+        const failure = error instanceof ApiError ? error : request.method === "GET" && request.signal.aborted
+          ? new ApiError(499, "request_cancelled", "Session read was cancelled") : request.method === "GET"
+          ? new ApiError(404, "session_not_found", "Session not found")
+          : new ApiError(409, "create_unconfirmed", "Session creation not confirmed");
+        response = jsonResponse(formatError(failure), failure.status);
+      }
+      response.headers.set("Cache-Control", "no-store");
+      return withCors(response, request, config);
+    } });
+    boundPort = server.port;
+    return { port: server.port, async stop() { try { await server.stop(); } finally { await workspace.close(); } },
+      // These hooks belong to the ordinary coordinator; verified candidate
+      // runs are observed by exact identity on the listener instead.
+      hasActiveSessionRuns: () => false, listActiveSessionRuns: () => [], reconcileActiveSessionRuns: async () => [] };
+  } catch (error) { await workspace.close(); throw error; }
+}
+
 function ensureWritable(config: ServerConfig): void {
   if (config.readOnly) {
     throw new ApiError(403, "read_only", "Server is read-only");
@@ -5530,7 +5758,7 @@ function scopeRank(scope: TokenScope): number {
   return 3;
 }
 
-function requireClientScope(ctx: RequestContext, required: TokenScope): void {
+function requireClientScope(ctx: Pick<RequestContext, "actor">, required: TokenScope): void {
   const scope = ctx.actor?.scope;
   if (!scope) {
     throw new ApiError(401, "unauthorized", "Missing token scope");

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -36,33 +36,50 @@ export async function acquireOpenCode(input: {
 }): Promise<string> {
   assertDescriptor();
   const asset = OPENCODE_DISTRIBUTION.targets[input.target];
-  const temporary = await mkdtemp(join(tmpdir(), `jugglework-opencode-${input.target}-`));
+  return acquirePinnedOpenCode({
+    target: input.target,
+    asset,
+    source: input.archivePath ? { archivePath: input.archivePath } : {
+      downloadUrl: `${input.releaseBaseUrl ?? OPENCODE_DISTRIBUTION.release.replace("/tag/", "/download/")}/${asset.archive}`,
+    },
+    outputDirectory: join(resolve(input.outdir), input.target),
+    replace: true,
+  });
+}
+
+export async function acquirePinnedOpenCode(input: {
+  target: DistributionTarget;
+  asset: typeof OPENCODE_DISTRIBUTION.targets[DistributionTarget];
+  source: { archivePath: string } | { downloadUrl: string };
+  outputDirectory: string;
+  replace?: boolean;
+}): Promise<string> {
+  const { target, asset, source, outputDirectory, replace } = input;
+  const temporary = await mkdtemp(join(tmpdir(), `jugglework-opencode-${target}-`));
   try {
     const archive = join(temporary, asset.archive);
-    if (input.archivePath) {
-      copyFileSync(resolve(input.archivePath), archive);
+    if ("archivePath" in source) {
+      copyFileSync(resolve(source.archivePath), archive);
     } else {
-      const base = input.releaseBaseUrl ?? OPENCODE_DISTRIBUTION.release.replace("/tag/", "/download/");
-      const response = await fetch(`${base}/${asset.archive}`, { redirect: "follow" });
+      const response = await fetch(source.downloadUrl, { redirect: "follow" });
       if (!response.ok) throw new Error(`OpenCode download failed with HTTP ${response.status}`);
       await writeFile(archive, new Uint8Array(await response.arrayBuffer()));
     }
     const digest = await sha256File(archive);
     if (digest !== asset.sha256) {
-      throw new Error(`OpenCode archive checksum mismatch for ${input.target}: expected ${asset.sha256}, received ${digest}`);
+      throw new Error(`OpenCode archive checksum mismatch for ${target}: expected ${asset.sha256}, received ${digest}`);
     }
     const extracted = join(temporary, "extracted");
     mkdirSync(extracted);
     if (asset.format === "tar.gz") run("tar", ["-xzf", archive, "-C", extracted]);
     else if (process.platform === "win32") run("powershell", ["-NoProfile", "-Command", "Expand-Archive", "-LiteralPath", archive, "-DestinationPath", extracted]);
     else run("unzip", ["-q", archive, "-d", extracted]);
-    const source = findFile(extracted, asset.executable);
-    if (!source || !statSync(source).isFile()) throw new Error(`OpenCode archive does not contain ${asset.executable}`);
-    const targetDir = join(resolve(input.outdir), input.target);
-    rmSync(targetDir, { recursive: true, force: true });
-    mkdirSync(targetDir, { recursive: true });
-    const destination = join(targetDir, asset.executable);
-    copyFileSync(source, destination);
+    const executable = findFile(extracted, asset.executable);
+    if (!executable || !statSync(executable).isFile()) throw new Error(`OpenCode archive does not contain ${asset.executable}`);
+    if (replace) rmSync(outputDirectory, { recursive: true, force: true });
+    mkdirSync(outputDirectory, { recursive: true });
+    const destination = join(outputDirectory, asset.executable);
+    copyFileSync(executable, destination, replace ? 0 : constants.COPYFILE_EXCL);
     if (process.platform !== "win32") chmodSync(destination, 0o755);
     return destination;
   } finally {

@@ -626,7 +626,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   const [error, setError] = useState<SessionError | null>(null);
   const [showDelayedLoading, setShowDelayedLoading] = useState(false);
   const [awaitingAssistantBaseline, setAwaitingAssistantBaseline] = useState<number | null>(null);
-  const [rendered, setRendered] = useState<{ sessionId: string; snapshot: JuggleWorkSessionSnapshot } | null>(null);
+  const [rendered, setRendered] = useState<{ workspaceId: string; sessionId: string; snapshot: JuggleWorkSessionSnapshot } | null>(null);
   const [toolSkills, setToolSkills] = useState<SkillCard[]>([]);
   const [toolMcpServers, setToolMcpServers] = useState<McpServerEntry[]>([]);
   const [toolMcpStatus, setToolMcpStatus] = useState<string | null>(null);
@@ -849,8 +849,8 @@ export function SessionSurface(props: SessionSurfaceProps) {
 
   useEffect(() => {
     if (!currentSnapshot) return;
-    setRendered({ sessionId: props.sessionId, snapshot: currentSnapshot });
-  }, [props.sessionId, currentSnapshot]);
+    setRendered({ workspaceId: props.workspaceId, sessionId: props.sessionId, snapshot: currentSnapshot });
+  }, [props.workspaceId, props.sessionId, currentSnapshot]);
 
   useEffect(() => {
     hydratedKeyRef.current = null;
@@ -939,6 +939,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   }, [props.sessionId, currentSnapshot, currentSnapshotTodoRevision, props.workspaceId]);
 
   const snapshot = resolveRenderedSessionSnapshot({
+    workspaceId: props.workspaceId,
     sessionId: props.sessionId,
     currentSnapshot,
     cachedRendered: rendered,

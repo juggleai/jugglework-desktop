@@ -6,7 +6,7 @@ import { createWorkspaceActivityWatcher } from "./workspace-activity-watcher.mjs
 
 describe("workspace activity watcher", () => {
   it("initializes before remote transport startup and wraps local collection mutations", async () => {
-    const main = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+    const main = await readFile(new URL("./main-legacy.mjs", import.meta.url), "utf8");
     const initialize = main.indexOf("await workspaceActivityWatcher.initialize()");
     const agentStart = main.indexOf("await remoteControlAgent.start()");
     assert.ok(initialize >= 0 && initialize < agentStart);

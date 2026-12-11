@@ -183,7 +183,7 @@ export function verifyPackagedUpdaterConfiguration(appPath, { migrated = false }
 
   const asarPath = path.join(resourcesPath, "app.asar");
   if (!existsSync(asarPath)) fail(`Packaged app.asar not found: ${asarPath}`);
-  const updaterSource = ["electron/updater.mjs", "electron/architecture-download.mjs", "electron/main.mjs"]
+  const updaterSource = ["electron/updater.mjs", "electron/architecture-download.mjs", "electron/main-legacy.mjs"]
     .map((entry) => extractFile(asarPath, entry).toString("utf8"))
     .join("\n");
   assertPackagedUpdaterText("compiled Electron updater code", updaterSource);

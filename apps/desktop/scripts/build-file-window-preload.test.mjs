@@ -44,7 +44,7 @@ test("bundled preload executes with only sandbox electron require and retains th
 
 test("build, dev and packaged Main share the generated preload path", async () => {
   const read = (name) => readFile(new URL(name, import.meta.url), "utf8");
-  const main = await read("../electron/main.mjs");
+  const main = await read("../electron/main-legacy.mjs");
   assert.match(main, /preloadPath: path\.join\(__dirname, "\.\.\/dist\/preload\/file-window-preload\.cjs"\)/);
   for (const entry of ["./electron-build.mjs", "./electron-dev.mjs"]) {
     const source = await read(entry);

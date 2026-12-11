@@ -46,7 +46,7 @@ describe("resolveDenBaseUrls", () => {
       baseUrl: "https://work.jugglework.cn",
       apiBaseUrl: "https://work.jugglework.cn/jwork/api",
     });
-    const mainSource = readFileSync(new URL("../../desktop/electron/main.mjs", import.meta.url), "utf8");
+    const mainSource = readFileSync(new URL("../../desktop/electron/main-legacy.mjs", import.meta.url), "utf8");
     expect(mainSource).toContain(`const DEFAULT_DEN_BASE_URL = "${DEFAULT_DEN_BASE_URL}";`);
   });
 

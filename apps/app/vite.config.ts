@@ -140,6 +140,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         app: resolve(appRoot, "index.html"),
+        ...(isElectronPackagedBuild ? { isolatedSessionRead: resolve(appRoot, "isolated-session-read.html") } : {}),
         overlay: resolve(appRoot, "overlay.html"),
         fileWindow: resolve(appRoot, "file-window.html"),
         pet: resolve(appRoot, "pet.html"),

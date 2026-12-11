@@ -1,9 +1,9 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 
-import { createManagedOpencodeServer } from "./managed-opencode.js";
+import { createManagedOpencodeServer, OPENCODE_V2_CANDIDATE_VERSION } from "./managed-opencode.js";
 
 async function writeFakeOpencode(root: string, behavior: "ready" | "unready" | "invalid"): Promise<string> {
   const path = join(root, `fake-opencode-${behavior}.mjs`);
@@ -137,4 +137,82 @@ describe("managed OpenCode lifecycle", () => {
   test.serial("parse readiness failure closes the child", async () => {
     await expectReadinessFailureClosesChild("invalid", "Failed to parse OpenCode server URL");
   });
+
+  async function withCandidateFixture(
+    behavior: "ready" | "wrong-pid" | "wrong-version" | "public" | "reject-credentials",
+    run: (bin: string, cwd: string, logPath: string) => Promise<void>,
+  ) {
+    const cwd = await mkdtemp(join(tmpdir(), "jugglework-candidate-test-"));
+    const bin = join(cwd, "candidate");
+    const logPath = join(cwd, "candidate.log");
+    try {
+      await writeFile(bin, [
+        "#!/usr/bin/env bun",
+        "import { appendFileSync } from 'node:fs';",
+        `const behavior = ${JSON.stringify(behavior)};`,
+        "const append = (line) => appendFileSync('candidate.log', `${line}\\n`);",
+        "append(process.env.HOME);",
+        "if (JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission['*'] !== 'deny') process.exit(10);",
+        "if (JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).policies[0].action !== 'tool.use') process.exit(11);",
+        "process.on('SIGTERM', () => { append('SIGTERM'); process.exit(0); });",
+        "const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
+        "const server = Bun.serve({ port, hostname: '127.0.0.1', fetch(request) {",
+        "  if (new URL(request.url).pathname !== '/api/info') return new Response(null, { status: 404 });",
+        "  const expected = `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString('base64')}`;",
+        "  if (behavior !== 'public' && (behavior === 'reject-credentials' || request.headers.get('authorization') !== expected)) return new Response(null, { status: 401 });",
+        `  return Response.json({ version: behavior === 'wrong-version' ? '2.4.6' : ${JSON.stringify(OPENCODE_V2_CANDIDATE_VERSION)}, pid: process.pid + Number(behavior === 'wrong-pid') });`,
+        "}});",
+        "console.log(`server listening on ${server.url.origin}`);",
+      ].join("\n"), { mode: 0o755 });
+      await run(bin, cwd, logPath);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+
+  test("v2 authenticates the pinned listener and removes isolated state on close", async () => {
+    await withCandidateFixture("ready", async (bin, cwd, logPath) => {
+      const engine = await createManagedOpencodeServer({ bin, cwd, candidate: {
+        version: OPENCODE_V2_CANDIDATE_VERSION, config: { provider: { fixture: { options: { apiKey: "fixture-secret" } } } },
+      } });
+      const [state] = await logLines(logPath);
+      try {
+        expect(engine.username).toBe("opencode");
+        expect(engine.isAlive()).toBe(true);
+        expect(state).not.toBe(process.env.HOME!);
+        expect(engine.execution.env).toContainEqual({ name: "OPENCODE_DB", value: join(state!, "candidate.db"), redacted: false });
+        expect(JSON.stringify(engine.execution)).not.toContain("fixture-secret");
+        expect(JSON.stringify(engine.execution)).not.toContain(engine.password);
+      } finally {
+        await engine.close();
+      }
+      expect(engine.isAlive()).toBe(false);
+      await expect(access(state!)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  for (const config of [{ permissions: [] }, { policies: [] }, { agent: {} }, { plugins: [] }, { mcp: {} }]) {
+    test(`v2 rejects qualification override for ${Object.keys(config)[0]}`, async () => {
+      await expect(createManagedOpencodeServer({ bin: join(tmpdir(), "not-started"), cwd: tmpdir(), candidate: {
+        version: OPENCODE_V2_CANDIDATE_VERSION, config,
+      } })).rejects.toThrow("only accepts provider and model configuration");
+    });
+  }
+
+  for (const [behavior, error] of [
+    ["wrong-pid", "unexpected engine identity"],
+    ["wrong-version", "unexpected engine identity"],
+    ["public", "did not reject an unauthenticated request"],
+    ["reject-credentials", "readiness authentication failed"],
+  ] as const) {
+    test(`v2 rejects ${behavior} listeners and removes isolated state`, async () => {
+      await withCandidateFixture(behavior, async (bin, cwd, logPath) => {
+        await expect(createManagedOpencodeServer({ bin, cwd, candidate: { version: OPENCODE_V2_CANDIDATE_VERSION } }))
+          .rejects.toThrow(error);
+        const [state, signal] = await logLines(logPath);
+        expect(signal).toBe("SIGTERM");
+        await expect(access(state!)).rejects.toMatchObject({ code: "ENOENT" });
+      });
+    });
+  }
 });

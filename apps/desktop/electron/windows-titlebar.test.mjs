@@ -31,7 +31,7 @@ test("Windows title bar overlay follows dark mode", () => {
 });
 
 test("main window enables the Windows overlay and refreshes it with the native theme", async () => {
-  const main = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+  const main = await readFile(new URL("./main-legacy.mjs", import.meta.url), "utf8");
   assert.match(main, /Object\.assign\(windowAppearanceOptions, windowsTitleBarOptions\(nativeTheme\.shouldUseDarkColors\)\)/);
   assert.match(main, /mainWindow\?\.setTitleBarOverlay\(windowsTitleBarOverlay\(nativeTheme\.shouldUseDarkColors\)\)/);
 });

@@ -34,12 +34,12 @@ export function runtimeStorageDir(config: ServerConfig): string {
   return dirname(runtimeDbPath(config));
 }
 
-export async function openRuntimeSqliteDatabase(path: string): Promise<RuntimeSqliteDatabase> {
-  await ensureDir(dirname(path));
+export async function openRuntimeSqliteDatabase(path: string, { readOnly = false } = {}): Promise<RuntimeSqliteDatabase> {
+  if (!readOnly) await ensureDir(dirname(path));
   if (typeof process.versions.bun === "string") {
     const { Database } = await import("bun:sqlite");
     const { drizzle } = await import("drizzle-orm/bun-sqlite");
-    const sqlite = new Database(path, { create: true });
+    const sqlite = new Database(path, readOnly ? { readonly: true } : { create: true });
     return {
       kind: "bun",
       sqlite,
@@ -49,7 +49,7 @@ export async function openRuntimeSqliteDatabase(path: string): Promise<RuntimeSq
   }
 
   const { DatabaseSync } = await import("node:sqlite");
-  const sqlite = new DatabaseSync(path);
+  const sqlite = new DatabaseSync(path, { readOnly });
   return {
     kind: "node",
     sqlite,

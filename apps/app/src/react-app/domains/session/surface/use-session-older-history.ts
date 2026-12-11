@@ -95,11 +95,17 @@ export function useSessionOlderHistory(input: {
     setFailure(null);
     const promise = queryClient.fetchQuery({
       queryKey: requestKey,
-      queryFn: ({ signal }) => input.client.getSessionMessages(input.workspaceId, input.sessionId, {
-        limit: SESSION_HISTORY_PAGE_SIZE,
-        before: cursor,
-        signal,
-      }),
+      queryFn: async ({ signal }) => {
+        const { items, page } = await input.client.getSessionMessages(input.workspaceId, input.sessionId, {
+          limit: SESSION_HISTORY_PAGE_SIZE,
+          before: cursor,
+          signal,
+        });
+        // An older worker may ignore `before` and return the latest window.
+        // Do not append it or treat the missing continuation as end of history.
+        if (!page) throw new Error("Missing session history page");
+        return { items, page };
+      },
       retry: false,
       staleTime: 0,
       gcTime: 0,

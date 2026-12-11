@@ -66,17 +66,28 @@ import {
   gatewayCredentialRepairRequestFromError,
   requestGatewayCredentialRepair,
 } from "@/react-app/domains/connections/provider-auth/gateway-credential-repair";
+import { assertProductSnapshotBinding, startProductSnapshotSync, type ProductSnapshotSelection } from "./product-snapshot-sync";
 
 /** 全局通知仍由主窗口消费，文件窗口只维护自己的会话投影。 */
 function notifyDesktopEvent(event: DesktopNotificationEvent) {
   if (!isFileWindowRuntime()) notifyMainDesktopEvent(event);
 }
 
-type SyncOptions = {
-  workspaceId: string;
+export type WorkspaceSessionTransport = {
+  transport?: "legacy-sdk";
   baseUrl: string;
   juggleworkToken: string;
   interactionClient?: JuggleWorkServerClient;
+} | (ProductSnapshotSelection & {
+  baseUrl?: never;
+  juggleworkToken?: never;
+  interactionClient?: never;
+});
+
+export type ProductSessionSyncBinding = ProductSnapshotSelection & { workspaceId: string };
+
+type SyncOptions = WorkspaceSessionTransport & {
+  workspaceId: string;
   promptSuggestionsEndpoint?: string;
   onSessionCreated?: (session: Session) => void;
   onSessionUpdated?: (update: { sessionId: string; info: Record<string, unknown> }) => void;
@@ -116,6 +127,7 @@ type SyncEntry = {
   input: SyncOptions;
   refs: number;
   dispose: () => void;
+  productSnapshots?: ReturnType<typeof startProductSnapshotSync>;
   disposeTimer: ReturnType<typeof setTimeout> | null;
   trackedSessionRefs: Map<string, number>;
   retainedSessionTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -442,6 +454,8 @@ export const transcriptKey = (workspaceId: string, sessionId: string) =>
   ["react-session-transcript", workspaceId, sessionId] as const;
 export const statusKey = (workspaceId: string, sessionId: string) =>
   ["react-session-status", workspaceId, sessionId] as const;
+export const verifiedRunKey = (workspaceId: string, sessionId: string) =>
+  ["react-session-verified-run", workspaceId, sessionId] as const;
 export const todoKey = (workspaceId: string, sessionId: string) =>
   ["react-session-todos", workspaceId, sessionId] as const;
 export const permissionKey = (workspaceId: string, sessionId: string) =>
@@ -503,7 +517,28 @@ export function clearSessionTodos(workspaceId: string, sessionId: string) {
 }
 
 function syncKey(input: SyncOptions) {
+  if (input.transport === "product-snapshot") return `product-snapshot:${input.workspaceId}`;
   return `${input.workspaceId}:${input.baseUrl}:${input.juggleworkToken}`;
+}
+
+function findWorkspaceSync(input: SyncOptions) {
+  const entry = syncs.get(syncKey(input));
+  if (input.transport === "product-snapshot" &&
+      (entry?.input.transport !== "product-snapshot" || entry.input.hostSignal !== input.hostSignal ||
+        entry.input.productClient !== input.productClient)) return undefined;
+  return entry;
+}
+
+export function productSessionSyncReady(binding: ProductSessionSyncBinding, sessionId: string) {
+  return findWorkspaceSync(binding)?.productSnapshots?.canSubmit(sessionId) === true;
+}
+
+export function refreshProductSessionSync(binding: ProductSessionSyncBinding) {
+  findWorkspaceSync(binding)?.productSnapshots?.wake();
+}
+
+export function watchProductSessionRun(binding: ProductSessionSyncBinding, identity: Parameters<ReturnType<typeof startProductSnapshotSync>["watchRun"]>[0]) {
+  findWorkspaceSync(binding)?.productSnapshots?.watchRun(identity);
 }
 
 function getErrorStatus(error: unknown) {
@@ -1289,7 +1324,8 @@ function applyEvent(entry: SyncEntry, workspaceId: string, event: OpencodeEvent)
     const props = (event.properties ?? {}) as { sessionID?: string; info?: { id?: string } };
     const sessionId = props.sessionID ?? props.info?.id ?? "";
     if (sessionId) {
-      promptSuggestionsStore.removeSession(input.promptSuggestionsEndpoint ?? input.interactionClient?.baseUrl ?? input.baseUrl, workspaceId, sessionId);
+      const endpoint = input.promptSuggestionsEndpoint ?? input.interactionClient?.baseUrl ?? input.baseUrl;
+      if (endpoint) promptSuggestionsStore.removeSession(endpoint, workspaceId, sessionId);
       clearSessionBuffers(entry, sessionId);
       // The session is gone server-side; its continuation tombstones can no
       // longer be observed by any snapshot and would only suppress a
@@ -1989,7 +2025,7 @@ function flushDeltas(entry: SyncEntry, workspaceId: string) {
   }
 }
 
-function startSync(input: SyncOptions) {
+function startSync(input: SyncOptions & { transport?: "legacy-sdk" }) {
   const controller = new AbortController();
   const entry = syncs.get(syncKey(input));
   let disposed = false;
@@ -2206,9 +2242,22 @@ function startSync(input: SyncOptions) {
 }
 
 export function ensureWorkspaceSessionSync(input: SyncOptions) {
+  if (input.transport === "product-snapshot") {
+    assertProductSnapshotBinding(input.workspaceId, input.productClient.baseUrl);
+    if (input.hostSignal.aborted) return () => {};
+  }
   const key = syncKey(input);
   const existing = syncs.get(key);
+  // Both transports write the same UI caches. A host must quiesce all old
+  // workspace consumers before changing the binding, never run both writers.
+  for (const candidate of syncs.values()) {
+    if (candidate.input.workspaceId === input.workspaceId && candidate !== existing &&
+        (candidate.input.transport === "product-snapshot" || input.transport === "product-snapshot")) {
+      throw new Error("Conflicting session sync transports for workspace");
+    }
+  }
   if (existing) {
+    if (!findWorkspaceSync(input)) throw new Error("Conflicting product snapshot host binding");
     if (existing.disposeTimer) {
       clearTimeout(existing.disposeTimer);
       existing.disposeTimer = null;
@@ -2221,7 +2270,7 @@ export function ensureWorkspaceSessionSync(input: SyncOptions) {
     if (input.interactionClient) existing.input.interactionClient = input.interactionClient;
     if (input.promptSuggestionsEndpoint) existing.input.promptSuggestionsEndpoint = input.promptSuggestionsEndpoint;
     existing.refs += 1;
-    return () => releaseWorkspaceSessionSync(input);
+    return workspaceSyncRelease(input, existing);
   }
 
   syncs.set(key, {
@@ -2247,15 +2296,77 @@ export function ensureWorkspaceSessionSync(input: SyncOptions) {
   });
 
   const created = syncs.get(key)!;
-  created.dispose = startSync(input);
+  if (input.transport === "product-snapshot") {
+    const queryClient = getReactQueryClient();
+    const publishedSessions = new Set<string>();
+    const publishedRuns = new Set<string>();
+    const snapshots = startProductSnapshotSync(input.workspaceId, input, (snapshot, signal) => {
+      const sessionId = snapshot.session.id;
+      publishedSessions.add(sessionId);
+      // Only a successful product read can replace these caches. No SDK delta
+      // replay or fabricated run status is needed to make the existing UI live.
+      seedSessionState(input.workspaceId, snapshot, { productSnapshot: true });
+      if (signal.aborted) return;
+      queryClient.setQueryData(snapshotKey(input.workspaceId, sessionId), snapshot);
+      for (const listener of created.sessionUpdatedListeners) {
+        if (signal.aborted) return;
+        listener({ sessionId, info: { ...snapshot.session } });
+      }
+      for (const listener of created.sessionStatusListeners) {
+        if (signal.aborted) return;
+        listener({ sessionId, status: snapshot.status });
+      }
+    }, () => {
+      for (const listener of created.reconnectListeners) {
+        if (input.hostSignal.aborted || created.disposed) return;
+        listener();
+      }
+    }, (sessionId, evidence) => {
+      const key = verifiedRunKey(input.workspaceId, sessionId);
+      if (!evidence) queryClient.removeQueries({ queryKey: key, exact: true });
+      else {
+        publishedRuns.add(sessionId);
+        queryClient.setQueryData(key, evidence);
+      }
+    });
+    created.productSnapshots = snapshots;
+    const invalidateBinding = () => {
+      for (const sessionId of publishedSessions) {
+        for (const key of [snapshotKey, transcriptKey, statusKey, todoKey, sessionHistoryKey]) {
+          queryClient.removeQueries({ queryKey: key(input.workspaceId, sessionId) });
+        }
+        useSessionActivityStore.getState().removeSession(input.workspaceId, sessionId);
+      }
+      publishedSessions.clear();
+      for (const sessionId of publishedRuns)
+        queryClient.removeQueries({ queryKey: verifiedRunKey(input.workspaceId, sessionId), exact: true });
+      publishedRuns.clear();
+    };
+    input.hostSignal.addEventListener("abort", invalidateBinding, { once: true });
+    created.dispose = () => {
+      snapshots.dispose();
+      input.hostSignal.removeEventListener("abort", invalidateBinding);
+      invalidateBinding();
+    };
+  } else {
+    created.dispose = startSync(input);
+  }
 
-  return () => releaseWorkspaceSessionSync(input);
+  return workspaceSyncRelease(input, created);
 }
 
-function releaseWorkspaceSessionSync(input: SyncOptions) {
+function workspaceSyncRelease(input: SyncOptions, entry: SyncEntry) {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseWorkspaceSessionSync(input, entry);
+  };
+}
+
+function releaseWorkspaceSessionSync(input: SyncOptions, existing: SyncEntry) {
   const key = syncKey(input);
-  const existing = syncs.get(key);
-  if (!existing) return;
+  if (syncs.get(key) !== existing) return;
   if (input.onSessionCreated) existing.sessionCreatedListeners.delete(input.onSessionCreated);
   if (input.onSessionUpdated) existing.sessionUpdatedListeners.delete(input.onSessionUpdated);
   if (input.onSessionDeleted) existing.sessionDeletedListeners.delete(input.onSessionDeleted);
@@ -2277,7 +2388,7 @@ function releaseWorkspaceSessionSync(input: SyncOptions) {
 export function seedSessionState(
   workspaceId: string,
   snapshot: JuggleWorkSessionSnapshot,
-  options?: { snapshotTodoRevision?: number; skipTodos?: boolean },
+  options?: { snapshotTodoRevision?: number; skipTodos?: boolean; productSnapshot?: boolean },
 ) {
   // Commit queued deltas before snapshot reconciliation; otherwise a pending
   // rAF could append bytes already included in the cumulative snapshot.
@@ -2337,7 +2448,7 @@ export function seedSessionState(
   // reverted server-side, so the cache must not keep them alive (a later
   // merge would resurrect them once the server deletes them on next prompt).
   queryClient.setQueryData(key, applyRevertCursor(
-    reconcileTranscriptMessages({
+    options?.productSnapshot ? incomingVisible : reconcileTranscriptMessages({
       currentMessages: existing ?? [],
       snapshotMessages: incomingVisible,
       reason: "snapshot",
@@ -2349,7 +2460,7 @@ export function seedSessionState(
   queryClient.setQueryData(statusKey(workspaceId, snapshot.session.id), snapshot.status);
   const snapshotTodoRevision = options?.snapshotTodoRevision ?? todoRevision;
   const latestLiveTodoRevision = liveTodoRevision.get(todoRevisionKey(workspaceId, snapshot.session.id)) ?? 0;
-  if (!options?.skipTodos && !resetTodoSessions.has(todoRevisionKey(workspaceId, snapshot.session.id)) && latestLiveTodoRevision <= snapshotTodoRevision) {
+  if (options?.productSnapshot || (!options?.skipTodos && !resetTodoSessions.has(todoRevisionKey(workspaceId, snapshot.session.id)) && latestLiveTodoRevision <= snapshotTodoRevision)) {
     queryClient.setQueryData(todoKey(workspaceId, snapshot.session.id), snapshot.todos);
   }
 }
@@ -2393,7 +2504,7 @@ export function trackWorkspaceSessionSync(input: SyncOptions, sessionId: string 
   const normalizedSessionId = sessionId?.trim() ?? "";
   if (!normalizedSessionId) return () => {};
 
-  const entry = syncs.get(syncKey(input));
+  const entry = findWorkspaceSync(input);
   if (!entry) return () => {};
 
   const retainedTimer = entry.retainedSessionTimers.get(normalizedSessionId);
@@ -2406,12 +2517,17 @@ export function trackWorkspaceSessionSync(input: SyncOptions, sessionId: string 
     normalizedSessionId,
     (entry.trackedSessionRefs.get(normalizedSessionId) ?? 0) + 1,
   );
+  if (entry.trackedSessionRefs.get(normalizedSessionId) === 1) entry.productSnapshots?.track(normalizedSessionId);
 
+  let released = false;
   return () => {
+    if (released || entry.disposed) return;
+    released = true;
     const current = entry.trackedSessionRefs.get(normalizedSessionId) ?? 0;
     if (current <= 1) {
       entry.trackedSessionRefs.delete(normalizedSessionId);
-      if (!isFileWindowRuntime()) retainSession(input, entry, normalizedSessionId);
+      if (entry.productSnapshots) entry.productSnapshots.untrack(normalizedSessionId);
+      else if (!isFileWindowRuntime()) retainSession(input, entry, normalizedSessionId);
       return;
     }
     entry.trackedSessionRefs.set(normalizedSessionId, current - 1);
@@ -2465,19 +2581,19 @@ export function __createWorkspaceSessionSyncForTest(input: SyncOptions) {
 }
 
 export function __hasWorkspaceSessionSyncForTest(input: SyncOptions) {
-  return syncs.has(syncKey(input));
+  return Boolean(findWorkspaceSync(input));
 }
 
 export function __disposeWorkspaceSessionSyncForTest(input: SyncOptions) {
   const key = syncKey(input);
-  const entry = syncs.get(key);
+  const entry = findWorkspaceSync(input);
   if (!entry) return;
   entry.refs = 0;
   disposeWorkspaceSync(key, entry);
 }
 
 export function __applySessionSyncEventForTest(input: SyncOptions, event: OpencodeEvent) {
-  const entry = syncs.get(syncKey(input));
-  if (!entry) return;
+  const entry = findWorkspaceSync(input);
+  if (!entry || entry.input.transport === "product-snapshot") return;
   applyEvent(entry, input.workspaceId, event);
 }

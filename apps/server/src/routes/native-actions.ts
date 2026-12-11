@@ -1,4 +1,5 @@
 import { ApiError } from "../errors.js";
+import type { ExclusiveV2Prepare } from "../native-actions/exclusive-v2-prepare.js";
 import type { NativeActionsService } from "../native-actions/service.js";
 import type { ServerConfig, WorkspaceInfo } from "../types.js";
 import { addRoute, type Route } from "./registry.js";
@@ -7,6 +8,7 @@ interface NativeActionRouteOptions {
   routes: Route[];
   config: ServerConfig;
   service: NativeActionsService;
+  exclusiveV2Prepare?: Pick<ExclusiveV2Prepare, "authorize" | "prepare">;
   jsonResponse: (data: unknown, status?: number) => Response;
   readJsonBody: (request: Request) => Promise<Record<string, unknown>>;
   resolveWorkspace: (config: ServerConfig, id: string) => Promise<WorkspaceInfo>;
@@ -56,6 +58,13 @@ export function registerNativeActionRoutes(options: NativeActionRouteOptions): v
     return jsonResponse(await service.searchChats(await toolTurn(workspace.id, body), body.args));
   });
   for (const [path, action] of [["calendar", "calendar.create"], ["meeting", "meeting.create"], ["im", "im.send"]] as const) {
+    addRoute(routes, "POST", `/workspace/:id/native-actions/v2/prepare/${path}`, "client", async (ctx) => {
+      const binding = options.exclusiveV2Prepare;
+      if (!binding) throw new ApiError(409, "native_action_turn_unavailable", "No exclusive prepare binding");
+      binding.authorize(ctx.params.id, ctx.request.headers.get("x-jugglework-prepare-capability"));
+      await local(ctx.params.id);
+      return jsonResponse(await binding.prepare(path, await options.readJsonBody(ctx.request)));
+    });
     addRoute(routes, "POST", `/workspace/:id/native-actions/prepare/${path}`, "client", async (ctx) => {
       const workspace = await local(ctx.params.id);
       const body = await options.readJsonBody(ctx.request);
@@ -74,7 +83,7 @@ export function registerNativeActionRoutes(options: NativeActionRouteOptions): v
   // TIPS: 确认、取消和回执只接受 host 凭据。对话工具只持有 client token，
   // 因此模型无法替用户点确认；Full access 也不改变这一点。
   for (const verb of ["claim", "cancel", "complete"] as const) {
-    addRoute(routes, "POST", `/workspace/:id/native-actions/proposals/:proposalId/${verb}`, "host", async (ctx) => {
+    addRoute(routes, "POST", `/workspace/:id/native-actions/proposals/:proposalId/${verb}`, "host-token", async (ctx) => {
       const workspace = await local(ctx.params.id);
       const body = await options.readJsonBody(ctx.request);
       const sessionId = text(body.sessionId, "sessionId");

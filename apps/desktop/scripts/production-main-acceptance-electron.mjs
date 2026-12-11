@@ -99,6 +99,12 @@ try {
   console.info("OBSERVED actual production main module evaluated");
   assert.equal(failed, false, "Production main quit or reported an error during module evaluation");
   pass("actual production main module evaluated");
+} catch (error) { failure(error); }
+
+// Electron emits ready after this entry module finishes evaluating.
+async function observe() {
+  if (failed) return;
+  const desktop = fileURLToPath(new URL("../", import.meta.url));
   await app.whenReady();
   let main;
   await wait("production main window + actual preload", async () => {
@@ -142,4 +148,6 @@ try {
   pass("real file-window action(close), native close, fixture unchanged");
   assert.deepEqual(errors, [], "Renderer errors are acceptance failures");
   await quit();
-} catch (error) { failure(error); }
+}
+
+void observe().catch(failure);

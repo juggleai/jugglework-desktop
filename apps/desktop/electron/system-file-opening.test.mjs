@@ -109,7 +109,7 @@ test("第二实例优先原始文件列表，argv 重排不影响打开；空列
 });
 
 test("Main 将同一冷启动文件列表通过单实例锁传递并在第二实例入口使用", () => {
-  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const main = readFileSync(new URL("./main-legacy.mjs", import.meta.url), "utf8");
   assert.ok(main.includes("systemFiles.enqueue(startupOfficeFiles)"));
   assert.ok(main.includes("requestSingleInstanceLock({ systemFileOpening: { version: 1, files: startupOfficeFiles } })"));
   assert.ok(main.includes('app.on("second-instance", async (_event, argv, workingDirectory, additionalData)'));

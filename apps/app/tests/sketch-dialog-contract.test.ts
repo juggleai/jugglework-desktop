@@ -8,7 +8,7 @@ const dialogPath = fileURLToPath(
 const canvasPath = fileURLToPath(
   new URL("../src/react-app/domains/session/surface/composer/sketch/sketch-canvas.tsx", import.meta.url),
 );
-const desktopMainPath = fileURLToPath(new URL("../../desktop/electron/main.mjs", import.meta.url));
+const desktopMainPath = fileURLToPath(new URL("../../desktop/electron/main-legacy.mjs", import.meta.url));
 
 describe("sketch dialog component contract", () => {
   test("keeps focus, labels, shortcuts, IME handling, and theme states explicit", () => {

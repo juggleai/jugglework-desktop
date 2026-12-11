@@ -241,7 +241,7 @@ test("response projection filters runs/interactions and strips provider/agent cr
 });
 
 test("real HTTP snapshot/messages/start preserve existing contracts and force busy rejection", async () => {
-  const message = { info: { id: "message", sessionID: "ses", role: "user" }, parts: [{ id: "part", sessionID: "ses", type: "text", text: "hello" }] };
+  const message = { info: { id: "message", sessionID: "ses", role: "user" }, parts: [{ id: "part", messageID: "message", sessionID: "ses", type: "text", text: "hello" }] };
   /** @type {any} */
   let started;
   const http = await httpFixture(async (request, response) => {
@@ -273,6 +273,49 @@ test("real HTTP snapshot/messages/start preserve existing contracts and force bu
     assert.equal(started.prompt.model.modelID, "vendor/model");
     assert.equal(started.prompt.agent, seed.agent);
     assert.equal(started.prompt.variant, seed.variant);
+  } finally { await http.close(); }
+});
+
+test("file-window main forwards only scoped product history reads with opaque cursors", async () => {
+  const cursor = "opaque+/= fixture";
+  const nextCursor = "signed.cursor-2";
+  const modelPreference = { workspaceId: "ws", sessionId: "ses", revision: 0, mode: "auto", model: null, updatedAt: 0 };
+  const message = { info: { id: "msg", sessionID: "ses", role: "assistant" }, parts: [{ id: "part", messageID: "msg", sessionID: "ses", type: "text", text: "reply" }] };
+  const calls = [];
+  let foreignPart = false;
+  const http = await httpFixture((request, response) => {
+    const target = new URL(request.url, "http://fixture.invalid");
+    calls.push([target.pathname, target.searchParams.get("limit"), target.searchParams.get("before")]);
+    const messages = foreignPart ? [{ ...message, parts: [{ ...message.parts[0], messageID: "not-msg" }] }] : [message];
+    const page = target.searchParams.get("before") === nextCursor
+      ? { hasOlder: false, olderCursor: null } : { hasOlder: true, olderCursor: nextCursor };
+    const body = target.pathname.endsWith("/snapshot")
+      ? { item: { session: { id: "ses" }, status: { type: "busy" }, messages, todos: [], messagePage: { hasOlder: true, olderCursor: cursor }, modelPreference } }
+      : { items: messages, page };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  try {
+    const read = async route => JSON.parse(Buffer.from((await fetchFileWindowResponse(entry(), { ...access, baseUrl: http.baseUrl },
+      `${http.baseUrl}/workspace/ws/sessions/${route}`, {}, fetch)).body).toString());
+    const { item } = await read("ses/snapshot?limit=140");
+    assert.deepEqual(item, { session: { id: "ses" }, status: { type: "busy" }, messages: [message], todos: [], messagePage: { hasOlder: true, olderCursor: cursor }, modelPreference });
+    const older = before => `ses/messages?${new URLSearchParams({ limit: "100", before })}`;
+    const next = await read(older(item.messagePage.olderCursor));
+    assert.deepEqual(next, { items: [message], page: { hasOlder: true, olderCursor: nextCursor } });
+    assert.deepEqual((await read(older(next.page.olderCursor))).page, { hasOlder: false, olderCursor: null });
+    for (const invalid of ["ses?before=cursor", "ses/snapshot?before=cursor", "other/messages?before=cursor",
+      "ses/messages?before=", "ses/messages?before=a&before=b", "ses/messages?before=a&other=b",
+      "ses/messages?before=a&limit=1001", `ses/messages?before=${"x".repeat(4097)}`]) {
+      await assert.rejects(read(invalid), { message: "文件窗口会话请求不可用" });
+    }
+    assert.deepEqual(calls, [
+      ["/workspace/ws/sessions/ses/snapshot", "140", null],
+      ["/workspace/ws/sessions/ses/messages", "100", cursor],
+      ["/workspace/ws/sessions/ses/messages", "100", nextCursor],
+    ]);
+    foreignPart = true;
+    await assert.rejects(read("ses/snapshot?limit=140"), { message: "文件窗口会话请求不可用" });
+    await assert.rejects(read(older(cursor)), { message: "文件窗口会话请求不可用" });
   } finally { await http.close(); }
 });
 

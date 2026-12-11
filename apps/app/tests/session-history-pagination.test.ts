@@ -20,7 +20,7 @@ const page = (
   olderCursor: string | null,
 ): JuggleWorkSessionMessagesResponse => ({
   items: ids.map((id) => message(id)),
-  page: { olderCursor, hasOlder: olderCursor !== null },
+  page: olderCursor === null ? { olderCursor: null, hasOlder: false } : { olderCursor, hasOlder: true },
 });
 
 const withoutTimes = (value: JuggleWorkSessionMessagesResponse) => {
@@ -139,6 +139,19 @@ describe("session older-history reconciliation", () => {
 
     expect(bridged.pages).toHaveLength(1);
     expect(bridged.pageParams).toEqual(["new-root"]);
+  });
+
+  test("an explicit end cannot revive an overlapping detached continuation after a snapshot refresh", () => {
+    const changed = reconcileSessionHistoryRoot({
+      rootCursor: "old-root",
+      pages: [page(["m2", "m3"], "stale-cursor")],
+      pageParams: ["old-root"],
+    }, "new-root");
+    const end = page(["m2", "m3", "m4"], null);
+    const data = appendSessionHistoryPage({ data: changed, cursor: "new-root", page: end });
+    expect(data.pages).toEqual([end]);
+    expect(data.detached).toEqual([]);
+    expect(resolveOlderHistoryCursor({ initialPage: null, pages: data.pages, pageParams: data.pageParams }).cursor).toBeNull();
   });
 
   test("keeps a changed root detached when the new page does not overlap instead of inventing a gap", () => {

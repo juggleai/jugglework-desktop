@@ -85,11 +85,13 @@ const ensureSystemThemeSubscription = () => {
   systemThemeCleanup = () => list.removeEventListener("change", handleSystemThemeChange);
 };
 
-export const bootstrapTheme = () => {
+export const bootstrapTheme = ({ syncNative = true } = {}) => {
   const mode = getCurrentMode();
   applyTheme(mode);
-  syncNativeTheme(mode);
-  ensureSystemThemeSubscription();
+  if (syncNative) {
+    syncNativeTheme(mode);
+    ensureSystemThemeSubscription();
+  }
 };
 
 export const getInitialThemeMode = () => getCurrentMode();

@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { QueryObserver } from "@tanstack/react-query";
+import type { UIMessage } from "ai";
 
+import { createJuggleWorkServerClient } from "../src/app/lib/jugglework-server";
 import { getReactQueryClient } from "../src/react-app/infra/query-client";
 import {
   SESSION_EVENT_STREAM_SILENCE_MS,
   __disposeWorkspaceSessionSyncForTest,
+  captureSessionSnapshotRevision,
   ensureWorkspaceSessionSync,
+  recordSessionSnapshotRevision,
+  seedSessionState,
   sessionEventStreamSilent,
   snapshotKey,
+  statusKey,
   trackWorkspaceSessionSync,
+  transcriptKey,
 } from "../src/react-app/domains/session/sync/session-sync";
 import { shouldReconcileAfterCoordinatorEnded, shouldSettleStaleRunProjection } from "../src/react-app/domains/session/surface/session-run-recovery";
 
@@ -33,16 +41,30 @@ describe("event stream liveness", () => {
     expect(sessionEventStreamSilent(0, SESSION_EVENT_STREAM_SILENCE_MS)).toBe(true);
   });
 
-  test("a half-open transport is replaced and the replacement reconciles tracked sessions", async () => {
+  test("SDK reconnect refreshes the product snapshot and settles missed terminal output by stable identity", async () => {
     const originalFetch = globalThis.fetch;
-    const input = { workspaceId: "half-open", baseUrl: "http://fixture.invalid", juggleworkToken: "fixture", streamLiveness: liveness };
-    const key = snapshotKey(input.workspaceId, "session-running");
+    const root = "http://fixture.invalid";
+    const input = { workspaceId: "half-open", baseUrl: `${root}/workspace/half-open/opencode`, juggleworkToken: "fixture", streamLiveness: liveness };
+    const sessionId = "session-running";
+    const key = snapshotKey(input.workspaceId, sessionId);
+    const client = createJuggleWorkServerClient({ baseUrl: root });
     let connections = 0;
     let firstAborted = false;
     let calibrations = 0;
-    let reconnected!: () => void;
-    const replacementCalibrated = new Promise<void>((resolve) => { reconnected = resolve; });
+    let settled!: () => void;
+    const recovered = new Promise<void>((resolve) => { settled = resolve; });
     globalThis.fetch = (async (request, init) => {
+      const url = new URL(request instanceof Request ? request.url : String(request));
+      if (url.pathname === "/workspace/half-open/sessions/session-running/snapshot") {
+        const complete = connections >= 2;
+        return Response.json({ item: {
+          session: { id: sessionId, directory: "/fixture" }, status: { type: complete ? "idle" : "busy" }, todos: [],
+          messagePage: { hasOlder: false, olderCursor: null },
+          messages: [{ info: { id: "reply", sessionID: sessionId, role: "assistant", time: { created: 1, ...(complete ? { completed: 2 } : {}) } },
+            parts: [{ id: "text", messageID: "reply", sessionID: sessionId, type: "text", text: complete ? "partial answer recovered" : "partial answer" }] }],
+        } });
+      }
+      expect(url.pathname).toBe("/workspace/half-open/opencode/event");
       const attempt = ++connections;
       const signal = requestSignal(request, init);
       return new Response(new ReadableStream({
@@ -56,25 +78,44 @@ describe("event stream liveness", () => {
         },
       }), { headers: { "Content-Type": "text/event-stream" } });
     }) as typeof fetch;
-    const releaseWorkspace = ensureWorkspaceSessionSync({
-      ...input,
-      onReconnect: () => {
-        calibrations += 1;
-        if (calibrations === 1) getReactQueryClient().setQueryData(key, { session: { id: "session-running" }, messages: [] });
-        if (calibrations === 2) reconnected();
+    const queryClient = getReactQueryClient();
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: async ({ signal }) => {
+        const revision = captureSessionSnapshotRevision(input.workspaceId, sessionId);
+        const { item } = await client.getSessionSnapshot(input.workspaceId, sessionId, { signal });
+        recordSessionSnapshotRevision(item, revision);
+        return item;
       },
+      structuralSharing: false,
+      retry: false,
     });
-    const releaseSession = trackWorkspaceSessionSync(input, "session-running");
+    const unsubscribe = observer.subscribe(({ data }) => {
+      if (!data) return;
+      seedSessionState(input.workspaceId, data);
+      if (data.status.type === "idle") settled();
+    });
+    let releaseWorkspace: (() => void) | undefined;
+    let releaseSession: (() => void) | undefined;
     try {
-      await Promise.race([replacementCalibrated, timeout(4_000, "Half-open stream was not replaced")]);
+      const initial = await observer.refetch();
+      expect(initial.data?.status).toEqual({ type: "busy" });
+      expect(queryClient.getQueryData<UIMessage[]>(transcriptKey(input.workspaceId, sessionId))?.[0]?.parts[0])
+        .toMatchObject({ text: "partial answer" });
+      releaseWorkspace = ensureWorkspaceSessionSync({ ...input, onReconnect: () => { calibrations += 1; } });
+      releaseSession = trackWorkspaceSessionSync(input, sessionId);
+      await Promise.race([recovered, timeout(4_000, "Replacement connection did not recover the product snapshot")]);
       expect(firstAborted).toBe(true);
       expect(connections).toBe(2);
-      // The replacement connection invalidates the snapshot whose terminal
-      // events the silent transport swallowed.
-      expect(getReactQueryClient().getQueryState(key)?.isInvalidated).toBe(true);
+      expect(calibrations).toBe(2);
+      expect(queryClient.getQueryData(statusKey(input.workspaceId, sessionId))).toEqual({ type: "idle" });
+      const transcript = queryClient.getQueryData<UIMessage[]>(transcriptKey(input.workspaceId, sessionId));
+      expect(transcript?.map(item => item.id)).toEqual(["reply"]);
+      expect(transcript?.[0]?.parts).toEqual([expect.objectContaining({ text: "partial answer recovered", state: "done" })]);
     } finally {
-      releaseSession();
-      releaseWorkspace();
+      unsubscribe();
+      releaseSession?.();
+      releaseWorkspace?.();
       __disposeWorkspaceSessionSyncForTest(input);
       globalThis.fetch = originalFetch;
     }
