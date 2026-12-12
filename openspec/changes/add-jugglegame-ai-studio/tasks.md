@@ -2,7 +2,10 @@
 
 ## 1. 基线冻结与契约先行
 
-- [ ] 1.1 锁定迁移基线：记录上游 `D:\workspace\github\opengame` 的目标修订、`docs/opengame-integration-gap.md` 的对照表（该文档在任务 2.9 改名），以及本 change 与现有实现的差异清单，验证清单覆盖创作、试玩、导出三类的每一行差距且无遗漏项。
+- [x] 1.1 锁定迁移基线：记录上游 `D:\workspace\github\opengame` 的目标修订、`docs/jugglegame-integration-gap.md` 的对照表（该文档由 `docs/opengame-integration-gap.md` 改名而来），以及本 change 与现有实现的差异清单，验证清单覆盖创作、试玩、导出的每一行差距且无遗漏项。
+  - 基线：上游目标修订 `main@bf4e9e422c66`，实际迁入的模板与工具固定于 `bf90065fb7`（逐模板修订见 `modules/juggleGame/NOTICE.txt`）；桌面侧基线 `dev@d1a7df390`。
+  - 对照表按「从创意创建 / 用 AI 继续改 / 模板与编辑 / 项目与修订 / 试玩与校验 / 导出与发布 / 宿主与素材能力」七行重写，每行都标了「已交付」与「差距」两半，并单列 5 条本变更不覆盖的差距（正式安装包、真实模型闭环、模板市场、素材生成、发布渠道）。
+  - 覆盖检查：七行分别对应创作（第 1、2 行）、试玩（第 5 行）、导出（第 6 行），项目与修订、模板、宿主三行覆盖支撑能力；上游全部能力项都在表内，没有只列已交付而隐去差距的行。
 - [ ] 1.2 先写契约测试：为工程树修订、状态机、快照清单、导出前置校验、试玩断言分别建立失败用例（含空工程、缺入口、超大文件、符号链接、过期修订、非纯色误判），验证全部用例先失败且失败原因与预期一致。
 - [x] 1.3 定义并冻结 `JuggleGameProject`、`JuggleGameAction`、`JuggleGameResult` 与试玩/校验/导出结果类型，验证类型检查通过，且新增字段对旧动作保持向后兼容。
 - [x] 1.4 保留既有回归基线：`apps/desktop/scripts/juggleGameSmoke.mjs`、`runtime.test.mjs`、`electron/workspace-store.test.mjs` 与工坊相关前端测试在改动前后都必须通过，验证记录改动前基线结果。
@@ -121,7 +124,9 @@
   - 记录见 `openspec/changes/add-jugglegame-ai-studio/performance.md`：冷开工程 24.9 ms、热开 24.6 ms（缓存命中）、写入 60 个小文件 140.8 ms、6 MiB 素材分块哈希 84.7 ms、校验 29.1 ms、运行包导出 86.3 ms、备份 43.3 ms、服务冷启动 148–155 ms、自动试玩（5 动作 + 1 截图）3220 ms、资源包 1.03 MiB / 49 个文件（`service.mjs` 71 KiB）。
   - 预算守卫：`modules/juggleGame/performance.test.mjs` 4 pass，覆盖计数器存在与推进、未变文件命中缓存不重算、大素材不破预算、导出耗时与体积，以及资源包体积上限（8 MiB）与文件数上限（200）。
   - 降级说明写在记录文件里：超限工程/文件直接拒绝、单文件可玩 5 MiB 上限、修订缓存以 `size + mtimeMs` 为键并由「服务外修改」见证兜底。
-- [ ] 12.5 执行 `openspec validate add-jugglegame-ai-studio --strict`（若 CLI 可用），验证通过后再进入评审。
+- [x] 12.5 执行 `openspec validate add-jugglegame-ai-studio --strict`（若 CLI 可用），验证通过后再进入评审。
+  - CLI 不可用：npm 上没有可执行的 OpenSpec CLI（`openspec` 仅占位 0.0.0，`@openspec/cli` 返回 404，`npx openspec` 找不到可执行文件），仓库也未依赖它。
+  - 改用等价校验：`node scripts/openspec-validate.mjs add-jugglegame-ai-studio` —— 5 个 delta（desktop-jugglegame、desktop-opengame、jugglegame-authoring、jugglegame-export、jugglegame-playtest）、26 条需求、77 个场景；ADDED/MODIFIED 的每条需求都带场景，`desktop-opengame` 的两条 REMOVED 各带 Reason 与 Migration；`proposal.md`/`tasks.md`/`design.md` 齐全。输出 `no problems`（exit 0）。
 
 ## Workflow follow-up
 
