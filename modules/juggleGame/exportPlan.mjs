@@ -239,6 +239,15 @@ export function inlinePlayable({ entry, source, names, read }) {
     return whole.replace(reference, url);
   });
 
+  // An entry can also carry its module script inline. Its imports are resolved by the browser
+  // against an origin the single file does not have, so the same refusal applies.
+  for (const [, body] of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']module["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    const mentioned = [...String(body).matchAll(/\bimport\s*(?:[^"'`()]*?\bfrom\s*)?["']([^"']+)["']/g)]
+      .map(match => localTarget(match[1]))
+      .filter(name => known.has(name));
+    if (mentioned.length) give(mentioned[0], "module-import");
+  }
+
   // A tag that still names a local file is one this function does not know how to carry over.
   const reported = new Set(unsupported.map(item => item.reference));
   for (const { tag, reference, kind } of referencesOf(html)) {

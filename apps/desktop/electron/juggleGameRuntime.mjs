@@ -787,8 +787,11 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
           revisionChanged: Boolean(refreshed && refreshed.project.revision !== result.revision),
         };
       }
-      const { projects, project, files, templates, legacyDirectory, issues } = await request(ctx, input);
+      const payload = await request(ctx, input);
       if (current !== ctx) throw unavailable();
+      // A file read answers with bytes and no batch of cards; hand it back as the service wrote it.
+      if (input.kind === "file") return payload;
+      const { projects, project, files, templates, legacyDirectory, issues } = payload;
       // A write returns only the card; the preview and the runner must see the new bytes, so pull
       // a fresh snapshot instead of serving the files from before the write.
       if (input.kind === "write" && project) {

@@ -138,3 +138,12 @@ test("what cannot be inlined is reported instead of silently dropped", () => {
   assert.equal(hasModuleImports("export const speed = 2;"), false);
   assert.equal(hasModuleImports("const a = 1; // import nothing"), false);
 });
+
+test("an inline module script that imports a local file is refused, not half-inlined", () => {
+  const files = {
+    "index.html": '<canvas></canvas><script type="module">import { tick } from "./logic.js"; tick();</script>',
+    "logic.js": "export function tick() {}",
+  };
+  const result = inlinePlayable({ entry: "index.html", source: files["index.html"], names: Object.keys(files), read: read(files) });
+  assert.deepEqual(result.unsupported, [{ reference: "logic.js", reason: "module-import" }]);
+});
