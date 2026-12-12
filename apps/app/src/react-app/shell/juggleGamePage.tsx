@@ -17,14 +17,15 @@ import { appInsetSidebarCssWidth, useWorkspaceShellLayout } from "./workspace-sh
 import { hasCloudDocsOccluder } from "../domains/cloud-docs/cloud-docs-visibility";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
 import { JuggleGameConversation } from "./juggleGameConversation";
+import { cancelDraft, draftAction, emptyDraft, startDraft, type JuggleGameDraft } from "./jugglegameDraft";
+import { juggleGameIsCompact, juggleGameOccluded } from "./jugglegameLayout";
+import { JuggleGameCheckPanel, JuggleGameCreatePanel } from "./jugglegamePanel";
 import { JuggleGameSidebar, juggleGameCover } from "./jugglegameSidebar";
 import { juggleGameBytes, juggleGamePlaytestBadge } from "./juggleGameHandoff";
 import { workspaceSessionRoute } from "./workspace-routes";
 
 const button = "inline-flex items-center justify-center gap-2 rounded-lg border border-dls-border px-3 py-2 text-sm hover:bg-dls-active disabled:opacity-50";
 const primary = "inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50";
-/** Below this the three columns stop fitting side by side and become drawers. */
-const COMPACT_WIDTH = 1024;
 
 const lastProjectKey = (workspaceId: string) => `jugglegame:last:${workspaceId}`;
 function readLastProject(workspaceId: string) {
@@ -44,11 +45,9 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const [projects, setProjects] = useState<JuggleGameProject[]>([]);
   const [selected, setSelected] = useState<JuggleGameProject>();
   const [templates, setTemplates] = useState<JuggleGameTemplate[]>([]);
-  const [templateId, setTemplateId] = useState("tidebreaker");
+  const [draft, setDraft] = useState<JuggleGameDraft>(emptyDraft);
   const [speed, setSpeed] = useState(1);
-  const [title, setTitle] = useState(t("jugglegame.template"));
-  const [brief, setBrief] = useState("");
-  const [creating, setCreating] = useState(false);
+  const creating = draft.open;
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -71,13 +70,13 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     if (!enabled) { setError(t(isDesktopRuntime() ? "jugglegame.disabled" : "jugglegame.desktop")); setSelected(undefined); setProjects([]); setBusy(false); return; }
     const id = crypto.randomUUID();
     lease.current = id;
-    setProjects([]); setSelected(undefined); setCreating(false); setError(""); setNotice(""); setBusy(true);
+    setProjects([]); setSelected(undefined); setDraft(cancelDraft()); setError(""); setNotice(""); setBusy(true);
     void juggleGameOpen(props.workspaceId, id).then(async ({ projects: items, workspaceRoot: root }) => {
       if (lease.current !== id) return;
       setProjects(items);
       if (root) setWorkspaceRoot(root);
       const { templates: library } = await juggleGameAction(id, { kind: "templates" });
-      if (lease.current === id && library?.length) { setTemplates(library); setTemplateId(library[0].id); }
+      if (lease.current === id && library?.length) setTemplates(library);
       if (items.length) {
         // Returning from the session page must land on the same project, not the first one.
         const remembered = readLastProject(props.workspaceId);
@@ -109,7 +108,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   useEffect(() => {
     const frame = columns.current;
     if (!frame) return;
-    const measure = () => setCompact(frame.clientWidth > 0 && frame.clientWidth < COMPACT_WIDTH);
+    const measure = () => setCompact(juggleGameIsCompact(frame.clientWidth));
     const observer = new ResizeObserver(measure);
     observer.observe(frame);
     measure();
@@ -121,11 +120,10 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     if (!frame || !id || !selected) return;
     const update = () => {
       const rect = frame.getBoundingClientRect();
-      const overlay = hasCloudDocsOccluder(rect) || Array.from(document.querySelectorAll('[data-app-rail-tooltip], [data-jugglework-toast]')).some(el => {
-        const r = el.getBoundingClientRect();
-        return r.width && r.height && r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top;
-      });
-      void juggleGameLayout(id, overlay ? null : rect.toJSON()).catch(() => {});
+      const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast]"))
+        .map(el => el.getBoundingClientRect().toJSON());
+      const covered = hasCloudDocsOccluder(rect) || juggleGameOccluded(rect.toJSON(), overlays, compact && (libraryOpen || panelOpen));
+      void juggleGameLayout(id, covered ? null : rect.toJSON()).catch(() => {});
     };
     const resize = new ResizeObserver(update); resize.observe(frame);
     const overlays = new MutationObserver(update);
@@ -135,18 +133,20 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       resize.disconnect(); overlays.disconnect(); window.removeEventListener("resize", update);
       void juggleGameLayout(id, null).catch(() => {});
     };
-  }, [selected, creating]);
+  }, [selected, creating, compact, libraryOpen, panelOpen]);
 
   useEffect(() => {
     if (!compact || (!libraryOpen && !panelOpen)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (libraryOpen) closeLibrary();
+      // An unstarted draft is cancellable from the keyboard too: closing the panel is cancelling.
+      if (creating && panelOpen) cancelCreate();
+      else if (libraryOpen) closeLibrary();
       else if (panelOpen) closePanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [compact, libraryOpen, panelOpen]);
+  }, [compact, libraryOpen, panelOpen, creating]);
 
   async function bindSession(target: JuggleGameProject, sessionId: string) {
     await run({ kind: "bind", id: target.id, revision: target.revision, sessionId });
@@ -161,7 +161,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       if (lease.current !== id) return;
       if (result.projects) setProjects(result.projects);
       if (result.issues) setIssues(result.issues);
-      if (result.project) { setSelected(result.project); setSpeed(result.project.speed); setCreating(false); }
+      if (result.project) { setSelected(result.project); setSpeed(result.project.speed); setDraft(cancelDraft()); }
       if (action.kind === "export") {
         if (result.exported) setExported(result);
         else if (result.canceled) setNotice(t("jugglegame.export_cancelled"));
@@ -180,6 +180,27 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     panelTrigger.current?.focus();
   }
 
+  /** Starting a game is only useful next to the brief, so the panel opens with the form. */
+  function startCreate(template?: JuggleGameTemplate) {
+    setDraft(current => startDraft(templates, template?.id ?? (current.templateId || undefined)));
+    setNotice("");
+    if (compact) { setLibraryOpen(false); setPanelOpen(true); }
+    else setChatOpen(true);
+  }
+
+  function cancelCreate() {
+    setDraft(cancelDraft());
+    setNotice("");
+    if (compact) closePanel();
+    else panelTrigger.current?.focus();
+  }
+
+  /** One submit path for the form, the copy button and the keyboard: the draft decides the action. */
+  function submitDraft(options?: { remix?: boolean }) {
+    const action = draftAction(options?.remix ? { ...draft, brief: "" } : draft);
+    if (action) void run(action);
+  }
+
   const playtestBadge = juggleGamePlaytestBadge(selected?.checks?.playtest);
   const panelVisible = compact ? panelOpen : chatOpen;
   const showProject = Boolean(selected && !creating);
@@ -187,12 +208,12 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     projects,
     selectedId: selected?.id,
     templates,
-    templateId,
+    templateId: draft.templateId,
     busy,
     creating,
     onOpenProject: (id: string) => void run({ kind: "open", id }),
-    onSelectTemplate: (candidate: JuggleGameTemplate) => { setTemplateId(candidate.id); setTitle(candidate.title); setCreating(true); setNotice(""); },
-    onNew: () => { setCreating(true); setNotice(""); },
+    onSelectTemplate: (candidate: JuggleGameTemplate) => startCreate(candidate),
+    onNew: () => startCreate(),
   };
 
   return (
@@ -216,8 +237,8 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                 {t("jugglegame.library")}
               </button>
             )}
-            <button className={button} disabled={busy} onClick={() => { setCreating(true); setNotice(""); }}><Plus size={16} />{t("jugglegame.new")}</button>
-            {showProject && (
+            <button className={button} disabled={busy} onClick={() => startCreate()}><Plus size={16} />{t("jugglegame.new")}</button>
+            {(showProject || creating) && (
               <button ref={panelTrigger} className={button} aria-pressed={panelVisible} aria-controls="jugglegame-panel"
                 onClick={() => { if (compact) setLibraryOpen(false); if (compact) setPanelOpen(open => !open); else setChatOpen(open => !open); }}>
                 <MessageSquare size={16} />{t("jugglegame.panel")}
@@ -267,7 +288,12 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
             </>
           )}
           <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="jugglegame-main">
-            {selected && !creating ? (
+            {!enabled ? (
+              // Nothing here works without the local service, so no shelf and no canvas: just why.
+              <p role="status" className="p-6 text-sm text-muted-foreground" data-testid="jugglegame-blocked">
+                {t(isDesktopRuntime() ? "jugglegame.disabled" : "jugglegame.desktop")}
+              </p>
+            ) : selected && !creating ? (
               <>
                 <div className="flex flex-wrap items-center gap-3 border-b border-dls-border px-5 py-2">
                   {selected.remixOf === "tidebreaker" && (
@@ -321,65 +347,94 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                   )}
                 </div>
               </>
-            ) : busy && !projects.length ? (
+            ) : busy && !projects.length && !templates.length ? (
               <p role="status" className="p-6 text-muted-foreground">{t("jugglegame.loading")}</p>
             ) : (
-              <div className="min-h-0 overflow-auto p-5 sm:p-8">
-                <h2 className="mb-1 text-lg font-semibold">{t("jugglegame.new")}</h2>
+              <div className="min-h-0 overflow-auto p-5 sm:p-8" data-testid="jugglegame-library-canvas">
+                <h2 className="mb-1 text-lg font-semibold">{t(creating ? "jugglegame.new" : "jugglegame.my_games")}</h2>
                 <p className="mb-4 max-w-xl text-sm text-muted-foreground">{t("jugglegame.choose_hint")}</p>
-                <form className="max-w-xl space-y-4 rounded-xl border border-dls-border p-5"
-                  onSubmit={e => {
-                    e.preventDefault();
-                    if (brief.trim()) void run({ kind: "create", brief: brief.trim(), templateId });
-                    else void run({ kind: "remix", title, templateId });
-                  }}>
-                  {templates.find(candidate => candidate.id === templateId) && (
-                    <div className="flex items-center gap-3" data-testid="jugglegame-chosen-template">
-                      {juggleGameCover(templateId)
-                        ? <img src={juggleGameCover(templateId)} alt="" className="h-12 w-20 rounded-lg border border-dls-border object-cover" />
-                        : null}
-                      <p className="text-sm text-muted-foreground">{titlesOf(templates, templateId)}</p>
-                    </div>
-                  )}
-                  <label className="flex flex-col gap-1 text-sm">{t("jugglegame.brief")}
-                    <textarea className="min-h-24 rounded-lg border border-dls-border bg-background px-3 py-2"
-                      maxLength={4000} placeholder={t("jugglegame.brief_hint")} value={brief}
-                      onChange={e => setBrief(e.target.value)} />
-                  </label>
-                  <label className="flex flex-col gap-1 text-sm">{t("jugglegame.name")}
-                    <input className="rounded-lg border border-dls-border bg-background px-3 py-2" maxLength={100} value={title} onChange={e => setTitle(e.target.value)} />
-                  </label>
-                  <p className="text-sm text-muted-foreground">{t("jugglegame.intro")}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button className={primary} disabled={busy || !brief.trim()}><Plus size={15} />{t("jugglegame.start")}</button>
-                    <button type="button" className={button} disabled={busy || !title.trim()} onClick={() => void run({ kind: "remix", title, templateId })}>
-                      {t("jugglegame.remix")}
-                    </button>
-                  </div>
-                </form>
+                {!creating && (
+                  <button className={primary} disabled={busy} onClick={() => startCreate()}><Plus size={15} />{t("jugglegame.new")}</button>
+                )}
+                <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("jugglegame.templates")} data-testid="jugglegame-template-cards">
+                  {templates.map(candidate => {
+                    const active = creating && candidate.id === draft.templateId;
+                    const cover = juggleGameCover(candidate.id);
+                    return (
+                      <li key={candidate.id}>
+                        <button type="button" aria-pressed={active} data-testid={`jugglegame-card-${candidate.id}`}
+                          className={`flex w-full flex-col gap-2 rounded-xl border p-2 text-left transition-colors ${active ? "border-primary bg-dls-active" : "border-dls-border hover:bg-dls-hover"}`}
+                          disabled={busy}
+                          onClick={() => startCreate(candidate)}>
+                          {cover
+                            ? <img src={cover} alt="" className="aspect-video w-full rounded-lg border border-dls-border object-cover" />
+                            : <span className="aspect-video w-full rounded-lg border border-dls-border bg-dls-surface-muted" aria-hidden />}
+                          <span className="min-w-0 px-1">
+                            <span className="block truncate text-sm font-medium text-dls-text">{candidate.title}</span>
+                            <span className="block truncate text-xs text-dls-secondary">{candidate.description}</span>
+                            <span className="mt-1 flex flex-wrap gap-1 text-[11px] text-dls-secondary">
+                              <span className="rounded-full border border-dls-border px-2 py-0.5">{t(candidate.kind === "kit" ? "jugglegame.kind_kit" : "jugglegame.kind_template")}</span>
+                              <span className="rounded-full border border-dls-border px-2 py-0.5">{t(candidate.orientation === "landscape" ? "jugglegame.landscape" : "jugglegame.portrait")}</span>
+                              {candidate.logic && <span className="rounded-full border border-dls-border px-2 py-0.5">{t("jugglegame.has_logic")}</span>}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
           </main>
-          {selected && !creating && panelVisible && (
+          {(creating || (selected && panelVisible)) && (
             <aside id="jugglegame-panel" aria-label={t("jugglegame.panel")} data-testid="jugglegame-chat"
               className={compact
                 ? "absolute inset-y-0 right-0 z-20 flex w-[min(380px,90%)] flex-col overflow-hidden border-l border-dls-border bg-background shadow-[var(--dls-shell-shadow)]"
                 : "flex w-[380px] shrink-0 flex-col overflow-hidden border-l border-dls-border"}>
-              {workspaceRoot
-                ? <JuggleGameConversation workspaceId={props.workspaceId} workspaceRoot={workspaceRoot}
-                    sessionId={selected.sessionId} project={selected} visible
-                    onOpenSession={selected.sessionId ? () => navigate(workspaceSessionRoute(props.workspaceId, selected.sessionId)) : undefined}
-                    onBindSession={sessionId => bindSession(selected, sessionId)} />
-                : <p role="status" className="p-4 text-sm text-muted-foreground">{t("jugglegame.chat_connecting")}</p>}
+              {creating ? (
+                <JuggleGameCreatePanel
+                  templates={templates}
+                  templateId={draft.templateId}
+                  brief={draft.brief}
+                  title={draft.title}
+                  busy={busy}
+                  onBrief={value => setDraft(current => ({ ...current, brief: value }))}
+                  onTitle={value => setDraft(current => ({ ...current, title: value }))}
+                  onSelectTemplate={(id: string) => setDraft(current => startDraft(templates, id))}
+                  onStart={() => submitDraft()}
+                  onRemix={() => submitDraft({ remix: true })}
+                  onCancel={cancelCreate}
+                />
+              ) : selected && (
+                <>
+                  <div className="flex h-[54px] shrink-0 items-center gap-2 border-b border-dls-border px-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-dls-text">{t("jugglegame.panel")}</p>
+                      <p className="truncate text-xs text-dls-secondary" data-testid="jugglegame-session-state">
+                        {selected.sessionId ? t("jugglegame.session_bound") : t("jugglegame.session_unbound")}
+                        {busy ? ` · ${t("jugglegame.working")}` : ""}
+                      </p>
+                    </div>
+                    <button className={button} onClick={() => navigate(workspaceSessionRoute(props.workspaceId, selected.sessionId ?? ""))}
+                      disabled={!selected.sessionId} data-testid="jugglegame-panel-open-session">
+                      {t("jugglegame.open_session")}
+                    </button>
+                  </div>
+                  <JuggleGameCheckPanel project={selected} checks={selected.checks} />
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    {workspaceRoot
+                      ? <JuggleGameConversation workspaceId={props.workspaceId} workspaceRoot={workspaceRoot}
+                          sessionId={selected.sessionId} project={selected} visible
+                          onOpenSession={selected.sessionId ? () => navigate(workspaceSessionRoute(props.workspaceId, selected.sessionId)) : undefined}
+                          onBindSession={sessionId => bindSession(selected, sessionId)} />
+                      : <p role="status" className="p-4 text-sm text-muted-foreground">{t("jugglegame.chat_connecting")}</p>}
+                  </div>
+                </>
+              )}
             </aside>
           )}
         </div>
       </AppInsetSurface>
     </div>
   );
-}
-
-function titlesOf(templates: JuggleGameTemplate[], id: string) {
-  const found = templates.find(candidate => candidate.id === id);
-  return found ? `${found.title} · ${found.description}` : "";
 }

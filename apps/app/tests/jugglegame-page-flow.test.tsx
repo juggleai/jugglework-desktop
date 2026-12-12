@@ -1,0 +1,249 @@
+/**
+ * The workshop's flow, rendered: empty shelf, start a game, land on the project, cancel a draft.
+ * The heavy neighbours (rail, chat, covers) are stubbed so the assertions are about this page.
+ */
+import { afterAll, beforeEach, expect, mock, test } from "bun:test";
+import * as React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { MemoryRouter } from "react-router-dom";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+const originals = {
+  window: (globalThis as any).window,
+  document: (globalThis as any).document,
+  localStorage: (globalThis as any).localStorage,
+  sessionStorage: (globalThis as any).sessionStorage,
+  ResizeObserver: (globalThis as any).ResizeObserver,
+  MutationObserver: (globalThis as any).MutationObserver,
+  getComputedStyle: (globalThis as any).getComputedStyle,
+};
+const storage = new Map<string, string>();
+const memory = () => ({
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+  removeItem: (key: string) => void storage.delete(key),
+});
+(globalThis as any).localStorage = memory();
+(globalThis as any).sessionStorage = memory();
+const hostWindow = new EventTarget() as any;
+Object.assign(hostWindow, { innerWidth: 1440, innerHeight: 900 });
+const hostDocument = new EventTarget() as any;
+Object.assign(hostDocument, {
+  body: { querySelectorAll: () => [] },
+  documentElement: { lang: "en", style: {}, setAttribute() {} },
+  hidden: false,
+  querySelectorAll: () => [],
+});
+(globalThis as any).window = hostWindow;
+(globalThis as any).document = hostDocument;
+(globalThis as any).getComputedStyle = () => ({ display: "block", visibility: "visible", getPropertyValue: () => "" });
+(globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+(globalThis as any).MutationObserver = class { observe() {} disconnect() {} takeRecords() { return []; } };
+
+afterAll(() => {
+  for (const [key, value] of Object.entries(originals)) {
+    if (value === undefined) Reflect.deleteProperty(globalThis as any, key);
+    else (globalThis as any)[key === "window" ? "window" : key] = value;
+  }
+});
+
+const templates = [
+  { id: "arcade-2d", title: "2D Arcade Starter", description: "A blank 2D kit", orientation: "portrait" as const, kind: "kit" as const, logic: true, license: "MIT" },
+  { id: "tidebreaker", title: "Tidebreaker", description: "Steer through checkpoints", orientation: "landscape" as const, kind: "template" as const, logic: false, license: "MIT" },
+];
+
+const project = {
+  id: "departure",
+  title: "Departure",
+  status: "draft" as const,
+  revision: "abcdef1234567890",
+  speed: 1,
+  brief: "a 30-second dodger",
+  sessionId: "session-1",
+  checks: { validate: { ok: false, errors: 2, warnings: 1, stale: false } },
+};
+
+const opened: { workspaceId: string; lease: string }[] = [];
+const actions: { lease: string; action: any }[] = [];
+let nextResult: (action: any) => any = () => ({});
+let initialProjects: any[] = [];
+let workshopEnabled = true;
+
+const realDesktop = await import("../src/app/lib/desktop");
+mock.module("../src/app/lib/desktop", () => ({
+  ...realDesktop,
+  juggleGameOpen: async (workspaceId: string, lease: string) => {
+    opened.push({ workspaceId, lease });
+    return { projects: initialProjects, workspaceRoot: "/workspace", templates };
+  },
+  juggleGameAction: async (lease: string, action: any) => {
+    actions.push({ lease, action });
+    if (action.kind === "templates") return { templates };
+    if (action.kind === "open") return { project: initialProjects.find(item => item.id === action.id), projects: initialProjects };
+    return nextResult(action);
+  },
+  juggleGameLayout: async () => ({ ok: true }),
+  juggleGameClose: async () => ({ ok: true }),
+}));
+mock.module("../src/app/lib/runtime-env", () => ({ isDesktopRuntime: () => true }));
+mock.module("../src/react-app/shell/useJuggleGameEnabled", () => ({ useJuggleGameEnabled: () => workshopEnabled }));
+mock.module("../src/react-app/shell/jugglegameCover", () => ({ juggleGameCover: () => undefined }));
+mock.module("../src/react-app/shell/juggleGameConversation", () => ({
+  JuggleGameConversation: (props: { sessionId?: string; project?: { id?: string } }) =>
+    <div data-testid="stub-chat" data-session={props.sessionId ?? ""} data-project={props.project?.id ?? ""} />,
+}));
+mock.module("../src/react-app/shell/app-navigation-rail", () => ({ AppNavigationRail: () => <nav data-testid="stub-rail" /> }));
+mock.module("../src/react-app/shell/app-secondary-sidebar-top-controls", () => ({ AppSecondarySidebarTopControls: () => null }));
+
+const { JuggleGamePage } = await import("../src/react-app/shell/juggleGamePage");
+
+const renderPage = async (): Promise<ReactTestRenderer> => {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      <MemoryRouter>
+        <JuggleGamePage workspaceId="ws-1" />
+      </MemoryRouter>,
+    );
+    await Promise.resolve();
+  });
+  return renderer;
+};
+
+const textOf = (renderer: ReactTestRenderer) => JSON.stringify(renderer.toJSON() ?? "");
+const byTestId = (renderer: ReactTestRenderer, id: string) => renderer.root.findAll(node => node.props["data-testid"] === id);
+/** Flattens a button's rendered children so a label can be matched without stringifying elements. */
+const labelOf = (children: unknown): string => {
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(labelOf).join("");
+  if (children && typeof children === "object" && "props" in (children as any)) return labelOf((children as any).props?.children);
+  return "";
+};
+const byText = (renderer: ReactTestRenderer, text: string) =>
+  renderer.root.findAll(node => node.type === "button").find(node => labelOf(node.props.children).includes(text));
+
+beforeEach(() => {
+  actions.length = 0;
+  opened.length = 0;
+  nextResult = () => ({});
+  initialProjects = [];
+  workshopEnabled = true;
+});
+
+test("a disabled workshop says why instead of showing an empty shelf", async () => {
+  workshopEnabled = false;
+  const renderer = await renderPage();
+  expect(textOf(renderer)).toContain("Game Workshop is disabled. Check the built-in extension settings.");
+  expect(byTestId(renderer, "jugglegame-template-cards").length).toBe(0);
+  expect(opened).toHaveLength(0);
+});
+
+test("an empty workshop shows the shelf and no panel until someone starts", async () => {
+  const renderer = await renderPage();
+  expect(byTestId(renderer, "jugglegame-template-cards").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-card-tidebreaker").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(0);
+  expect(byTestId(renderer, "jugglegame-chat").length).toBe(0);
+  // Opening the workspace and asking for the templates is all that happened.
+  expect(opened).toHaveLength(1);
+  expect(actions.map(entry => entry.action.kind)).toEqual(["templates"]);
+});
+
+test("picking a card opens the draft in the panel with that template", async () => {
+  const renderer = await renderPage();
+  await act(async () => { byTestId(renderer, "jugglegame-card-arcade-2d")[0]!.props.onClick(); });
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-create-template")[0]!.props.children).toBe("2D Arcade Starter");
+  expect(byTestId(renderer, "jugglegame-chat").length).toBe(1);
+});
+
+test("a brief creates from the chosen template and the panel turns into the project view", async () => {
+  nextResult = action => (action.kind === "create" ? { project, projects: [project] } : {});
+  const renderer = await renderPage();
+  await act(async () => { byTestId(renderer, "jugglegame-card-tidebreaker")[0]!.props.onClick(); });
+  const brief = renderer.root.findAll(node => node.type === "textarea")[0]!;
+  await act(async () => { brief.props.onChange({ target: { value: "a 30-second dodger" } }); });
+  await act(async () => { byTestId(renderer, "jugglegame-create")[0]!.props.onSubmit({ preventDefault() {} }); await Promise.resolve(); });
+  const create = actions.find(entry => entry.action.kind === "create");
+  expect(create?.action).toEqual({ kind: "create", brief: "a 30-second dodger", templateId: "tidebreaker" });
+  // Now on the project: canvas, status bar and the check panel instead of the form.
+  expect(byTestId(renderer, "jugglegame-statusbar").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-checks-panel").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(0);
+  expect(byTestId(renderer, "stub-chat")[0]!.props["data-session"]).toBe("session-1");
+});
+
+test("an empty brief copies the template as it is", async () => {
+  nextResult = action => (action.kind === "remix" ? { project, projects: [project] } : {});
+  const renderer = await renderPage();
+  await act(async () => { byTestId(renderer, "jugglegame-card-tidebreaker")[0]!.props.onClick(); });
+  await act(async () => { byText(renderer, "Copy a template instead")!.props.onClick(); await Promise.resolve(); });
+  expect(actions.find(entry => entry.action.kind === "remix")?.action).toEqual({ kind: "remix", title: "Tidebreaker", templateId: "tidebreaker" });
+});
+
+test("cancelling leaves the shelf and runs nothing", async () => {
+  const renderer = await renderPage();
+  await act(async () => { byTestId(renderer, "jugglegame-card-tidebreaker")[0]!.props.onClick(); });
+  const brief = renderer.root.findAll(node => node.type === "textarea")[0]!;
+  await act(async () => { brief.props.onChange({ target: { value: "something" } }); });
+  await act(async () => { byText(renderer, "Cancel")!.props.onClick(); });
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(0);
+  expect(actions.filter(entry => entry.action.kind !== "templates")).toHaveLength(0);
+  // And the shelf is back, with the draft's sentence gone.
+  expect(byTestId(renderer, "jugglegame-template-cards").length).toBe(1);
+  await act(async () => { byTestId(renderer, "jugglegame-card-tidebreaker")[0]!.props.onClick(); });
+  expect(renderer.root.findAll(node => node.type === "textarea")[0]!.props.value).toBe("");
+});
+
+test("a remembered project opens straight into the canvas with its checks", async () => {
+  initialProjects = [project];
+  const renderer = await renderPage();
+  expect(actions.map(entry => entry.action.kind)).toEqual(["templates", "open"]);
+  expect(actions[1]!.action).toEqual({ kind: "open", id: "departure" });
+  expect(byTestId(renderer, "jugglegame-statusbar").length).toBe(1);
+  const panel = byTestId(renderer, "jugglegame-checks-panel")[0]!;
+  expect(panel.type).toBe("details");
+  // Validation is reported as what it found, not as the raw record.
+  expect(textOf(renderer)).toContain("2 errors");
+  expect(textOf(renderer)).toContain("Build chat linked to this revision");
+  expect(byTestId(renderer, "stub-chat")[0]!.props["data-session"]).toBe("session-1");
+});
+
+test("with projects but nothing opened yet the shelf stays the landing view", async () => {
+  initialProjects = [project];
+  const renderer = await renderPage();
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(0);
+  // A new game button starts the same draft the cards do.
+  await act(async () => { byText(renderer, "New game")!.props.onClick(); });
+  expect(byTestId(renderer, "jugglegame-create").length).toBe(1);
+  expect(byTestId(renderer, "jugglegame-create-template")[0]!.props.children).toBe("2D Arcade Starter");
+});
+
+test("the status bar names the state and the revision people would quote", async () => {
+  initialProjects = [project];
+  const renderer = await renderPage();
+  const status = byTestId(renderer, "jugglegame-status")[0]!;
+  expect(labelOf(status.props.children)).toBe("Draft · Revision abcdef1");
+});
+
+test("cancelling the save dialog writes nothing and says so", async () => {
+  initialProjects = [project];
+  nextResult = action => (action.kind === "export" ? { exported: false, canceled: true } : {});
+  const renderer = await renderPage();
+  await act(async () => { byText(renderer, "Export package")!.props.onClick(); await Promise.resolve(); });
+  expect(actions.find(entry => entry.action.kind === "export")?.action).toMatchObject({ kind: "export", id: "departure", revision: "abcdef1234567890" });
+  expect(textOf(renderer)).toContain("Export cancelled. Nothing was written.");
+  expect(byTestId(renderer, "jugglegame-export-summary").length).toBe(0);
+});
+
+test("an export that overtook a revision says so instead of pretending it matched", async () => {
+  initialProjects = [project];
+  nextResult = action => (action.kind === "export"
+    ? { exported: true, artifact: "runtime", format: "zip", files: 12, bytes: 2048, path: "/exports/departure.zip", revision: "abcdef1234567890", revisionChanged: true }
+    : {});
+  const renderer = await renderPage();
+  await act(async () => { byText(renderer, "Export package")!.props.onClick(); await Promise.resolve(); });
+  expect(textOf(renderer)).toContain("Exported 12 files (2.0 KB) at revision abcdef1: /exports/departure.zip");
+  expect(textOf(renderer)).toContain("The project moved on during the export");
+});

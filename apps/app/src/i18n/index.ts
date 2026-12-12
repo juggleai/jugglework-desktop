@@ -237,7 +237,8 @@ export const t = (
   let out = result;
   for (const [k, v] of Object.entries(params)) {
     if (k === "lng") continue;
-    out = out.replace(`{${k}}`, String(v));
+    // Most bundles write `{{name}}`, a handful write `{name}`; both mean the same placeholder.
+    out = out.replace(`{{${k}}}`, String(v)).replace(`{${k}}`, String(v));
   }
   return out;
 };

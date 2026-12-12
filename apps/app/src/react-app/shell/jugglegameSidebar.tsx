@@ -5,10 +5,9 @@ import { Plus } from "lucide-react";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-const covers = import.meta.glob("../../../../../modules/juggleGame/templates/*/cover.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+import { juggleGameCover } from "./jugglegameCover";
 
-/** Template covers ship with the module, not with the project, so the path is fixed. */
-export const juggleGameCover = (id: string) => covers[`../../../../../modules/juggleGame/templates/${id}/cover.webp`];
+export { juggleGameCover } from "./jugglegameCover";
 
 export type JuggleGameSidebarProps = {
   projects: JuggleGameProject[];
