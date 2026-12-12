@@ -3,12 +3,16 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "no
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readTemplateManifest, verifyTemplates } from "../../../modules/juggleGame/templateLibrary.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
-const src = path.resolve(desktop, "../../modules/openGame");
-const dest = path.join(desktop, "resources/openGame");
+const src = path.resolve(desktop, "../../modules/juggleGame");
+const dest = path.join(desktop, "resources/juggleGame");
+// A template that no longer matches its recorded hashes must fail the build,
+// not ship and fail at runtime.
+await verifyTemplates(path.join(src, "templates"), await readTemplateManifest(path.join(src, "templates")));
 await mkdir(path.dirname(dest), { recursive: true });
-const stage = await mkdtemp(path.join(path.dirname(dest), ".openGame-build-"));
+const stage = await mkdtemp(path.join(path.dirname(dest), ".juggleGame-build-"));
 try {
   await build({ entryPoints: [path.join(src, "service.mjs")], outfile: path.join(stage, "service.mjs"),
     bundle: true, format: "esm", platform: "node", target: "node22" });

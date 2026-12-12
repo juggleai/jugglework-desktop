@@ -4,7 +4,7 @@ import { isDesktopRuntime } from "@/app/lib/runtime-env";
 import { useDesktopRestriction } from "../domains/cloud/desktop-config-provider";
 import { isJuggleWorkExtensionEnabled, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "../domains/settings/extension-state";
 
-const entry = JUGGLEWORK_EXTENSION_CATALOG.find(item => item.id === "opengame");
+const entry = JUGGLEWORK_EXTENSION_CATALOG.find(item => item.id === "jugglegame");
 function subscribe(update: () => void) {
   window.addEventListener(JUGGLEWORK_EXTENSION_STATE_CHANGED, update);
   window.addEventListener("storage", update);
@@ -15,7 +15,7 @@ function subscribe(update: () => void) {
 }
 const enabled = () => Boolean(entry && isDesktopRuntime() && isJuggleWorkExtensionEnabled(entry));
 
-export function useOpenGameEnabled() {
+export function useJuggleGameEnabled() {
   const restricted = useDesktopRestriction("allowBuiltInExtensions");
   const active = useSyncExternalStore(subscribe, enabled, () => false);
   return active && !restricted;

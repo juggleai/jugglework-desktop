@@ -36,8 +36,8 @@ mock.module("../src/react-app/shell/session-route", () => ({
 mock.module("../src/react-app/shell/settings-route", () => ({ SettingsRoute: () => null }));
 mock.module("../src/react-app/shell/apps-page", () => ({ AppsPage: () => null }));
 mock.module("../src/react-app/shell/chat-page", () => ({ ChatPage: () => null }));
-mock.module("../src/react-app/shell/openGamePage", () => ({
-  OpenGamePage: (props: { workspaceId: string }) => <div data-game-workspace-id={props.workspaceId} />,
+mock.module("../src/react-app/shell/juggleGamePage", () => ({
+  JuggleGamePage: (props: { workspaceId: string }) => <div data-game-workspace-id={props.workspaceId} />,
 }));
 mock.module("../src/react-app/shell/toonFactoryPage", () => ({
   ToonFactoryPage: (props: { workspaceId: string }) => <div data-toon-factory-workspace-id={props.workspaceId} />,
@@ -106,13 +106,13 @@ test("retains the session and draft while only the list is revealed over every d
       "/calendar",
       "/workspace/workspace-1/reviews",
       "/workspace/workspace%201/toon-factory",
-      "/workspace/workspace%201/opengame",
+      "/workspace/workspace%201/jugglegame",
     ]) {
       await act(async () => { navigate!(path); });
       expect(renderer!.root.findByProps({ "data-workspace-product-name": true })).toBe(productName);
       const wrapper = () => renderer!.root.findByProps({ "data-testid": "retained-session-surface" });
       expect(wrapper().props.className).toBe("hidden");
-      if (path.endsWith("/opengame")) expect(renderer!.root.findByProps({ "data-game-workspace-id": "workspace 1" })).toBeDefined();
+      if (path.endsWith("/jugglegame")) expect(renderer!.root.findByProps({ "data-game-workspace-id": "workspace 1" })).toBeDefined();
       if (path.endsWith("/toon-factory")) {
         expect(renderer!.root.findByProps({ "data-toon-factory-workspace-id": "workspace 1" })).toBeDefined();
       }

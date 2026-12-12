@@ -1,5 +1,0 @@
-OpenGame — https://github.com/nexu-io/opengame
-Revision bf90065fb7687a0f9a325a515c012502a5f17ba0, Apache License 2.0.
-The Tidebreaker template (including its DESIGN.md and artwork), remix state
-injection and ZIP writer originate from OpenGame. JuggleWork supplies the
-workspace adapter, desktop interface, and isolated preview runtime.

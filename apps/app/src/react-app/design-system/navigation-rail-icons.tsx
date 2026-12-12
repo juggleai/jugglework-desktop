@@ -53,3 +53,29 @@ export function ContactsRailIcon({ active }: RailIconProps) {
     </svg>
   );
 }
+
+/** 游戏工坊图标：选中时机身实心，十字键与按键反色镂空，避免变成纯黑块。 */
+export function JuggleGameRailIcon({ active }: RailIconProps) {
+  const detailColor = active ? "var(--dls-active)" : "currentColor";
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-jugglegame-rail-icon={active ? "filled" : "outline"}
+    >
+      <path
+        d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"
+        fill={active ? "currentColor" : "none"}
+        stroke={active ? "none" : "currentColor"}
+        strokeWidth="1.65"
+      />
+      {/* TIPS: 描边图标被 Rail 的 fill-current 填充后会糊成黑块；细节必须显式反色。 */}
+      <path d="M6.2 11h3.6M8 9.2v3.6" fill="none" stroke={detailColor} strokeWidth="1.7" data-jugglegame-rail-dpad />
+      <circle cx="15.1" cy="11.6" r="1.05" fill={detailColor} stroke="none" />
+      <circle cx="18" cy="9.1" r="1.05" fill={detailColor} stroke="none" />
+    </svg>
+  );
+}

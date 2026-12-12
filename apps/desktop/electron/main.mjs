@@ -20,7 +20,7 @@ import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
 import { createNativeActionsApi } from "./native-actions-api.mjs";
 import "./socket-tos-compat.mjs";
-import { createOpenGameRuntime } from "./openGameRuntime.mjs";
+import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -1608,9 +1608,9 @@ const toonFactoryRuntime = createToonFactoryRuntime({
   moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2"),
   packaged: app.isPackaged,
 });
-const openGameRuntime = createOpenGameRuntime({
+const juggleGameRuntime = createJuggleGameRuntime({
   getWindow: () => mainWindow,
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "openGame") : path.resolve(__dirname, "../resources/openGame"),
+  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"),
   async resolveWorkspace(id) {
     const { workspaces } = await workspaceStore.readWorkspaceState();
     const workspace = workspaces.find(item => item.id === id);
@@ -1620,7 +1620,7 @@ const openGameRuntime = createOpenGameRuntime({
     return workspace.path;
   },
 });
-function assertOpenGameHost(event) {
+function assertJuggleGameHost(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
     throw new Error("仅主窗口可访问游戏工坊");
   }
@@ -2676,21 +2676,21 @@ const desktopCommandHandlers = {
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
   "meetingAnnotationCollabStart": async (event, expectedSpace) => meetingAnnotation.collabStart(event, expectedSpace),
   "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
-  "openGameOpen": async (event, workspaceId, lease) => {
-    assertOpenGameHost(event);
-    return openGameRuntime.open(workspaceId, lease);
+  "juggleGameOpen": async (event, workspaceId, lease) => {
+    assertJuggleGameHost(event);
+    return juggleGameRuntime.open(workspaceId, lease);
   },
-  "openGameAction": async (event, lease, input) => {
-    assertOpenGameHost(event);
-    return openGameRuntime.act(lease, input);
+  "juggleGameAction": async (event, lease, input) => {
+    assertJuggleGameHost(event);
+    return juggleGameRuntime.act(lease, input);
   },
-  "openGameLayout": async (event, lease, rect) => {
-    assertOpenGameHost(event);
-    openGameRuntime.layout(lease, rect);
+  "juggleGameLayout": async (event, lease, rect) => {
+    assertJuggleGameHost(event);
+    juggleGameRuntime.layout(lease, rect);
   },
-  "openGameClose": async (event, lease) => {
-    assertOpenGameHost(event);
-    openGameRuntime.close(lease);
+  "juggleGameClose": async (event, lease) => {
+    assertJuggleGameHost(event);
+    juggleGameRuntime.close(lease);
   },
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");
@@ -2844,7 +2844,7 @@ const desktopCommandHandlers = {
   },
   "workspaceForget": async (event, ...args) => {
       const workspaceId = String(args[0] ?? "").trim();
-      openGameRuntime.forget(workspaceId);
+      juggleGameRuntime.forget(workspaceId);
       if (toonFactoryRuntime.state().workspaceId === workspaceId) await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearProjectGrants(workspaceId);
       return workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId));
@@ -3260,7 +3260,7 @@ const desktopCommandHandlers = {
       );
   },
   "resetJuggleWorkState": async (event, ...args) => {
-      openGameRuntime.close();
+      juggleGameRuntime.close();
       await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearAllProjectGrants();
       return workspaceActivityWatcher.mutate(() => workspaceStore.resetJuggleWorkState());
@@ -3635,8 +3635,8 @@ async function createMainWindow() {
       plugins: true,
     },
   });
-  mainWindow.webContents.on("render-process-gone", () => openGameRuntime.close());
-  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) openGameRuntime.close(); });
+  mainWindow.webContents.on("render-process-gone", () => juggleGameRuntime.close());
+  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) juggleGameRuntime.close(); });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
     record: (event, data) => readMeetingNativeDiagnostics.record?.(event, data),
   });
@@ -3715,7 +3715,7 @@ async function createMainWindow() {
     officeSelectionBridge.cancel(officeComposerContents);
     cloudDocsPanel.closeWindow(docsOwnerWindow);
     browserPanel.destroy();
-    openGameRuntime.close();
+    juggleGameRuntime.close();
     void toonFactoryRuntime.close().catch(() => {});
     mainWindow = null;
   });
@@ -3958,7 +3958,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
         remoteSessionEventBridge?.stop(),
         remoteControlAgent?.stop(),
         remoteEventDiagnostics.flush(),
-        openGameRuntime.close(),
+        juggleGameRuntime.close(),
         toonFactoryRuntime.dispose(),
         disposeRuntimeBeforeQuit(),
         uiControlServer.stop(),

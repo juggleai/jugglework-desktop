@@ -31,7 +31,7 @@ function run(command, args, cwd, env) {
   }
 }
 
-run(nodeCmd, [resolve(__dirname, "buildOpenGame.mjs")], repoRoot);
+run(nodeCmd, [resolve(__dirname, "buildJuggleGame.mjs")], repoRoot);
 run(nodeCmd, [resolve(__dirname, "buildToonFactory.mjs")], repoRoot);
 
 run(nodeCmd, [resolve(__dirname, "prepare-sidecar.mjs"), "--force", "--outdir", electronSidecarDir], desktopRoot);

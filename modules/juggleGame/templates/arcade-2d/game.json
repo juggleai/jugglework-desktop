@@ -1,0 +1,19 @@
+{
+  "id": "arcade-2d",
+  "title": "2D Arcade Starter",
+  "description": "Graybox 2D chassis: playfield fills the screen, one input starts the game, rules live in logic.js so the Agent can replace STRINGS, PALETTE and draw() without rebuilding the shell.",
+  "genre": "casual",
+  "style": "minimal",
+  "setting": null,
+  "multiplayer": false,
+  "maxPlayers": 1,
+  "status": "draft",
+  "entry": "index.html",
+  "orientation": "portrait",
+  "controls": "Tap, click or press Space to start · Arrow keys or drag to steer · P / Esc pause",
+  "plays": 0,
+  "likes": 0,
+  "dislikes": 0,
+  "createdAt": "2026-12-12T00:00:00.000Z",
+  "updatedAt": "2026-12-12T00:00:00.000Z"
+}

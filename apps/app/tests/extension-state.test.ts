@@ -30,7 +30,7 @@ describe("built-in extension catalog lifecycle", () => {
     expect(removeMcp).toHaveBeenCalledWith("computer-use");
   });
 
-  test.each(["jugglework-voice", "google-workspace", "ollama", "opengame"])("%s persists a responsive plugin-level enable switch", async (id) => {
+  test.each(["jugglework-voice", "google-workspace", "ollama", "jugglegame"])("%s persists a responsive plugin-level enable switch", async (id) => {
     const storage = new Map<string, string>();
     Object.defineProperty(globalThis, "window", {
       configurable: true,
@@ -57,5 +57,25 @@ describe("built-in extension catalog lifecycle", () => {
       removeMcp: mock(async () => {}),
     });
     expect(isJuggleWorkExtensionEnabled(entry)).toBe(false);
+  });
+
+  test("carries a disabled flag saved under the pre-rename game workshop id", () => {
+    const storage = new Map<string, string>([["jugglework.extension.disabled.opengame", "1"]]);
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, value),
+          removeItem: (key: string) => storage.delete(key),
+        },
+        dispatchEvent: mock(() => true),
+      },
+    });
+    const entry = JUGGLEWORK_EXTENSION_CATALOG.find((candidate) => candidate.id === "jugglegame")!;
+
+    expect(isJuggleWorkExtensionEnabled(entry)).toBe(false);
+    expect(storage.get("jugglework.extension.disabled.jugglegame")).toBe("1");
+    expect(storage.has("jugglework.extension.disabled.opengame")).toBe(false);
   });
 });

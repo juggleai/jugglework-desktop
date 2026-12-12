@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "https://github.com/nexu-io/opengame",
+    "license": "Apache-2.0"
+  },
+  "templates": [
+    {
+      "id": "arcade-2d",
+      "title": "2D Arcade Starter",
+      "description": "Graybox 2D chassis: playfield fills the screen, one input starts the game, rules live in logic.js so the Agent can replace STRINGS, PALETTE and draw() without rebuilding the shell.",
+      "orientation": "portrait",
+      "kind": "kit",
+      "logic": true,
+      "upstreamPath": "templates/game-kits/arcade-2d",
+      "upstreamRevision": "bf4e9e422c66",
+      "license": "Apache-2.0",
+      "files": {
+        "assets/icon.svg": "fc980b77571c41311f96db63282cd3caef978f7f200b68273ad440242bf66dd4",
+        "client.js": "28cff7aad9da871cb0be83596c2294320a83f0d18782c36aa8b8db1f0532effd",
+        "game.json": "f4059402bc22677600627592170da3f1b37a13b2dcd7e5c387e5661b27fc1027",
+        "index.html": "233ad96f00246e394f86482bd0628f8322499094dcc4c8daaf25ff804a014653",
+        "kits/OneHandInput.js": "8ed1e3724178c6e526e359ce6b71e48b323bbafaf4815f5b331a22bdc0599a85",
+        "kits/PlayableShell.js": "eea224261a2b00b796bc8e2c1f3cf70af1abd6dcd26688fad9208be905cbd023",
+        "kits/SafeAudioKit.js": "acb30f4e95f1632e33f113c10176a0ac613272a0ed2f294077e2641e0485fdd4",
+        "logic.js": "7e85b0aa4c930c25242382121c8bc27e04c0207261d4321a1b35940d5924e287",
+        "style.css": "52371f7bc208909744a1566730f954b2aaf4483f14cdd0e6573043e62a09de6a"
+      }
+    },
+    {
+      "id": "arkanoid-blocks",
+      "title": "Arkanoid Blocks",
+      "description": "Arkanoid Blocks is a classic brick-breaker arcade game. Slide the paddle to keep the ball in play, bounce it off the walls, and smash every block to clear each stage. Watch out for tricky layouts as the levels get harder and aim for a clean sweep of the board.",
+      "orientation": "portrait",
+      "kind": "template",
+      "logic": false,
+      "upstreamPath": "templates/games/arkanoid-blocks",
+      "upstreamRevision": "bf4e9e422c66",
+      "license": "MIT",
+      "files": {
+        "assets/bg.jpg": "3300b93a48bd4c994ec6b78e65d6a16f01aa0a88a5b008fc1843b369fb429585",
+        "cover.webp": "f1f607ffa2f0df89a312054a6b598160ec43bebffdbef14bf44a97528a0d22ca",
+        "game.json": "d4dafa9acd4482afd8c3ad9230b566340f7510a9db92a4ff08ebc353f3af4612",
+        "index.html": "3838c97102828dcacd8972ff8b797548a8a6959ea9a7bafe8d548b92b60de841",
+        "provenance.json": "8df07bf4d878448a06c729a91bcc7c67513a76d78568fd91782618e7aec075cf",
+        "src/audio.js": "54f2d5401f91924cacd809c745bed60cd588285e4f4364675cf689e161a69ee1",
+        "src/config.js": "2e1b22d6e8fe7a108bde08f8ae2f451150edc47955ac151b7094ebef23eaadab",
+        "src/game.js": "540653006461cd47aca6a9f460b99469dac468957fe0b09207f82af355c27623",
+        "src/main.js": "f366e91ff37b5caaeb89499331923c7225a83f038e44ede1ff1d71a8c32fa430",
+        "src/renderer.js": "f0fbb9e381860739aa7e36855d2d8e27736e1d55abba31ddb48a5a41f0fe9b55",
+        "src/sdk.js": "4b0528aaade0764acef372fe047e9fcce3b358cb60e2f8dc85d9635404975fe1",
+        "style.css": "764e8c063fa79308bea87902e493ffa45091657b03ae2a644227bea84f7ec058"
+      }
+    },
+    {
+      "id": "tidebreaker",
+      "title": "Tidebreaker",
+      "description": "Race a speedboat through a storm-lashed archipelago. Jump wave crests, dodge reefs and reach at least six of eight checkpoints before the tide runs out.",
+      "orientation": "landscape",
+      "kind": "template",
+      "logic": false,
+      "upstreamPath": "templates/games/tidebreaker",
+      "upstreamRevision": "bf90065fb7687a0f9a325a515c012502a5f17ba0",
+      "license": "Apache-2.0",
+      "files": {
+        "assets/archipelago.webp": "3de1302ee84be43745b2eff9a474fc595f8f0f6e810ff74c7210ce072020d5c5",
+        "assets/speedboat.webp": "003f8425be5885cbbb6cc9615d85679c76b44ba8aefd41205c096adc6a049bda",
+        "cover.webp": "569e82be3d54851976e1c5e7c9b35f4e306c5c886425091f23daae72abde690a",
+        "DESIGN.md": "e7d63146ca2280ef289337741b40b9ead201845e762435ea0bf2531729b6c40e",
+        "game.json": "b7ca01f7ceb2075cccc40ce5a5e4cb631d412048aad5b081e7d3b0c3c4fb2f57",
+        "heroes/h0.webp": "86a2b9eebc2be35af1ffc4748d218ed40439f5105b14c55cde830d442c2b3ebc",
+        "heroes/h1.webp": "9bdb9340c71a4181df9e0320ce8fd7d6b69e5b9f66299d94b7c1689510edde80",
+        "index.html": "d5de65218f2fab838dfbcb035b8c392e6b3b2e8d0d99d12a51de392791b2ff9e",
+        "skins/ice/assets/archipelago.webp": "2dcf908c32d723d039d5bfb2344a4caff368016aca7f748c0dc5e9b59b2c8b0a",
+        "skins/ice/assets/speedboat.webp": "8a24080cda862df39f09a0a9e67df17c89ad1de7dbaf0446dfbc02123459ebe2",
+        "skins/sunset/assets/archipelago.webp": "8a2ea15f83355ddf5d6e92b162305a06fc334f5355a3fdd3d18a006f134a1bbe",
+        "skins/sunset/assets/speedboat.webp": "72c28409bd89ada59e1a5b46ee604bda2f73430d67679fc60299d8cd933e4e2c",
+        "skins/tropic/assets/archipelago.webp": "8be27179e2d121210b86ed57e8f6307acbeb6f3773a32df4d37ec6873671d365",
+        "skins/tropic/assets/speedboat.webp": "8f3723860fd0f9ca04a39a42b10339ebde127ca866cbabfae8ee4c5768ac53fa",
+        "themes/ice.webp": "5c53f4dbc267bb5ce9a1e5a44b69903f3e46768fa4eceacb80071523d63759b6",
+        "themes/original.webp": "1903e7c9be8e107e8822a416c028b3a3c82f5ae9f02f0dfa3d1800c8150765c2",
+        "themes/sunset.webp": "f281e3c9bd39a71fcb7a89d9a7e204c33693135cb6bd366f846c6b6f9f918e25",
+        "themes/tropic.webp": "c8388a771556345c7103fb5828296c592f2017237f921fb3cb570356d5b110be"
+      }
+    },
+    {
+      "id": "tilt-temple",
+      "title": "Tilt Temple",
+      "description": "Tilt a floating labyrinth, collect the key and guide a rolling orb to the portal across three timed stages.",
+      "orientation": "portrait",
+      "kind": "template",
+      "logic": true,
+      "upstreamPath": "templates/games/tilt-temple",
+      "upstreamRevision": "bf4e9e422c66",
+      "license": "Apache-2.0",
+      "files": {
+        "cover.webp": "b1458b057f6ad9a890925cb608bac4e429370068344219e0f33fe57ccd57201f",
+        "game.json": "2c6cbd59d7b11fe16ecde33453376ddefef153b072aae5401dcb69d8569db630",
+        "index.html": "4fa66088f759190515b8a9cb45013dabb2723b00524632a11d4c4e869a5b0ef2",
+        "logic.js": "96cd94700df049da1c52618922dd8572760e9757deeba6d641b03ab32212457b",
+        "sdk.js": "dfe31de8dff302d4717900adbb9cc119cb0d20288cfe0992128d54e01714d663"
+      }
+    }
+  ]
+}

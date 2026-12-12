@@ -18,7 +18,7 @@ import {
   denSettingsChangedEvent,
   denSessionUpdatedEvent,
 } from "../../app/lib/den-session-events";
-import { evalRelaunchDesktopApp, openGameClose } from "../../app/lib/desktop";
+import { evalRelaunchDesktopApp, juggleGameClose } from "../../app/lib/desktop";
 import { isDesktopRuntime } from "../../app/lib/runtime-env";
 import { closeToonFactoryForDenSession, isDenCredentialAuthorityChange } from "../../app/lib/toon-factory-auth-lifecycle";
 import { Button } from "../../components/ui/button";
@@ -323,7 +323,7 @@ export function AppRoot() {
   useEffect(() => {
     if (!isDesktopRuntime()) return;
     const closeOnCredentialAuthorityChange = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
-      if (isDenCredentialAuthorityChange(event.detail)) void openGameClose().catch(() => {});
+      if (isDenCredentialAuthorityChange(event.detail)) void juggleGameClose().catch(() => {});
       void closeToonFactoryForDenSession(event.detail);
     };
     window.addEventListener(denSessionUpdatedEvent, closeOnCredentialAuthorityChange);

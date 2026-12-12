@@ -10,13 +10,13 @@
 
 在 `jugglework-desktop` 下执行 `pnpm --dir apps/desktop dev:electron`。进入本地工作区后，从「更多应用 → 游戏工坊」打开，填写项目名并从「破潮者」模板创建副本。可用键盘试玩、调整船速，或导出 ZIP 并解压后打开 `index.html`。工作区源码位于 `OpenGame/games/<id>/`。内置插件目录提供 OpenGame 开关，目前沿用桌面端已有的本机偏好；导航固定是独立操作。
 
-当前实现保留模板源码、资源、`game.json.remixState`、上游调参注入和 ZIP 写入器。工作区适配器随 Electron 的 utility process 启动，只接受主进程消息。游戏在单独的沙箱 WebContentsView 中运行，每个项目使用独立的虚拟 HTTPS 源。资源由内存快照提供，无需监听 TCP 端口、安装系统 Node 或访问模板 CDN。[项目适配器](../modules/openGame/projectStore.mjs) · [桌面运行时](../apps/desktop/electron/openGameRuntime.mjs)
+当前实现保留模板源码、资源、`game.json.remixState`、上游调参注入和 ZIP 写入器。工作区适配器随 Electron 的 utility process 启动，只接受主进程消息。游戏在单独的沙箱 WebContentsView 中运行，每个项目使用独立的虚拟 HTTPS 源。资源由内存快照提供，无需监听 TCP 端口、安装系统 Node 或访问模板 CDN。[项目适配器](../modules/juggleGame/projectStore.mjs) · [桌面运行时](../apps/desktop/electron/juggleGameRuntime.mjs)
 
 本机实测覆盖真实模板复制、素材载入、游戏计时推进、键盘暂停、船速调到 1.6 倍并重启恢复、过期修订拒绝，以及导出 ZIP 断网重新试玩。测试使用临时工作区，并用临时目标路径替代人工保存对话框。原型资源约 0.55 MiB，包含模板和服务，不含宿主 Electron 与渲染器；本机一次服务冷启动约 52 ms，计时到返回项目列表。可用以下命令复测。
 
 ```sh
 node apps/desktop/scripts/buildOpenGame.mjs
-pnpm --dir apps/desktop exec electron scripts/openGameSmoke.mjs
+pnpm --dir apps/desktop exec electron scripts/juggleGameSmoke.mjs
 ```
 
 下文为整体设计。完整 GameProjects、Agent 创作、更多模板、按工作区启停及各平台正式安装包验收仍属后续阶段。
@@ -54,9 +54,9 @@ pnpm --dir apps/desktop exec electron scripts/openGameSmoke.mjs
 
 | 组件 | 建议落点与职责 |
 | --- | --- |
-| 宿主页面与扩展 | 在 `apps/app/src/app/extensions.ts` 登记内置扩展 `opengame`。在 `workspace-routes.ts`、`workspace-app-route.tsx`、`app-navigation-rail.tsx`、`app-navigation-pins.ts` 登记 `/workspace/:workspaceId/opengame`，补充文案和固定状态。工作区启用状态与个人固定偏好分开保存。 |
+| 宿主页面与扩展 | 在 `apps/app/src/app/extensions.ts` 登记内置扩展 `jugglegame`。在 `workspace-routes.ts`、`workspace-app-route.tsx`、`app-navigation-rail.tsx`、`app-navigation-pins.ts` 登记 `/workspace/:workspaceId/jugglegame`，补充文案和固定状态。工作区启用状态与个人固定偏好分开保存。 |
 | Electron 主进程 | 在 `packages/types/src/desktop-ipc.ts` 与主进程注册 open、status、layout、hide、restart、close 等最小接口。主窗口负责启停和布局，复用漫剧工厂的调用方校验、就绪握手、遮罩时隐藏原生视图、退出清理模式。游戏工坊使用独立实例、端口和浏览器分区。 |
-| 插件代码及构建 | 建议新增 `jugglework-desktop/modules/openGame/`，记录上游提交、锁文件及本地适配。单独构建 game-only Studio 入口、Node 服务入口、工作流、模板与运行资源。保留 Studio 现成的创意、项目、试玩组件，替换通向上游账号、全局路由和 Super Agent 的交接点。 |
+| 插件代码及构建 | 建议新增 `jugglework-desktop/modules/juggleGame/`，记录上游提交、锁文件及本地适配。单独构建 game-only Studio 入口、Node 服务入口、工作流、模板与运行资源。保留 Studio 现成的创意、项目、试玩组件，替换通向上游账号、全局路由和 Super Agent 的交接点。 |
 | 游戏服务 | 以 `GameProjects` 为唯一写入口，为 Studio 提供项目列表、创建、Remix、读写、校验和导出。Agent 工具经宿主适配层调用同一服务。管理端只监听随机 loopback 端口，游戏页面仅接触自己的只读预览源。 |
 | 会话与模型 | 插件提交 brief 和项目 ID，宿主创建或恢复当前工作区的 OpenCode 会话，沿用现有模型选择、流式输出和取消机制。首版的模型凭据留在宿主。二期媒体任务可复用现有 provider/任务服务，按游戏素材需要增加适配。[现有模型代理参考](../apps/server/src/routes/toonflow.ts) |
 
@@ -75,7 +75,7 @@ pnpm --dir apps/desktop exec electron scripts/openGameSmoke.mjs
 
 **启停与权限。** 第一次进入时先核对插件启用状态、受支持的工作区和资源清单，再启动服务。离开页面隐藏视图，活动任务持有运行时，空闲后回收。同一工作区的重复打开合并为一次启动。切换身份、工作区、停用插件或退出时撤销旧会话绑定和临时令牌，中止相关任务并清理进程；重新启用后从磁盘恢复项目。原生 IPC、Agent 工具和写接口分别校验作用域，不能仅凭侧栏是否可见决定权限。[宿主身份切换逻辑](../apps/app/src/app/lib/toon-factory-auth-lifecycle.ts) · [现有工具调用身份解析](../apps/server/src/opencode-plugins/jugglework-mcp-workspace-policy.ts)
 
-**随包交付。** 以 `resources/openGame/` 作为拟议产物目录，包含前端、服务、运行依赖、精选模板、许可证和带版本及哈希的清单，通过 Electron 构建的 `extraResources` 引入。P0 先验证 Electron 自带的 Node 能否运行编译后的入口及第三方依赖；若不兼容，再评估随包携带固定版本的 Node。正式包内禁止首启执行 npm 安装或自更新。构建按实际分发资产核对模板、字体、音视频和第三方代码的来源与许可。本次 checkout 有 475 个模板元数据文件，数量不能作为完整可玩或可分发模板数。[上游模板交付](https://github.com/nexu-io/opengame/blob/bf90065fb7687a0f9a325a515c012502a5f17ba0/docs/opengame-architecture.md) · [宿主打包范例](../docs/toon-factory-release.md)
+**随包交付。** 以 `resources/juggleGame/` 作为拟议产物目录，包含前端、服务、运行依赖、精选模板、许可证和带版本及哈希的清单，通过 Electron 构建的 `extraResources` 引入。P0 先验证 Electron 自带的 Node 能否运行编译后的入口及第三方依赖；若不兼容，再评估随包携带固定版本的 Node。正式包内禁止首启执行 npm 安装或自更新。构建按实际分发资产核对模板、字体、音视频和第三方代码的来源与许可。本次 checkout 有 475 个模板元数据文件，数量不能作为完整可玩或可分发模板数。[上游模板交付](https://github.com/nexu-io/opengame/blob/bf90065fb7687a0f9a325a515c012502a5f17ba0/docs/opengame-architecture.md) · [宿主打包范例](../docs/toon-factory-release.md)
 
 **上线与回滚。** 先对验证通过的平台开放工作区开关。插件的构建清单记录上游提交、插件版本、宿主接口版本和工程格式版本。遇到回归可关闭新入口并停止服务，或随桌面版本回退插件包。读取到更高版本的工程格式时提示升级并允许备份，避免旧版覆盖数据。
 

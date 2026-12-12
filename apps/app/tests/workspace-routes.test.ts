@@ -7,6 +7,7 @@ import {
   type RouteWorkspace,
 } from "../src/react-app/shell/route-workspaces";
 import {
+  legacyJuggleGameWorkspaceId,
   mergeWorkspaceRouteSession,
   parseWorkspaceAppPath,
   preserveWorkspaceRouteSession,
@@ -17,14 +18,21 @@ import {
   workspaceAppsRoute,
   workspaceReviewsRoute,
   workspaceToonFactoryRoute,
-  workspaceOpenGameRoute,
+  workspaceJuggleGameRoute,
 } from "../src/react-app/shell/workspace-routes";
 
 describe("workspace app path parsing", () => {
   test("round-trips a local game workshop workspace without accepting a global route", () => {
-    expect(parseWorkspaceAppPath(workspaceOpenGameRoute(" workspace a "))).toEqual({ view: "opengame", workspaceId: "workspace a" });
-    expect(parseWorkspaceAppPath("/opengame")).toBeNull();
-    expect(() => workspaceOpenGameRoute("  ")).toThrow();
+    expect(parseWorkspaceAppPath(workspaceJuggleGameRoute(" workspace a "))).toEqual({ view: "jugglegame", workspaceId: "workspace a" });
+    expect(parseWorkspaceAppPath("/jugglegame")).toBeNull();
+    expect(() => workspaceJuggleGameRoute("  ")).toThrow();
+  });
+
+  test("recognises the pre-rename game workshop path for redirection", () => {
+    expect(legacyJuggleGameWorkspaceId("/workspace/workspace-a/opengame")).toBe("workspace-a");
+    expect(legacyJuggleGameWorkspaceId("/workspace/a%20b/opengame/")).toBe("a b");
+    expect(legacyJuggleGameWorkspaceId("/workspace/workspace-a/jugglegame")).toBeNull();
+    expect(parseWorkspaceAppPath("/workspace/workspace-a/opengame")).toBeNull();
   });
 
   test("parses modern and legacy session routes", () => {

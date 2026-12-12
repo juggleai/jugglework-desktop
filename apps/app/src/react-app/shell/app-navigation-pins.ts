@@ -1,16 +1,25 @@
+import { LEGACY_IDENTIFIERS } from "@/app/legacy-names";
+
 export const APP_NAVIGATION_PINS_STORAGE_KEY = "jugglework.navigation.pinnedItems";
 export const appNavigationPinsChangedEvent = "jugglework-navigation-pins-changed";
 
-export type PinnableAppNavigationItem = "cloud-docs" | "tasks" | "calendar" | "meetings" | "reviews" | "toon-factory" | "opengame";
+export type PinnableAppNavigationItem = "cloud-docs" | "tasks" | "calendar" | "meetings" | "reviews" | "toon-factory" | "jugglegame";
 
-const PINNABLE_ITEMS = new Set<PinnableAppNavigationItem>(["cloud-docs", "tasks", "calendar", "meetings", "reviews", "toon-factory", "opengame"]);
+const PINNABLE_ITEMS = new Set<PinnableAppNavigationItem>(["cloud-docs", "tasks", "calendar", "meetings", "reviews", "toon-factory", "jugglegame"]);
+
+/** Pinned values persisted before the game workshop was renamed. */
+const LEGACY_PINNABLE_ITEMS: Record<string, PinnableAppNavigationItem> = { [LEGACY_IDENTIFIERS.navigationPin]: "jugglegame" };
+
+function migratePinnedItem(item: unknown): unknown {
+  return typeof item === "string" && LEGACY_PINNABLE_ITEMS[item] ? LEGACY_PINNABLE_ITEMS[item] : item;
+}
 
 export function parsePinnedAppNavigationItems(raw: string | null | undefined): PinnableAppNavigationItem[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return Array.from(new Set(parsed.filter(
+    return Array.from(new Set(parsed.map(migratePinnedItem).filter(
       (item): item is PinnableAppNavigationItem => (
         typeof item === "string" && PINNABLE_ITEMS.has(item as PinnableAppNavigationItem)
       ),
@@ -22,9 +31,18 @@ export function parsePinnedAppNavigationItems(raw: string | null | undefined): P
 
 export function readPinnedAppNavigationItems(): PinnableAppNavigationItem[] {
   if (typeof window === "undefined") return [];
-  return parsePinnedAppNavigationItems(
-    window.localStorage.getItem(APP_NAVIGATION_PINS_STORAGE_KEY),
-  );
+  const raw = window.localStorage.getItem(APP_NAVIGATION_PINS_STORAGE_KEY);
+  const items = parsePinnedAppNavigationItems(raw);
+  if (raw) {
+    try {
+      if (JSON.stringify(JSON.parse(raw)) !== JSON.stringify(items)) {
+        window.localStorage.setItem(APP_NAVIGATION_PINS_STORAGE_KEY, JSON.stringify(items));
+      }
+    } catch {
+      // Malformed storage is already normalized to an empty list by the parser.
+    }
+  }
+  return items;
 }
 
 export function setAppNavigationItemPinned(

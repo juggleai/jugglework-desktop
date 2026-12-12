@@ -1,0 +1,553 @@
+import { constants } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { injectGameRemixStateHtml, normalizePersistedRemixState } from "./game-remix-inject.ts";
+import { LEGACY_MARKER, LEGACY_ROOT_DIRECTORY } from "./legacy-names.mjs";
+import { publicTemplate, readTemplateManifest, resolveTemplate, verifyTemplates } from "./templateLibrary.mjs";
+import { zip } from "./zip.mjs";
+
+const moduleRoot = path.dirname(fileURLToPath(import.meta.url));
+const templatesRoot = path.join(moduleRoot, "templates");
+const rootName = "JuggleGame";
+const marker = ".jugglework-jugglegame-v1";
+const evidenceFile = ".jugglework-evidence.json";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const states = new Set(["draft", "building", "ready", "failed"]);
+const maxFile = 16 * 1024 * 1024;
+const maxTree = 64 * 1024 * 1024;
+const maxBatch = 8 * 1024 * 1024;
+// Files above this size are hashed in chunks so a large asset never lands in memory twice.
+const streamThreshold = 2 * 1024 * 1024;
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+// The starter chassis the workshop opens for a written brief.
+const starterTemplate = "arcade-2d";
+const briefLimit = 4000;
+const threeDee = /\b3d\b|三维|立体|第一人称|third[- ]person|three\.js|webgl/i;
+
+// Paths that describe the project but never reach the playable origin.
+const metadataPaths = new Set(["game.json", evidenceFile]);
+const isMetadata = name => metadataPaths.has(name) || name.startsWith("design/") || name.endsWith(".md");
+const isPlayable = name => !isMetadata(name) && !name.split("/").some(part => part.startsWith("."));
+
+async function checkedDirectory(directory) {
+  if (await realpath(directory) !== directory || !(await lstat(directory)).isDirectory()) {
+    throw new Error("项目目录已移动或包含符号链接");
+  }
+}
+
+async function readRegular(file, limit) {
+  if (await realpath(file) !== file) throw new Error("无法读取链接文件");
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.size > limit) throw new Error("无法读取项目文件");
+    const bytes = await handle.readFile();
+    if (bytes.length !== info.size) throw new Error("项目文件读取期间发生变化，请重试");
+    return bytes;
+  } finally { await handle.close(); }
+}
+
+async function exists(target) {
+  return await lstat(target).then(() => true, error => {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  });
+}
+
+/** First meaningful line of a brief, used as the default project title. */
+function starterTitle(brief) {
+  const line = brief.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? "";
+  const cleaned = line.replace(/^#+\s*/, "").replace(/[。．.!！?？;；,，、:：]+$/u, "").trim();
+  return (cleaned || "未命名游戏").slice(0, 60);
+}
+
+function safeRelative(name) {
+  if (typeof name !== "string" || !name.trim()) throw new Error("无效的文件名");
+  const normalized = name.split("\\").join("/");
+  if (normalized.startsWith("/") || path.isAbsolute(normalized)) throw new Error("无效的文件名：" + name);
+  const parts = normalized.split("/");
+  if (parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
+    throw new Error("无效的文件名：" + name);
+  }
+  return parts.join("/");
+}
+
+/** Walks the project tree, rejecting links and skipping transient dotfiles. */
+async function walk(directory, prefix = "") {
+  const names = [];
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const name = prefix ? prefix + "/" + entry.name : entry.name;
+    if (entry.name.startsWith(".")) continue;
+    if (entry.isSymbolicLink()) throw new Error("项目包含链接文件：" + name);
+    if (entry.isDirectory()) names.push(...await walk(path.join(directory, entry.name), name));
+    else if (entry.isFile()) names.push(name);
+  }
+  return names.sort((a, b) => a.localeCompare(b));
+}
+
+export async function createProjectStore(workspace) {
+  const base = await realpath(workspace);
+  const root = path.join(base, rootName);
+  const legacyRoot = path.join(base, LEGACY_ROOT_DIRECTORY);
+  let legacyIgnored = false;
+
+  if (await exists(legacyRoot)) {
+    // Pre-rename projects are dropped on purpose: this module has no migration.
+    if (!(await discardLegacyRoot(legacyRoot))) legacyIgnored = true;
+  }
+  if (!(await exists(root))) {
+    const stage = await mkdtemp(path.join(base, ".jugglegame-init-"));
+    try {
+      await writeFile(path.join(stage, marker), "1\n");
+      await mkdir(path.join(stage, "games"));
+      await rename(stage, root).catch(error => {
+        if (!["ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+      });
+    } finally { await rm(stage, { recursive: true, force: true }); }
+  }
+  const games = path.join(root, "games");
+  async function checkRoot() {
+    await checkedDirectory(root);
+    const content = await readRegular(path.join(root, marker), 8).then(bytes => bytes.toString()).catch(() => "");
+    if (content !== "1\n") throw new Error("工作区已有同名 JuggleGame 目录，请先调整目录名称");
+  }
+  await checkRoot();
+  await mkdir(games, { recursive: true });
+  await checkedDirectory(games);
+
+  const hashCache = new Map();
+  let manifestPromise;
+  // Observable counters for the revision budget (task 3.2); read via handle.metrics().
+  const metrics = { revisions: 0, files: 0, hashed: 0, cached: 0, lastMs: 0 };
+  // Verified once per process: a tampered template must never reach a copy.
+  const manifest = () => (manifestPromise ??= readTemplateManifest(templatesRoot)
+    .then(async loaded => { await verifyTemplates(templatesRoot, loaded); return loaded; }));
+
+  /** Chunked digest for large files; rejects links and any size change during the read. */
+  async function digestStreaming(file, size) {
+    if (await realpath(file) !== file) throw new Error("无法读取链接文件");
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.size !== size) throw new Error("无法读取项目文件");
+      const hash = createHash("sha256");
+      const chunk = Buffer.allocUnsafe(1024 * 1024);
+      let position = 0;
+      while (position < size) {
+        const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
+        if (bytesRead <= 0) throw new Error("项目文件读取期间发生变化，请重试");
+        hash.update(chunk.subarray(0, bytesRead));
+        position += bytesRead;
+      }
+      return hash.digest("hex");
+    } finally { await handle.close(); }
+  }
+
+  async function fingerprint(file) {
+    const info = await lstat(file);
+    const cached = hashCache.get(file);
+    if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) { metrics.cached++; return cached.hash; }
+    const hash = info.size > streamThreshold
+      ? await digestStreaming(file, info.size)
+      : digest(await readRegular(file, maxFile));
+    metrics.hashed++;
+    hashCache.set(file, { size: info.size, mtimeMs: info.mtimeMs, hash });
+    return hash;
+  }
+
+  /** Content digest of the whole project tree; independent of timestamps and order. */
+  async function revisionOf(directory) {
+    const started = Date.now();
+    const names = await walk(directory);
+    const hash = createHash("sha256");
+    let total = 0;
+    for (const name of names) {
+      const size = (await lstat(path.join(directory, ...name.split("/")))).size;
+      total += size;
+      if (total > maxTree) throw new Error("工程超过 64 MiB，无法计算修订");
+      hash.update(name + "\0" + size + "\0" + await fingerprint(path.join(directory, ...name.split("/"))) + "\n");
+    }
+    metrics.revisions++;
+    metrics.files = names.length;
+    metrics.lastMs = Date.now() - started;
+    return hash.digest("hex");
+  }
+
+  async function readEvidence(directory) {
+    const bytes = await readRegular(path.join(directory, evidenceFile), 256 * 1024).catch(() => null);
+    if (!bytes) return {};
+    try {
+      const parsed = JSON.parse(bytes.toString());
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch { return {}; }
+  }
+
+  /** Evidence is merged, not replaced: validation must not erase playtest results. */
+  async function writeEvidence(directory, patch) {
+    const merged = { ...await readEvidence(directory), ...patch };
+    const temp = path.join(directory, ".evidence-" + randomUUID());
+    try {
+      await writeFile(temp, JSON.stringify(merged, null, 2), { flag: "wx" });
+      await rename(temp, path.join(directory, evidenceFile));
+    } finally { await rm(temp, { force: true }); }
+  }
+
+  /**
+   * Remembers the revision the service itself produced last. Anything else found on disk is an
+   * edit made outside the service (a native file tool, an external editor) and must be confirmed.
+   */
+  async function recordWitness(directory) {
+    await writeEvidence(directory, { witness: { revision: await revisionOf(directory), at: new Date().toISOString() } });
+  }
+
+  async function metadata(id) {
+    if (!uuid.test(id)) throw new Error("无效的游戏项目");
+    const dir = path.join(games, id);
+    await checkedDirectory(dir);
+    const bytes = await readRegular(path.join(dir, "game.json"), 256 * 1024);
+    const card = JSON.parse(bytes);
+    if (card.id !== id || typeof card.title !== "string") throw new Error("游戏卡片与项目目录不一致");
+    const state = normalizePersistedRemixState(card.remixState);
+    const status = states.has(card.status) ? card.status : "draft";
+    const evidence = await readEvidence(dir);
+    const revision = await revisionOf(dir);
+    // Each conclusion carries the revision it was produced for; a newer validation never
+    // refreshes an older playtest result.
+    const stale = entry => (entry ? entry.revision !== revision : false);
+    const validation = evidence.validate;
+    const playtest = evidence.playtest;
+    const issues = Array.isArray(validation?.issues) ? validation.issues : [];
+    // Only a compact conclusion reaches the renderer; full issues stay behind validate.
+    const checks = {
+      ...(validation ? {
+        validate: {
+          ok: Boolean(validation.ok),
+          errors: issues.filter(issue => issue?.level === "error").length,
+          warnings: issues.filter(issue => issue?.level === "warning").length,
+          stale: stale(validation),
+        },
+      } : {}),
+      ...(playtest ? { playtest: { ok: Boolean(playtest.ok), stale: stale(playtest) } } : {}),
+    };
+    return {
+      dir, card, state, evidence, status,
+      project: {
+        id, title: card.title, speed: state?.params.speed ?? 1, status,
+        revision,
+        remixOf: typeof card.remixOf === "string" ? card.remixOf : undefined,
+        sessionId: typeof card.sessionId === "string" && card.sessionId ? card.sessionId : undefined,
+        brief: typeof card.brief === "string" && card.brief ? card.brief : undefined,
+        externalEdit: Boolean(evidence.witness?.revision) && evidence.witness.revision !== revision,
+        checks: Object.keys(checks).length ? checks : undefined,
+      },
+    };
+  }
+
+  async function updateCard(dir, mutate) {
+    const file = path.join(dir, "game.json");
+    const card = JSON.parse(await readRegular(file, 256 * 1024));
+    mutate(card, new Date().toISOString());
+    const temp = path.join(dir, ".game-" + randomUUID());
+    try {
+      await writeFile(temp, JSON.stringify(card, null, 2), { flag: "wx" });
+      await rename(temp, file);
+    } finally { await rm(temp, { force: true }); }
+  }
+
+  async function list() {
+    const entries = await readdir(games, { withFileTypes: true });
+    const projects = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
+      try { projects.push((await metadata(entry.name)).project); }
+      catch { /* an unreadable project must not hide the rest */ }
+    }
+    return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  }
+
+  async function templateDirectory(templateId) {
+    const id = templateId === undefined ? "tidebreaker" : templateId;
+    const { entry, directory } = await resolveTemplate(templatesRoot, await manifest(), id);
+    await checkedDirectory(directory);
+    return { id: entry.id, dir: directory };
+  }
+
+  async function remix(title, templateId) {
+    if (typeof title !== "string" || !title.trim() || title.length > 100) throw new Error("请输入 1 至 100 字的项目名称");
+    const { id: templateName, dir: templateDir } = await templateDirectory(templateId);
+    const id = randomUUID();
+    const stage = await mkdtemp(path.join(games, ".remix-"));
+    try {
+      await cp(templateDir, stage, { recursive: true });
+      await updateCard(stage, (card, now) => {
+        Object.assign(card, {
+          id, title: title.trim(), titleCustomized: true, source: "mine", remixOf: templateName,
+          status: "draft", createdAt: now, updatedAt: now,
+        });
+      });
+      await rename(stage, path.join(games, id));
+      await recordWitness(path.join(games, id));
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
+    return (await metadata(id)).project;
+  }
+
+  /**
+   * Opens a starter project for a written brief. The copy happens in a staging directory that
+   * is removed on every failure path, so a failed create leaves neither a directory nor a list entry.
+   */
+  async function create(input) {
+    const brief = typeof input.brief === "string" ? input.brief.trim() : "";
+    if (!brief) throw new Error("请先写下想做的游戏，一句话也可以");
+    if (brief.length > briefLimit) throw new Error("创意描述不得超过 " + briefLimit + " 字");
+    const { id: templateName, dir: templateDir } = await templateDirectory(input.templateId ?? starterTemplate);
+    const id = randomUUID();
+    const stage = await mkdtemp(path.join(games, ".create-"));
+    try {
+      await cp(templateDir, stage, { recursive: true });
+      await updateCard(stage, (card, now) => {
+        Object.assign(card, {
+          id, title: starterTitle(brief), titleCustomized: true, source: "mine", remixOf: templateName,
+          status: "draft", brief, createdAt: now, updatedAt: now,
+        });
+      });
+      await rename(stage, path.join(games, id));
+      await recordWitness(path.join(games, id));
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
+    return id;
+  }
+
+  /** Remarks the starter chassis cannot satisfy on its own, surfaced next to the validation issues. */
+  function starterNotes(brief) {
+    if (!threeDee.test(brief)) return [];
+    return [{
+      level: "warning", code: "GAME_3D_SKELETON_UNAVAILABLE",
+      message: "当前骨架只提供 2D 起点，3D 场景需要另行接入",
+    }];
+  }
+
+  async function tune(input) {
+    const { dir, card, state, project } = await metadata(input.id);
+    if (project.revision !== input.revision) throw new Error("项目已修改，请重新打开后再保存");
+    if (!Number.isFinite(input.speed) || input.speed < 0.6 || input.speed > 2) throw new Error("船速范围为 0.6 至 2 倍");
+    await updateCard(dir, (next, now) => {
+      next.remixState = { skinId: "original", ...state, params: { ...state?.params, speed: input.speed } };
+      next.updatedAt = now;
+    });
+    await recordWitness(dir);
+    return (await metadata(input.id)).project;
+  }
+
+  /** Binds the host conversation that owns this project. The id is opaque here. */
+  async function bindSession(input) {
+    const { dir, project } = await metadata(input.id);
+    if (project.revision !== input.revision) throw new Error("项目已修改，请重新打开后再保存");
+    const sessionId = input.sessionId;
+    if (typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("无效的会话标识");
+    await updateCard(dir, (card, now) => { card.sessionId = sessionId; card.updatedAt = now; });
+    await recordWitness(dir);
+    return (await metadata(input.id)).project;
+  }
+
+  function assertRevision(project, expected) {
+    if (typeof expected !== "string" || project.revision !== expected) {
+      throw new Error("工程已被修改（当前修订 " + project.revision.slice(0, 12) + "），请重新打开后再写入");
+    }
+  }
+
+  async function writeFiles(input) {
+    const { dir, project } = await metadata(input.id);
+    assertRevision(project, input.revision);
+    const files = Array.isArray(input.files) ? input.files : [];
+    const deletes = Array.isArray(input.deletePaths) ? input.deletePaths : [];
+    if (!files.length && !deletes.length) throw new Error("没有需要写入的文件");
+    if (files.length + deletes.length > 200) throw new Error("单次最多写入 200 个文件");
+
+    const planned = [];
+    let batch = 0;
+    for (const file of files) {
+      const name = safeRelative(file.name);
+      if (isMetadata(name)) throw new Error("请使用元数据接口修改 game.json：" + name);
+      const data = typeof file.base64 === "string"
+        ? Buffer.from(file.base64, "base64")
+        : Buffer.from(String(file.content ?? ""), "utf8");
+      if (data.length > maxFile) throw new Error("单个文件不得超过 16 MiB：" + name);
+      batch += data.length;
+      if (batch > maxBatch) throw new Error("单次写入不得超过 8 MiB");
+      planned.push({ name, data });
+    }
+    const removals = deletes.map(name => {
+      const safe = safeRelative(name);
+      if (isMetadata(safe)) throw new Error("不能删除项目元数据：" + safe);
+      return safe;
+    });
+    if (input.replaceAll) {
+      for (const name of await walk(dir)) {
+        if (!isMetadata(name) && !planned.some(file => file.name === name) && !removals.includes(name)) removals.push(name);
+      }
+    }
+
+    for (const name of removals) await rm(path.join(dir, ...name.split("/")), { force: true });
+    for (const { name, data } of planned) {
+      const target = path.join(dir, ...name.split("/"));
+      await mkdir(path.dirname(target), { recursive: true });
+      const temp = target + ".write-" + randomUUID();
+      try {
+        await writeFile(temp, data, { flag: "wx" });
+        await rename(temp, target);
+      } finally { await rm(temp, { force: true }); }
+    }
+    const status = project.status === "ready" ? "building" : project.status;
+    if (status !== project.status) await updateCard(dir, (card, now) => { card.status = status; card.updatedAt = now; });
+    await recordWitness(dir);
+    return { project: (await metadata(input.id)).project };
+  }
+
+  async function setStatus(input) {
+    const { dir, project, evidence } = await metadata(input.id);
+    if (!states.has(input.status)) throw new Error("无效的项目状态");
+    if (input.status === "ready") {
+      const problem = readinessProblem(project, evidence);
+      if (problem) throw new Error(problem);
+    }
+    await updateCard(dir, (card, now) => { card.status = input.status; card.updatedAt = now; });
+    await recordWitness(dir);
+    return { project: (await metadata(input.id)).project };
+  }
+
+  function readinessProblem(project, evidence) {
+    if ((evidence.validate?.revision ?? evidence.revision) !== project.revision) return "当前修订尚未校验，请先运行校验";
+    if (!evidence.validate?.ok) return "当前修订存在阻断级校验问题，请先修复";
+    return "";
+  }
+
+  /** Static checks the workshop runs before preview, verification and export. */
+  async function validate(input) {
+    const { dir, project } = await metadata(input.id);
+    const issues = [];
+    const names = await walk(dir);
+    const playable = names.filter(name => !isMetadata(name));
+    const entry = playable.find(name => name === "index.html") ?? playable.find(name => name.endsWith(".html"));
+    if (!entry) issues.push({ level: "error", code: "GAME_ENTRY_MISSING", message: "缺少入口 HTML" });
+    let entrySource = "";
+    if (entry) {
+      entrySource = (await readRegular(path.join(dir, ...entry.split("/")), maxFile)).toString();
+      // Only tag attributes count; inline scripts mention `src` as ordinary text.
+      const tags = entrySource.match(/<(?:script|link|img|source|video|audio|iframe)\b[^>]*>/gi) ?? [];
+      const references = tags.flatMap(tag => [...tag.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]));
+      for (const reference of references) {
+        if (/^(?:[a-z]+:)?\/\//i.test(reference) || reference.startsWith("data:")) continue;
+        if (reference.startsWith("#")) continue;
+        const target = reference.split("?")[0].split("#")[0].replace(/^\.\//, "");
+        if (!playable.includes(target)) {
+          issues.push({ level: "error", code: "GAME_ASSET_MISSING", message: "入口页引用的文件不存在", file: target });
+        }
+      }
+      if (!/<canvas|__omGame|<script/i.test(entrySource)) {
+        issues.push({ level: "warning", code: "GAME_ENTRY_EMPTY", message: "入口页看起来没有可运行的脚本或画布" });
+      }
+    }
+    if (!names.includes("game.json")) issues.push({ level: "error", code: "GAME_CARD_MISSING", message: "缺少 game.json" });
+    const ok = !issues.some(issue => issue.level === "error");
+    await writeEvidence(dir, {
+      revision: project.revision,
+      validate: { ok, issues, revision: project.revision, at: new Date().toISOString() },
+    });
+    return { ok, issues, revision: project.revision };
+  }
+
+  async function snapshot(id) {
+    const { dir, state, project } = await metadata(id);
+    const files = [];
+    let total = 0;
+    for (const name of await walk(dir)) {
+      if (!isPlayable(name)) continue;
+      if (typeof name !== "string") continue;
+      let data = await readRegular(path.join(dir, ...name.split("/")), maxFile);
+      if (name === "index.html" || name.endsWith(".html")) data = Buffer.from(injectGameRemixStateHtml(data.toString(), state));
+      total += data.length;
+      if (total > 32 * 1024 * 1024) throw new Error("预览资源超过 32 MiB");
+      files.push({ name, data });
+    }
+    return { project, files };
+  }
+
+  async function exportProject(input) {
+    const { dir, project } = await metadata(input.id);
+    assertRevision(project, input.revision);
+    if (project.externalEdit && input.confirmExternal !== true) {
+      const error = new Error("工程在服务之外被修改过，请确认内容后再导出");
+      error.code = "GAME_EXTERNAL_EDIT";
+      throw error;
+    }
+    const { ok, issues } = await validate({ id: input.id });
+    if (!ok) {
+      const blocked = issues.filter(issue => issue.level === "error");
+      const error = new Error("导出前校验失败：" + blocked.map(issue => issue.message + "（" + (issue.file ?? issue.code) + "）").join("；"));
+      error.issues = issues;
+      throw error;
+    }
+    const result = await snapshot(input.id);
+    if (result.project.revision !== project.revision) throw new Error("工程在导出过程中被修改，请重试");
+    result.files.push(
+      { name: "LICENSE", data: await readFile(path.join(moduleRoot, "LICENSE")) },
+      { name: "NOTICE.txt", data: await readFile(path.join(moduleRoot, "NOTICE.txt")) },
+    );
+    return { archive: zip(result.files), revision: project.revision, warnings: issues };
+  }
+
+  const handle = async function handle(input) {
+    await checkRoot();
+    await checkedDirectory(games);
+    if (input.kind === "list") return { projects: await list(), legacyDirectory: legacyIgnored };
+    if (input.kind === "templates") {
+      return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
+    }
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind"].includes(input.kind)) {
+      throw new Error("未知游戏操作");
+    }
+    if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
+    if (input.kind === "create") {
+      const id = await create(input);
+      const validation = await validate({ id });
+      const shot = await snapshot(id);
+      return { project: shot.project, files: shot.files, issues: [...starterNotes(input.brief), ...validation.issues], projects: await list() };
+    }
+    if (input.kind === "remix") {
+      const created = await remix(input.title, input.templateId);
+      const validation = await validate({ id: created.id });
+      const shot = await snapshot(created.id);
+      return { project: shot.project, files: shot.files, issues: validation.issues, projects: await list() };
+    }
+    if (input.kind === "tune") {
+      const tuned = await tune(input);
+      const validation = await validate({ id: tuned.id });
+      const shot = await snapshot(tuned.id);
+      return { project: shot.project, files: shot.files, issues: validation.issues, projects: await list() };
+    }
+    if (input.kind === "write") return { ...(await writeFiles(input)), projects: await list() };
+    if (input.kind === "status") return { ...(await setStatus(input)), projects: await list() };
+    if (input.kind === "validate") return { ...(await validate(input)), projects: await list() };
+    if (input.kind === "export") return await exportProject(input);
+    const validation = await validate({ id: input.id });
+    return { ...(await snapshot(input.id)), issues: validation.issues, projects: await list() };
+  };
+  handle.metrics = () => ({ ...metrics });
+  return handle;
+}
+
+/** Deletes a pre-rename project root; pre-rename projects are not carried over. */
+async function discardLegacyRoot(legacyRoot) {
+  const legacyMarker = await readRegular(path.join(legacyRoot, LEGACY_MARKER), 8).then(bytes => bytes.toString()).catch(() => "");
+  if (legacyMarker !== "1\n") return false;
+  await checkedDirectory(legacyRoot);
+  // Only a root we created and still own is removed; anything else stays put.
+  await rm(legacyRoot, { recursive: true, maxRetries: 3 });
+  return true;
+}

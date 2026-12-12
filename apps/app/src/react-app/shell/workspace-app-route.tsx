@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
-import { OpenGamePage } from "./openGamePage";
+import { JuggleGamePage } from "./juggleGamePage";
 import { ToonFactoryPage } from "./toonFactoryPage";
 import { AppsPage } from "./apps-page";
 import { CloudDocsPage } from "../domains/cloud-docs/cloud-docs-page";
@@ -34,10 +34,12 @@ import {
   useWorkspaceShellActions,
 } from "./workspace-shell-actions";
 import {
+  legacyJuggleGameWorkspaceId,
   legacySessionRoute,
   parseWorkspaceAppPath,
   workspaceAppsRoute,
   workspaceChatRoute,
+  workspaceJuggleGameRoute,
   workspaceReviewsRoute,
   workspaceSessionRoute,
   workspaceSettingsRoute,
@@ -151,7 +153,7 @@ function WorkspaceAppRouteContent() {
   const appsWorkspaceId = appPath?.view === "apps" ? appPath.workspaceId : null;
   const reviewsWorkspaceId = appPath?.view === "reviews" ? appPath.workspaceId : null;
   const toonFactoryWorkspaceId = appPath?.view === "toon-factory" ? appPath.workspaceId : null;
-  const gameWorkspaceId = appPath?.view === "opengame" ? appPath.workspaceId : null;
+  const gameWorkspaceId = appPath?.view === "jugglegame" ? appPath.workspaceId : null;
   const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId;
 
   useEffect(() => {
@@ -193,6 +195,10 @@ function WorkspaceAppRouteContent() {
   }, [appPath, location.pathname]);
 
   if (!appPath) {
+    const legacyGameWorkspaceId = legacyJuggleGameWorkspaceId(location.pathname);
+    if (legacyGameWorkspaceId) {
+      return <Navigate to={workspaceJuggleGameRoute(legacyGameWorkspaceId)} replace />;
+    }
     return <Navigate to="/session" replace />;
   }
   if (appPath.view === "toon-factory" && !appPath.workspaceId.trim()) {
@@ -207,7 +213,7 @@ function WorkspaceAppRouteContent() {
   const automationsVisible = appPath.view === "automations";
   const tasksVisible = appPath.view === "tasks";
   const reviewsVisible = appPath.view === "reviews";
-  const openGameVisible = appPath.view === "opengame";
+  const juggleGameVisible = appPath.view === "jugglegame";
   const toonFactoryVisible = appPath.view === "toon-factory";
   const calendarVisible = appPath.view === "calendar";
   const cloudDocsVisible = appPath.view === "cloud-docs";
@@ -221,7 +227,7 @@ function WorkspaceAppRouteContent() {
       routeSessionId={displayedSession.sessionId}
       embedded={automationSessionVisible}
       onSessionTargetChange={automationSessionVisible ? openAutomationSession : undefined}
-      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
+      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
     />
   );
 
@@ -252,12 +258,12 @@ function WorkspaceAppRouteContent() {
       </span>
       <div
         ref={retainedSessionHost}
-        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
+        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
           ? navigationPreview.workspaceTarget
             ? "invisible absolute inset-0 z-50 h-full min-h-0 pointer-events-none [&_[data-session-list-preview=true]]:visible [&_[data-session-list-preview=true]]:pointer-events-auto [&_[data-session-preview-title-hover-guard]]:visible"
             : "hidden"
           : "h-full min-h-0"}
-        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
+        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
         data-testid="retained-session-surface"
       >
         {/* surfaceVisible gates behavior, not paint. Only the preview list and
@@ -391,8 +397,8 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
-      {openGameVisible ? (
-        <OpenGamePage key={appPath.workspaceId} workspaceId={appPath.workspaceId}
+      {juggleGameVisible ? (
+        <JuggleGamePage key={appPath.workspaceId} workspaceId={appPath.workspaceId}
           onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
           onOpenHome={() => navigate(sessionPath)}
           onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))}

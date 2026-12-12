@@ -1,0 +1,22 @@
+OpenGame — https://github.com/nexu-io/opengame
+Revision bf90065fb7687a0f9a325a515c012502a5f17ba0, Apache License 2.0.
+The Tidebreaker template (including its DESIGN.md and artwork), remix state
+injection and ZIP writer originate from OpenGame. JuggleWork supplies the
+workspace adapter, desktop interface, and isolated preview runtime.
+
+Bundled templates, with their upstream paths under OpenGame's templates/:
+  - tidebreaker       templates/games/tidebreaker        Apache-2.0
+  - arkanoid-blocks   templates/games/arkanoid-blocks    MIT (per-file provenance.json)
+  - tilt-temple       templates/games/tilt-temple        Apache-2.0
+  - arcade-2d         templates/game-kits/arcade-2d      Apache-2.0 (starter scaffold)
+
+Upstream kits ship without a project card, so the bundled arcade-2d scaffold
+carries a game.json added by JuggleWork to satisfy the JuggleWork project
+contract. The scaffold's client.js is otherwise unmodified.
+
+Per-file SHA-256 hashes, upstream revisions and licenses are recorded in
+templates/manifest.json and verified before a template is copied or packaged.
+
+JuggleWork names this module, its files, its IPC channels, its tools and its
+workspace data directory with the `jugglegame` prefix. `OpenGame` appears in
+this file only as attribution to the upstream project.

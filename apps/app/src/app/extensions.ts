@@ -152,13 +152,13 @@ export function isTrustedBuiltInExtension(manifest: JuggleWorkExtensionManifest 
 export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifest[] = [
   {
     schemaVersion: 1,
-    id: "opengame",
-    name: "OpenGame",
+    id: "jugglegame",
+    name: "JuggleGame",
     description: "Remix, play and export local HTML5 games in Game Workshop.",
     source: { format: "jugglework-builtin", origin: "builtin", trusted: true },
-    resources: [{ type: "local-service", id: "opengame", label: "OpenGame project service", required: true }],
-    contributions: [{ type: "native-capability", ref: "jugglework.opengame", label: "Game Workshop", location: "native" }],
-    enablement: [{ type: "toggle-enabled", ref: "opengame", label: "Enabled" }],
+    resources: [{ type: "local-service", id: "jugglegame", label: "JuggleGame project service", required: true }],
+    contributions: [{ type: "native-capability", ref: "jugglework.jugglegame", label: "Game Workshop", location: "native" }],
+    enablement: [{ type: "toggle-enabled", ref: "jugglegame", label: "Enabled" }],
     defaultEnabled: true,
   },
   {

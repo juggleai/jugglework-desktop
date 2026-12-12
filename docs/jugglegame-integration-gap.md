@@ -1,6 +1,6 @@
 # 游戏工坊：OpenGame 上游与 JuggleWork 桌面对照
 
-核对基线：2026-12-11，JuggleWork Desktop `game@996e241ee`，本机参考仓库 `D:\workspace\github\opengame` 为 `main@bf4e9e422c66`。桌面实际迁入的模板与工具代码固定于更早的上游 `bf90065fb7`，见[来源声明](../modules/openGame/NOTICE.txt)。本文以实际源码为准；[桌面集成方案](opengame-desktop-plugin.md)里的目标和验收计划不代表已经交付。
+核对基线：2026-12-11，JuggleWork Desktop `game@996e241ee`，本机参考仓库 `D:\workspace\github\opengame` 为 `main@bf4e9e422c66`。桌面实际迁入的模板与工具代码固定于更早的上游 `bf90065fb7`，见[来源声明](../modules/juggleGame/NOTICE.txt)。本文以实际源码为准；[桌面集成方案](jugglegame-desktop-plugin.md)里的目标和验收计划不代表已经交付。
 
 ## 结论
 
@@ -28,6 +28,6 @@
 
 ## 证据和验证边界
 
-- 桌面：[现行 OpenSpec](../openspec/specs/desktop-opengame/spec.md)、[工坊页面](../apps/app/src/react-app/shell/openGamePage.tsx)、[持久化、快照和导出](../modules/openGame/projectStore.mjs)、[Electron 预览运行时](../apps/desktop/electron/openGameRuntime.mjs)、[构建资源](../apps/desktop/scripts/buildOpenGame.mjs)、[打包配置](../apps/desktop/electron-builder.yml)。
+- 桌面：[现行 OpenSpec](../openspec/specs/desktop-opengame/spec.md)、[工坊页面](../apps/app/src/react-app/shell/juggleGamePage.tsx)、[持久化、快照和导出](../modules/juggleGame/projectStore.mjs)、[Electron 预览运行时](../apps/desktop/electron/juggleGameRuntime.mjs)、[构建资源](../apps/desktop/scripts/buildOpenGame.mjs)、[打包配置](../apps/desktop/electron-builder.yml)。
 - 上游（本次比较版本）：[`GameProjects`](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/game-projects.ts)、[Studio 的 Agent 交接](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/studio/src/motion/game/GameStudio.tsx)、[Agent 适配](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/gateway/super-agent-adapters.ts)。
-- [桌面 Electron 冒烟脚本](../apps/desktop/scripts/openGameSmoke.mjs)覆盖真实模板复制、键盘试玩、调速恢复、拒绝过期修订、离线导出与工作区隔离；文档已有开发态运行记录。脚本直接调用运行时并替代系统保存对话框，不能当作完整桌面 UI 或安装包端到端测试。本次对照是源码和本机产物核查，未重跑冒烟、未调用模型、未验证正式安装包。
+- [桌面 Electron 冒烟脚本](../apps/desktop/scripts/juggleGameSmoke.mjs)覆盖真实模板复制、键盘试玩、调速恢复、拒绝过期修订、离线导出与工作区隔离；文档已有开发态运行记录。脚本直接调用运行时并替代系统保存对话框，不能当作完整桌面 UI 或安装包端到端测试。本次对照是源码和本机产物核查，未重跑冒烟、未调用模型、未验证正式安装包。

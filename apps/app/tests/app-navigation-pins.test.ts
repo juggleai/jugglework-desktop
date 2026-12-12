@@ -48,6 +48,11 @@ describe("app navigation pins", () => {
     expect(parsePinnedAppNavigationItems(null)).toEqual([]);
   });
 
+  test("maps a pin saved under the pre-rename game workshop id", () => {
+    expect(parsePinnedAppNavigationItems('["opengame","tasks"]')).toEqual(["jugglegame", "tasks"]);
+    expect(parsePinnedAppNavigationItems('["jugglegame","opengame"]')).toEqual(["jugglegame"]);
+  });
+
   test("persists pin changes and broadcasts them in the current window", () => {
     const storage = memoryStorage();
     const events: Array<{ type: string; detail?: unknown }> = [];
@@ -89,8 +94,8 @@ describe("app navigation pins", () => {
     expect(setAppNavigationItemPinned("meetings", false)).toEqual(["tasks", "reviews"]);
     expect(events.at(-1)).toEqual({ type: appNavigationPinsChangedEvent, detail: ["tasks", "reviews"] });
 
-    expect(setAppNavigationItemPinned("opengame", true)).toEqual(["tasks", "reviews", "opengame"]);
-    expect(setAppNavigationItemPinned("opengame", false)).toEqual(["tasks", "reviews"]);
+    expect(setAppNavigationItemPinned("jugglegame", true)).toEqual(["tasks", "reviews", "jugglegame"]);
+    expect(setAppNavigationItemPinned("jugglegame", false)).toEqual(["tasks", "reviews"]);
     expect(setAppNavigationItemPinned("toon-factory", true)).toEqual(["tasks", "reviews", "toon-factory"]);
     expect(setAppNavigationItemPinned("toon-factory", false)).toEqual(["tasks", "reviews"]);
     expect(setAppNavigationItemPinned("reviews", false)).toEqual(["tasks"]);

@@ -1,0 +1,277 @@
+/** @jsxImportSource react */
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useNavigate } from "react-router-dom";
+import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
+import { Gamepad2, Download, MessageSquare, Plus, RotateCw } from "lucide-react";
+import { juggleGameOpen, juggleGameClose, juggleGameAction, juggleGameLayout } from "@/app/lib/desktop";
+import { isDesktopRuntime } from "@/app/lib/runtime-env";
+import { denSessionUpdatedEvent } from "@/app/lib/den-session-events";
+import { isDenCredentialAuthorityChange } from "@/app/lib/toon-factory-auth-lifecycle";
+import { t } from "@/i18n";
+import { AppNavigationRail } from "./app-navigation-rail";
+import { AppInsetSurface } from "./app-inset-surface";
+import { hasCloudDocsOccluder } from "../domains/cloud-docs/cloud-docs-visibility";
+import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
+import { JuggleGameConversation } from "./juggleGameConversation";
+import { workspaceSessionRoute } from "./workspace-routes";
+
+const covers = import.meta.glob("../../../../../modules/juggleGame/templates/*/cover.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const coverFor = (id: string) => covers[`../../../../../modules/juggleGame/templates/${id}/cover.webp`];
+
+const button = "inline-flex items-center justify-center gap-2 rounded-lg border border-dls-border px-3 py-2 text-sm hover:bg-dls-active disabled:opacity-50";
+const primary = "inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50";
+
+const lastProjectKey = (workspaceId: string) => `jugglegame:last:${workspaceId}`;
+function readLastProject(workspaceId: string) {
+  try { return sessionStorage.getItem(lastProjectKey(workspaceId)) ?? ""; } catch { return ""; }
+}
+function rememberLastProject(workspaceId: string, id: string) {
+  try { sessionStorage.setItem(lastProjectKey(workspaceId), id); } catch { /* storage can be unavailable */ }
+}
+
+export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) {
+  const enabled = useJuggleGameEnabled();
+  const navigate = useNavigate();
+  const [projects, setProjects] = useState<JuggleGameProject[]>([]);
+  const [selected, setSelected] = useState<JuggleGameProject>();
+  const [templates, setTemplates] = useState<JuggleGameTemplate[]>([]);
+  const [templateId, setTemplateId] = useState("tidebreaker");
+  const [speed, setSpeed] = useState(1);
+  const [title, setTitle] = useState(t("jugglegame.template"));
+  const [brief, setBrief] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [issues, setIssues] = useState<JuggleGameIssue[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [workspaceRoot, setWorkspaceRoot] = useState("");
+  const [chatOpen, setChatOpen] = useState(true);
+  const lease = useRef("");
+  const viewport = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!enabled) { setError(t(isDesktopRuntime() ? "jugglegame.disabled" : "jugglegame.desktop")); setSelected(undefined); setProjects([]); setBusy(false); return; }
+    const id = crypto.randomUUID();
+    lease.current = id;
+    setProjects([]); setSelected(undefined); setCreating(false); setError(""); setNotice(""); setBusy(true);
+    void juggleGameOpen(props.workspaceId, id).then(async ({ projects: items, workspaceRoot: root }) => {
+      if (lease.current !== id) return;
+      setProjects(items);
+      if (root) setWorkspaceRoot(root);
+      const { templates: library } = await juggleGameAction(id, { kind: "templates" });
+      if (lease.current === id && library?.length) { setTemplates(library); setTemplateId(library[0].id); }
+      if (items.length) {
+        // Returning from the session page must land on the same project, not the first one.
+        const remembered = readLastProject(props.workspaceId);
+        const target = items.find(item => item.id === remembered) ?? items[0];
+        const { project } = await juggleGameAction(id, { kind: "open", id: target.id });
+        if (lease.current === id && project) { setSelected(project); setSpeed(project.speed); }
+      }
+    }).catch(e => { if (lease.current === id) setError(String(e.message ?? e)); })
+      .finally(() => { if (lease.current === id) setBusy(false); });
+    const revoke = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
+      if (isDenCredentialAuthorityChange(event.detail)) {
+        lease.current = ""; setSelected(undefined); setProjects([]); setBusy(false); setError(t("jugglegame.account_changed"));
+        void juggleGameClose(id).catch(() => {});
+      }
+    };
+    window.addEventListener(denSessionUpdatedEvent, revoke);
+    return () => {
+      window.removeEventListener(denSessionUpdatedEvent, revoke);
+      lease.current = ""; void juggleGameClose(id).catch(() => {});
+    };
+  }, [props.workspaceId, attempt, enabled]);
+
+  useEffect(() => {
+    if (selected?.id) rememberLastProject(props.workspaceId, selected.id);
+  }, [selected?.id, props.workspaceId]);
+
+  useEffect(() => {
+    const frame = viewport.current, id = lease.current;
+    if (!frame || !id || !selected) return;
+    const update = () => {
+      const rect = frame.getBoundingClientRect();
+      const overlay = hasCloudDocsOccluder(rect) || Array.from(document.querySelectorAll('[data-app-rail-tooltip], [data-jugglework-toast]')).some(el => {
+        const r = el.getBoundingClientRect();
+        return r.width && r.height && r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top;
+      });
+      void juggleGameLayout(id, overlay ? null : rect.toJSON()).catch(() => {});
+    };
+    const resize = new ResizeObserver(update); resize.observe(frame);
+    const overlays = new MutationObserver(update);
+    overlays.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "data-state"] });
+    window.addEventListener("resize", update); update();
+    return () => {
+      resize.disconnect(); overlays.disconnect(); window.removeEventListener("resize", update);
+      void juggleGameLayout(id, null).catch(() => {});
+    };
+  }, [selected, creating]);
+
+  async function bindSession(target: JuggleGameProject, sessionId: string) {
+    await run({ kind: "bind", id: target.id, revision: target.revision, sessionId });
+  }
+
+  async function run(action: JuggleGameAction) {
+    const id = lease.current;
+    if (busy || !id) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await juggleGameAction(id, action);
+      if (lease.current !== id) return;
+      if (result.projects) setProjects(result.projects);
+      if (result.issues) setIssues(result.issues);
+      if (result.project) { setSelected(result.project); setSpeed(result.project.speed); setCreating(false); }
+      if (result.exported) setNotice(t("jugglegame.exported"));
+    } catch (e) {
+      if (lease.current === id) setError(e instanceof Error ? e.message : String(e));
+    } finally { if (lease.current === id) setBusy(false); }
+  }
+
+  return (
+    <div className="absolute inset-0 flex min-h-0 overflow-hidden bg-dls-sidebar mac:titlebar-drag" data-testid="jugglegame-surface">
+      <AppNavigationRail {...props} />
+      <AppInsetSurface className="flex-col">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-dls-border px-5 py-3">
+          <div className="flex items-center gap-3">
+            <h1 className="flex items-center gap-2 font-semibold"><Gamepad2 size={20} />{t("navigation.jugglegame")}</h1>
+            {selected && (
+              <span className="rounded-full border border-dls-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="jugglegame-status">
+                {t(`jugglegame.status.${selected.status}`)} · {t("jugglegame.revision")} {selected.revision.slice(0, 7)}
+              </span>
+            )}
+            {selected?.checks?.validate && (
+              <span className="rounded-full border border-dls-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="jugglegame-checks">
+                {selected.checks.validate.stale
+                  ? t("jugglegame.stale")
+                  : selected.checks.validate.ok
+                    ? t("jugglegame.checked")
+                    : `${t("jugglegame.issues")} ${selected.checks.validate.errors}`}
+              </span>
+            )}
+            {selected?.externalEdit && (
+              <span className="rounded-full border border-amber-7 px-2 py-0.5 text-xs text-amber-11" data-testid="jugglegame-external-edit">
+                {t("jugglegame.external_edit")}
+              </span>
+            )}
+          </div>
+          {!!projects.length && <div className="flex items-center gap-2">
+            <select aria-label={t("jugglegame.projects")} className="max-w-48 rounded-lg border border-dls-border bg-background px-2 py-2 text-sm"
+              disabled={busy} value={creating ? "" : selected?.id ?? ""} onChange={e => void run({ kind: "open", id: e.target.value })}>
+              <option value="" disabled>{t("jugglegame.projects")}</option>
+              {projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
+            <button className={button} disabled={busy} onClick={() => { setCreating(true); setNotice(""); }}><Plus size={16} />{t("jugglegame.new")}</button>
+            {selected && !creating && (
+              <button className={button} aria-pressed={chatOpen} onClick={() => setChatOpen(open => !open)}>
+                <MessageSquare size={16} />{t("jugglegame.chat")}
+              </button>
+            )}
+            {selected && !creating && selected.sessionId && (
+              <button className={button} data-testid="jugglegame-open-session"
+                onClick={() => navigate(workspaceSessionRoute(props.workspaceId, selected.sessionId))}>
+                {t("jugglegame.open_session")}
+              </button>
+            )}
+          </div>}
+        </header>
+        {error && <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-sm text-destructive">
+          {error}<button className={button} onClick={() => setAttempt(n => n + 1)}>{t("jugglegame.retry")}</button>
+        </div>}
+        {notice && <div role="status" className="px-5 py-2 text-sm">{notice}</div>}
+        {selected && !creating ? <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+              {selected.brief && (
+                <p className="max-w-md truncate text-sm text-muted-foreground" title={selected.brief} data-testid="jugglegame-brief">
+                  {selected.brief}
+                </p>
+              )}
+              {selected.remixOf === "tidebreaker" && (
+                <label className="flex items-center gap-2 text-sm">{t("jugglegame.speed")}
+                  <input type="range" min="0.6" max="2" step="0.1" value={speed} disabled={busy} onChange={e => setSpeed(Number(e.target.value))} />
+                  <output className="min-w-9 tabular-nums">{speed.toFixed(1)}×</output>
+                </label>
+              )}
+              <button className={button} disabled={busy || speed === selected.speed} hidden={selected.remixOf !== "tidebreaker"} onClick={() => void run({ kind: "tune", id: selected.id, revision: selected.revision, speed })}>{t("jugglegame.save")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "validate", id: selected.id })}>{t("jugglegame.validate")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "open", id: selected.id })}><RotateCw size={15} />{t("jugglegame.refresh")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, confirmExternal: selected.externalEdit === true })}><Download size={15} />{t(selected.externalEdit ? "jugglegame.export_confirm" : "jugglegame.export")}</button>
+            </div>
+            {!!issues.length && (
+              <ul aria-label={t("jugglegame.issues")} className="space-y-1 border-t border-dls-border px-5 py-2 text-sm">
+                {issues.map((issue, index) => (
+                  <li key={`${issue.code}-${index}`} className={issue.level === "error" ? "text-destructive" : "text-muted-foreground"}>
+                    {issue.file ? `${issue.file}：` : ""}{issue.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div ref={viewport} aria-label={selected.title} className="min-h-0 flex-1 bg-black" />
+          </div>
+          {chatOpen && (
+            <aside aria-label={t("jugglegame.chat")} data-testid="jugglegame-chat"
+              className="flex w-[380px] shrink-0 flex-col overflow-hidden border-l border-dls-border">
+              {workspaceRoot
+                ? <JuggleGameConversation workspaceId={props.workspaceId} workspaceRoot={workspaceRoot}
+                    sessionId={selected.sessionId} project={selected} visible
+                    onOpenSession={selected.sessionId ? () => navigate(workspaceSessionRoute(props.workspaceId, selected.sessionId)) : undefined}
+                    onBindSession={sessionId => bindSession(selected, sessionId)} />
+                : <p role="status" className="p-4 text-sm text-muted-foreground">{t("jugglegame.chat_connecting")}</p>}
+            </aside>
+          )}
+        </div> : busy ? <p role="status" className="p-6 text-muted-foreground">{t("jugglegame.loading")}</p> : !error || projects.length ? (
+          <div className="min-h-0 overflow-auto p-5 sm:p-8">
+            <h2 className="mb-3 text-lg font-semibold">{t("jugglegame.templates")}</h2>
+            <div className="grid max-w-4xl gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {templates.map(candidate => {
+                const cover = coverFor(candidate.id);
+                const active = candidate.id === templateId;
+                return (
+                  <button key={candidate.id} type="button" aria-pressed={active} data-testid={`jugglegame-template-${candidate.id}`}
+                    className={`overflow-hidden rounded-xl border text-left ${active ? "border-primary" : "border-dls-border"}`}
+                    disabled={busy}
+                    onClick={() => { setTemplateId(candidate.id); setTitle(candidate.title); }}>
+                    {cover ? <img src={cover} alt="" className="aspect-video w-full object-cover" /> : <div className="aspect-video w-full bg-dls-active" />}
+                    <div className="space-y-1 p-4">
+                      <h3 className="font-semibold">{candidate.title}</h3>
+                      <p className="line-clamp-2 text-sm text-muted-foreground">{candidate.description}</p>
+                      <p className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                        <span className="rounded-full border border-dls-border px-2 py-0.5">
+                          {t(candidate.orientation === "landscape" ? "jugglegame.landscape" : "jugglegame.portrait")}
+                        </span>
+                        {candidate.logic && <span className="rounded-full border border-dls-border px-2 py-0.5">{t("jugglegame.has_logic")}</span>}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <form className="mt-6 max-w-xl space-y-4 rounded-xl border border-dls-border p-5"
+              onSubmit={e => {
+                e.preventDefault();
+                if (brief.trim()) void run({ kind: "create", brief: brief.trim(), templateId });
+                else void run({ kind: "remix", title, templateId });
+              }}>
+              <label className="flex flex-col gap-1 text-sm">{t("jugglegame.brief")}
+                <textarea className="min-h-24 rounded-lg border border-dls-border bg-background px-3 py-2"
+                  maxLength={4000} placeholder={t("jugglegame.brief_hint")} value={brief}
+                  onChange={e => setBrief(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">{t("jugglegame.name")}
+                <input className="rounded-lg border border-dls-border bg-background px-3 py-2" maxLength={100} value={title} onChange={e => setTitle(e.target.value)} />
+              </label>
+              <p className="text-sm text-muted-foreground">{t("jugglegame.intro")}</p>
+              <div className="flex flex-wrap gap-2">
+                <button className={primary} disabled={busy || !brief.trim()}><Plus size={15} />{t("jugglegame.start")}</button>
+                <button type="button" className={button} disabled={busy || !title.trim()} onClick={() => void run({ kind: "remix", title, templateId })}>
+                  {t("jugglegame.remix")}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : null}
+      </AppInsetSurface>
+    </div>
+  );
+}

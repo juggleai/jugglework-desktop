@@ -1,4 +1,4 @@
-// Type-only subset of OpenGame's shared/game-contract.ts at the revision in NOTICE.txt.
+// Type-only subset of the upstream game contract recorded in NOTICE.txt.
 export type GameRemixAssetOverride = { src: string; fit?: "cover" | "contain" };
 export type GameRemixState = {
   skinId: string;

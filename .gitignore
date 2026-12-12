@@ -92,7 +92,7 @@ evals/results/
 !.github/workflows/release-cli.yml
 .devcontainer
 
-/apps/desktop/resources/openGame/
+/apps/desktop/resources/juggleGame/
 /apps/desktop/resources/toonFactoryV2/
 /apps/desktop/resources/mediaTools/
 /apps/desktop/.media-tools-cache/

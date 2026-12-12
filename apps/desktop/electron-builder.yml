@@ -21,8 +21,8 @@ files:
   - "!node_modules/.pnpm/@jugglework+types*/node_modules/@jugglework/types/src/**"
   - package.json
 extraResources:
-  - from: resources/openGame
-    to: openGame
+  - from: resources/juggleGame
+    to: juggleGame
   - from: resources/toonFactoryV2
     to: toonFactoryV2
   - from: resources/mediaTools

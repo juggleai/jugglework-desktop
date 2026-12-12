@@ -590,12 +590,57 @@ export type DesktopRemoteControlPolicyScope = {
   organizationId: string;
 };
 
-export type OpenGameProject = { id: string; title: string; speed: number; revision: string };
-export type OpenGameAction =
-  | { kind: "remix"; title: string }
-  | { kind: "open" | "export"; id: string }
-  | { kind: "tune"; id: string; revision: string; speed: number };
-export type OpenGameResult = { projects?: OpenGameProject[]; project?: OpenGameProject; exported?: boolean };
+export type JuggleGameStatus = "draft" | "building" | "ready" | "failed";
+export type JuggleGameTemplate = {
+  id: string;
+  title: string;
+  description: string;
+  orientation: "portrait" | "landscape";
+  kind: "template" | "kit";
+  logic: boolean;
+  license: string;
+};
+export type JuggleGameChecks = {
+  validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
+  playtest?: { ok: boolean; stale: boolean };
+};
+export type JuggleGameProject = {
+  id: string;
+  title: string;
+  status: JuggleGameStatus;
+  revision: string;
+  speed: number;
+  remixOf?: string;
+  sessionId?: string;
+  brief?: string;
+  externalEdit?: boolean;
+  checks?: JuggleGameChecks;
+  cover?: string;
+};
+export type JuggleGameIssue = { level: "error" | "warning"; code: string; message: string; file?: string };
+export type JuggleGameFile = { name: string; content?: string; base64?: string };
+export type JuggleGameAction =
+  | { kind: "create"; brief: string; templateId?: string }
+  | { kind: "remix"; title: string; templateId?: string }
+  | { kind: "templates" }
+  | { kind: "open" | "export"; id: string; revision?: string; confirmExternal?: boolean }
+  | { kind: "validate"; id: string }
+  | { kind: "bind"; id: string; revision: string; sessionId: string }
+  | { kind: "status"; id: string; status: JuggleGameStatus }
+  | { kind: "tune"; id: string; revision: string; speed: number }
+  | { kind: "write"; id: string; revision: string; files: JuggleGameFile[]; deletePaths?: string[]; replaceAll?: boolean };
+export type JuggleGameResult = {
+  projects?: JuggleGameProject[];
+  templates?: JuggleGameTemplate[];
+  project?: JuggleGameProject;
+  exported?: boolean;
+  legacyDirectory?: boolean;
+  ok?: boolean;
+  issues?: JuggleGameIssue[];
+  warnings?: JuggleGameIssue[];
+  revision?: string;
+  files?: { name: string; data: Uint8Array | number[] }[];
+};
 
 export type ToonFactoryStatus = {
   running: boolean;
@@ -732,10 +777,10 @@ export type DesktopCommandMap = {
   /** Resolves ok once the canvas has drawn exactly this revision. */
   meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
     history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
-  openGameOpen: { args: [workspaceId: string, lease: string]; result: { projects: OpenGameProject[] } };
-  openGameAction: { args: [lease: string, action: OpenGameAction]; result: OpenGameResult };
-  openGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
-  openGameClose: { args: [lease?: string]; result: void };
+  juggleGameOpen: { args: [workspaceId: string, lease: string]; result: { projects: JuggleGameProject[]; legacyDirectory?: boolean; workspaceRoot?: string } };
+  juggleGameAction: { args: [lease: string, action: JuggleGameAction]; result: JuggleGameResult };
+  juggleGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
+  juggleGameClose: { args: [lease?: string]; result: void };
   toonFactoryOpen: { args: [workspaceId: string]; result: ToonFactoryStatus };
   toonFactoryHide: { args: []; result: void };
   toonFactoryClose: { args: []; result: void };
