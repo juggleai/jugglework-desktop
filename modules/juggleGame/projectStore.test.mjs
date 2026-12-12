@@ -116,6 +116,42 @@ test("export is blocked by validation errors and succeeds otherwise", async () =
   assert.equal(bytes.subarray(0, 2).toString(), "PK");
 });
 
+test("playtest captures land in diagnostics, outside the project and outside the package", async () => {
+  const { root, store, project } = await seeded();
+  // One-pixel PNGs are enough: the store moves bytes and never interprets them.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const recorded = await store({
+    kind: "playtest", id: project.id, revision: project.revision, ok: true, ms: 42,
+    screenshots: [{ label: "first", data: png }, { label: "second", data: png }],
+    sheet: png,
+  });
+  assert.equal(recorded.playtest.screenshots.length, 2);
+  assert.ok(recorded.playtest.sheet, "two captures must come back with a sheet path");
+  for (const file of [...recorded.playtest.screenshots, recorded.playtest.sheet]) {
+    assert.ok(await stat(file), "missing diagnostic file " + file);
+    assert.ok(!file.includes(path.join("games", project.id)), "diagnostics must not live inside the project");
+  }
+  const pixel = await readFile(recorded.playtest.screenshots[0]);
+  assert.equal(pixel.length, Buffer.from(png, "base64").length);
+
+  // Evidence, not content: the revision is unchanged and the archive has no screenshots.
+  const after = (await store({ kind: "open", id: project.id })).project;
+  assert.equal(after.revision, project.revision);
+  assert.equal(after.checks.playtest.stale, false);
+  const { archive } = await store({ kind: "export", id: project.id, revision: project.revision });
+  assert.ok(!Buffer.from(archive).includes(Buffer.from("contact-sheet")), "a screenshot must never ship in the package");
+  assert.ok(!Buffer.from(archive).includes(Buffer.from("shot-1.png")));
+
+  // One image is not a contact sheet, even if a caller asks for one.
+  const single = await store({
+    kind: "playtest", id: project.id, revision: project.revision, ok: true,
+    screenshots: [{ label: "only", data: png }], sheet: png,
+  });
+  assert.equal(single.playtest.screenshots.length, 1);
+  assert.equal(single.playtest.sheet, null);
+  await rm(root, { recursive: true, force: true });
+});
+
 test("export refuses a stale revision", async () => {
   const { store, project } = await seeded();
   await store({ kind: "write", id: project.id, revision: project.revision, files: [{ name: "a.js", content: "1" }] });

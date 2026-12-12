@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { normalizePlaytestPlan, frameStats, isBlank } from "./juggleGamePlaytest.mjs";
+import { normalizePlaytestPlan, frameStats, isBlank, sheetLayout } from "./juggleGamePlaytest.mjs";
+import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 
 const { BrowserWindow, WebContentsView, session, utilityProcess, dialog } = createRequire(import.meta.url)("electron");
 const unavailable = () => new Error("游戏工坊已关闭，请重新打开");
@@ -214,6 +215,18 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
   }
 
   /**
+   * One capture speaks for itself; several only help side by side. The sheet is composed from the
+   * captured bytes — the sandbox blocks non-project origins, so reusing the runner to render a
+   * preview page would mean punching a hole in the isolation it is supposed to prove.
+   */
+  function contactSheet(shots) {
+    const layout = sheetLayout(shots.map(shot => shot.size));
+    if (!layout) return null;
+    const images = shots.map(shot => decodePng(shot.image.toPNG()));
+    return composeSheet(images, layout).toString("base64");
+  }
+
+  /**
    * Runs a validated script against the current game in the hidden runner. The plan is checked
    * before the runner exists, so an invalid script cannot start a renderer.
    */
@@ -300,13 +313,19 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         warnings.push({ code: "GAME_STATIC_SCREEN", message: "脚本没有输入，画面保持静态，不能证明游戏可以交互" });
       }
 
+      // Screenshots leave as bytes: a path is only useful if something wrote the file, and the
+      // service is the only writer that knows where diagnostics may land.
+      const captured = screenshots.map(({ label, image }) => ({
+        label, size: image.getSize(), image, data: image.toPNG().toString("base64"),
+      }));
       const result = {
         ok: failures.length === 0,
         ms: Math.round(performance.now() - started),
         phase,
         revision: ctx.revision,
         actions,
-        screenshots: screenshots.map(({ label, size }) => ({ label, size })),
+        screenshots: captured.map(({ label, size }) => ({ label, size })),
+        sheet: null,
         failures,
         warnings,
         environment: {
@@ -321,11 +340,15 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       result.recorded = false;
       if (ctx.projectId && ctx.revision) {
         try {
-          await request(ctx, {
+          if (captured.length > 1) result.sheet = contactSheet(captured);
+          const stored = await request(ctx, {
             kind: "playtest", id: ctx.projectId, revision: ctx.revision,
             ok: result.ok, ms: result.ms, failures, warnings, environment: result.environment,
+            screenshots: captured.map(({ label, data }) => ({ label, data })), sheet: result.sheet,
           });
           result.recorded = true;
+          result.files = stored?.playtest?.screenshots ?? [];
+          result.sheetFile = stored?.playtest?.sheet ?? null;
         } catch {
           // A failed bookkeeping write must not turn a real observation into a thrown error.
         }

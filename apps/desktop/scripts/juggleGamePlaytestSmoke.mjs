@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -141,6 +141,35 @@ async function run() {
     assert.ok(notReady.failures.some(issue => issue.code === "GAME_PLAYTEST_NOT_READY"), JSON.stringify(notReady.failures));
 
     console.log("PASS blank screen, missing asset, no visual response and stuck loading are all detected");
+
+    // 7.5: captures reach the diagnostics directory, one contact sheet for many, none for one.
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#101">
+      <div style="width:300px;height:200px;background:#e83"></div>
+      <div style="width:200px;height:200px;background:#3e8;margin-top:20px"></div></body>`);
+    const single = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }, { type: "screenshot", label: "only" }] });
+    assert.equal(single.screenshots.length, 1);
+    assert.equal(single.files.length, 1);
+    assert.ok(existsSync(single.files[0]), "a capture must land on disk");
+    assert.equal(single.sheetFile, null, "one capture is not a contact sheet");
+
+    const multi = await runtime.playtest(lease, {
+      actions: [
+        { type: "wait", ms: 60 }, { type: "screenshot", label: "first" },
+        { type: "wait", ms: 60 }, { type: "screenshot", label: "second" },
+        { type: "wait", ms: 60 }, { type: "screenshot", label: "third" },
+      ],
+    });
+    assert.equal(multi.files.length, 3);
+    assert.ok(multi.sheetFile && existsSync(multi.sheetFile), "several captures must produce a contact sheet");
+    const sheetSize = statSync(multi.sheetFile).size;
+    assert.ok(sheetSize > 1000, "the contact sheet must contain pixels, got " + sheetSize + " bytes");
+    assert.ok(!path.resolve(multi.sheetFile).includes(path.join("games", project.id)), "diagnostics never live inside the project");
+
+    // Diagnostics are evidence, not content: the revision and the shortlist stay untouched.
+    const afterCaptures = (await runtime.act(lease, { kind: "open", id: project.id })).project;
+    assert.equal(afterCaptures.checks.playtest.stale, false, "writing screenshots must not change the revision");
+
+    console.log("PASS captures land outside the project and several produce a contact sheet");
 
     // Closing the workshop takes the runner with it.
     runtime.close(lease);

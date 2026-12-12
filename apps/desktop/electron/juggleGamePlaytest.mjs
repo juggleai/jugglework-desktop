@@ -142,3 +142,32 @@ export function isBlank(stats) {
   return !stats || stats.variance < blankVariance;
 }
 
+/**
+ * A single capture is already a picture; two or more are only useful when they can be read side by
+ * side. The geometry is computed here so the runtime never guesses a page size to screenshot.
+ * Returns null when no contact sheet should be produced.
+ */
+export function sheetLayout(sizes) {
+  if (!Array.isArray(sizes) || sizes.length < 2) return null;
+  const usable = sizes.filter(size => size && size.width > 0 && size.height > 0);
+  if (usable.length < 2) return null;
+  const columns = usable.length <= 4 ? 2 : 3;
+  const rows = Math.ceil(usable.length / columns);
+  const cellWidth = 320;
+  const gutter = 8;
+  const caption = 20;
+  const tallest = Math.max(...usable.map(size => Math.round(cellWidth * size.height / size.width)));
+  const height = rows * (tallest + caption) + (rows + 1) * gutter;
+  return {
+    columns,
+    rows,
+    cellWidth,
+    cellHeight: tallest,
+    gutter,
+    caption,
+    width: columns * cellWidth + (columns + 1) * gutter,
+    height,
+  };
+}
+
+

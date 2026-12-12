@@ -13,6 +13,8 @@ const templatesRoot = path.join(moduleRoot, "templates");
 const rootName = "JuggleGame";
 const marker = ".jugglework-jugglegame-v1";
 const evidenceFile = ".jugglework-evidence.json";
+// Diagnostics sit beside the projects so they can never alter a revision or ship in an export.
+const diagnostics = { shots: 12, bytes: 12 * 1024 * 1024 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const states = new Set(["draft", "building", "ready", "failed"]);
 const maxFile = 16 * 1024 * 1024;
@@ -226,6 +228,37 @@ export async function createProjectStore(workspace) {
   }
 
   /**
+   * Playtest screenshots are evidence for a human, not part of the game. They live beside the
+   * projects, never inside one: writing them into the tree would change the revision the very
+   * conclusion is pinned to, and they must not reach an exported package.
+   */
+  async function writeDiagnostics(id, input) {
+    const shots = Array.isArray(input.screenshots) ? input.screenshots.slice(0, diagnostics.shots) : [];
+    const approved = shots.filter(shot => typeof shot?.data === "string" && shot.data.length > 0);
+    const sheet = typeof input.sheet === "string" && input.sheet.length > 0 && approved.length > 1 ? input.sheet : null;
+    const total = approved.reduce((sum, shot) => sum + shot.data.length, 0) + (sheet?.length ?? 0);
+    if (total > diagnostics.bytes) {
+      return { screenshots: [], sheet: null, directory: null, skipped: "诊断截图超过体积上限，未写入" };
+    }
+    if (!approved.length) return { screenshots: [], sheet: null, directory: null };
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const directory = path.join(root, "diagnostics", id, stamp);
+    await mkdir(directory, { recursive: true });
+    const written = [];
+    for (const [index, shot] of approved.entries()) {
+      const name = "shot-" + (index + 1) + ".png";
+      await writeFile(path.join(directory, name), Buffer.from(shot.data, "base64"));
+      written.push({ label: typeof shot.label === "string" ? shot.label.slice(0, 64) : name, file: path.join(directory, name) });
+    }
+    let sheetFile = null;
+    if (sheet) {
+      sheetFile = path.join(directory, "contact-sheet.png");
+      await writeFile(sheetFile, Buffer.from(sheet, "base64"));
+    }
+    return { screenshots: written, sheet: sheetFile, directory };
+  }
+
+  /**
    * Records what an automatic playtest observed for one revision. The conclusion is pinned to that
    * revision: a later edit makes it stale instead of silently upgrading it to "verified".
    */
@@ -238,6 +271,7 @@ export async function createProjectStore(workspace) {
     const warnings = Array.isArray(input.warnings) ? input.warnings : [];
     const ms = Number.isFinite(input.ms) ? Math.max(0, Math.round(input.ms)) : 0;
     const environment = input.environment && typeof input.environment === "object" ? input.environment : {};
+    const diagnostics = await writeDiagnostics(input.id, input);
     const entry = {
       ok: input.ok === true,
       // A conclusion for an older revision is stored as-is; readers see it as stale.
@@ -248,6 +282,9 @@ export async function createProjectStore(workspace) {
       environment,
       failures,
       warnings,
+      screenshots: diagnostics.screenshots.map(shot => shot.file),
+      sheet: diagnostics.sheet,
+      ...(diagnostics.skipped ? { skipped: diagnostics.skipped } : {}),
     };
     await writeEvidence(dir, { playtest: entry });
     return { project: (await metadata(input.id)).project, playtest: entry };
