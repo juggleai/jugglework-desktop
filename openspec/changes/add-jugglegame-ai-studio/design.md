@@ -135,6 +135,14 @@
 
 超过 2 MiB 的文件按 1 MiB 分块计算摘要，避免大素材整块进内存；未变文件按 `size + mtimeMs` 命中缓存，直接复用上次摘要。计数器（`revisions`/`files`/`hashed`/`cached`/`lastMs`）挂在服务句柄的 `metrics()` 上，便于验收时记录修订耗时而不污染 IPC 契约。已知取舍：缓存按进程生命周期累积、不淘汰，条目只是路径与摘要，单条体量可忽略；若后续工程数量级变化再引入上限。
 
+### 15. 工具桥复用同一服务模块（stdio 传输）
+
+Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复刻业务逻辑，而是让同一份 `service.mjs` 增加第二种传输：无 `parentPort` 时按行读写 stdin/stdout，一行一个 `{ id, input }` / `{ id, result | error }`。插件用 `JUGGLEWORK_NODE_RUNTIME` + `ELECTRON_RUN_AS_NODE` 拉起该文件，每个工作区一个常驻子进程，因此工具调用与界面写入进入同一队列、共用同一修订与见证；空闲 5 分钟回收，单次调用 30 秒超时。
+
+错误码在服务边界统一赋予（`GAME_REVISION_CONFLICT`/`GAME_NOT_FOUND`/`GAME_FILE_REJECTED` 等），直接抹掉 fs 的 `ENOENT` 之类原始码，插件与测试都按码断言而不匹配中文文案。
+
+工具白名单只含创作动作（列工程、读工程、读文件、写文件、改元数据、校验、改状态）。导出、试玩、封面依赖宿主沙箱与保存对话框，留给 7–9 章；发布、上传、社区、审计类能力不注册——不能调用的能力无法被诱导调用。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |

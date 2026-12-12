@@ -37,6 +37,36 @@ async function checkedDirectory(directory) {
   }
 }
 
+/**
+ * Stable codes for callers that must branch on the failure instead of matching prose.
+ * The message stays human readable; the code is what tests and the tool bridge assert on.
+ */
+const codeRules = [
+  [/^工程在服务之外被修改过/, "GAME_EXTERNAL_EDIT"],
+  [/^工程已被修改|^工程在导出过程中被修改|^项目已修改/, "GAME_REVISION_CONFLICT"],
+  [/^模板不存在/, "GAME_TEMPLATE_NOT_FOUND"],
+  [/^模板清单|^模板重复|^模板 id 无效|^模板缺少|^模板目录包含链接|^无法读取模板清单/, "GAME_MANIFEST_INVALID"],
+  [/^无效的游戏项目|^游戏卡片与项目目录不一致/, "GAME_NOT_FOUND"],
+  [/^无效的项目状态/, "GAME_STATUS_INVALID"],
+  [/^请先写下|^创意描述不得超过/, "GAME_BRIEF_INVALID"],
+  [/^请输入 1 至 100 字/, "GAME_TITLE_INVALID"],
+  [/^没有需要修改的元数据/, "GAME_INPUT_INVALID"],
+  [/^船速范围/, "GAME_TUNE_INVALID"],
+  [/^无效的会话标识/, "GAME_SESSION_INVALID"],
+  [/^导出前校验失败/, "GAME_NOT_READY"],
+  [/^工程超过|^预览资源超过/, "GAME_PROJECT_TOO_LARGE"],
+  [/^无法读取|^项目目录已移动|^项目文件读取期间|^项目包含链接/, "GAME_PROJECT_UNREADABLE"],
+  [/^无效的文件名|^没有需要写入|^单次最多写入|^单次写入不得超过|^单个文件不得超过|^请使用元数据接口|^不能删除项目元数据/, "GAME_FILE_REJECTED"],
+  [/^工作区已有同名 JuggleGame 目录/, "GAME_LEGACY_CONFLICT"],
+  [/^未知游戏操作/, "GAME_UNKNOWN_ACTION"],
+];
+
+export function gameErrorCode(message) {
+  if (typeof message !== "string") return "GAME_FAILED";
+  for (const [pattern, code] of codeRules) if (pattern.test(message)) return code;
+  return "GAME_FAILED";
+}
+
 async function readRegular(file, limit) {
   if (await realpath(file) !== file) throw new Error("无法读取链接文件");
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -206,6 +236,8 @@ export async function createProjectStore(workspace) {
   async function metadata(id) {
     if (!uuid.test(id)) throw new Error("无效的游戏项目");
     const dir = path.join(games, id);
+    // A missing directory is a missing project, not a filesystem error for callers to decode.
+    if (!await lstat(dir).catch(() => null)) throw new Error("无效的游戏项目");
     await checkedDirectory(dir);
     const bytes = await readRegular(path.join(dir, "game.json"), 256 * 1024);
     const card = JSON.parse(bytes);
@@ -355,6 +387,31 @@ export async function createProjectStore(workspace) {
     return (await metadata(input.id)).project;
   }
 
+  /** Edits the card's own fields; game.json stays the single metadata source. */
+  async function updateMeta(input) {
+    const { dir, project } = await metadata(input.id);
+    if (project.revision !== input.revision) throw new Error("项目已修改，请重新打开后再保存");
+    const next = {};
+    if (input.title !== undefined) {
+      if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 100) {
+        throw new Error("请输入 1 至 100 字的项目名称");
+      }
+      next.title = input.title.trim();
+    }
+    if (input.brief !== undefined) {
+      if (typeof input.brief !== "string") throw new Error("创意描述不得超过 " + briefLimit + " 字");
+      if (input.brief.length > briefLimit) throw new Error("创意描述不得超过 " + briefLimit + " 字");
+      next.brief = input.brief.trim();
+    }
+    if (!Object.keys(next).length) throw new Error("没有需要修改的元数据");
+    await updateCard(dir, (card, now) => {
+      Object.assign(card, next, { updatedAt: now });
+      if (next.title !== undefined) card.titleCustomized = true;
+    });
+    await recordWitness(dir);
+    return (await metadata(input.id)).project;
+  }
+
   function assertRevision(project, expected) {
     if (typeof expected !== "string" || project.revision !== expected) {
       throw new Error("工程已被修改（当前修订 " + project.revision.slice(0, 12) + "），请重新打开后再写入");
@@ -407,6 +464,22 @@ export async function createProjectStore(workspace) {
     if (status !== project.status) await updateCard(dir, (card, now) => { card.status = status; card.updatedAt = now; });
     await recordWitness(dir);
     return { project: (await metadata(input.id)).project };
+  }
+
+  /** Reads one playable file. Text is returned as-is; binary is base64 so it survives JSON. */
+  async function readProjectFile(input) {
+    const { dir, project } = await metadata(input.id);
+    const name = safeRelative(input.path);
+    if (isMetadata(name)) throw new Error("请使用元数据接口接收 game.json：" + name);
+    const target = path.join(dir, ...name.split("/"));
+    const info = await lstat(target).catch(() => null);
+    if (!info || !info.isFile()) throw new Error("无效的文件名：" + name);
+    const data = await readRegular(target, maxFile);
+    const text = data.toString("utf8");
+    const binary = text.includes("\u0000") || !Buffer.from(text, "utf8").equals(data);
+    return binary
+      ? { project, name, bytes: data.length, binary: true, base64: data.toString("base64") }
+      : { project, name, bytes: data.length, binary: false, text };
   }
 
   async function setStatus(input) {
@@ -509,10 +582,12 @@ export async function createProjectStore(workspace) {
     if (input.kind === "templates") {
       return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
     }
-    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind"].includes(input.kind)) {
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file"].includes(input.kind)) {
       throw new Error("未知游戏操作");
     }
     if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
+    if (input.kind === "meta") return { project: await updateMeta(input), projects: await list() };
+    if (input.kind === "file") return { ...(await readProjectFile(input)), projects: await list() };
     if (input.kind === "create") {
       const id = await create(input);
       const validation = await validate({ id });
@@ -539,7 +614,20 @@ export async function createProjectStore(workspace) {
     return { ...(await snapshot(input.id)), issues: validation.issues, projects: await list() };
   };
   handle.metrics = () => ({ ...metrics });
-  return handle;
+  // Every transport (IPC, stdio bridge) sees the same code, so callers branch on codes, not prose.
+  const coded = async function coded(input) {
+    try {
+      return await handle(input);
+    } catch (error) {
+      // Filesystem errors carry their own codes (ENOENT, EACCES); callers only see GAME_*.
+      if (typeof error.code !== "string" || !error.code.startsWith("GAME_")) {
+        error.code = gameErrorCode(error.message);
+      }
+      throw error;
+    }
+  };
+  coded.metrics = handle.metrics;
+  return coded;
 }
 
 /** Deletes a pre-rename project root; pre-rename projects are not carried over. */

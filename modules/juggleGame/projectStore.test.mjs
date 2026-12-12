@@ -471,3 +471,55 @@ test("a bound conversation survives a restart and never leaks across workspaces"
   await rm(first, { recursive: true, force: true });
   await rm(second, { recursive: true, force: true });
 });
+
+test("meta edits reuse the card, bump the revision and refresh the witness", async () => {
+  const { root, store, project } = await seeded();
+  const { project: renamed } = await store({
+    kind: "meta", id: project.id, revision: project.revision,
+    title: "  改名后的游戏  ", brief: "改一下创意",
+  });
+  assert.equal(renamed.title, "改名后的游戏");
+  assert.equal(renamed.brief, "改一下创意");
+  assert.notEqual(renamed.revision, project.revision);
+  assert.ok(!renamed.externalEdit);
+
+  const reopened = (await store({ kind: "open", id: project.id })).project;
+  assert.equal(reopened.title, "改名后的游戏");
+  assert.ok(!reopened.externalEdit);
+
+  await assert.rejects(
+    () => store({ kind: "meta", id: project.id, revision: project.revision, title: "旧修订" }),
+    error => error.code === "GAME_REVISION_CONFLICT",
+  );
+  await assert.rejects(
+    () => store({ kind: "meta", id: project.id, revision: renamed.revision }),
+    error => error.code === "GAME_INPUT_INVALID",
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
+test("every refusal carries a stable GAME_ code", async () => {
+  const { root, store, project } = await seeded();
+  const cases = [
+    [{ kind: "open", id: randomUUID() }, "GAME_NOT_FOUND"],
+    [{ kind: "open", id: "not-an-id" }, "GAME_NOT_FOUND"],
+    [{ kind: "remix", title: "标题", templateId: "no-such-template" }, "GAME_TEMPLATE_NOT_FOUND"],
+    [{ kind: "create", brief: "   " }, "GAME_BRIEF_INVALID"],
+    [{ kind: "status", id: project.id, status: "published" }, "GAME_STATUS_INVALID"],
+    [{ kind: "write", id: project.id, revision: project.revision, files: [{ name: "../escape.js", content: "x" }] }, "GAME_FILE_REJECTED"],
+    [{ kind: "write", id: project.id, revision: project.revision, files: [{ name: "game.json", content: "{}" }] }, "GAME_FILE_REJECTED"],
+    [{ kind: "write", id: project.id, revision: project.revision, files: [] }, "GAME_FILE_REJECTED"],
+    [{ kind: "bind", id: project.id, revision: project.revision, sessionId: "bad id" }, "GAME_SESSION_INVALID"],
+    [{ kind: "publish" }, "GAME_UNKNOWN_ACTION"],
+  ];
+  for (const [input, code] of cases) {
+    await assert.rejects(
+      () => store(input),
+      error => {
+        assert.equal(error.code, code, input.kind + " -> " + error.message);
+        return true;
+      },
+    );
+  }
+  await rm(root, { recursive: true, force: true });
+});

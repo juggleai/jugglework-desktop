@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { expect, test } from "bun:test";
-import { juggleGameChatContext } from "../src/react-app/shell/juggleGameHandoff";
+import { juggleGameChatContext, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
 
 const base = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -48,13 +48,21 @@ test("long briefs are clipped", () => {
   expect(line.length <= "brief: ".length + 801).toBe(true);
 });
 
-test("tools and skills appear only when the session really has them", () => {
+test("the registered tool set is advertised by default, and only it", () => {
   const bare = juggleGameChatContext(base) ?? "";
-  expect(bare).not.toContain("game tools available");
-  expect(bare).not.toContain("authoring skills to follow");
+  for (const name of juggleGameToolNames) expect(bare).toContain(name);
+  // Nothing that ships, publishes or audits a game may appear here.
+  expect(bare).not.toMatch(/publish|upload|community|audit/);
+  expect(bare).not.toContain("OpenGame");
+
+  // A build without the bridge passes an empty list and advertises no writing advice.
+  const withoutBridge = juggleGameChatContext(base, { tools: [] }) ?? "";
+  expect(withoutBridge).not.toContain("game tools available");
+  expect(withoutBridge).not.toContain("jugglegame_write_files");
 
   const withRefs = juggleGameChatContext(base, { tools: ["jugglegame_validate"], skills: ["jugglegame-authoring"] }) ?? "";
   expect(withRefs).toContain("game tools available in this session: jugglegame_validate");
+  expect(withRefs).not.toContain("jugglegame_list_games");
   expect(withRefs).toContain("authoring skills to follow: jugglegame-authoring");
 });
 

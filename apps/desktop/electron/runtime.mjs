@@ -1139,11 +1139,16 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
       : path.resolve(__runtimeDir, "..", "resources", "skills", "public-skills", "presentation-generator", "generate-presentation.mjs");
+    // The agent tool bridge spawns this exact bundle; agents never choose a path.
+    const trustedJuggleGameService = app.isPackaged
+      ? path.join(process.resourcesPath, "juggleGame", "service.mjs")
+      : path.resolve(__runtimeDir, "..", "resources", "juggleGame", "service.mjs");
     const serverEnv = await buildChildEnv({
       // The OpenCode plugin accepts only a fixed alias and resolves it through
       // these host-owned absolute paths. User PATH contents are never required.
       JUGGLEWORK_NODE_RUNTIME: process.execPath,
       JUGGLEWORK_PRESENTATION_GENERATOR: trustedPresentationGenerator,
+      JUGGLEWORK_JUGGLEGAME_SERVICE: trustedJuggleGameService,
     });
     Object.assign(process.env, serverEnv);
 

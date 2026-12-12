@@ -12,6 +12,7 @@ export const EXPECTED_OPENCODE_PLUGIN_BUNDLES = [
   "jugglework-extensions-preview.js",
   "jugglework-goal.js",
   "jugglework-mcp-workspace-policy.js",
+  "jugglework-jugglegame.js",
   "jugglework-office-attachments.js",
   "jugglework-safe-grep.js",
   "jugglework-screenshot-history.js",

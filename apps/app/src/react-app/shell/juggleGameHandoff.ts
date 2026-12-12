@@ -15,6 +15,21 @@ export type JuggleGameChatProject = {
 
 export type JuggleGameReferences = { tools?: string[]; skills?: string[] };
 
+/**
+ * The tools the workshop bridge registers. A tool that is not in this list does not exist,
+ * so the handoff never advertises publishing, uploading or community capabilities.
+ * Kept in step with apps/server/src/opencode-plugins/jugglework-jugglegame.ts.
+ */
+export const juggleGameToolNames = [
+  "jugglegame_list_games",
+  "jugglegame_get_game",
+  "jugglegame_read_file",
+  "jugglegame_write_files",
+  "jugglegame_update_meta",
+  "jugglegame_validate",
+  "jugglegame_set_status",
+];
+
 const handoffBriefLimit = 800;
 
 /**
@@ -46,7 +61,12 @@ export function juggleGameChatContext(
   lines.push(playtest
     ? `last automatic playtest: ${playtest.ok ? "passed" : "failed"}${playtest.stale ? " (stale, re-run playtest)" : ""}`
     : "last automatic playtest: not run for this revision");
-  if (references.tools?.length) lines.push("game tools available in this session: " + references.tools.join(", "));
+  // The registered tool set is the default: the handoff never advertises a tool that cannot run.
+  const tools = references.tools ?? juggleGameToolNames;
+  if (tools.length) {
+    lines.push("game tools available in this session: " + tools.join(", "));
+    lines.push("Write through jugglegame_write_files with the revision from jugglegame_get_game; a stale revision is rejected rather than overwriting. Validate after every change and only then set the status to ready.");
+  }
   if (references.skills?.length) lines.push("authoring skills to follow: " + references.skills.join(", "));
   lines.push("Files live under this workspace's JuggleGame/games/<projectId>/ directory; index.html is the entry and game.json is metadata that only the workshop edits. Quote the revision when reporting changes.");
   return lines.join("\n");

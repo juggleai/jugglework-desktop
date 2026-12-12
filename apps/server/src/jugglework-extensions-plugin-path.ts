@@ -32,6 +32,7 @@ export const juggleworkExtensionsPreviewPluginPath = () => juggleworkPluginPath(
 export const juggleworkCapabilitiesKnowledgePluginPath = () => juggleworkPluginPath("jugglework-capabilities-knowledge");
 export const juggleworkAnthropicAdaptiveThinkingPluginPath = () => juggleworkPluginPath("jugglework-anthropic-adaptive-thinking");
 export const juggleworkAnthropicToolSchemaPluginPath = () => juggleworkPluginPath("jugglework-anthropic-tool-schema");
+export const juggleworkJuggleGamePluginPath = () => juggleworkPluginPath("jugglework-jugglegame");
 export const juggleworkOfficeAttachmentsPluginPath = () => juggleworkPluginPath("jugglework-office-attachments");
 export const juggleworkSafeGrepPluginPath = () => juggleworkPluginPath("jugglework-safe-grep");
 export const juggleworkContextOverflowPluginPath = () => juggleworkPluginPath("jugglework-context-overflow");
