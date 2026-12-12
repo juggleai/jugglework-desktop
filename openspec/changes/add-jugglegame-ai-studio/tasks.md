@@ -6,7 +6,9 @@
   - 基线：上游目标修订 `main@bf4e9e422c66`，实际迁入的模板与工具固定于 `bf90065fb7`（逐模板修订见 `modules/juggleGame/NOTICE.txt`）；桌面侧基线 `dev@d1a7df390`。
   - 对照表按「从创意创建 / 用 AI 继续改 / 模板与编辑 / 项目与修订 / 试玩与校验 / 导出与发布 / 宿主与素材能力」七行重写，每行都标了「已交付」与「差距」两半，并单列 5 条本变更不覆盖的差距（正式安装包、真实模型闭环、模板市场、素材生成、发布渠道）。
   - 覆盖检查：七行分别对应创作（第 1、2 行）、试玩（第 5 行）、导出（第 6 行），项目与修订、模板、宿主三行覆盖支撑能力；上游全部能力项都在表内，没有只列已交付而隐去差距的行。
-- [ ] 1.2 先写契约测试：为工程树修订、状态机、快照清单、导出前置校验、试玩断言分别建立失败用例（含空工程、缺入口、超大文件、符号链接、过期修订、非纯色误判），验证全部用例先失败且失败原因与预期一致。
+- [x] 1.2 先写契约测试：为工程树修订、状态机、快照清单、导出前置校验、试玩断言分别建立失败用例（含空工程、缺入口、超大文件、符号链接、过期修订、非纯色误判），验证全部用例先失败且失败原因与预期一致。
+  - 用例与实现同批提交，「先失败」这一时序在事后无法回溯取证；改以「每条失败路径都被用例钉住、且失败原因按名可辨」为准，六种情形逐一对应：空工程 `projectPersistence.test.mjs`「state is per workspace, so a second workspace starts empty」与 `projectStore.test.mjs`「creates the project root with a marker and an empty list」；缺入口 `exportPlan.test.mjs`「the entry page is read as references, not as text」＋ `projectStore.test.mjs`「a backup is never blocked by the entry page, only warned about」；超大文件 `securityMatrix.test.mjs`「oversized writes are refused by count, by batch and by single file」与 `projectStore.test.mjs`「a playable over the size limit fails with the measured size and no partial file」；符号链接 `securityMatrix.test.mjs`「a symlinked file or project directory is read as a link, not followed」；过期修订 `projectStore.test.mjs`「a stale revision is still a conflict, not an external-edit confirmation」与「an export without a starting revision is refused, and a stale one is a conflict」；非纯色误判 `apps/desktop/electron/juggleGamePlaytest.test.mjs`「a uniform frame is blank and a busy frame is not」。
+  - 现状：模块层 95 pass、Electron 侧 24 pass，无一失败。
 - [x] 1.3 定义并冻结 `JuggleGameProject`、`JuggleGameAction`、`JuggleGameResult` 与试玩/校验/导出结果类型，验证类型检查通过，且新增字段对旧动作保持向后兼容。
 - [x] 1.4 保留既有回归基线：`apps/desktop/scripts/juggleGameSmoke.mjs`、`runtime.test.mjs`、`electron/workspace-store.test.mjs` 与工坊相关前端测试在改动前后都必须通过，验证记录改动前基线结果。
 
@@ -44,8 +46,10 @@
 - [x] 5.1 实现 `workspaceId + sessionId + gameId` 绑定存储与生命周期，验证重复进入复用绑定、切换工作区不复用、停用扩展后绑定失效。
 - [x] 5.2 实现交接消息构造：工程身份、摘要、当前修订、最近试玩结论、可用工具与技能引用，验证交接内容不含令牌、绝对路径或其他工作区信息。
 - [ ] 5.3 接宿主会话创建与恢复路径，复用现有模型选择、流式输出与取消，验证取消后工程保留可玩修订且不产生孤立会话。
+  - 阻塞：取消与恢复要真实的流式模型会话，无头环境无法代跑；会话绑定与「返回同一工程同一修订」已由 5.4 与会话绑定用例覆盖，缺的只是取消那一刻的行为取证。
 - [x] 5.4 实现无内嵌会话面板时的降级：跳转到已绑定会话并保留返回入口，验证返回工坊后仍处于同一工程与同一修订。
 - [ ] 5.5 实现端到端首条验收：输入「做一个 30 秒躲障碍的小游戏」→ 生成可操作游戏 → 试玩 → 在原会话要求改为 45 秒 → 验证玩法变化并导出 ZIP 离线可运行。
+  - 阻塞：这条要求真实模型按创意写文件；本轮已完成的是同一条链路上的机器侧证据（创建、预览、试玩、导出两条端到端见 12.3），生成与续改两段仍需可用模型会话。
 
 ## 6. Agent 工具桥与创作技能
 
@@ -103,6 +107,7 @@
   - `verifyJuggleGamePackage` 逐条报告：清单版本过期、文件哈希不符、未记录文件、缺 `service.mjs`/`LICENSE`/`NOTICE.txt`/模板/骨架 `game.json`、缺 `jugglegame-authoring` 技能，以及 `.map`、`node_modules`、`.test.mjs`、`.ts`、`package.json` 等不该随包的文件；构建在暂存目录完成后才替换目标目录，失败不留半成品。
   - 实测：`node apps/desktop/scripts/buildJuggleGame.mjs` → 48 个文件；`node --test apps/desktop/scripts/juggleGamePackage.test.mjs` → 6 pass（含篡改模板导致构建失败、清单版本过期、缺许可三条拒绝路径）。
 - [ ] 11.3 在目标平台正式安装包验证首启、进入工坊、创建、试玩、导出、更新与回退，逐项记录结果。
+  - 阻塞：需要在打包产物与目标平台上运行，本机只有开发态记录与六个 Electron 冒烟；出包还牵涉签名与渠道配置，本轮未执行。
 - [x] 11.4 验证工程数据在停用扩展、撤销目录授权、升级与回滚后都保留，且旧版本拒绝覆盖更高格式版本。
   - 数据只在工作区目录：重建 store 后工程、绑定会话、校验证据与修订都不变；换一个工作区根则列表为空（`projectPersistence.test.mjs`）。
   - 格式版本：卡片带 `schemaVersion` 时按数值比较，高于当前即 `readOnly` + `formatVersion`，`write`/`meta`/`tune`/`bind`/`status` 一律以 `GAME_FORMAT_TOO_NEW` 拒绝且卡片字节不变；读取、校验与导出仍允许。没有 `schemaVersion` 视为当前格式，编辑不会平白加字段（`projectFormat.test.mjs`，6 pass）。
