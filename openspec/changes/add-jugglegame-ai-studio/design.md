@@ -209,6 +209,18 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 封面按目标比例单独开窗（横屏 1280×720、竖屏 720×1280）再裁切，避免从 16:9 画面里「造」出竖屏像素；纯色帧在**写入之前**就拒绝（`GAME_COVER_BLANK`，附方差），所以「纯色不写入元数据」不是写完之后再清理，而是根本没有字节产生。未离开加载态或关键资源失败的页面报 `GAME_COVER_UNREADY`——截一张转圈的加载图当封面比没有封面更糟。
 
+### 23. Agent 的观测走本机回环通道，按路径认领工作区
+
+试玩、模拟、封面都要渲染器，而渲染器在 Electron 主进程里；Agent 插件只连得到 `service.mjs`（`projectStore`）。所以观测另走一条已经存在的通道：`ui-control-server.mjs` 新增 `POST /jugglegame/request`，与 `/office/selection`、`/native-actions/request` 同一套 Bearer 令牌与发现文件（`JUGGLEWORK_UI_CONTROL_DISCOVERY`）。
+
+**认领按工作区路径，不按 id**。插件只知道 `context.worktree`；让它传 id 意味着它得猜一个自己从未见过的标识，而猜错就可能指到别人打开的工作区。`workspaceIdForRoot()` 只接受绝对路径、只匹配 `workspaceType === "local"` 且解析后相等的条目，其余一律 `GAME_WORKSPACE_UNAVAILABLE`。
+
+**租约复用而不是新开**：若这个人正在看同一个工作区，直接用它现有的 lease，预览不闪；否则临时开一个 lease，结束时关掉并把原先的工作区（含原 lease）重新打开——一次 Agent 观测不该把别人的画面拆掉。
+
+这一路上抓到一个真 bug：`open()` 会用同一个 lease 重开工作区，而旧子进程的 `exit` 监听器当时只比对 lease，于是「恢复上一个工作区」会被正在退场的旧子进程反手关掉。现在三处生命周期监听（子进程 `exit`/`error`、渲染器 `render-process-gone`）都改为比对 **ctx 身份**，冒烟里「切到别的工坊→Agent 观测→切回」这条路径专门守着它。
+
+Agent 发起的试玩在证据里记为 `via: "auto"`：没有人看着这局，就不能借用「人类试玩」的可信度。工具结果只回标签、尺寸、路径与结论，截图字节和封面 PNG 留在工坊里。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |

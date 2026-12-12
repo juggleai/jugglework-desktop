@@ -16,7 +16,11 @@ conversation and nothing else.
 2. `jugglegame_read_file` for the files you intend to change.
 3. `jugglegame_write_files` with `expectedRevision` set to that revision.
 4. `jugglegame_validate` and fix every blocking issue.
-5. `jugglegame_set_status` to `ready` only after validation passes for the current revision.
+5. `jugglegame_playtest` after any change that affects what a player sees or does; add
+   `jugglegame_simulate` when the project ships `logic.js`, and `jugglegame_capture_cover` once the
+   frame is worth showing.
+6. `jugglegame_set_status` to `ready` only after validation passes for the current revision and the
+   playtest for that revision did not fail.
 
 A stale revision returns `GAME_REVISION_CONFLICT`: re-read the card and reapply the change. Never
 retry with a guessed revision.
@@ -48,6 +52,20 @@ and finite state (no `NaN`, no console errors). Automatic playtest runs it on th
 page: a missing hook, a malformed result or a failing assertion fails that run by assertion name,
 so an unnamed "looks fine" is not evidence. `getState()` and `sendAction()` keep their existing
 shape.
+
+Three tools observe the game, and they answer three different questions:
+
+- `jugglegame_playtest` — does the page render and respond? Give it input steps
+  (`{type:"key",key:"Space"}`, `{type:"mouse",x,y}`, `{type:"wait",ms:400}`) and it reports the
+  self-tests, screenshots, failures and warnings for one revision.
+- `jugglegame_simulate` — do the rules terminate, and who wins by `tick`? Needs `logic.js`; a
+  project without one is refused with `GAME_LOGIC_UNAVAILABLE`, so playtest that instead. A pass
+  here is rules evidence only, never a claim about pixels or input.
+- `jugglegame_capture_cover` — is there something worth showing? 16:9 landscape or 9:16 portrait,
+  refused when the frame is a flat colour or still loading.
+
+Report them as three results, never as one "the game works". A passing simulation plus a failing
+playtest means the rules are sound and the build is not.
 
 ## Reporting back
 

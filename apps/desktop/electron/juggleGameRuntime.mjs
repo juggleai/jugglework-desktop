@@ -12,6 +12,7 @@ import {
 import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 import { normalizeSimulation } from "./juggleGameSimulation.mjs";
 import { normalizeCover, coverCrop } from "./juggleGameCover.mjs";
+import { observationAction, observationProjectId } from "./juggleGameHost.mjs";
 
 const simulationTimeoutMs = 15_000;
 
@@ -108,6 +109,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     ctx.bounds = rect;
     const win = getWindow();
     if (!win || !ctx.view) return;
+    // The host window can be torn down while a run is in flight; laying out is best effort.
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
     if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) {
       ctx.view.setVisible(false);
       return;
@@ -160,9 +163,12 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     view.webContents.on("will-navigate", e => e.preventDefault());
     view.webContents.on("will-frame-navigate", e => e.preventDefault());
-    view.webContents.on("render-process-gone", () => close(ctx.lease));
+    view.webContents.on("render-process-gone", () => { if (current === ctx) close(ctx.lease); });
     view.setVisible(false);
-    getWindow().contentView.addChildView(view);
+    // The host window can already be gone while the workshop is still running its checks; the view
+    // then stays detached instead of taking the whole session down with a throw.
+    const win = getWindow();
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.contentView.addChildView(view);
   }
 
   /**
@@ -190,7 +196,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", event => event.preventDefault());
     contents.on("will-frame-navigate", event => event.preventDefault());
-    contents.on("render-process-gone", () => close(ctx.lease));
+    contents.on("render-process-gone", () => { if (current === ctx) close(ctx.lease); });
     return runner;
   }
 
@@ -208,8 +214,10 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         serviceName: "JuggleWork JuggleGame", env: {}, stdio: "ignore",
       });
       ctx.child = child;
-      child.on("exit", () => close(lease));
-      child.on("error", () => close(lease));
+      // Identity, not lease: a reopened workspace reuses its lease, and a dying child from the
+      // previous open must not close the context that replaced it.
+      child.on("exit", () => { if (current === ctx) close(ctx.lease); });
+      child.on("error", () => { if (current === ctx) close(ctx.lease); });
       child.on("message", ({ id, result, error }) => {
         const pending = ctx.requests.get(id);
         if (!pending) return;
@@ -673,6 +681,44 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     }
   }
 
+  /**
+   * An agent has no workshop window, but it still needs the same sandbox. If this workspace is
+   * already open, its lease is reused so the agent never disturbs the preview a person is looking
+   * at; otherwise a temporary lease runs the work and the previous workspace is put back.
+   */
+  const actions = { playtest, simulate, cover };
+
+  async function runIn(workspaceId, action, input) {
+    const run = actions[observationAction(action)];
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) {
+      const missing = new Error("无法确定这次观测属于哪个工作区");
+      missing.code = "GAME_WORKSPACE_UNAVAILABLE";
+      throw missing;
+    }
+    const projectId = observationProjectId(input);
+    const { projectId: _ignored, ...observation } = input ?? {};
+    const observe = async lease => {
+      // Opening the project is what pins the observation to a revision and pulls fresh bytes.
+      await act(lease, { kind: "open", id: projectId });
+      return await run(lease, observation);
+    };
+    const already = current && current.workspaceId === workspaceId ? current : null;
+    if (already) return await observe(already.lease);
+    const previous = current ? { workspaceId: current.workspaceId, lease: current.lease } : null;
+    const lease = randomUUID();
+    try {
+      // Opening this workspace closes whatever was open, so the restore below is not optional.
+      await open(workspaceId, lease);
+      return await observe(lease);
+    } finally {
+      if (current?.lease === lease) close();
+      // A failed observation must not leave someone else's preview torn down.
+      if (previous && current?.lease !== previous.lease) {
+        await open(previous.workspaceId, previous.lease).catch(() => {});
+      }
+    }
+  }
+
   async function act(lease, input) {
     const ctx = current;
     if (!ctx || ctx.lease !== lease) throw unavailable();
@@ -724,5 +770,5 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       return { projects, project, legacyDirectory, issues, templates };
     } finally { ctx.busy = false; }
   }
-  return { open, act, close, layout, playtest, simulate, cover, forget: id => { if (current?.workspaceId === id) close(); } };
+  return { open, act, close, layout, playtest, simulate, cover, runIn, forget: id => { if (current?.workspaceId === id) close(); } };
 }

@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
@@ -48,6 +48,26 @@ const bridges = new Map<string, Bridge>();
 let sequence = 0;
 
 const metadata = z.object({ id: z.string().trim().min(1) });
+
+const playtestArgs = metadata.extend({
+  actions: z.array(z.record(z.string(), z.unknown())).max(40).optional()
+    .describe("Scripted input, in order: {type:'wait',ms}, {type:'mouse',x,y}, {type:'key',key,durationMs}, {type:'screenshot',label}, {type:'frames',count}, {type:'dispatch',event}."),
+  selfTests: z.boolean().optional().describe("Run window.__omGame.runSelfTests() first. Defaults to true; only false skips it."),
+  waitForReadyMs: z.number().int().min(0).max(30_000).optional(),
+});
+
+const simulateArgs = metadata.extend({
+  scripts: z.union([z.enum(["idle", "reference"]), z.array(z.record(z.string(), z.unknown())).max(400)]).optional()
+    .describe("'reference' plays the module's own route, 'idle' lets the game run untouched, or give steps like {fromTick,toTick,action}."),
+  players: z.number().int().min(1).max(4).optional(),
+  maxTicks: z.number().int().min(1).max(20_000).optional(),
+});
+
+const coverArgs = metadata.extend({
+  orientation: z.enum(["landscape", "portrait"]).optional().describe("landscape is 16:9, portrait is 9:16. Defaults to landscape."),
+  width: z.number().int().min(240).max(2160).optional(),
+  height: z.number().int().min(240).max(2160).optional(),
+});
 
 const readFileArgs = metadata.extend({
   path: z.string().trim().min(1).describe("Path relative to the game project root, for example index.html."),
@@ -180,8 +200,75 @@ function request(root: string, input: Record<string, unknown>): Promise<unknown>
   });
 }
 
-/** Resolves the workspace the call belongs to and refuses before reading anything. */
-async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+type DesktopObservation = "playtest" | "simulate" | "cover";
+
+const DESKTOP_TIMEOUT_MS = 120_000;
+
+/**
+ * Rendering lives in the desktop app, not in this process: a playtest, a rules simulation and a
+ * cover all need the sandboxed renderer. The call travels over the loopback control channel the
+ * app already exposes, keyed by the workspace path this session is bound to.
+ */
+async function observe(root: string, action: DesktopObservation, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const discovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY?.trim();
+  if (!discovery) {
+    throw Object.assign(new Error("观测游戏需要桌面端在运行：请先打开 JuggleWork 的游戏工坊"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  }
+  let bridge: { baseUrl?: unknown; token?: unknown };
+  try {
+    bridge = JSON.parse(await readFile(discovery, "utf8"));
+  } catch {
+    throw Object.assign(new Error("桌面端控制通道的发现文件不可读"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  }
+  if (typeof bridge.baseUrl !== "string" || typeof bridge.token !== "string") {
+    throw Object.assign(new Error("桌面端控制通道不可用"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${bridge.baseUrl}/jugglegame/request`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${bridge.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ root, action, input }),
+      signal: AbortSignal.timeout(DESKTOP_TIMEOUT_MS),
+    });
+  } catch {
+    throw Object.assign(new Error("桌面端没有回答这次观测请求"), { code: "GAME_TIMEOUT" });
+  }
+  const body = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; code?: string; result?: Record<string, unknown> };
+  if (!response.ok || body.ok !== true) {
+    throw Object.assign(new Error(body.error ?? "桌面端拒绝了这次观测请求"), { code: body.code ?? "GAME_FAILED" });
+  }
+  return body.result ?? {};
+}
+
+/** Screenshot bytes are for the UI; a tool result keeps the labels and paths, not the pixels. */
+function compactObservation(result: Record<string, unknown>): Record<string, unknown> {
+  const shots = Array.isArray(result.screenshots) ? result.screenshots : [];
+  const timeline = Array.isArray(result.timeline) ? result.timeline : undefined;
+  return {
+    ok: result.ok !== false,
+    ...(result.verified === false ? { verified: false } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
+    revision: result.revision,
+    ...(result.recorded === false ? { recorded: false } : {}),
+    ...(typeof result.ms === "number" ? { ms: result.ms } : {}),
+    ...(result.orientation ? { orientation: result.orientation } : {}),
+    ...(result.size ? { size: result.size } : {}),
+    ...(result.file ? { file: result.file } : {}),
+    ...(typeof result.tick === "number" ? { tick: result.tick } : {}),
+    ...(typeof result.over === "boolean" ? { over: result.over } : {}),
+    ...(Array.isArray(result.winners) ? { winners: result.winners } : {}),
+    ...(timeline ? { timeline: timeline.slice(0, 20), timelineTruncated: timeline.length > 20 } : {}),
+    ...(result.selfTests ? { selfTests: result.selfTests } : {}),
+    ...(Array.isArray(result.failures) && result.failures.length ? { failures: result.failures } : {}),
+    ...(Array.isArray(result.warnings) && result.warnings.length ? { warnings: result.warnings } : {}),
+    ...(shots.length ? { screenshots: shots.map(shot => ({ label: (shot as { label?: unknown }).label, size: (shot as { size?: unknown }).size })) } : {}),
+    ...(result.files ? { files: result.files } : {}),
+    ...(result.sheetFile ? { sheetFile: result.sheetFile } : {}),
+  };
+}
+
+/** Resolves the workspace the call belongs to and refuses before reading anything. */async function workspaceRoot(context: OpenCodeContext): Promise<string> {
   const base = context.worktree?.trim() || context.directory?.trim();
   if (!base) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   let root: string;
@@ -346,6 +433,57 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
           return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, { kind: "validate", id: args.id }) as { ok?: unknown; issues?: unknown; revision?: unknown };
             return JSON.stringify({ ok: result.ok === true, revision: result.revision, issues: result.issues ?? [] }, null, 2);
+          });
+        },
+      },
+
+      jugglegame_playtest: {
+        description: "Play the current revision in the workshop's sandbox and report what was observed: self-tests, screenshots, warnings and failures. A blank screen, missing asset, dead input or a missing self-test hook fails the run by name. Use it after changing how the game plays; it never proves the rules are correct, only that the page renders and responds.",
+        args: playtestArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = playtestArgs.parse(rawArgs);
+          return runBound(executeContext, args.id, async (root) => {
+            const result = await observe(root, "playtest", {
+              projectId: args.id,
+              ...(args.actions ? { actions: args.actions } : {}),
+              ...(args.selfTests === false ? { selfTests: false } : {}),
+              ...(args.waitForReadyMs !== undefined ? { waitForReadyMs: args.waitForReadyMs } : {}),
+            });
+            return JSON.stringify(compactObservation(result), null, 2);
+          });
+        },
+      },
+
+      jugglegame_simulate: {
+        description: "Simulate logic.js in the sandbox and report whether the rules reach an ending, who wins and at which tick. This is rules evidence only: it says nothing about rendering or input, so pair it with jugglegame_playtest. Projects without logic.js are refused with GAME_LOGIC_UNAVAILABLE.",
+        args: simulateArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = simulateArgs.parse(rawArgs);
+          return runBound(executeContext, args.id, async (root) => {
+            const result = await observe(root, "simulate", {
+              projectId: args.id,
+              ...(args.scripts !== undefined ? { scripts: args.scripts } : {}),
+              ...(args.players !== undefined ? { players: args.players } : {}),
+              ...(args.maxTicks !== undefined ? { maxTicks: args.maxTicks } : {}),
+            });
+            return JSON.stringify(compactObservation(result), null, 2);
+          });
+        },
+      },
+
+      jugglegame_capture_cover: {
+        description: "Capture the current revision's frame as storefront cover art: 16:9 landscape or 9:16 portrait. A flat colour or a page that never finished loading is refused, so a cover always shows something. The image is written outside the project and registered on the card.",
+        args: coverArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = coverArgs.parse(rawArgs);
+          return runBound(executeContext, args.id, async (root) => {
+            const result = await observe(root, "cover", {
+              projectId: args.id,
+              ...(args.orientation ? { orientation: args.orientation } : {}),
+              ...(args.width !== undefined ? { width: args.width } : {}),
+              ...(args.height !== undefined ? { height: args.height } : {}),
+            });
+            return JSON.stringify(compactObservation(result), null, 2);
           });
         },
       },

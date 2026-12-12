@@ -133,6 +133,7 @@ async function run() {
     runtime.close(scaffoldLease);
     console.log("PASS JuggleGame workspace isolation, remix, sandbox, gameplay, keyboard pause, revision conflict, offline ZIP playback, restart, second template and 2D scaffold");
   } catch (error) { console.error(error); process.exitCode = 1; }
-  finally { runtime.close(); win.destroy(); await rm(dir, { recursive: true, force: true, maxRetries: 4 }); app.exit(process.exitCode ?? 0); }
+  // A locked profile file is teardown noise, not a failed run: the assertions already decided.
+  finally { runtime.close(); win.destroy(); await rm(dir, { recursive: true, force: true, maxRetries: 4 }).catch(() => {}); app.exit(process.exitCode ?? 0); }
 }
 void run().catch(error => { console.error(error); app.exit(1); });

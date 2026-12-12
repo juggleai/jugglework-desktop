@@ -15,6 +15,9 @@ const registered = new Set([
   "jugglegame_write_files",
   "jugglegame_update_meta",
   "jugglegame_validate",
+  "jugglegame_playtest",
+  "jugglegame_simulate",
+  "jugglegame_capture_cover",
   "jugglegame_set_status",
 ]);
 

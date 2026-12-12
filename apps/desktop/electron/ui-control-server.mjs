@@ -11,7 +11,7 @@ import path from "node:path";
 import { app } from "electron";
 
 /** 创建本机控制服务；保存确认发送到文档所属原生页面，不激活窗口。 */
-export function createUiControlServer({ appName, appIdentifier, getWindow, prepareOfficeSave, cloudDocsRequest, nativeActionsRequest, readOfficeSelection, readOfficeText }) {
+export function createUiControlServer({ appName, appIdentifier, getWindow, prepareOfficeSave, cloudDocsRequest, nativeActionsRequest, readOfficeSelection, readOfficeText, juggleGameRequest }) {
   let uiControlServer = null;
   let uiControlDiscoveryPath = null;
   const uiControlToken = randomBytes(32).toString("hex");
@@ -154,6 +154,24 @@ export function createUiControlServer({ appName, appIdentifier, getWindow, prepa
           } catch (error) {
             // TIPS: 结构化错误码原样回给 Server，方便区分"无结果"和"无法查询"。
             sendJsonResponse(response, 200, { ok: false, code: typeof error?.code === "string" ? error.code : "native_action_failed", error: error instanceof Error ? error.message : String(error) });
+          }
+          return;
+        }
+        if (request.method === "POST" && url.pathname === "/jugglegame/request") {
+          if (!juggleGameRequest) {
+            sendJsonResponse(response, 200, { ok: false, code: "GAME_WORKSPACE_UNAVAILABLE", error: "游戏工坊通道不可用" });
+            return;
+          }
+          try {
+            const result = await juggleGameRequest(await readJsonRequestBody(request));
+            sendJsonResponse(response, 200, { ok: true, result });
+          } catch (error) {
+            // The error code is the contract: GAME_* series travels verbatim so a tool can report it.
+            sendJsonResponse(response, 200, {
+              ok: false,
+              code: typeof error?.code === "string" ? error.code : "GAME_FAILED",
+              error: error instanceof Error ? error.message : String(error),
+            });
           }
           return;
         }

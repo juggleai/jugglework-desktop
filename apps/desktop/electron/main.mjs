@@ -21,6 +21,7 @@ import { createCloudDocsApi } from "./cloud-docs-api.mjs";
 import { createNativeActionsApi } from "./native-actions-api.mjs";
 import "./socket-tos-compat.mjs";
 import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
+import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -231,6 +232,7 @@ const uiControlServer = createUiControlServer({
   prepareOfficeSave: (document) => officePanel.prepareSave(document),
   readOfficeSelection: (document) => officePanel.readSelection(document),
   readOfficeText: (document) => officePanel.readText(document),
+  juggleGameRequest: (input) => juggleGameHostRequest(input),
 });
 
 // Terminal state is owned by the host, never by a mounted renderer view.
@@ -1626,6 +1628,19 @@ function assertJuggleGameHost(event) {
     throw new Error("仅主窗口可访问游戏工坊");
   }
 }
+
+/**
+ * Agent-side observation requests arrive over the loopback control channel, keyed by workspace
+ * path rather than id: the plugin already knows the workspace it is bound to, and an id it
+ * guessed could belong to a workspace the person never opened.
+ */
+async function juggleGameHostRequest(input) {
+  const action = observationAction(input?.action);
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const workspaceId = workspaceIdForRoot(workspaces, input?.root);
+  return await juggleGameRuntime.runIn(workspaceId, action, input?.input ?? {});
+}
+
 const runtimeIpcHandlers = createRuntimeIpcHandlers(runtimeManager);
 const fileHostClient = createManagedRuntimeClient({
   getAccess: () => runtimeManager.managedServerAccess(),

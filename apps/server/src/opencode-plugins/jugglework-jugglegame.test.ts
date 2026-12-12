@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,10 +63,13 @@ describe("JuggleWork JuggleGame plugin", () => {
   test("exposes exactly the authoring tools and nothing that ships or publishes", async () => {
     const exposed = Object.keys(await tools()).sort();
     expect(exposed).toEqual([
+      "jugglegame_capture_cover",
       "jugglegame_get_game",
       "jugglegame_list_games",
+      "jugglegame_playtest",
       "jugglegame_read_file",
       "jugglegame_set_status",
+      "jugglegame_simulate",
       "jugglegame_update_meta",
       "jugglegame_validate",
       "jugglegame_write_files",
@@ -288,6 +292,133 @@ describe("JuggleWork JuggleGame plugin", () => {
       expect(unrelated.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
     } finally {
       await rm(empty, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("observation tools", () => {
+  test("refuse without a desktop bridge instead of pretending to observe", async () => {
+    const root = await workspace();
+    const project = await seeded(root);
+    delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+    const { jugglegame_playtest } = await tools();
+    const answer = JSON.parse(await jugglegame_playtest.execute({ id: project.id }, { worktree: root, sessionId: SESSION }));
+    expect(answer.ok).toBe(false);
+    expect(answer.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("forward to the desktop channel with the workspace path and the bound project", async () => {
+    const root = await workspace();
+    const project = await seeded(root);
+    const seen: Array<{ auth: string; body: any }> = [];
+    const server = createServer((request, response) => {
+      let raw = "";
+      request.on("data", chunk => { raw += chunk; });
+      request.on("end", () => {
+        seen.push({ auth: String(request.headers.authorization ?? ""), body: JSON.parse(raw) });
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({
+          ok: true,
+          result: {
+            ok: true, revision: project.revision, recorded: true, ms: 900, tick: 4, over: true, winners: ["p1"],
+            screenshots: [{ label: "start", size: { width: 1280, height: 720 }, data: "AAAA" }],
+            timeline: Array.from({ length: 24 }, (_, index) => ({ tick: index + 1 })),
+            png: "BIG-BASE64",
+          },
+        }));
+      });
+    });
+    await new Promise<void>(resolvePromise => server.listen(0, "127.0.0.1", () => resolvePromise()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const discovery = join(root, "ui-control.json");
+    await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, token: "secret-token" }));
+    process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+    try {
+      const { jugglegame_playtest, jugglegame_simulate, jugglegame_capture_cover } = await tools();
+      const played = JSON.parse(await jugglegame_playtest.execute(
+        { id: project.id, actions: [{ type: "wait", ms: 100 }] },
+        { worktree: root, sessionId: SESSION },
+      ));
+      expect(seen[0].auth).toBe("Bearer secret-token");
+      expect(seen[0].body).toMatchObject({ root: resolve(root), action: "playtest", input: { projectId: project.id } });
+      expect(seen[0].body.input.actions).toEqual([{ type: "wait", ms: 100 }]);
+      // Pixels stay in the workshop: a tool result carries labels and paths only.
+      expect(played.screenshots).toEqual([{ label: "start", size: { width: 1280, height: 720 } }]);
+      expect(played.png).toBeUndefined();
+      expect(played.data).toBeUndefined();
+      expect(played.timeline.length).toBe(20);
+      expect(played.timelineTruncated).toBe(true);
+      expect(played.over).toBe(true);
+      expect(played.winners).toEqual(["p1"]);
+
+      await jugglegame_simulate.execute({ id: project.id, scripts: "reference" }, { worktree: root, sessionId: SESSION });
+      expect(seen[1].body.action).toBe("simulate");
+      await jugglegame_capture_cover.execute({ id: project.id, orientation: "portrait" }, { worktree: root, sessionId: SESSION });
+      expect(seen[2].body.action).toBe("cover");
+      expect(seen[2].body.input.orientation).toBe("portrait");
+    } finally {
+      delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a project that is not bound never reaches the desktop channel", async () => {
+    const root = await workspace();
+    await seeded(root);
+    const other = await seeded(root, "ses_other_0002");
+    const seen: string[] = [];
+    const server = createServer((request, response) => {
+      seen.push(String(request.url));
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ok: true, result: {} }));
+    });
+    await new Promise<void>(resolvePromise => server.listen(0, "127.0.0.1", () => resolvePromise()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const discovery = join(root, "ui-control.json");
+    await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, token: "t" }));
+    process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+    try {
+      const { jugglegame_simulate } = await tools();
+      const answer = JSON.parse(await jugglegame_simulate.execute({ id: other.id }, { worktree: root, sessionId: SESSION }));
+      expect(answer.code).toBe("GAME_PROJECT_MISMATCH");
+      expect(seen).toEqual([]);
+    } finally {
+      delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a desktop refusal keeps its GAME_ code", async () => {
+    const root = await workspace();
+    const project = await seeded(root);
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ ok: false, code: "GAME_LOGIC_UNAVAILABLE", error: "该工程没有 logic.js" }));
+      });
+    });
+    await new Promise<void>(resolvePromise => server.listen(0, "127.0.0.1", () => resolvePromise()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const discovery = join(root, "ui-control.json");
+    await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, token: "t" }));
+    process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+    try {
+      const { jugglegame_simulate } = await tools();
+      const answer = JSON.parse(await jugglegame_simulate.execute({ id: project.id }, { worktree: root, sessionId: SESSION }));
+      expect(answer.ok).toBe(false);
+      expect(answer.code).toBe("GAME_LOGIC_UNAVAILABLE");
+      expect(answer.message).toContain("logic.js");
+    } finally {
+      delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
