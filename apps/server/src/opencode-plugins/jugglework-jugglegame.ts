@@ -23,6 +23,7 @@ type ToolArgs = Record<string, unknown>;
 type OpenCodeContext = {
   directory?: string;
   worktree?: string;
+  sessionId?: string;
 };
 
 type Pending = {
@@ -82,7 +83,7 @@ function contextFrom(value: unknown): OpenCodeContext {
   const pick = (...names: string[]) => names
     .map((name) => record[name] ?? nested[name])
     .find((candidate): candidate is string => typeof candidate === "string" && candidate.trim().length > 0);
-  return { directory: pick("directory"), worktree: pick("worktree") };
+  return { directory: pick("directory"), worktree: pick("worktree"), sessionId: pick("sessionID", "sessionId") };
 }
 
 function failure(code: string, message: string, extra: Record<string, unknown> = {}): string {
@@ -199,6 +200,26 @@ function payload(result: unknown, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ ok: true, ...rest, ...extra }, null, 2);
 }
 
+/**
+ * A call may only touch the project this conversation owns. The check reads cards only, and it
+ * runs before any project file is opened, so a guessed id from another conversation or another
+ * workspace gets a refusal instead of a read.
+ */
+async function assertBound(root: string, context: OpenCodeContext, id: string): Promise<void> {
+  const sessionId = context.sessionId?.trim();
+  if (!sessionId) {
+    throw Object.assign(new Error("This call has no session identity, so it cannot touch a game project."), { code: "GAME_SESSION_UNAVAILABLE" });
+  }
+  const binding = await request(root, { kind: "bound", sessionId }) as { projectId?: unknown };
+  const boundId = typeof binding.projectId === "string" ? binding.projectId : undefined;
+  if (!boundId) {
+    throw Object.assign(new Error("This conversation has no game yet. Create or open one in the game workshop first."), { code: "GAME_PROJECT_NOT_BOUND" });
+  }
+  if (boundId !== id) {
+    throw Object.assign(new Error("That game belongs to another conversation. Work on the bound project instead."), { code: "GAME_PROJECT_MISMATCH" });
+  }
+}
+
 const summarize = (project: unknown) => {
   const record = (project ?? {}) as Record<string, unknown>;
   return {
@@ -225,6 +246,18 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
     }
   };
 
+  /** Same as run, but the call is bound to this conversation's project before anything is read. */
+  const runBound = async <T>(executeContext: unknown, id: string, work: (root: string) => Promise<T>) => {
+    const context = { ...factoryContext, ...contextFrom(executeContext) };
+    try {
+      const root = await workspaceRoot(context);
+      await assertBound(root, context, id);
+      return await work(root);
+    } catch (error) {
+      return report(error);
+    }
+  };
+
   return {
     tool: {
       jugglegame_list_games: {
@@ -243,7 +276,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, { kind: "open", id: args.id }) as { project?: unknown; issues?: unknown };
             return payload(result, { game: summarize(result.project), issues: result.issues ?? [] });
           });
@@ -255,7 +288,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: readFileArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = readFileArgs.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, { kind: "file", id: args.id, path: args.path }) as Record<string, unknown>;
             if (result.binary === true) {
               const base64 = String(result.base64 ?? "");
@@ -281,7 +314,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: writeFilesArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = writeFilesArgs.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, {
               kind: "write", id: args.id, revision: args.expectedRevision,
               files: args.files, deletePaths: args.deletePaths, replaceAll: args.replaceAll === true,
@@ -296,7 +329,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: updateMetaArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = updateMetaArgs.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, {
               kind: "meta", id: args.id, revision: args.expectedRevision, title: args.title, brief: args.brief,
             }) as { project?: unknown };
@@ -310,7 +343,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, { kind: "validate", id: args.id }) as { ok?: unknown; issues?: unknown; revision?: unknown };
             return JSON.stringify({ ok: result.ok === true, revision: result.revision, issues: result.issues ?? [] }, null, 2);
           });
@@ -322,7 +355,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: setStatusArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = setStatusArgs.parse(rawArgs);
-          return run(executeContext, async (root) => {
+          return runBound(executeContext, args.id, async (root) => {
             const result = await request(root, { kind: "status", id: args.id, status: args.status }) as { project?: unknown };
             return payload(result, { game: summarize(result.project) });
           });

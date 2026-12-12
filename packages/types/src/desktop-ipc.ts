@@ -615,6 +615,8 @@ export type JuggleGameProject = {
   remixOf?: string;
   sessionId?: string;
   brief?: string;
+  /** The project ships a rules module, so simulation is meaningful and playtesting is not the only evidence. */
+  logic?: boolean;
   externalEdit?: boolean;
   checks?: JuggleGameChecks;
   cover?: string;

@@ -7,6 +7,7 @@ export type JuggleGameChatProject = {
   remixOf?: string;
   status: string;
   brief?: string;
+  logic?: boolean;
   checks?: {
     validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
     playtest?: { ok: boolean; stale: boolean };
@@ -29,6 +30,12 @@ export const juggleGameToolNames = [
   "jugglegame_validate",
   "jugglegame_set_status",
 ];
+
+/**
+ * The authoring skill that ships with the app. It is named here, never inlined: the skill body
+ * stays in one file so the workshop and the agent read the same rules.
+ */
+export const juggleGameAuthoringSkill = "jugglegame-authoring";
 
 const handoffBriefLimit = 800;
 
@@ -68,6 +75,11 @@ export function juggleGameChatContext(
     lines.push("Write through jugglegame_write_files with the revision from jugglegame_get_game; a stale revision is rejected rather than overwriting. Validate after every change and only then set the status to ready.");
   }
   if (references.skills?.length) lines.push("authoring skills to follow: " + references.skills.join(", "));
+  else if (references.skills === undefined) lines.push("authoring skills to follow: " + juggleGameAuthoringSkill);
+  // Route hint only: the rules differ by game shape, and the agent must not assume one.
+  lines.push(project.logic
+    ? "game shape: this project ships logic.js, so keep its exported entry and treat it as the single source of truth for outcomes."
+    : "game shape: no logic.js, so the page itself is the game; rely on playtesting rather than a rules simulation.");
   lines.push("Files live under this workspace's JuggleGame/games/<projectId>/ directory; index.html is the entry and game.json is metadata that only the workshop edits. Quote the revision when reporting changes.");
   return lines.join("\n");
 }

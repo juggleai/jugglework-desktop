@@ -498,6 +498,39 @@ test("meta edits reuse the card, bump the revision and refresh the witness", asy
   await rm(root, { recursive: true, force: true });
 });
 
+test("the binding lookup answers only for its own conversation", async () => {
+  const { root, store, project } = await seeded();
+  await store({ kind: "bind", id: project.id, revision: project.revision, sessionId: "ses_bound_0001" });
+
+  assert.deepEqual(await store({ kind: "bound", sessionId: "ses_bound_0001" }), { projectId: project.id });
+  assert.deepEqual(await store({ kind: "bound", sessionId: "ses_unknown_0002" }), {});
+  await assert.rejects(
+    () => store({ kind: "bound", sessionId: "bad id" }),
+    error => error.code === "GAME_SESSION_INVALID",
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a project reports whether it ships a rules module", async () => {
+  const { root, store } = await seeded();
+  const templates = (await store({ kind: "templates" })).templates;
+  const withLogic = templates.find(entry => entry.logic === true)?.id;
+  const withoutLogic = templates.find(entry => entry.logic === false)?.id;
+  assert.ok(withLogic, "the template library must keep at least one rules-driven template");
+  assert.ok(withoutLogic, "and at least one page-only template");
+
+  // The starter chassis carries both halves, so a brief always starts rules-driven.
+  const plain = (await store({ kind: "create", brief: "做一个接苹果的小游戏" })).project;
+  assert.equal(plain.logic, true);
+
+  const pageOnly = (await store({ kind: "remix", title: "纯页面模板", templateId: withoutLogic })).project;
+  assert.equal(pageOnly.logic, false);
+
+  const rules = (await store({ kind: "remix", title: "规则模板", templateId: withLogic })).project;
+  assert.equal(rules.logic, true);
+  await rm(root, { recursive: true, force: true });
+});
+
 test("every refusal carries a stable GAME_ code", async () => {
   const { root, store, project } = await seeded();
   const cases = [

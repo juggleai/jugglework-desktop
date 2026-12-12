@@ -272,6 +272,8 @@ export async function createProjectStore(workspace) {
         remixOf: typeof card.remixOf === "string" ? card.remixOf : undefined,
         sessionId: typeof card.sessionId === "string" && card.sessionId ? card.sessionId : undefined,
         brief: typeof card.brief === "string" && card.brief ? card.brief : undefined,
+        // A rules module is the difference between "simulate the rules" and "playtest the page".
+        logic: await lstat(path.join(dir, "logic.js")).then(entry => entry.isFile()).catch(() => false),
         externalEdit: Boolean(evidence.witness?.revision) && evidence.witness.revision !== revision,
         checks: Object.keys(checks).length ? checks : undefined,
       },
@@ -416,6 +418,23 @@ export async function createProjectStore(workspace) {
     if (typeof expected !== "string" || project.revision !== expected) {
       throw new Error("工程已被修改（当前修订 " + project.revision.slice(0, 12) + "），请重新打开后再写入");
     }
+  }
+
+  /**
+   * Finds the project this conversation owns. Only the card is read: binding must stay cheap
+   * enough to check on every tool call, and it must not touch revisions or evidence.
+   */
+  async function boundProject(input) {
+    const sessionId = input.sessionId;
+    if (typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("无效的会话标识");
+    for (const entry of await readdir(games, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
+      try {
+        const card = JSON.parse(await readRegular(path.join(games, entry.name, "game.json"), 256 * 1024));
+        if (card.sessionId === sessionId && card.id === entry.name) return { projectId: entry.name };
+      } catch { /* an unreadable card never masks the rest */ }
+    }
+    return {};
   }
 
   async function writeFiles(input) {
@@ -582,9 +601,11 @@ export async function createProjectStore(workspace) {
     if (input.kind === "templates") {
       return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
     }
-    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file"].includes(input.kind)) {
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound"].includes(input.kind)) {
       throw new Error("未知游戏操作");
     }
+    // Deliberately returns only the binding: listing projects here would hash every tree.
+    if (input.kind === "bound") return await boundProject(input);
     if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
     if (input.kind === "meta") return { project: await updateMeta(input), projects: await list() };
     if (input.kind === "file") return { ...(await readProjectFile(input)), projects: await list() };

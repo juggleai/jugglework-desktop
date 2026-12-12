@@ -66,6 +66,23 @@ test("the registered tool set is advertised by default, and only it", () => {
   expect(withRefs).toContain("authoring skills to follow: jugglegame-authoring");
 });
 
+test("the shipped authoring skill is named by default, and the game shape is stated", () => {
+  const plain = juggleGameChatContext(base) ?? "";
+  expect(plain).toContain("authoring skills to follow: jugglegame-authoring");
+  expect(plain).toContain("game shape: no logic.js");
+  expect(plain).not.toContain("logic.js, so keep");
+  expect(plain).not.toContain("OpenGame");
+
+  const rules = juggleGameChatContext({ ...base, logic: true }) ?? "";
+  expect(rules).toContain("game shape: this project ships logic.js");
+  expect(rules).toContain("single source of truth");
+  expect(rules).not.toContain("game shape: no logic.js");
+
+  // A caller that supplies its own skills keeps them; an empty list suppresses the line.
+  expect(juggleGameChatContext(base, { skills: ["other"] }) ?? "").toContain("authoring skills to follow: other");
+  expect(juggleGameChatContext(base, { skills: [] }) ?? "").not.toContain("authoring skills to follow");
+});
+
 test("handoff never leaks absolute paths or credentials", () => {
   const context = juggleGameChatContext({
     ...base,

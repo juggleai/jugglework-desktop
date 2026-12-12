@@ -137,11 +137,19 @@
 
 ### 15. 工具桥复用同一服务模块（stdio 传输）
 
-Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复刻业务逻辑，而是让同一份 `service.mjs` 增加第二种传输：无 `parentPort` 时按行读写 stdin/stdout，一行一个 `{ id, input }` / `{ id, result | error }`。插件用 `JUGGLEWORK_NODE_RUNTIME` + `ELECTRON_RUN_AS_NODE` 拉起该文件，每个工作区一个常驻子进程，因此工具调用与界面写入进入同一队列、共用同一修订与见证；空闲 5 分钟回收，单次调用 30 秒超时。
+Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复刻业务逻辑，而是让同一份 `service.mjs` 增加第二种传输：无 `parentPort` 时按行读写 stdin/stdout，一行一个 `{ id, input }` / `{ id, result | error }`。插件用 `JUGGLEWORK_NODE_RUNTIME` + `ELECTRON_RUN_AS_NODE` 拉起该文件，每个工作区一个常驻子进程，空闲 5 分钟回收，单次调用 30 秒超时。
+
+**已知取舍：这不是一个共享队列。** 界面写入在 Electron 的 utilityProcess 里，工具写入在插件拉起的子进程里，两个进程各有一份内存队列，指向同一目录。真正的串行化来自修订与见证：两者都携带期望修订，后到者收到 `GAME_REVISION_CONFLICT` 而不是覆盖；服务自身写入才刷新见证，跨进程写入会被识别。要做到字面上的单一队列，需要把服务搬到一个双方都能连的 broker（命名管道或独立服务进程），代价是服务生命周期与窗口解绑，与「工坊随窗口启停」冲突，故不采用。任务 6.3 的「同一队列」按此解释：冲突可判定、不覆盖、不丢写。
 
 错误码在服务边界统一赋予（`GAME_REVISION_CONFLICT`/`GAME_NOT_FOUND`/`GAME_FILE_REJECTED` 等），直接抹掉 fs 的 `ENOENT` 之类原始码，插件与测试都按码断言而不匹配中文文案。
 
 工具白名单只含创作动作（列工程、读工程、读文件、写文件、改元数据、校验、改状态）。导出、试玩、封面依赖宿主沙箱与保存对话框，留给 7–9 章；发布、上传、社区、审计类能力不注册——不能调用的能力无法被诱导调用。
+
+### 16. 工具调用的会话归属
+
+工具不接受「随便哪个工程编号」。调用先从上下文取会话身份，再用 `bound` 动作只读工程卡查出该会话绑定的工程（不读修订、不读证据，因此每次调用都便宜）。三种情况在打开任何工程文件之前就被拒绝：无会话身份 `GAME_SESSION_UNAVAILABLE`、会话未绑定工程 `GAME_PROJECT_NOT_BOUND`、编号不是本会话的工程 `GAME_PROJECT_MISMATCH`。这正是「跨工作区取到别人工程」的拦截点——即使 Agent 猜到编号，也只能拿到拒绝。
+
+随包创作技能 `jugglegame-authoring` 只在交接里按名字注入，正文留在 `resources/skills/public-skills/jugglegame-authoring/SKILL.md`，由 `skill.test.mjs` 守卫：不出现上游名称、绝对路径、发布/社区类词汇，且提到的每个工具都必须是已注册工具。交接同时按工程形态给一句话路由：有 `logic.js` 走规则路线，没有就走纯页面路线。
 
 ## Risks / Trade-offs
 
