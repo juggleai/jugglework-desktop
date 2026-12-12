@@ -1,8 +1,8 @@
 /** @jsxImportSource react */
-import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameResult, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
-import { Download, Gamepad2, MessageSquare, Plus, RotateCw } from "lucide-react";
+import { Download, FileCode2, Gamepad2, MessageSquare, Plus, RotateCw } from "lucide-react";
 import { juggleGameOpen, juggleGameClose, juggleGameAction, juggleGameLayout } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/lib/runtime-env";
 import { denSessionUpdatedEvent } from "@/app/lib/den-session-events";
@@ -19,6 +19,8 @@ import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
 import { JuggleGameConversation } from "./juggleGameConversation";
 import { cancelDraft, draftAction, emptyDraft, startDraft, type JuggleGameDraft } from "./jugglegameDraft";
 import { juggleGameIsCompact, juggleGameOccluded } from "./jugglegameLayout";
+import { JUGGLEGAME_DEVICE_CHIPS, juggleGameDeviceById, juggleGameStageRect, type JuggleGameDeviceId } from "./jugglegameDevice";
+import { JuggleGameFilePanel } from "./jugglegameFilesPanel";
 import { JuggleGameCheckPanel, JuggleGameCreatePanel } from "./jugglegamePanel";
 import { JuggleGameSidebar, juggleGameCover } from "./jugglegameSidebar";
 import { juggleGameBytes, juggleGamePlaytestBadge } from "./juggleGameHandoff";
@@ -60,8 +62,14 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [compact, setCompact] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  // "fit" means no device frame: the whole stage is the game's viewport, as before.
+  const [device, setDevice] = useState<"fit" | JuggleGameDeviceId>("fit");
+  const [stage, setStage] = useState({ width: 0, height: 0, scale: 0 });
   const lease = useRef("");
   const viewport = useRef<HTMLDivElement>(null);
+  const stageArea = useRef<HTMLDivElement>(null);
+  const filesTrigger = useRef<HTMLButtonElement>(null);
   const columns = useRef<HTMLDivElement>(null);
   const libraryTrigger = useRef<HTMLButtonElement>(null);
   const panelTrigger = useRef<HTMLButtonElement>(null);
@@ -103,6 +111,25 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     if (selected?.id) rememberLastProject(props.workspaceId, selected.id);
   }, [selected?.id, props.workspaceId]);
 
+  // the device frame is the rectangle the sandbox is given, so its size is computed from the space
+  // available rather than by scaling a picture: the game itself believes it is a phone.
+  useEffect(() => {
+    const area = stageArea.current;
+    if (!area) return;
+    const preset = juggleGameDeviceById(device);
+    const measure = () => {
+      const rect = area.getBoundingClientRect();
+      setStage(current => {
+        const next = juggleGameStageRect({ width: rect.width, height: rect.height }, preset);
+        return next.width === current.width && next.height === current.height && next.scale === current.scale ? current : next;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    measure();
+    return () => observer.disconnect();
+  }, [device, compact, selected?.id, creating]);
+
   // The window is resizable and the rail can collapse, so the surface itself decides the layout
   // instead of a viewport-level breakpoint that the shell would override.
   useEffect(() => {
@@ -122,7 +149,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       const rect = frame.getBoundingClientRect();
       const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast]"))
         .map(el => el.getBoundingClientRect().toJSON());
-      const covered = hasCloudDocsOccluder(rect) || juggleGameOccluded(rect.toJSON(), overlays, compact && (libraryOpen || panelOpen));
+      const covered = hasCloudDocsOccluder(rect) || juggleGameOccluded(rect.toJSON(), overlays, compact && (libraryOpen || panelOpen || filesOpen));
       void juggleGameLayout(id, covered ? null : rect.toJSON()).catch(() => {});
     };
     const resize = new ResizeObserver(update); resize.observe(frame);
@@ -133,20 +160,21 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       resize.disconnect(); overlays.disconnect(); window.removeEventListener("resize", update);
       void juggleGameLayout(id, null).catch(() => {});
     };
-  }, [selected, creating, compact, libraryOpen, panelOpen]);
+  }, [selected, creating, compact, libraryOpen, panelOpen, device, filesOpen]);
 
   useEffect(() => {
-    if (!compact || (!libraryOpen && !panelOpen)) return;
+    if (!compact || (!libraryOpen && !panelOpen && !filesOpen)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // An unstarted draft is cancellable from the keyboard too: closing the panel is cancelling.
       if (creating && panelOpen) cancelCreate();
+      else if (filesOpen) closeFiles();
       else if (libraryOpen) closeLibrary();
       else if (panelOpen) closePanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [compact, libraryOpen, panelOpen, creating]);
+  }, [compact, libraryOpen, panelOpen, filesOpen, creating]);
 
   async function bindSession(target: JuggleGameProject, sessionId: string) {
     await run({ kind: "bind", id: target.id, revision: target.revision, sessionId });
@@ -179,6 +207,24 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     setPanelOpen(false);
     panelTrigger.current?.focus();
   }
+  function closeFiles() {
+    setFilesOpen(false);
+    filesTrigger.current?.focus();
+  }
+
+  /** The file panel is a reader over the lease, so it goes through the same action as everything else. */
+  const filesProjectId = selected?.id ?? "";
+  const listFiles = useCallback(async () => {
+    const id = lease.current;
+    if (!id || !filesProjectId) return {};
+    const result = await juggleGameAction(id, { kind: "files", id: filesProjectId });
+    return { listing: result.listing ?? [] };
+  }, [filesProjectId]);
+  const readFile = useCallback(async (path: string) => {
+    const id = lease.current;
+    if (!id || !filesProjectId) throw new Error(t("jugglegame.files_unavailable"));
+    return await juggleGameAction(id, { kind: "file", id: filesProjectId, path });
+  }, [filesProjectId]);
 
   /** Starting a game is only useful next to the brief, so the panel opens with the form. */
   function startCreate(template?: JuggleGameTemplate) {
@@ -305,6 +351,10 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                   <button className={button} disabled={busy || speed === selected.speed} hidden={selected.remixOf !== "tidebreaker"} onClick={() => void run({ kind: "tune", id: selected.id, revision: selected.revision, speed })}>{t("jugglegame.save")}</button>
                   <button className={button} disabled={busy} onClick={() => void run({ kind: "validate", id: selected.id })}>{t("jugglegame.validate")}</button>
                   <button className={button} disabled={busy} onClick={() => void run({ kind: "open", id: selected.id })}><RotateCw size={15} />{t("jugglegame.refresh")}</button>
+                  <button ref={filesTrigger} className={button} aria-pressed={filesOpen} aria-controls="jugglegame-files"
+                    data-testid="jugglegame-files-toggle" disabled={busy} onClick={() => setFilesOpen(open => !open)}>
+                    <FileCode2 size={15} />{t("jugglegame.files")}
+                  </button>
                   <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, confirmExternal: selected.externalEdit === true })}><Download size={15} />{t(selected.externalEdit ? "jugglegame.export_confirm" : "jugglegame.export_package")}</button>
                   <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, format: "playable", confirmExternal: selected.externalEdit === true })}>{t("jugglegame.export_playable")}</button>
                   <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, artifact: "backup" })}>{t("jugglegame.export_backup")}</button>
@@ -318,7 +368,33 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                     ))}
                   </ul>
                 )}
-                <div ref={viewport} aria-label={selected.title} className="min-h-0 flex-1 bg-dls-surface-muted" />
+                <div className="flex flex-wrap items-center gap-2 border-t border-dls-border px-5 py-2" data-testid="jugglegame-device"
+                  role="group" aria-label={t("jugglegame.device")}>
+                  {JUGGLEGAME_DEVICE_CHIPS.map(chip => (
+                    <button key={chip.id} type="button" aria-pressed={device === chip.id} disabled={busy}
+                      className={`rounded-full border px-3 py-1 text-xs ${device === chip.id ? "border-primary bg-dls-active" : "border-dls-border hover:bg-dls-hover"}`}
+                      onClick={() => setDevice(chip.id)}>{t(chip.label)}</button>
+                  ))}
+                  <span className="text-xs tabular-nums text-dls-secondary" data-testid="jugglegame-device-size">
+                    {juggleGameDeviceById(device) ? `${juggleGameDeviceById(device)!.width} × ${juggleGameDeviceById(device)!.height}` : t("jugglegame.device_fit")}
+                  </span>
+                </div>
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <div ref={stageArea} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-dls-surface-muted">
+                    <div ref={viewport} aria-label={selected.title} data-testid="jugglegame-viewport"
+                      className="overflow-hidden rounded-xl border border-dls-border bg-dls-surface-muted shadow-[var(--dls-shell-shadow)]"
+                      style={{ width: stage.width, height: stage.height }} />
+                  </div>
+                  {filesOpen && !compact && (
+                    <JuggleGameFilePanel projectId={selected.id} revision={selected.revision} listFiles={listFiles} readFile={readFile}
+                      onClose={closeFiles} className="w-[340px] shrink-0 border-l" />
+                  )}
+                </div>
+                {filesOpen && compact && (
+                  <JuggleGameFilePanel projectId={selected.id} revision={selected.revision} listFiles={listFiles} readFile={readFile}
+                    onClose={closeFiles}
+                    className="absolute inset-y-0 right-0 z-20 w-[min(360px,90%)] border-l shadow-[var(--dls-shell-shadow)]" />
+                )}
                 <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-dls-border px-5 py-2 text-xs text-dls-secondary" data-testid="jugglegame-statusbar">
                   <span data-testid="jugglegame-status">{t(`jugglegame.status.${selected.status}`)} · {t("jugglegame.revision")} {selected.revision.slice(0, 7)}</span>
                   {selected.checks?.validate && (

@@ -710,6 +710,22 @@ export async function createProjectStore(workspace) {
       : { project, name, bytes: data.length, binary: false, text };
   }
 
+  /**
+   * Names and sizes only. A project can hold 32 MiB of art, so the panel asks what exists and then
+   * reads exactly the one file someone opened.
+   */
+  async function listProjectFiles(input) {
+    const { dir, project } = await metadata(input.id);
+    const listing = [];
+    for (const name of (await walk(dir)).sort()) {
+      if (!isPlayable(name)) continue;
+      const info = await lstat(path.join(dir, ...name.split("/"))).catch(() => null);
+      if (!info?.isFile()) continue;
+      listing.push({ name, bytes: info.size });
+    }
+    return { project, listing };
+  }
+
   async function setStatus(input) {
     const { dir, project, evidence } = await metadata(input.id);
     if (!states.has(input.status)) throw new Error("无效的项目状态");
@@ -881,7 +897,7 @@ export async function createProjectStore(workspace) {
     if (input.kind === "templates") {
       return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
     }
-    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound", "playtest", "cover", "simulate"].includes(input.kind)) {
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "files", "bound", "playtest", "cover", "simulate"].includes(input.kind)) {
       throw new Error("未知游戏操作");
     }
     // Deliberately returns only the binding: listing projects here would hash every tree.
@@ -892,6 +908,7 @@ export async function createProjectStore(workspace) {
     if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
     if (input.kind === "meta") return { project: await updateMeta(input), projects: await list() };
     if (input.kind === "file") return { ...(await readProjectFile(input)), projects: await list() };
+    if (input.kind === "files") return { ...(await listProjectFiles(input)), projects: await list() };
     if (input.kind === "create") {
       const id = await create(input);
       const validation = await validate({ id });

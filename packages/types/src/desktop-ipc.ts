@@ -593,6 +593,8 @@ export type DesktopRemoteControlPolicyScope = {
 };
 
 export type JuggleGameStatus = "draft" | "building" | "ready" | "failed";
+/** One row of the workshop's file panel: what the preview ships, by name and size, never bytes. */
+export type JuggleGameFileEntry = { name: string; bytes: number };
 export type JuggleGameTemplate = {
   id: string;
   title: string;
@@ -651,6 +653,8 @@ export type JuggleGameAction =
   | { kind: "bind"; id: string; revision: string; sessionId: string }
   | { kind: "status"; id: string; status: JuggleGameStatus }
   | { kind: "tune"; id: string; revision: string; speed: number }
+  | { kind: "files"; id: string }
+  | { kind: "file"; id: string; path: string }
   | { kind: "write"; id: string; revision: string; files: JuggleGameFile[]; deletePaths?: string[]; replaceAll?: boolean };
 export type JuggleGameResult = {
   projects?: JuggleGameProject[];
@@ -668,6 +672,13 @@ export type JuggleGameResult = {
   /** True when the project moved on while the artifact was being written. */
   revisionChanged?: boolean;
   legacyDirectory?: boolean;
+  /** The file panel's inventory, sent by `{ kind: "files" }`. */
+  listing?: JuggleGameFileEntry[];
+  /** A single read file, sent by `{ kind: "file" }`; binary answers with base64 instead of text. */
+  name?: string;
+  text?: string;
+  base64?: string;
+  binary?: boolean;
   ok?: boolean;
   issues?: JuggleGameIssue[];
   warnings?: JuggleGameIssue[];

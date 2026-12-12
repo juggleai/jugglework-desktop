@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | **从创意创建** | `GameProjects.create` 写入起始工程并返回交接指令，Studio 把任务交给可用的 Agent；草稿不等于游戏生成完成。 | 已交付：工坊空态可写下创意，按模板建草稿工程并生成交接提示词（`jugglegameDraft.ts`、`juggleGameHandoff.ts`），卡片状态从 `draft` 起算。差距：没有「保持空白从零写」的入口，起始工程始终来自四个模板之一。 |
 | **用 AI 继续改** | Studio 能交接项目与用户要求，Agent 读写游戏文件并进行校验。真实生成依赖可用的 Agent / 模型。 | 已交付：11 个工坊工具（`jugglegame_list_games`、`get_game`、`read_file`、`write_files`、`update_meta`、`validate`、`playtest`、`simulate`、`capture_cover`、`export`、`set_status`）绑定工作区会话，经受管服务读写同一工程；写入受「见证修订」约束，服务外改动会被识别并阻断导出。差距：真实模型下的「同会话续改」验收（5.3/5.5）尚未在无头环境跑过。 |
-| **模板与编辑** | 有多模板和按需获取机制，支持换皮、角色和参数；任意玩法调整通常由 Agent 改文件。 | 已交付：四个模板（`arcade-2d` 骨架、`tilt-temple`、`tidebreaker`、`arkanoid-blocks`），清单逐文件记 sha256，模板 id 只能命中清单；Agent 可直接写任意工程文件。差距：没有模板市场、按需下载、导入外部工程与可视化源码编辑器。 |
+| **模板与编辑** | 有多模板和按需获取机制，支持换皮、角色和参数；任意玩法调整通常由 Agent 改文件。 | 已交付：四个模板（`arcade-2d` 骨架、`tilt-temple`、`tidebreaker`、`arkanoid-blocks`），清单逐文件记 sha256，模板 id 只能命中清单；Agent 可直接写任意工程文件；工坊内的只读源码面板可浏览文件树并查看单个文件（含语法着色）。差距：没有模板市场、按需下载、导入外部工程与可视化编辑器——只读浏览不等于编辑。 |
 | **项目与修订** | `GameProjects` 管理草稿、文件读写、校验等完整工程操作。 | 已交付：工作区独立目录 `<workspace>/JuggleGame/games/<id>/`，整棵树内容哈希构成修订（不再只覆盖 `game.json`），过期写入与导出均以 `GAME_REVISION_CONFLICT` 拒绝；`game.json` 带 `schemaVersion`，高于当前格式的工程只读。 |
-| **试玩与校验** | 有 iframe 试玩、Chromium 自动试玩，以及对兼容 `logic.js` 的规则模拟；模拟不能替代真实浏览器试玩。 | 已交付：隔离 `WebContentsView`（sandbox、无 preload、独立虚拟源、CSP、同源 GET）；手动预览；自动试玩按脚本动作跑并产出截图与按名失败码；`logic.js` 工程可做确定性规则模拟；`validate` 给出文件级提示。差距：没有上游的「上次可玩版本一键恢复」。 |
+| **试玩与校验** | 有 iframe 试玩、Chromium 自动试玩，以及对兼容 `logic.js` 的规则模拟；模拟不能替代真实浏览器试玩。 | 已交付：隔离 `WebContentsView`（sandbox、无 preload、独立虚拟源、CSP、同源 GET）；手动预览；预览尺寸可在自适应 / 手机竖屏 / 手机横屏之间切换（改的是上报矩形，不是缩放像素）；自动试玩按脚本动作跑并产出截图与按名失败码；`logic.js` 工程可做确定性规则模拟；`validate` 给出文件级提示。差距：没有上游的「上次可玩版本一键恢复」。 |
 | **导出与发布** | 有 ZIP 打包及发布相关模块。 | 已交付：三种产物 —— `runtime+zip`（含 `LICENSE`/`NOTICE.txt`，不含卡片与设计）、`runtime+playable`（单文件，5 MiB 上限，CDN/视频/模块依赖按名拒绝）、`backup`（含 `game.json` 与 `PROJECT-BACKUP.txt`）；Agent 导出固定落在 `<root>/JuggleGame/exports/<id>/`。差距：没有公共分享、平台渠道导出与账号发布。 |
 | **宿主与素材能力** | 有实际 Agent 适配和媒体任务，素材生成需可调用的模型通道。 | 已交付：本地工作区入口、侧栏固定、受管服务、原生预览、封面截图（16:9 / 9:16 按各自比例渲染）。差距：生图与音频生成未接入；插件开关仍是本机渲染器偏好，不是工作区独立配置。 |
 
@@ -38,4 +38,4 @@
 
 - 桌面：[能力规格](../openspec/changes/add-jugglegame-ai-studio/specs/desktop-jugglegame/spec.md)（尚未归档，现为变更内 delta）、[工坊页面](../apps/app/src/react-app/shell/juggleGamePage.tsx)、[持久化、快照和导出](../modules/juggleGame/projectStore.mjs)、[Electron 预览运行时](../apps/desktop/electron/juggleGameRuntime.mjs)、[资源打包](../apps/desktop/scripts/juggleGamePackage.mjs)、[打包配置](../apps/desktop/electron-builder.yml)。
 - 上游（本次比较版本）：[`GameProjects`](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/game-projects.ts)、[Studio 的 Agent 交接](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/studio/src/motion/game/GameStudio.tsx)、[Agent 适配](https://github.com/nexu-io/opengame/blob/bf4e9e422c66/gateway/super-agent-adapters.ts)。
-- 已跑的验证：六个 Electron 冒烟（主流程、试玩、模拟、封面、桥、导出）、`apps/desktop/scripts/juggleGameEndToEnd.mjs` 两条端到端（含 `logic.js` 与纯浏览器逻辑各一条，51 步）、模块层 95 条单测、隔离层 6 条契约守卫、安全矩阵 8 条。以上都是开发态运行，不替代安装包与真实模型验收。
+- 已跑的验证：六个 Electron 冒烟（主流程、试玩、模拟、封面、桥、导出）、`apps/desktop/scripts/juggleGameEndToEnd.mjs` 两条端到端（含 `logic.js` 与纯浏览器逻辑各一条，55 步）、模块层 98 条单测、界面测试 106 条、隔离层 6 条契约守卫、安全矩阵 8 条。以上都是开发态运行，不替代安装包与真实模型验收。

@@ -791,6 +791,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       if (current !== ctx) throw unavailable();
       // A file read answers with bytes and no batch of cards; hand it back as the service wrote it.
       if (input.kind === "file") return payload;
+      // So does the file panel's inventory: it is a listing, not a project change.
+      if (input.kind === "files") return payload;
       const { projects, project, files, templates, legacyDirectory, issues } = payload;
       // A write returns only the card; the preview and the runner must see the new bytes, so pull
       // a fresh snapshot instead of serving the files from before the write.

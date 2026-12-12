@@ -176,6 +176,13 @@ async function run() {
       const back = await runtime.act(lease, { kind: "file", id: project.id, path: "index.html" });
       step(tag + "修改已写入工程", String(back.text).includes("end-to-end marker"));
 
+      // 2b. The file panel's inventory: names and sizes, read over the same lease the canvas uses.
+      const { listing } = await runtime.act(lease, { kind: "files", id: project.id });
+      const sizes = listing.every(row => typeof row.bytes === "number" && row.bytes >= 0);
+      step(tag + "文件面板列出工程文件", listing.some(row => row.name === "index.html") && sizes, `${listing.length} 个文件`);
+      step(tag + "文件面板不夹带字节",
+        listing.every(row => row.text === undefined && row.base64 === undefined && Object.keys(row).length === 2));
+
       // 3. Preview: opening it is what loads the revision into the sandbox.
       const preview = await runtime.act(lease, { kind: "open", id: project.id });
       step(tag + "预览载入当前修订", preview.project.revision === current.revision);

@@ -96,6 +96,16 @@
 - [x] 10.5 补齐 10 个 locale 的 `jugglegame.*` 文案，验证 i18n 覆盖检查通过且没有硬编码中英文串。
 - [x] 10.6 增加界面测试：三档宽度下的布局、键盘可达、状态徽标、取消长任务、降级提示，验证窄屏单列与面板折叠行为。
 - [x] 10.7 残留对照：确认 `toon-factory`、日历与其他入口的导航固定、路由与测试不回归。
+- [x] 10.8 实现试玩尺寸切换（自适应 / 手机竖屏 390×844 / 手机横屏 844×390），验证切换改变的是上报给宿主的矩形而不是 CSS 缩放，且不放大、零面积不产生负值。
+  - 预览是 `WebContentsView`，宿主按元素矩形摆放原生视图，`transform: scale()` 只会把假手机画在屏幕上，沙箱里 `innerWidth` 仍是整块画布；因此 `jugglegameDevice.ts` 计算的是矩形本身（24 px 内边距、`scale` 上限 1）。
+  - 设备条与视口分离：上报的仍是 `data-testid="jugglegame-viewport"` 元素，遮挡契约未改；设备条加在 `jugglegame-device`，`fit` 为默认值，与改动前行为一致。
+  - 守卫：`apps/app/tests/jugglegame-device.test.ts` 12 pass（零尺寸、`null` 设备、横竖两档、永不放大、始终落在区域内、设备条在视口之上、依赖数组含 `device`）。
+- [x] 10.9 实现只读文件面板（文件树 + 代码视图），验证只列试玩快照会加载的文件、读取不改变状态与修订、二进制不解码为文本、读失败保留上一份内容。
+  - 服务侧新增只读动作 `{ kind: "files", id }`：复用 `isPlayable` 过滤（排除 `game.json`、`.md`、点文件），按名排序，每条只有 `name`/`bytes`，**不返回字节**——`open` 会把整棵树读成字节，32 MiB 的工程会卡住面板。Electron 侧与 `file` 一样原样直通，不进快照流程。
+  - 界面侧：`jugglegameFiles.ts` 建树（目录在前、人类可读排序、拒绝绝对路径与 `..`、同名取较大者）、默认开 `index.html`；`jugglegameCodeView.tsx` 只读 CodeMirror 复用 `sourceLanguage`；`jugglegameFilesPanel.tsx` 只管 `projectId`/`revision` 生命周期，传输层由页面注入同一个 lease。宽屏停靠 340 px，紧凑布局为覆盖抽屉并计入遮挡判定与 Esc 关闭。
+  - 守卫：`jugglegame-files.test.ts` 8 pass、`jugglegame-files-panel.test.tsx` 7 pass、`jugglegame-page-flow.test.tsx` 新增 1 条（工具栏按钮真的发起 `files`→`file` 两次读取，不置 busy、不动画布）；`modules/juggleGame/fileListing.test.mjs` 3 pass（只带名字与大小、跟随写入、不存在的工程 `GAME_NOT_FOUND`）。
+  - 端到端：`juggleGameEndToEnd.mjs` 从 51 步增到 55 步，两份模板各加 2 步验证文件面板列出文件且不夹带字节。
+  - 有意不做：面板只读（写文件仍走 Agent 与 `write` 动作），二进制不提供下载，紧凑抽屉不设遮罩（靠 X 与 Esc）。
 
 ## 11. 资源、来源与安装包
 

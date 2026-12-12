@@ -81,6 +81,8 @@ mock.module("../src/app/lib/desktop", () => ({
     actions.push({ lease, action });
     if (action.kind === "templates") return { templates };
     if (action.kind === "open") return { project: initialProjects.find(item => item.id === action.id), projects: initialProjects };
+    if (action.kind === "files") return { listing: [{ name: "index.html", bytes: 40 }, { name: "logic.js", bytes: 12 }] };
+    if (action.kind === "file") return { name: action.path, bytes: 12, binary: false, text: `// ${action.path}\n` };
     return nextResult(action);
   },
   juggleGameLayout: async () => ({ ok: true }),
@@ -89,6 +91,10 @@ mock.module("../src/app/lib/desktop", () => ({
 mock.module("../src/app/lib/runtime-env", () => ({ isDesktopRuntime: () => true }));
 mock.module("../src/react-app/shell/useJuggleGameEnabled", () => ({ useJuggleGameEnabled: () => workshopEnabled }));
 mock.module("../src/react-app/shell/jugglegameCover", () => ({ juggleGameCover: () => undefined }));
+mock.module("../src/react-app/shell/jugglegameCodeView", () => ({
+  JuggleGameCodeView: (props: { filename: string; value: string }) =>
+    <div data-testid="stub-code" data-filename={props.filename}>{props.value}</div>,
+}));
 mock.module("../src/react-app/shell/juggleGameConversation", () => ({
   JuggleGameConversation: (props: { sessionId?: string; project?: { id?: string } }) =>
     <div data-testid="stub-chat" data-session={props.sessionId ?? ""} data-project={props.project?.id ?? ""} />,
@@ -246,4 +252,18 @@ test("an export that overtook a revision says so instead of pretending it matche
   await act(async () => { byText(renderer, "Export package")!.props.onClick(); await Promise.resolve(); });
   expect(textOf(renderer)).toContain("Exported 12 files (2.0 KB) at revision abcdef1: /exports/departure.zip");
   expect(textOf(renderer)).toContain("The project moved on during the export");
+});
+
+test("the files toggle opens the project's own files without running an action", async () => {
+  initialProjects = [project];
+  const renderer = await renderPage();
+  expect(byTestId(renderer, "jugglegame-files").length).toBe(0);
+  await act(async () => { byTestId(renderer, "jugglegame-files-toggle")[0]!.props.onClick(); await Promise.resolve(); });
+  expect(byTestId(renderer, "jugglegame-files").length).toBe(1);
+  // The panel reads through the same lease, and it starts on the entry page.
+  expect(actions.map(entry => entry.action.kind)).toEqual(["templates", "open", "files", "file"]);
+  expect(actions.at(-1)!.action).toEqual({ kind: "file", id: "departure", path: "index.html" });
+  expect(byTestId(renderer, "stub-code")[0]!.props.children).toBe("// index.html\n");
+  // Reading files is not a project change, so the canvas is still reported and nothing is busy.
+  expect(byTestId(renderer, "jugglegame-viewport").length).toBe(1);
 });
