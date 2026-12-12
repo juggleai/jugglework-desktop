@@ -12,6 +12,14 @@ import { zip } from "./zip.mjs";
 const moduleRoot = path.dirname(fileURLToPath(import.meta.url));
 const templatesRoot = path.join(moduleRoot, "templates");
 const rootName = "JuggleGame";
+/**
+ * The shape of a project card on disk. A card written without a version is the
+ * current one (templates ship without it), and a card with a higher version was
+ * written by a newer app: this build can read it but must not write over it,
+ * because it does not know which fields that version added.
+ */
+export const projectFormatVersion = 1;
+const cardFormat = card => (Number.isInteger(card?.schemaVersion) ? card.schemaVersion : projectFormatVersion);
 const marker = ".jugglework-jugglegame-v1";
 const evidenceFile = ".jugglework-evidence.json";
 // Diagnostics sit beside the projects so they can never alter a revision or ship in an export.
@@ -64,6 +72,7 @@ const codeRules = [
   [/^工程超过|^预览资源超过/, "GAME_PROJECT_TOO_LARGE"],
   [/^无法读取|^项目目录已移动|^项目文件读取期间|^项目包含链接/, "GAME_PROJECT_UNREADABLE"],
   [/^无效的文件名|^没有需要写入|^单次最多写入|^单次写入不得超过|^单个文件不得超过|^请使用元数据接口|^不能删除项目元数据/, "GAME_FILE_REJECTED"],
+  [/^工程格式版本|^工程由更高版本/, "GAME_FORMAT_TOO_NEW"],
   [/^工作区已有同名 JuggleGame 目录/, "GAME_LEGACY_CONFLICT"],
   [/^未知游戏操作/, "GAME_UNKNOWN_ACTION"],
 ];
@@ -461,6 +470,10 @@ export async function createProjectStore(workspace) {
         logic: await lstat(path.join(dir, "logic.js")).then(entry => entry.isFile()).catch(() => false),
         externalEdit: Boolean(evidence.witness?.revision) && evidence.witness.revision !== revision,
         checks: Object.keys(checks).length ? checks : undefined,
+        // A project from a newer app stays openable and exportable, and says why it cannot be edited.
+        ...(cardFormat(card) > projectFormatVersion
+          ? { formatVersion: cardFormat(card), readOnly: true }
+          : {}),
       },
     };
   }
@@ -468,6 +481,12 @@ export async function createProjectStore(workspace) {
   async function updateCard(dir, mutate) {
     const file = path.join(dir, "game.json");
     const card = JSON.parse(await readRegular(file, 256 * 1024));
+    // Every write goes through here, so a newer format is refused once, not in five places.
+    if (cardFormat(card) > projectFormatVersion) {
+      throw new Error("工程由更高版本写入（格式 v" + cardFormat(card) + "），当前应用只能读取，不能覆盖");
+    }
+    // The card keeps whatever it carries: a build only stamps a version when it
+    // changes the shape, so editing an old project does not churn game.json.
     mutate(card, new Date().toISOString());
     const temp = path.join(dir, ".game-" + randomUUID());
     try {
@@ -623,7 +642,12 @@ export async function createProjectStore(workspace) {
   }
 
   async function writeFiles(input) {
-    const { dir, project } = await metadata(input.id);
+    const { dir, card, project } = await metadata(input.id);
+    // Checked before the revision, because a card an older build cannot write is
+    // not a conflict to resolve: nothing the caller sends can make it writable.
+    if (cardFormat(card) > projectFormatVersion) {
+      throw new Error("工程由更高版本写入（格式 v" + cardFormat(card) + "），当前应用只能读取，不能覆盖");
+    }
     assertRevision(project, input.revision);
     const files = Array.isArray(input.files) ? input.files : [];
     const deletes = Array.isArray(input.deletePaths) ? input.deletePaths : [];

@@ -632,6 +632,9 @@ export type JuggleGameProject = {
   externalEdit?: boolean;
   checks?: JuggleGameChecks;
   cover?: string;
+  /** Set only when the card came from a newer app: it can be read and exported, not edited. */
+  formatVersion?: number;
+  readOnly?: boolean;
 };
 export type JuggleGameIssue = { level: "error" | "warning"; code: string; message: string; file?: string; hint?: string };
 export type JuggleGameFile = { name: string; content?: string; base64?: string };

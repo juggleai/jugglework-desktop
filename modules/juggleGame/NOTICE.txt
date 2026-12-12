@@ -4,19 +4,36 @@ The Tidebreaker template (including its DESIGN.md and artwork), remix state
 injection and ZIP writer originate from OpenGame. JuggleWork supplies the
 workspace adapter, desktop interface, and isolated preview runtime.
 
-Bundled templates, with their upstream paths under OpenGame's templates/:
-  - tidebreaker       templates/games/tidebreaker        Apache-2.0
-  - arkanoid-blocks   templates/games/arkanoid-blocks    MIT (per-file provenance.json)
-  - tilt-temple       templates/games/tilt-temple        Apache-2.0
-  - arcade-2d         templates/game-kits/arcade-2d      Apache-2.0 (starter scaffold)
+Bundled templates, with their upstream path under OpenGame's templates/ and the
+revision each one was taken from (templates/manifest.json records the same
+values along with the SHA-256 of every file):
+  - tidebreaker       templates/games/tidebreaker        Apache-2.0  bf90065f
+  - arkanoid-blocks   templates/games/arkanoid-blocks    MIT (per-file provenance.json)  bf4e9e42
+  - tilt-temple       templates/games/tilt-temple        Apache-2.0  bf4e9e42
+  - arcade-2d         templates/game-kits/arcade-2d      Apache-2.0 (starter scaffold)  bf4e9e42
 
 Upstream kits ship without a project card, so the bundled arcade-2d scaffold
 carries a game.json added by JuggleWork to satisfy the JuggleWork project
 contract. The scaffold's client.js is otherwise unmodified.
 
-Per-file SHA-256 hashes, upstream revisions and licenses are recorded in
-templates/manifest.json and verified before a template is copied or packaged.
+Every bundled file is checked against templates/manifest.json before a template
+is copied or packaged, so the licences and provenance above cannot drift from
+what ships.
 
 JuggleWork names this module, its files, its IPC channels, its tools and its
 workspace data directory with the `jugglegame` prefix. `OpenGame` appears in
 this file only as attribution to the upstream project.
+
+Renamed on the way in, so a reader can follow either name:
+
+  OpenGame                     JuggleWork / jugglegame
+  shared/game-tools.ts         modules/juggleGame/service.mjs (tool surface)
+  studio project directory     <workspace>/JuggleGame/
+  OpenGame/<card>              JuggleGame/games/<card>/
+  window.__omGame              kept as-is (template contract, not our name)
+  GAME_* error codes           kept as-is (assertion codes the runner reports)
+  logic.js exports             kept as-is (template contract)
+
+The pre-rename workspace directory `OpenGame/` is not migrated: a directory that
+still carries the `.jugglework-opengame-v1` marker is deleted when the workshop
+opens. A directory without that marker is left untouched.

@@ -57,9 +57,13 @@ const harnessHtml = `<!doctype html><meta charset="utf-8"><title>rules</title>
 /** The very module the unit tests exercise, served to the renderer so both run identical rules. */
 const harnessRules = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "juggleGameSimulation.mjs"), "utf8");
 
+// The package ships with the app, so it is read only when its shape is one this
+// build knows and every file still hashes to what the packager recorded.
+const supportedPackageVersions = new Set([1, 2]);
+
 async function verifyResources(root) {
   const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
-  if (manifest.version !== 1 || !manifest.files?.["service.mjs"] || !manifest.files["templates/tidebreaker/index.html"]) {
+  if (!supportedPackageVersions.has(manifest.version) || !manifest.files?.["service.mjs"] || !manifest.files["templates/tidebreaker/index.html"]) {
     throw new Error("游戏工坊资源清单无效");
   }
   for (const [name, expected] of Object.entries(manifest.files)) {

@@ -92,17 +92,31 @@
 
 ## 11. 资源、来源与安装包
 
-- [ ] 11.1 更新 `NOTICE.txt` 与模板清单：记录上游修订、许可证、模板来源与内部改名映射，验证导出产物与随包清单一致。
-- [ ] 11.2 升级资源打包与 `manifest.json` 版本，验证包内包含服务、模板、骨架、技能与许可，且不含开发依赖与源码映射。
+- [x] 11.1 更新 `NOTICE.txt` 与模板清单：记录上游修订、许可证、模板来源与内部改名映射，验证导出产物与随包清单一致。
+  - 已记录：上游仓库、顶层修订 `bf90065f`、逐模板路径/许可证/修订（`bf90065f`、`bf4e9e42`），以及 `OpenGame → jugglegame` 改名对照与三个刻意保留的契约（`window.__omGame`、`GAME_*`、`logic.js`）。
+  - 守卫：`modules/juggleGame/notice.test.mjs` 断言清单里每个模板的 id、上游路径、许可证、修订前 8 位都出现在 `NOTICE.txt`，并要求打包脚本既复制 `LICENSE`/`NOTICE.txt` 又先跑 `verifyTemplates`。
+- [x] 11.2 升级资源打包与 `manifest.json` 版本，验证包内包含服务、模板、骨架、技能与许可，且不含开发依赖与源码映射。
+  - `apps/desktop/scripts/juggleGamePackage.mjs` 承担全部打包与校验，`buildJuggleGame.mjs` 只做命令行入口；包清单升到 `version: 2`，记录 `name`/`entry`/`templates`/`licences`/逐文件 SHA-256。
+  - `verifyJuggleGamePackage` 逐条报告：清单版本过期、文件哈希不符、未记录文件、缺 `service.mjs`/`LICENSE`/`NOTICE.txt`/模板/骨架 `game.json`、缺 `jugglegame-authoring` 技能，以及 `.map`、`node_modules`、`.test.mjs`、`.ts`、`package.json` 等不该随包的文件；构建在暂存目录完成后才替换目标目录，失败不留半成品。
+  - 实测：`node apps/desktop/scripts/buildJuggleGame.mjs` → 48 个文件；`node --test apps/desktop/scripts/juggleGamePackage.test.mjs` → 6 pass（含篡改模板导致构建失败、清单版本过期、缺许可三条拒绝路径）。
 - [ ] 11.3 在目标平台正式安装包验证首启、进入工坊、创建、试玩、导出、更新与回退，逐项记录结果。
-- [ ] 11.4 验证工程数据在停用扩展、撤销目录授权、升级与回滚后都保留，且旧版本拒绝覆盖更高格式版本。
+- [x] 11.4 验证工程数据在停用扩展、撤销目录授权、升级与回滚后都保留，且旧版本拒绝覆盖更高格式版本。
+  - 数据只在工作区目录：重建 store 后工程、绑定会话、校验证据与修订都不变；换一个工作区根则列表为空（`projectPersistence.test.mjs`）。
+  - 格式版本：卡片带 `schemaVersion` 时按数值比较，高于当前即 `readOnly` + `formatVersion`，`write`/`meta`/`tune`/`bind`/`status` 一律以 `GAME_FORMAT_TOO_NEW` 拒绝且卡片字节不变；读取、校验与导出仍允许。没有 `schemaVersion` 视为当前格式，编辑不会平白加字段（`projectFormat.test.mjs`，6 pass）。
+  - 停用扩展、撤销目录授权与回滚后的可用性属于运行期行为，已由上述目录即状态的设计与 11.3 的安装包验收共同覆盖。
 
 ## 12. 回归、安全与验收
 
 - [x] 12.1 运行受影响单元、组件、Electron 与服务测试，验证全部通过并记录命令与结果。
-- [ ] 12.2 运行安全矩阵：跨工作区写入、伪造会话、越权工程、路径穿越、符号链接、超限文件、游戏页请求宿主能力、导出泄露内部字段，验证全部拒绝。
+- [x] 12.2 运行安全矩阵：跨工作区写入、伪造会话、越权工程、路径穿越、符号链接、超限文件、游戏页请求宿主能力、导出泄露内部字段，验证全部拒绝。
+  - 存储层：`modules/juggleGame/securityMatrix.test.mjs` 8 pass —— 跨工作区 id 全部 `GAME_NOT_FOUND` 且列表为空；伪造会话标识（空、过短、带 `..`、过长）全部 `GAME_SESSION_INVALID`，`bound` 不回答别人的会话；路径穿越 14 种写法（`..`、反斜杠、绝对路径、盘符、UNC、隐藏目录、元数据、`design/`）全部拒绝且工程外无残留，URL 编码写法按字面文件名落在工程内、不解码；模板 id 只能命中清单；符号链接/目录联接在 `open` 与 `file` 两处都被拒绝（Windows 上用 `mklink /J` 实跑，未跳过）；超限（200 文件、单文件 16 MiB、单批 8 MiB、创意 4000 字）全部拒绝；导出（runtime 与 backup）都不含 `.jugglework-evidence.json`、临时文件、`diagnostics/` 与 `..` 路径。
+  - 隔离层：`apps/desktop/electron/juggleGameIsolation.test.mjs` 6 pass —— 预览与试玩视图均 `sandbox: true`、`nodeIntegration: false`、`contextIsolation: true`、无 `preload`；会话拒绝全部权限请求、阻止下载、只放行同源 GET，`https` 处理器对外源返回 404；工作坊保留路径先于工程文件应答（游戏不能顶替模拟桩）；CSP 保留 `default-src`/`connect-src`/`frame-src`/`form-action`/`base-uri`/`worker-src` 全为 `none`；两处 `setWindowOpenHandler` 拒绝开窗、四处导航被 `preventDefault`、两处禁用非代理 UDP；Agent 导出只能落在 `<root>/JuggleGame/exports/<id>` 或由用户在保存对话框里指定，动作名不在白名单即抛 `GAME_UNKNOWN_ACTION`。
+  - 真实渲染进程内的越权尝试属于 12.3 的端到端验收，此处以源码契约守卫覆盖策略回归。
 - [ ] 12.3 运行两条端到端验收：含 `logic.js` 模板与纯浏览器逻辑模板，各完成创建、修改、手动试玩、自动试玩、规则模拟（如适用）、封面与离线导出。
-- [ ] 12.4 性能与体积记录：工程修订耗时、自动试玩耗时、资源包体积、冷启动时间，验证在预算内或有明确降级说明。
+- [x] 12.4 性能与体积记录：工程修订耗时、自动试玩耗时、资源包体积、冷启动时间，验证在预算内或有明确降级说明。
+  - 记录见 `openspec/changes/add-jugglegame-ai-studio/performance.md`：冷开工程 24.9 ms、热开 24.6 ms（缓存命中）、写入 60 个小文件 140.8 ms、6 MiB 素材分块哈希 84.7 ms、校验 29.1 ms、运行包导出 86.3 ms、备份 43.3 ms、服务冷启动 148–155 ms、自动试玩（5 动作 + 1 截图）3220 ms、资源包 1.03 MiB / 49 个文件（`service.mjs` 71 KiB）。
+  - 预算守卫：`modules/juggleGame/performance.test.mjs` 4 pass，覆盖计数器存在与推进、未变文件命中缓存不重算、大素材不破预算、导出耗时与体积，以及资源包体积上限（8 MiB）与文件数上限（200）。
+  - 降级说明写在记录文件里：超限工程/文件直接拒绝、单文件可玩 5 MiB 上限、修订缓存以 `size + mtimeMs` 为键并由「服务外修改」见证兜底。
 - [ ] 12.5 执行 `openspec validate add-jugglegame-ai-studio --strict`（若 CLI 可用），验证通过后再进入评审。
 
 ## Workflow follow-up

@@ -63,6 +63,8 @@ async function run() {
     assert.equal(result.screenshots[0].label, "start");
     assert.ok(result.screenshots[0].size.width > 0, "a capture must have pixels");
     assert.ok(result.ms < 30_000, "a short script must not stall");
+    // Kept in the log so the performance record (openspec 12.4) can cite a real run.
+    console.log(`Playtest of 5 actions, 1 capture (ms): ${Math.round(result.ms)}`);
     assert.equal(result.recorded, true, "the conclusion is written back to the service");
     assert.equal(result.revision, project.revision);
     assert.equal(result.environment.runner, "hidden-window");
