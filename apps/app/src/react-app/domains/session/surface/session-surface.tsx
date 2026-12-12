@@ -947,6 +947,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   });
   const {
     pages: olderHistoryPages,
+    cursor: olderHistoryCursor,
     hasOlder: hasOlderHistory,
     isLoadingOlder,
     error: olderHistoryError,
@@ -2403,6 +2404,21 @@ export function SessionSurface(props: SessionSurfaceProps) {
     },
     onAfterRestore: sessionScroll.syncManualScroll,
   });
+  // Refresh on a persisted user turn, not on every streamed tool call or cursor shift.
+  const indexTurn = snapshot?.messages.findLast((item) => item.info.role === "user")?.info.id ?? null;
+  const revertId = snapshot?.session.revert?.messageID ?? null;
+  const taskIndexEnabled = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace
+    && snapshot?.messagePage?.hasOlder === true;
+  const taskIndex = useQuery({
+    queryKey: ["session-task-index", props.workspaceId, props.sessionId, revertId, indexTurn],
+    queryFn: ({ signal }) => props.client.getSessionTaskIndex(props.workspaceId, props.sessionId, signal),
+    enabled: taskIndexEnabled,
+    placeholderData: (previous, query) => query?.queryKey[1] === props.workspaceId
+      && query.queryKey[2] === props.sessionId && query.queryKey[3] === revertId ? previous : undefined,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 60_000,
+  });
   const showHistoryStart = renderedMessages.length > 0
     && !hasOlderHistory
     && (olderHistoryPages.length > 0 || snapshot?.messagePage?.hasOlder === false);
@@ -2853,6 +2869,11 @@ export function SessionSurface(props: SessionSurfaceProps) {
           onJumpToStartOfMessage={sessionScroll.jumpToStartOfMessage}
         />
         <SessionQuickNavigation
+          key={JSON.stringify([props.workspaceId, props.sessionId, revertId])}
+          indexedEntries={taskIndexEnabled ? taskIndex.data?.items : undefined}
+          loadOlder={hasOlderHistory ? loadOlder : undefined}
+          historyCursor={olderHistoryCursor}
+          historyGeneration={historyGenerationKey}
           messages={renderedMessages}
           containerRef={scrollRef}
           contentRef={contentRef}

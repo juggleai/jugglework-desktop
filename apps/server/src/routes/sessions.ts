@@ -14,6 +14,7 @@ import {
   responseLanguageInstruction,
   type ResponseLanguage,
 } from "@jugglework/types/response-language";
+import { readSessionTaskIndex } from "../opencode-db.js";
 import { ApiError } from "../errors.js";
 import type { EnvService } from "../env-file.js";
 import { createTextModelResolver, withSignal } from "../text-model-inference.js";
@@ -1062,6 +1063,18 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
     const item = await readWorkspaceSession(workspace, sessionId);
     return jsonResponse({ item });
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/sessions/:sessionId/task-index", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = (ctx.params.sessionId ?? "").trim();
+    if (!sessionId || workspace.workspaceType !== "local") return jsonResponse({ items: [] });
+    const session = await readWorkspaceSession(workspace, sessionId);
+    if (session.id !== sessionId || !session.directory || resolve(session.directory) !== resolve(workspace.directory || workspace.path)) {
+      throw new ApiError(404, "session_not_found", "Session not found in workspace");
+    }
+    ctx.request.signal.throwIfAborted();
+    return jsonResponse({ items: readSessionTaskIndex(sessionId, session.directory) });
   });
 
   addRoute(routes, "GET", "/workspace/:id/sessions/:sessionId/messages", "client", async (ctx) => {

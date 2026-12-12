@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import type BetterSqliteDatabase from "better-sqlite3";
 
@@ -112,6 +112,52 @@ function findOpencodeSessionDbPath(sessionId: string, inputPath?: string): strin
     }
   }
   return null;
+}
+
+/** Read only user previews. Never materialize tool results, file data or assistant text. */
+export function readSessionTaskIndex(sessionId: string, directory: string, inputPath?: string) {
+  const path = findOpencodeSessionDbPath(sessionId, inputPath);
+  if (!path) return [];
+  const db = new Database(path, { readonly: true });
+  try {
+    const session = db.prepare("select directory, json_extract(revert, '$.messageID') as boundary from session where id = ?")
+      .get(sessionId) as { directory: string; boundary: string | null } | undefined;
+    if (!session || !session.directory || resolve(session.directory) !== resolve(directory)) return [];
+    // Unary + keeps SQLite on the message_id index instead of scanning every session part per turn.
+    const rows = db.prepare(`
+      select m.id, json_extract(p.data, '$.type') as kind,
+        substr(case json_extract(p.data, '$.type')
+          when 'text' then json_extract(p.data, '$.text')
+          when 'file' then json_extract(p.data, '$.filename')
+        end, 1, 1024) as value
+      from message m cross join part p on p.message_id = m.id and +p.session_id = m.session_id
+      where m.session_id = ? and json_extract(m.data, '$.role') = 'user'
+        and (? is null or (m.time_created, m.id) < (
+          select time_created, id from message where session_id = ? and id = ?
+        ))
+        and (json_extract(p.data, '$.type') = 'file' or (
+          json_extract(p.data, '$.type') = 'text'
+          and not coalesce(json_extract(p.data, '$.synthetic'), 0)
+          and not coalesce(json_extract(p.data, '$.ignored'), 0)
+          and coalesce(json_extract(p.data, '$.metadata.jugglework_goal.trigger'), 'create') = 'create'
+        ))
+      order by m.time_created, m.id, p.id
+    `).all(sessionId, session.boundary, sessionId, session.boundary) as { id: string; kind: string; value: string | null }[];
+    const tasks = new Map<string, { text: string; files: string[] }>();
+    for (const { id, kind, value } of rows) {
+      if (typeof value !== "string" || !value.trim() || (kind === "text" && /^(?:\.{2,}|…+)$/.test(value.trim()))) continue;
+      const task = tasks.get(id) ?? { text: "", files: [] };
+      if (kind === "file") task.files.push(value.trim());
+      else task.text += value;
+      tasks.set(id, task);
+    }
+    return Array.from(tasks, ([messageId, task]) => {
+      const preview = (task.text || task.files.join(", ")).replace(/\s+/g, " ").trim();
+      return { messageId, preview: preview.length > 240 ? preview.slice(0, 239).trimEnd() + "…" : preview };
+    });
+  } finally {
+    db.close();
+  }
 }
 
 function randomBase62(length: number): string {

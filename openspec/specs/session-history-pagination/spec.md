@@ -94,3 +94,14 @@ The client SHALL track consumed older-history cursors and SHALL stop pagination 
 - **THEN** no automatic follow-up request is made
 - **AND** the loop is recorded without logging message content or cursor values
 
+### Requirement: Local task navigation spans history pages
+When a local task index is available, quick navigation SHALL merge indexed user turns with rendered turns by message ID and prefer the rendered preview. The existing gutter and scroll overflow thresholds still apply.
+
+#### Scenario: Tool calls fill the latest snapshot
+- **WHEN** at least two visible user tasks exist but the loaded transcript contains fewer than two
+- **THEN** navigation retains the indexed tasks without loading older transcript pages
+
+#### Scenario: The user selects an unloaded task
+- **WHEN** the selected task is outside the rendered transcript
+- **THEN** navigation loads older pages until the target appears and scrolls to it
+- **AND** stops on failure, exhausted history or a session change

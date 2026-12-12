@@ -2857,6 +2857,12 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}`,
         { token, hostToken, timeoutMs: timeouts.sessionRead, signal: requestOptions?.signal },
       ),
+    getSessionTaskIndex: (workspaceId: string, sessionId: string, signal?: AbortSignal) =>
+      requestJson<{ items: { messageId: string; preview: string }[] }>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/task-index`,
+        { token, hostToken, timeoutMs: timeouts.sessionRead, signal },
+      ),
     getSessionMessages: (workspaceId: string, sessionId: string, options?: { limit?: number; before?: string; signal?: AbortSignal }) => {
       const query = new URLSearchParams();
       if (typeof options?.limit === "number") query.set("limit", String(options.limit));
