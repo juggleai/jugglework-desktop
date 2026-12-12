@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { frameStats, isBlank, normalizePlaytestPlan, playtestLimits, sheetLayout } from "./juggleGamePlaytest.mjs";
+import { frameStats, isBlank, normalizePlaytestPlan, normalizeSelfTests, playtestLimits, sheetLayout, wantsSelfTests } from "./juggleGamePlaytest.mjs";
 
 const rejects = (input, code = "GAME_PLAYTEST_INVALID") => {
   assert.throws(() => normalizePlaytestPlan(input), error => error.code === code);
@@ -87,4 +87,40 @@ test('a uniform frame is blank and a busy frame is not', () => {
   for (let i = 0; i < busy.bgra.length; i += 4) busy.bgra[i] = (i * 7) % 255;
   assert.equal(isBlank(frameStats(flat)), true);
   assert.equal(isBlank(frameStats(busy)), false);
+});
+
+test("self-tests run by default and only a boolean can disable them", () => {
+  assert.equal(wantsSelfTests({ actions: [] }), true);
+  assert.equal(wantsSelfTests({ actions: [], selfTests: true }), true);
+  assert.equal(wantsSelfTests({ actions: [], selfTests: false }), false);
+  assert.throws(() => wantsSelfTests({ actions: [], selfTests: "no" }), error => error.code === "GAME_PLAYTEST_INVALID");
+});
+
+test("the hook result is normalised to named assertions", () => {
+  const reported = normalizeSelfTests({ ready: { pass: true, detail: "首帧已绘制" }, input: false });
+  assert.deepEqual(reported, [
+    { name: "ready", pass: true, detail: "首帧已绘制" },
+    { name: "input", pass: false },
+  ]);
+  // Long details are trimmed rather than rejected: the name matters, the prose does not.
+  const long = normalizeSelfTests({ ready: { pass: true, detail: "x".repeat(500) } });
+  assert.equal(long[0].detail.length, 200);
+});
+
+test("a hook that reports nothing usable is rejected, not ignored", () => {
+  const bad = [
+    null, undefined, "ok", [], {},
+    { ready: null },
+    { ready: "pass" },
+    { ready: { ok: true } },
+    { ready: { pass: "yes" } },
+    { "": { pass: true } },
+    { ["x".repeat(65)]: { pass: true } },
+    Object.fromEntries(Array.from({ length: playtestLimits.assertions + 1 }, (_, index) => ["t" + index, true])),
+  ];
+  for (const value of bad) {
+    assert.throws(() => normalizeSelfTests(value), error => error.code === "GAME_PLAYTEST_INVALID", JSON.stringify(value)?.slice(0, 60));
+  }
+  const error = (() => { try { normalizeSelfTests({}); } catch (caught) { return caught; } })();
+  assert.ok(error.hint?.example?.ready, "the rejection must show a valid hook result");
 });

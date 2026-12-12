@@ -3,7 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { normalizePlaytestPlan, frameStats, isBlank, sheetLayout } from "./juggleGamePlaytest.mjs";
+import {
+  normalizePlaytestPlan, normalizeSelfTests, wantsSelfTests as shouldRunSelfTests,
+  frameStats, isBlank, sheetLayout,
+} from "./juggleGamePlaytest.mjs";
 import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 
 const { BrowserWindow, WebContentsView, session, utilityProcess, dialog } = createRequire(import.meta.url)("electron");
@@ -240,6 +243,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       throw busy;
     }
     const plan = normalizePlaytestPlan(input);
+    const selfTestsEnabled = shouldRunSelfTests(input);
     const waitForReadyMs = Math.min(30_000, Math.max(0, Number(input?.waitForReadyMs ?? 10_000)));
     ctx.playing = true;
     const started = performance.now();
@@ -265,6 +269,47 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       const before = await frameOf(contents);
       if (isBlank(before.stats)) {
         failures.push({ code: "GAME_BLANK_SCREEN", message: "画面几乎纯色，可能没有渲染内容" });
+      }
+
+      // Self-tests run on the freshly loaded page, before the script moves anything: a script that
+      // happens to fix the board must not make a broken start look healthy.
+      let selfTests = null;
+      if (selfTestsEnabled) {
+        const observed = await contents.executeJavaScript(`(async () => {
+          const game = window.__omGame;
+          const hook = game && game.runSelfTests;
+          if (typeof hook !== "function") return { missing: true };
+          try { return { value: await hook.call(game) }; }
+          catch (error) { return { threw: String((error && error.message) || error) }; }
+        })()`, true);
+        if (observed?.missing) {
+          failures.push({
+            code: "GAME_SELF_TEST_MISSING",
+            message: "工程没有暴露 window.__omGame.runSelfTests()，无法自证启动与规则状态",
+            hint: "在页面里挂 window.__omGame = { runSelfTests() { return { ready: { pass: true, detail: \"…\" } }; } }",
+          });
+        } else if (observed?.threw) {
+          failures.push({ code: "GAME_SELF_TEST_INVALID", message: "自检钩子抛出异常：" + observed.threw.slice(0, 200) });
+        } else {
+          try {
+            const reported = normalizeSelfTests(observed?.value);
+            const failed = reported.filter(entry => !entry.pass);
+            selfTests = { total: reported.length, failed: failed.map(entry => entry.name) };
+            if (failed.length) {
+              failures.push({
+                code: "GAME_SELF_TEST_FAILED",
+                message: "自检有 " + failed.length + " 个断言未通过",
+                tests: failed.map(entry => ({ name: entry.name, ...(entry.detail ? { detail: entry.detail } : {}) })),
+              });
+            }
+          } catch (error) {
+            failures.push({
+              code: "GAME_SELF_TEST_INVALID",
+              message: error.message,
+              ...(error.hint ? { hint: error.hint } : {}),
+            });
+          }
+        }
       }
 
       const actions = [];
@@ -325,6 +370,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         revision: ctx.revision,
         actions,
         screenshots: captured.map(({ label, size }) => ({ label, size })),
+        selfTests,
         sheet: null,
         failures,
         warnings,
@@ -344,6 +390,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
           const stored = await request(ctx, {
             kind: "playtest", id: ctx.projectId, revision: ctx.revision,
             ok: result.ok, ms: result.ms, failures, warnings, environment: result.environment,
+            selfTests: result.selfTests,
             screenshots: captured.map(({ label, data }) => ({ label, data })), sheet: result.sheet,
           });
           result.recorded = true;

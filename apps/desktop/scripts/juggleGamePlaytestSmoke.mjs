@@ -118,24 +118,27 @@ async function run() {
       });
     };
 
-    await swap("<!doctype html><body data-state=\"ready\" style=\"margin:0;background:#123\"><canvas width=1280 height=720></canvas></body>");
+    // Fixtures declare a passing hook so each failure class is tested on its own.
+    const hook = `<script>window.__omGame={runSelfTests:()=>({ready:{pass:true,detail:"fixture"}})};</script>`;
+
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#123"><canvas width=1280 height=720></canvas>${hook}</body>`);
     const blank = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 120 }] });
     assert.equal(blank.ok, false);
     assert.deepEqual(blank.failures.map(issue => issue.code), ["GAME_BLANK_SCREEN"]);
 
-    await swap("<!doctype html><body data-state=\"ready\" style=\"margin:0;background:#fff\"><img src=\"missing.png\"></body>");
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#fff"><img src="missing.png">${hook}</body>`);
     const missingAsset = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 120 }] });
     assert.equal(missingAsset.ok, false);
     assert.ok(missingAsset.failures.some(issue => issue.code === "GAME_ASSET_LOAD_FAILED"), JSON.stringify(missingAsset.failures));
 
     await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#fff">
       <div style="width:120px;height:120px;background:#e33"></div><div style="width:160px;height:40px;background:#36f"></div>
-      <p>static</p><script>addEventListener("keydown", () => {});</script></body>`);
+      <p>static</p><script>addEventListener("keydown", () => {});</script>${hook}</body>`);
     const noResponse = await runtime.playtest(lease, { actions: [{ type: "key", key: "Space" }] });
     assert.equal(noResponse.ok, false);
     assert.ok(noResponse.failures.some(issue => issue.code === "GAME_NO_VISUAL_RESPONSE"), JSON.stringify(noResponse.failures));
 
-    await swap("<!doctype html><body data-state=\"loading\" style=\"margin:0;background:#fff\"><p>loading forever</p></body>");
+    await swap(`<!doctype html><body data-state="loading" style="margin:0;background:#fff"><p>loading forever</p>${hook}</body>`);
     const notReady = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 50 }], waitForReadyMs: 300 });
     assert.equal(notReady.ok, false);
     assert.ok(notReady.failures.some(issue => issue.code === "GAME_PLAYTEST_NOT_READY"), JSON.stringify(notReady.failures));
@@ -145,7 +148,7 @@ async function run() {
     // 7.5: captures reach the diagnostics directory, one contact sheet for many, none for one.
     await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#101">
       <div style="width:300px;height:200px;background:#e83"></div>
-      <div style="width:200px;height:200px;background:#3e8;margin-top:20px"></div></body>`);
+      <div style="width:200px;height:200px;background:#3e8;margin-top:20px"></div>${hook}</body>`);
     const single = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }, { type: "screenshot", label: "only" }] });
     assert.equal(single.screenshots.length, 1);
     assert.equal(single.files.length, 1);
@@ -170,6 +173,43 @@ async function run() {
     assert.equal(afterCaptures.checks.playtest.stale, false, "writing screenshots must not change the revision");
 
     console.log("PASS captures land outside the project and several produce a contact sheet");
+
+    // 7.4: self-tests are part of the verdict, and a broken hook is never silently skipped.
+    const visible = `<div style="width:300px;height:200px;background:#58c"></div><div style="width:120px;height:90px;background:#fb3"></div>`;
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#222">${visible}</body>`);
+    const noHook = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    assert.equal(noHook.ok, false);
+    const missingHook = noHook.failures.find(issue => issue.code === "GAME_SELF_TEST_MISSING");
+    assert.ok(missingHook, JSON.stringify(noHook.failures));
+    assert.ok(missingHook.hint.includes("runSelfTests"), "the failure must name the contract to implement");
+
+    // The same page passes once the check is explicitly waived — proof the failure came from the hook.
+    const waived = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }], selfTests: false });
+    assert.equal(waived.ok, true, JSON.stringify(waived.failures));
+    assert.equal(waived.selfTests, null);
+
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#222">${visible}
+      <script>window.__omGame={runSelfTests(){throw new Error("boom")}};</script></body>`);
+    const threw = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    assert.equal(threw.ok, false);
+    assert.ok(threw.failures.some(issue => issue.code === "GAME_SELF_TEST_INVALID" && issue.message.includes("boom")), JSON.stringify(threw.failures));
+
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#222">${visible}
+      <script>window.__omGame={runSelfTests:()=>({ready:"yes"})};</script></body>`);
+    const malformed = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    assert.equal(malformed.ok, false);
+    assert.ok(malformed.failures.some(issue => issue.code === "GAME_SELF_TEST_INVALID"), JSON.stringify(malformed.failures));
+
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#222">${visible}
+      <script>window.__omGame={runSelfTests:()=>({ready:{pass:true},input:{pass:false,detail:"空格没有改变状态"}})};</script></body>`);
+    const failing = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    assert.equal(failing.ok, false);
+    const failed = failing.failures.find(issue => issue.code === "GAME_SELF_TEST_FAILED");
+    assert.ok(failed, JSON.stringify(failing.failures));
+    assert.deepEqual(failed.tests.map(entry => entry.name), ["input"], "a failure must name the assertion");
+    assert.equal(failing.selfTests.total, 2);
+
+    console.log("PASS missing, malformed, throwing and failing self-tests all fail the run by name");
 
     // Closing the workshop takes the runner with it.
     runtime.close(lease);

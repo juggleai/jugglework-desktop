@@ -122,10 +122,12 @@ test("playtest captures land in diagnostics, outside the project and outside the
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const recorded = await store({
     kind: "playtest", id: project.id, revision: project.revision, ok: true, ms: 42,
+    selfTests: { total: 3, failed: [] },
     screenshots: [{ label: "first", data: png }, { label: "second", data: png }],
     sheet: png,
   });
   assert.equal(recorded.playtest.screenshots.length, 2);
+  assert.deepEqual(recorded.playtest.selfTests, { total: 3, failed: [] });
   assert.ok(recorded.playtest.sheet, "two captures must come back with a sheet path");
   for (const file of [...recorded.playtest.screenshots, recorded.playtest.sheet]) {
     assert.ok(await stat(file), "missing diagnostic file " + file);

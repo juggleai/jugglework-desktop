@@ -269,6 +269,12 @@ export async function createProjectStore(workspace) {
     }
     const failures = Array.isArray(input.failures) ? input.failures : [];
     const warnings = Array.isArray(input.warnings) ? input.warnings : [];
+    const selfTests = input.selfTests && Number.isInteger(input.selfTests.total)
+      ? {
+        total: input.selfTests.total,
+        failed: Array.isArray(input.selfTests.failed) ? input.selfTests.failed.slice(0, 64) : [],
+      }
+      : undefined;
     const ms = Number.isFinite(input.ms) ? Math.max(0, Math.round(input.ms)) : 0;
     const environment = input.environment && typeof input.environment === "object" ? input.environment : {};
     const diagnostics = await writeDiagnostics(input.id, input);
@@ -283,6 +289,7 @@ export async function createProjectStore(workspace) {
       failures,
       warnings,
       screenshots: diagnostics.screenshots.map(shot => shot.file),
+      ...(selfTests ? { selfTests } : {}),
       sheet: diagnostics.sheet,
       ...(diagnostics.skipped ? { skipped: diagnostics.skipped } : {}),
     };

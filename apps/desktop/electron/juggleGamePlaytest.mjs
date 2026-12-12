@@ -10,6 +10,7 @@ const limits = {
   keyMs: 2_000,
   pointer: 4_096,
   label: 64,
+  assertions: 64,
 };
 
 const namedKeys = new Set([
@@ -97,6 +98,39 @@ export function normalizePlaytestPlan(input) {
 
   if (total > limits.totalMs) throw fail("试玩总时长不得超过 " + limits.totalMs + " 毫秒");
   return plan;
+}
+
+/** Self-tests run unless a caller turns them off, and only a boolean is allowed to turn them off. */
+export function wantsSelfTests(input) {
+  if (input?.selfTests === undefined) return true;
+  if (typeof input.selfTests !== "boolean") throw fail("selfTests 只能是布尔值", { example: { actions: [{ type: "wait", ms: 500 }], selfTests: false } });
+  return input.selfTests;
+}
+
+const selfTestExample = { ready: { pass: true, detail: "首帧已绘制" }, input: { pass: false, detail: "空格未改变状态" } };
+
+/**
+ * `window.__omGame.runSelfTests()` returns a named map. It is agent-authored code, so its shape is
+ * checked here: a hook that returns something unusable must fail the run, not be silently ignored.
+ */
+export function normalizeSelfTests(raw) {
+  if (!isPlainObject(raw)) throw fail("自检钩子必须返回对象", { example: selfTestExample });
+  const names = Object.keys(raw);
+  if (names.length === 0) throw fail("自检钩子至少要报告一个断言", { example: selfTestExample });
+  if (names.length > limits.assertions) throw fail("自检断言最多 " + limits.assertions + " 个");
+  return names.map(name => {
+    if (!name.trim() || name.length > limits.label) throw fail("断言名必须是 1 至 " + limits.label + " 个字符：" + name.slice(0, 20));
+    const value = raw[name];
+    if (typeof value === "boolean") return { name, pass: value };
+    if (!isPlainObject(value) || typeof value.pass !== "boolean") {
+      throw fail("断言 " + name + " 必须是布尔值或包含布尔 pass 的对象", { example: selfTestExample });
+    }
+    return {
+      name,
+      pass: value.pass,
+      ...(typeof value.detail === "string" ? { detail: value.detail.slice(0, 200) } : {}),
+    };
+  });
 }
 
 export { limits as playtestLimits };

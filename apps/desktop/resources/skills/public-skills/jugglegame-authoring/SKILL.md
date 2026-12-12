@@ -40,6 +40,15 @@ retry with a guessed revision.
   treat it as the single source of truth for outcomes. The workshop can simulate it without
   rendering, so logic and presentation must not disagree.
 
+## Proving it works
+
+Expose `window.__omGame.runSelfTests()`. It returns a named map of assertions, each a boolean or
+`{ pass, detail }`, covering startup readiness, core input, one rule transition, win and restart,
+and finite state (no `NaN`, no console errors). Automatic playtest runs it on the freshly loaded
+page: a missing hook, a malformed result or a failing assertion fails that run by assertion name,
+so an unnamed "looks fine" is not evidence. `getState()` and `sendAction()` keep their existing
+shape.
+
 ## Reporting back
 
 State what changed, which files, and the revision you ended on. If the project has edits made
