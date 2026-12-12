@@ -64,6 +64,7 @@ describe("JuggleWork JuggleGame plugin", () => {
     const exposed = Object.keys(await tools()).sort();
     expect(exposed).toEqual([
       "jugglegame_capture_cover",
+      "jugglegame_export",
       "jugglegame_get_game",
       "jugglegame_list_games",
       "jugglegame_playtest",
@@ -386,6 +387,54 @@ describe("observation tools", () => {
       const answer = JSON.parse(await jugglegame_simulate.execute({ id: other.id }, { worktree: root, sessionId: SESSION }));
       expect(answer.code).toBe("GAME_PROJECT_MISMATCH");
       expect(seen).toEqual([]);
+    } finally {
+      delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("export asks the desktop to write into the workspace and reports the summary", async () => {
+    const root = await workspace();
+    const project = await seeded(root);
+    const seen: Array<{ body: any }> = [];
+    const server = createServer((request, response) => {
+      let raw = "";
+      request.on("data", chunk => { raw += chunk; });
+      request.on("end", () => {
+        seen.push({ body: JSON.parse(raw) });
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({
+          ok: true,
+          result: {
+            exported: true, artifact: "runtime", format: "playable", revision: project.revision,
+            path: join(root, "JuggleGame", "exports", project.id, "abc.html"), files: 3, bytes: 1024,
+            revisionChanged: false, issues: [{ level: "warning", code: "GAME_COVER_MISSING", message: "no cover" }],
+          },
+        }));
+      });
+    });
+    await new Promise<void>(resolvePromise => server.listen(0, "127.0.0.1", () => resolvePromise()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const discovery = join(root, "ui-control.json");
+    await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, token: "t" }));
+    process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+    try {
+      const { jugglegame_export } = await tools();
+      const answer = JSON.parse(await jugglegame_export.execute(
+        { id: project.id, format: "playable" },
+        { worktree: root, sessionId: SESSION },
+      ));
+      // The agent never picks a path: the workspace owns where its exports land.
+      expect(seen[0].body.action).toBe("export");
+      expect(seen[0].body.input).toMatchObject({ projectId: project.id, save: "workspace", format: "playable" });
+      expect(seen[0].body.input.path).toBeUndefined();
+      expect(answer.ok).toBe(true);
+      expect(answer.format).toBe("playable");
+      expect(answer.bytes).toBe(1024);
+      expect(answer.files).toBe(3);
+      expect(answer.issues[0].code).toBe("GAME_COVER_MISSING");
     } finally {
       delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
       await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));

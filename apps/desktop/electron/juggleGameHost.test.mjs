@@ -22,9 +22,9 @@ test("a workspace path becomes its id, and anything else is refused", () => {
   assert.throws(() => workspaceIdForRoot(undefined, "/tmp/a"), /不是本机/);
 });
 
-test("only the three observation actions exist", () => {
-  for (const action of ["playtest", "simulate", "cover"]) assert.equal(observationAction(action), action);
-  for (const bad of ["export", "publish", "", "Playtest", undefined]) {
+test("only the observation actions exist, and export is one of them", () => {
+  for (const action of ["playtest", "simulate", "cover", "export"]) assert.equal(observationAction(action), action);
+  for (const bad of ["publish", "", "Playtest", undefined]) {
     assert.throws(() => observationAction(bad), error => error.code === "GAME_UNKNOWN_ACTION");
   }
 });

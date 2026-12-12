@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
-import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
+import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameResult, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
 import { Gamepad2, Download, MessageSquare, Plus, RotateCw } from "lucide-react";
 import { juggleGameOpen, juggleGameClose, juggleGameAction, juggleGameLayout } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/lib/runtime-env";
@@ -13,7 +13,7 @@ import { AppInsetSurface } from "./app-inset-surface";
 import { hasCloudDocsOccluder } from "../domains/cloud-docs/cloud-docs-visibility";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
 import { JuggleGameConversation } from "./juggleGameConversation";
-import { juggleGamePlaytestBadge } from "./juggleGameHandoff";
+import { juggleGameBytes, juggleGamePlaytestBadge } from "./juggleGameHandoff";
 import { workspaceSessionRoute } from "./workspace-routes";
 
 const covers = import.meta.glob("../../../../../modules/juggleGame/templates/*/cover.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
@@ -44,6 +44,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [exported, setExported] = useState<JuggleGameResult | null>(null);
   const [issues, setIssues] = useState<JuggleGameIssue[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [workspaceRoot, setWorkspaceRoot] = useState("");
@@ -116,14 +117,17 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   async function run(action: JuggleGameAction) {
     const id = lease.current;
     if (busy || !id) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setExported(null);
     try {
       const result = await juggleGameAction(id, action);
       if (lease.current !== id) return;
       if (result.projects) setProjects(result.projects);
       if (result.issues) setIssues(result.issues);
       if (result.project) { setSelected(result.project); setSpeed(result.project.speed); setCreating(false); }
-      if (result.exported) setNotice(t("jugglegame.exported"));
+      if (action.kind === "export") {
+        if (result.exported) setExported(result);
+        else if (result.canceled) setNotice(t("jugglegame.export_cancelled"));
+      }
     } catch (e) {
       if (lease.current === id) setError(e instanceof Error ? e.message : String(e));
     } finally { if (lease.current === id) setBusy(false); }
@@ -193,6 +197,20 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
           {error}<button className={button} onClick={() => setAttempt(n => n + 1)}>{t("jugglegame.retry")}</button>
         </div>}
         {notice && <div role="status" className="px-5 py-2 text-sm">{notice}</div>}
+        {exported?.exported && (
+          <div role="status" data-testid="jugglegame-export-summary" className="space-y-1 border-b border-dls-border px-5 py-2 text-sm">
+            <p>
+              {t("jugglegame.export_summary", {
+                files: exported.files ?? 0,
+                size: juggleGameBytes(exported.bytes ?? 0),
+                revision: (exported.revision ?? "").slice(0, 7),
+                path: exported.path ?? "",
+              })}
+            </p>
+            {exported.artifact === "backup" && <p className="text-muted-foreground">{t("jugglegame.export_backup_note")}</p>}
+            {exported.revisionChanged && <p className="text-amber-11">{t("jugglegame.export_updated")}</p>}
+          </div>
+        )}
         {selected && !creating ? <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex flex-wrap items-center gap-3 px-5 py-3">
@@ -210,7 +228,9 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
               <button className={button} disabled={busy || speed === selected.speed} hidden={selected.remixOf !== "tidebreaker"} onClick={() => void run({ kind: "tune", id: selected.id, revision: selected.revision, speed })}>{t("jugglegame.save")}</button>
               <button className={button} disabled={busy} onClick={() => void run({ kind: "validate", id: selected.id })}>{t("jugglegame.validate")}</button>
               <button className={button} disabled={busy} onClick={() => void run({ kind: "open", id: selected.id })}><RotateCw size={15} />{t("jugglegame.refresh")}</button>
-              <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, confirmExternal: selected.externalEdit === true })}><Download size={15} />{t(selected.externalEdit ? "jugglegame.export_confirm" : "jugglegame.export")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, confirmExternal: selected.externalEdit === true })}><Download size={15} />{t(selected.externalEdit ? "jugglegame.export_confirm" : "jugglegame.export_package")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, format: "playable", confirmExternal: selected.externalEdit === true })}>{t("jugglegame.export_playable")}</button>
+              <button className={button} disabled={busy} onClick={() => void run({ kind: "export", id: selected.id, revision: selected.revision, artifact: "backup" })}>{t("jugglegame.export_backup")}</button>
             </div>
             {!!issues.length && (
               <ul aria-label={t("jugglegame.issues")} className="space-y-1 border-t border-dls-border px-5 py-2 text-sm">

@@ -5,7 +5,9 @@
  */
 import path from "node:path";
 
-const observations = new Set(["playtest", "simulate", "cover"]);
+// Export is here because it also needs the host: the artifact is written beside the workspace
+// layout by the host itself, so an agent never names an arbitrary path.
+const observations = new Set(["playtest", "simulate", "cover", "export"]);
 
 export function observationAction(value) {
   if (typeof value !== "string" || !observations.has(value)) {

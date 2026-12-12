@@ -221,6 +221,23 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 Agent 发起的试玩在证据里记为 `via: "auto"`：没有人看着这局，就不能借用「人类试玩」的可信度。工具结果只回标签、尺寸、路径与结论，截图字节和封面 PNG 留在工坊里。
 
+### 24. 导出是「校验 → 快照 → 打包/内联 → 复验」，两种产物各有各的诚实
+
+**产物与格式是两个维度**。`artifact` 只有 `runtime`（给玩家的一包文件）与 `backup`（迁移或继续编辑用的一包文件），`format` 只有 `zip` 与 `playable`（单个自包含 HTML）。允许的组合是 `runtime+zip`、`runtime+playable`、`backup+zip`；`backup+playable` 直接拒，因为一份工程备份不是能贴到广告位的物料。
+
+- `runtime+zip` 带 `LICENSE` 与 `NOTICE.txt`，不带 `game.json`、`design/`、Markdown——卡片和设计笔记是工坊的东西，不是运行件。
+- `runtime+playable` 把本地脚本、样式、图片三趟内联进一个文档；`limitBytes = 5 MiB`。CDN 引用、`<video>`/`<audio>` 一类无法内联的标签、ES module 入口都报 `GAME_PLAYABLE_UNINLINEABLE`，宁可失败也不出一份半残的广告。
+- `backup` 带 `game.json` 与 `PROJECT-BACKUP.txt`，不带 `NOTICE.txt`：两种产物不能互相暗示。
+- 三者都不含 `.jugglework-evidence.json`。证据是工坊的判断记录，不是作品。
+
+**备份豁免的是确认，不是校验**。`runtime` 在工程被工坊之外改过时要人确认（`GAME_EXTERNAL_EDIT`）；`backup` 不要——它存在的理由正是把这种工程原样救出来。反过来说，`backup` 仍然照常报 `issues`，只是不因此阻断。
+
+**失败要什么都不留**。先写同目录隐藏临时文件（`wx`），再 `rename` 到目标：目标要么完整出现，要么根本不出现，中途失败连临时文件一起删。上限超了、引用坏了、目录不可写，都停在写出之前，工程修订不动。
+
+**Agent 不能挑路径**。`save: "workspace"` 时落在 `<root>/JuggleGame/exports/<projectId>/<revision 前 8 位>-<artifact>.zip|.html`，不弹保存框；人点按钮时走 `dialog.showSaveDialog`，取消返回 `{ exported: false, canceled: true }` —— 取消是决定，不是失败。
+
+**修订必须自己说出来**。导出以某个修订为起点：缺修订直接拒（「导出需要以当前修订为起点」），修订过期按冲突处理。写完重新 `open` 一次，若期间工程又变了，`revisionChanged: true` 只作为提示——产物对的还是它开始时那份。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |

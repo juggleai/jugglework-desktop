@@ -18,6 +18,7 @@ const registered = new Set([
   "jugglegame_playtest",
   "jugglegame_simulate",
   "jugglegame_capture_cover",
+  "jugglegame_export",
   "jugglegame_set_status",
 ]);
 

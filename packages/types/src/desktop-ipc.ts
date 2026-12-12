@@ -633,13 +633,17 @@ export type JuggleGameProject = {
   checks?: JuggleGameChecks;
   cover?: string;
 };
-export type JuggleGameIssue = { level: "error" | "warning"; code: string; message: string; file?: string };
+export type JuggleGameIssue = { level: "error" | "warning"; code: string; message: string; file?: string; hint?: string };
 export type JuggleGameFile = { name: string; content?: string; base64?: string };
+/** A runnable package is not a backup: one goes to a player, the other goes back into the workshop. */
+export type JuggleGameArtifact = "runtime" | "backup";
+export type JuggleGameExportFormat = "zip" | "playable";
 export type JuggleGameAction =
   | { kind: "create"; brief: string; templateId?: string }
   | { kind: "remix"; title: string; templateId?: string }
   | { kind: "templates" }
-  | { kind: "open" | "export"; id: string; revision?: string; confirmExternal?: boolean }
+  | { kind: "open"; id: string; revision?: string; confirmExternal?: boolean }
+  | { kind: "export"; id: string; revision?: string; confirmExternal?: boolean; artifact?: JuggleGameArtifact; format?: JuggleGameExportFormat }
   | { kind: "validate"; id: string }
   | { kind: "bind"; id: string; revision: string; sessionId: string }
   | { kind: "status"; id: string; status: JuggleGameStatus }
@@ -650,12 +654,21 @@ export type JuggleGameResult = {
   templates?: JuggleGameTemplate[];
   project?: JuggleGameProject;
   exported?: boolean;
+  /** The save dialog was dismissed: nothing was written and nothing failed. */
+  canceled?: boolean;
+  artifact?: JuggleGameArtifact;
+  format?: JuggleGameExportFormat;
+  /** Files, bytes and the revision the artifact was built from: what the summary needs to show. */
+  files?: number;
+  bytes?: number;
+  path?: string;
+  /** True when the project moved on while the artifact was being written. */
+  revisionChanged?: boolean;
   legacyDirectory?: boolean;
   ok?: boolean;
   issues?: JuggleGameIssue[];
   warnings?: JuggleGameIssue[];
   revision?: string;
-  files?: { name: string; data: Uint8Array | number[] }[];
 };
 
 export type ToonFactoryStatus = {

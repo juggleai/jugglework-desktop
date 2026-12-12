@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { expect, test } from "bun:test";
-import { juggleGameChatContext, juggleGameEvidence, juggleGamePlaytestBadge, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
+import { juggleGameBytes, juggleGameChatContext, juggleGameEvidence, juggleGamePlaytestBadge, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
 
 const base = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -197,4 +197,13 @@ test("the handoff names whose playtest it was and keeps rules evidence separate"
   expect(simulated).toContain("cover: 1280×720 landscape (stale, re-shoot after the next edit)");
   // The project identity line is still there, so nothing was lost by adding evidence kinds.
   expect(simulated).toContain('"projectId":"' + base.id + '"');
+});
+
+test("an export size reads at a glance and never claims more precision than it has", () => {
+  expect(juggleGameBytes(0)).toBe("0 B");
+  expect(juggleGameBytes(Number.NaN)).toBe("0 B");
+  expect(juggleGameBytes(830)).toBe("830 B");
+  expect(juggleGameBytes(2048)).toBe("2.0 KB");
+  expect(juggleGameBytes(12 * 1024)).toBe("12 KB");
+  expect(juggleGameBytes(5 * 1024 * 1024)).toBe("5.0 MB");
 });

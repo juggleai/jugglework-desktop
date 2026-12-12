@@ -1,4 +1,4 @@
-import { createProjectStore } from "./projectStore.mjs";
+import { createProjectStore, gameErrorCode } from "./projectStore.mjs";
 
 /**
  * Two transports share one queue:
@@ -16,7 +16,13 @@ function settle(message, reply) {
     try {
       reply({ id: message?.id, result: await handle(message?.input) });
     } catch (error) {
-      reply({ id: message?.id, error: error.message, code: error.code ?? "GAME_FAILED" });
+      // The code is the contract with renderers and tools; the issues list explains a refusal.
+      reply({
+        id: message?.id,
+        error: error.message,
+        code: error.code ?? gameErrorCode(error.message),
+        ...(Array.isArray(error.issues) ? { issues: error.issues.slice(0, 20) } : {}),
+      });
     }
   });
 }

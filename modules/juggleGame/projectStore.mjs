@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from "./game-remix-inject.ts";
 import { LEGACY_MARKER, LEGACY_ROOT_DIRECTORY } from "./legacy-names.mjs";
 import { publicTemplate, readTemplateManifest, resolveTemplate, verifyTemplates } from "./templateLibrary.mjs";
+import { exportArtifacts, exportFormats, exportIssues, inlinePlayable, projectHas } from "./exportPlan.mjs";
 import { zip } from "./zip.mjs";
 
 const moduleRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,8 @@ const diagnostics = { shots: 12, bytes: 12 * 1024 * 1024 };
 /** A 2160px PNG cover of a rendered scene stays well under this; anything larger is not a cover. */
 const maxCoverBytes = 8 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// A backup says what it is, so nobody mistakes it for something to hand to a player.
+const backupNotice = "JuggleGame 工程备份：包含卡片元数据与设计文件，用于迁移与继续编辑。\n这不是分发件，不能直接交给玩家运行。\n";
 const states = new Set(["draft", "building", "ready", "failed"]);
 const maxFile = 16 * 1024 * 1024;
 const maxTree = 64 * 1024 * 1024;
@@ -57,7 +60,7 @@ const codeRules = [
   [/^没有需要修改的元数据/, "GAME_INPUT_INVALID"],
   [/^船速范围/, "GAME_TUNE_INVALID"],
   [/^无效的会话标识/, "GAME_SESSION_INVALID"],
-  [/^导出前校验失败/, "GAME_NOT_READY"],
+  [/^导出前校验失败/, "GAME_EXPORT_BLOCKED"],
   [/^工程超过|^预览资源超过/, "GAME_PROJECT_TOO_LARGE"],
   [/^无法读取|^项目目录已移动|^项目文件读取期间|^项目包含链接/, "GAME_PROJECT_UNREADABLE"],
   [/^无效的文件名|^没有需要写入|^单次最多写入|^单次写入不得超过|^单个文件不得超过|^请使用元数据接口|^不能删除项目元数据/, "GAME_FILE_REJECTED"],
@@ -752,28 +755,99 @@ export async function createProjectStore(workspace) {
     return { project, files };
   }
 
+  /**
+   * Export is a plan, not a side effect: it returns the bytes to write and a summary to show. The
+   * host owns the save dialog and the file, so a failed or cancelled export never touches the
+   * project and never leaves half an artifact behind.
+   */
   async function exportProject(input) {
-    const { dir, project } = await metadata(input.id);
+    const artifact = input.artifact ?? "runtime";
+    const format = input.format ?? "zip";
+    if (!exportArtifacts.includes(artifact)) throw new Error("无效的导出产物：" + String(input.artifact));
+    if (!exportFormats.includes(format)) throw new Error("无效的导出格式：" + String(input.format));
+    if (artifact === "backup" && format === "playable") throw new Error("工程备份不能导出为单文件可玩广告");
+    const { dir, card, project } = await metadata(input.id);
+    // An export without a starting revision cannot say which bytes it shipped, so it is refused
+    // separately from a stale revision.
+    if (typeof input.revision !== "string") throw new Error("导出需要以当前修订为起点，请重新打开工程");
     assertRevision(project, input.revision);
-    if (project.externalEdit && input.confirmExternal !== true) {
+    // A backup exists to rescue exactly the project whose contents the service did not author.
+    if (artifact === "runtime" && project.externalEdit && input.confirmExternal !== true) {
       const error = new Error("工程在服务之外被修改过，请确认内容后再导出");
       error.code = "GAME_EXTERNAL_EDIT";
       throw error;
     }
-    const { ok, issues } = await validate({ id: input.id });
-    if (!ok) {
-      const blocked = issues.filter(issue => issue.level === "error");
-      const error = new Error("导出前校验失败：" + blocked.map(issue => issue.message + "（" + (issue.file ?? issue.code) + "）").join("；"));
-      error.issues = issues;
-      throw error;
+
+    const all = await walk(dir);
+    const shipped = all.filter(name => isPlayable(name));
+    const entry = shipped.find(name => name === "index.html") ?? shipped.find(name => name.endsWith(".html")) ?? null;
+    const entrySource = entry ? (await readRegular(path.join(dir, ...entry.split("/")), maxFile)).toString() : "";
+    const planned = { artifact, format, names: shipped, entry, source: entrySource, card };
+    const baseIssues = exportIssues({
+      ...planned,
+      hasPlan: projectHas(all, /(?:^|\/)DESIGN\.md$|^design\//),
+      hasCover: projectHas(all, /(?:^|\/)cover\.(?:webp|png|jpg|jpeg)$/i),
+    });
+
+    if (artifact === "backup") {
+      const files = [];
+      for (const name of all) {
+        if (name === evidenceFile) continue;
+        files.push({ name, data: await readRegular(path.join(dir, ...name.split("/")), maxFile) });
+      }
+      files.push({ name: "PROJECT-BACKUP.txt", data: Buffer.from(backupNotice) });
+      const archive = zip(files);
+      return {
+        artifact, format, revision: project.revision, files: files.length, bytes: archive.length,
+        issues: baseIssues, payload: archive, entry: null,
+      };
     }
+
     const result = await snapshot(input.id);
     if (result.project.revision !== project.revision) throw new Error("工程在导出过程中被修改，请重试");
-    result.files.push(
+    const extra = [
       { name: "LICENSE", data: await readFile(path.join(moduleRoot, "LICENSE")) },
       { name: "NOTICE.txt", data: await readFile(path.join(moduleRoot, "NOTICE.txt")) },
-    );
-    return { archive: zip(result.files), revision: project.revision, warnings: issues };
+    ];
+
+    let payload;
+    let issues = baseIssues;
+    if (format === "playable") {
+      const inline = inlinePlayable({
+        entry, source: entrySource, names: shipped,
+        read: name => result.files.find(file => file.name === name)?.data ?? null,
+      });
+      for (const item of inline.unsupported) {
+        issues = [...issues, {
+          level: "error", code: "GAME_PLAYABLE_UNINLINEABLE", file: item.reference,
+          message: "这一项无法内联进单文件：" + item.reason,
+          hint: "把依赖改成同目录的普通脚本，或导出 ZIP 运行包",
+        }];
+      }
+      payload = inline.html;
+      const bytes = Buffer.byteLength(payload, "utf8");
+      const sized = exportIssues({ ...planned, hasPlan: true, hasCover: true, format, bytes });
+      issues = [...issues.filter(issue => issue.code !== "GAME_PLAYABLE_TOO_LARGE"), ...sized.filter(issue => issue.code === "GAME_PLAYABLE_TOO_LARGE")];
+      const blocking = issues.filter(issue => issue.level === "error");
+      if (blocking.length) throw exportBlocked(blocking, issues);
+      const files = [{ name: entry, data: Buffer.from(payload, "utf8") }, ...extra];
+      return { artifact, format, revision: project.revision, files: files.length, bytes, issues, payload, entry };
+    }
+
+    const archive = zip([...result.files, ...extra]);
+    const blocking = issues.filter(issue => issue.level === "error");
+    if (blocking.length) throw exportBlocked(blocking, issues);
+    return {
+      artifact, format, revision: project.revision, files: result.files.length + extra.length,
+      bytes: archive.length, issues, payload: archive, entry,
+    };
+  }
+
+  function exportBlocked(blocking, issues) {
+    const error = new Error("导出前校验失败：" + blocking.map(issue => issue.message + "（" + (issue.file ?? issue.code) + "）").join("；"));
+    error.issues = issues;
+    error.code = "GAME_EXPORT_BLOCKED";
+    return error;
   }
 
   const handle = async function handle(input) {

@@ -73,6 +73,13 @@ const readFileArgs = metadata.extend({
   path: z.string().trim().min(1).describe("Path relative to the game project root, for example index.html."),
 });
 
+const exportArgs = metadata.extend({
+  artifact: z.enum(["runtime", "backup"]).optional()
+    .describe("runtime is the package a player runs; backup keeps the card and design files for migrating. Defaults to runtime."),
+  format: z.enum(["zip", "playable"]).optional()
+    .describe("zip for a folder of files, playable for one self-contained HTML under 5 MiB. Defaults to zip."),
+});
+
 const writeFilesArgs = metadata.extend({
   expectedRevision: z.string().trim().min(1).describe("The revision returned by a previous call; writes are rejected when the game changed since."),
   files: z.array(z.object({
@@ -200,7 +207,7 @@ function request(root: string, input: Record<string, unknown>): Promise<unknown>
   });
 }
 
-type DesktopObservation = "playtest" | "simulate" | "cover";
+type DesktopObservation = "playtest" | "simulate" | "cover" | "export";
 
 const DESKTOP_TIMEOUT_MS = 120_000;
 
@@ -484,6 +491,33 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.height !== undefined ? { height: args.height } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
+          });
+        },
+      },
+
+      jugglegame_export: {
+        description: "Write the current revision out as an artifact and report where it landed. runtime/zip is the package a player runs; format playable produces one self-contained HTML capped at 5 MiB and fails with the measured size when it does not fit; artifact backup keeps game.json and the design files for migrating, and is explicitly not a release. Exporting never changes the project, and a blocked export leaves no file behind.",
+        args: exportArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = exportArgs.parse(rawArgs);
+          return runBound(executeContext, args.id, async (root) => {
+            const result = await observe(root, "export", {
+              projectId: args.id,
+              save: "workspace",
+              ...(args.artifact ? { artifact: args.artifact } : {}),
+              ...(args.format ? { format: args.format } : {}),
+            });
+            return JSON.stringify({
+              ok: result.exported === true,
+              artifact: result.artifact,
+              format: result.format,
+              path: result.path,
+              revision: result.revision,
+              files: result.files,
+              bytes: result.bytes,
+              revisionChanged: result.revisionChanged === true,
+              issues: Array.isArray(result.issues) ? result.issues : [],
+            }, null, 2);
           });
         },
       },

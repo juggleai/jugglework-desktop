@@ -13,6 +13,20 @@ async function workspace() {
   return await mkdtemp(path.join(tmpdir(), "jugglegame-test-"));
 }
 
+/** Names inside a zip, read from the local file headers: enough to assert what a package holds. */
+function zipNames(archive) {
+  const bytes = Buffer.from(archive);
+  const names = [];
+  for (let offset = 0; offset + 30 <= bytes.length; offset++) {
+    if (bytes[offset] !== 0x50 || bytes[offset + 1] !== 0x4b || bytes[offset + 2] !== 0x03 || bytes[offset + 3] !== 0x04) continue;
+    const length = bytes.readUInt16LE(offset + 26);
+    const extra = bytes.readUInt16LE(offset + 28);
+    names.push(bytes.slice(offset + 30, offset + 30 + length).toString());
+    offset += 29 + length + extra;
+  }
+  return names;
+}
+
 async function seeded() {
   const root = await workspace();
   const store = await createProjectStore(root);
@@ -109,7 +123,7 @@ test("export is blocked by validation errors and succeeds otherwise", async () =
     kind: "write", id: project.id, revision: broken.project.revision,
     files: [{ name: "missing.js", content: "1" }],
   });
-  const { archive, revision } = await store({ kind: "export", id: project.id, revision: fixed.project.revision });
+  const { payload: archive, revision } = await store({ kind: "export", id: project.id, revision: fixed.project.revision });
   assert.equal(revision, fixed.project.revision);
   const bytes = Buffer.from(archive);
   assert.ok(bytes.length > 0);
@@ -140,7 +154,7 @@ test("playtest captures land in diagnostics, outside the project and outside the
   const after = (await store({ kind: "open", id: project.id })).project;
   assert.equal(after.revision, project.revision);
   assert.equal(after.checks.playtest.stale, false);
-  const { archive } = await store({ kind: "export", id: project.id, revision: project.revision });
+  const { payload: archive } = await store({ kind: "export", id: project.id, revision: project.revision });
   assert.ok(!Buffer.from(archive).includes(Buffer.from("contact-sheet")), "a screenshot must never ship in the package");
   assert.ok(!Buffer.from(archive).includes(Buffer.from("shot-1.png")));
 
@@ -250,7 +264,7 @@ test("every curated template copies, validates and exports", async () => {
     const validation = await store({ kind: "validate", id: project.id });
     assert.equal(validation.ok, true, id + " validation: " + JSON.stringify(validation.issues));
     const exported = await store({ kind: "export", id: project.id, revision: project.revision });
-    assert.ok(exported.archive.length > 0, id + " export was empty");
+    assert.ok(exported.payload.length > 0, id + " export was empty");
     assert.equal(exported.revision, project.revision);
   }
   await rm(root, { recursive: true, force: true });
@@ -382,7 +396,7 @@ test("a starter project is immediately editable and exportable", async () => {
   const card = JSON.parse(await readFile(path.join(root, "JuggleGame", "games", project.id, "game.json"), "utf8"));
   assert.equal(card.brief, "做一个接球游戏");
   const exported = await store({ kind: "export", id: project.id, revision: written.project.revision });
-  assert.ok(exported.archive.length > 0);
+  assert.ok(exported.payload.length > 0);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -451,7 +465,7 @@ test("an edit made outside the service is flagged and blocks export until confir
     /服务之外被修改/,
   );
   const exported = await store({ kind: "export", id: project.id, revision: opened.revision, confirmExternal: true });
-  assert.ok(exported.archive.length > 0);
+  assert.ok(exported.payload.length > 0);
 
   // A service write records a fresh witness, so the flag clears.
   const rewritten = await store({
@@ -757,4 +771,140 @@ test("rules simulation is stored as rules evidence, apart from any playtest", as
     () => store({ kind: "simulate", id: project.id, ok: true, over: true, winners: [], tick: 1 }),
     /绑定修订/,
   );
+});
+
+test("a runtime package ships what runs, never the card or the plan", async () => {
+  const { root, store, project } = await seeded();
+  // The template ships DESIGN.md, so the project has a plan without a write of its own.
+  const opened = (await store({ kind: "open", id: project.id })).project;
+  const exported = await store({ kind: "export", id: project.id, revision: opened.revision });
+  const archive = Buffer.from(exported.payload);
+  assert.equal(exported.artifact, "runtime");
+  assert.equal(exported.format, "zip");
+  const names = zipNames(archive);
+  assert.ok(names.includes("index.html"), "the entry page must be inside");
+  assert.ok(names.includes("NOTICE.txt"), "provenance travels with the package");
+  assert.ok(!names.includes("game.json"), "a card is not a runtime file");
+  assert.ok(!names.includes("DESIGN.md"), "the plan stays in the workshop");
+  assert.ok(!names.includes(".jugglework-evidence.json"), "evidence is not content");
+  assert.ok(exported.files >= 2 && exported.bytes > 0);
+  // The summary is what the界面 shows: revision, file count, size, and the conclusions behind it.
+  assert.equal(exported.revision, opened.revision);
+  assert.ok(exported.issues.every(issue => issue.level === "warning" || issue.level === "error"));
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a backup carries the card and the plan, and says it is not a release", async () => {
+  const { root, store, project } = await seeded();
+  const opened = (await store({ kind: "open", id: project.id })).project;
+  const exported = await store({ kind: "export", id: project.id, revision: opened.revision, artifact: "backup" });
+  const archive = Buffer.from(exported.payload);
+  assert.equal(exported.artifact, "backup");
+  const names = zipNames(archive);
+  assert.ok(names.includes("game.json"), "a backup must restore the card");
+  assert.ok(names.includes("DESIGN.md"));
+  assert.ok(names.includes("PROJECT-BACKUP.txt"), "the backup declares itself");
+  assert.ok(!names.includes(".jugglework-evidence.json"));
+  // Neither artifact implies the other: a backup alone produces no runnable entry marker.
+  assert.ok(!names.includes("NOTICE.txt"), "licences belong to the runtime package");
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a backup does not need the external-edit confirmation the package needs", async () => {
+  const { root, store, project } = await seeded();
+  await writeFile(path.join(root, "JuggleGame", "games", project.id, "logic.js"), "export const tampered = true;\n");
+  const opened = (await store({ kind: "open", id: project.id })).project;
+  assert.equal(opened.externalEdit, true);
+  await assert.rejects(() => store({ kind: "export", id: project.id, revision: opened.revision }), /服务之外被修改/);
+  const backup = await store({ kind: "export", id: project.id, revision: opened.revision, artifact: "backup" });
+  assert.ok(Buffer.from(backup.payload).includes(Buffer.from("logic.js")));
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a playable export inlines scripts, styles and images into one file", async () => {
+  const { root, store, project } = await seeded();
+  const written = await store({
+    kind: "write", id: project.id, revision: project.revision,
+    files: [
+      { name: "index.html", content: '<!doctype html><link rel="stylesheet" href="style.css"><canvas id="game"></canvas><script src="game.js"></script>' },
+      { name: "style.css", content: "body{margin:0;background:url(pixel.png)}" },
+      { name: "game.js", content: "window.__omGame = { runSelfTests: () => ({ ready: true }) };" },
+      { name: "pixel.png", content: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"), encoding: "base64" },
+    ],
+  });
+  const exported = await store({ kind: "export", id: project.id, revision: written.project.revision, format: "playable" });
+  assert.equal(exported.format, "playable");
+  assert.equal(exported.files, 3, "entry plus licences, nothing else");
+  const html = exported.payload;
+  assert.ok(!/src="game\.js"/.test(html), "the script must be inlined");
+  assert.ok(!/href="style\.css"/.test(html), "the stylesheet must be inlined");
+  assert.match(html, /<script>window\.__omGame/);
+  assert.match(html, /url\(data:image\/png;base64,/);
+  assert.equal(exported.bytes, Buffer.byteLength(html, "utf8"));
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a playable over the size limit fails with the measured size and no partial file", async () => {
+  const { root, store, project } = await seeded();
+  // 4 MiB of bytes becomes 5.6 MB of base64: past the 5 MiB single-file ceiling.
+  const big = Buffer.alloc(4 * 1024 * 1024, 7).toString("base64");
+  const written = await store({
+    kind: "write", id: project.id, revision: project.revision,
+    files: [
+      { name: "index.html", content: '<canvas id="game"></canvas><img src="big.png">' },
+      { name: "big.png", content: big, encoding: "base64" },
+    ],
+  });
+  await assert.rejects(
+    () => store({ kind: "export", id: project.id, revision: written.project.revision, format: "playable" }),
+    error => {
+      assert.equal(error.code, "GAME_EXPORT_BLOCKED");
+      const issue = error.issues.find(item => item.code === "GAME_PLAYABLE_TOO_LARGE");
+      assert.ok(issue, "the failure must name the size limit");
+      assert.match(issue.message, /\d{7,}/);
+      return true;
+    },
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a playable refuses CDN references instead of shipping a broken ad", async () => {
+  const { root, store, project } = await seeded();
+  const written = await store({
+    kind: "write", id: project.id, revision: project.revision,
+    files: [{ name: "index.html", content: '<canvas></canvas><script src="https://cdn.example.com/engine.js"></script>' }],
+  });
+  await assert.rejects(
+    () => store({ kind: "export", id: project.id, revision: written.project.revision, format: "playable" }),
+    error => error.code === "GAME_EXPORT_BLOCKED" && error.issues.some(issue => issue.code === "GAME_PLAYABLE_CDN"),
+  );
+  // The same project is a perfectly usable zip: the rule is about the single-file format.
+  const zipped = await store({ kind: "export", id: project.id, revision: written.project.revision });
+  assert.ok(zipped.bytes > 0);
+  assert.ok(zipped.issues.some(issue => issue.code === "GAME_EXTERNAL_REFERENCE"));
+  await rm(root, { recursive: true, force: true });
+});
+
+test("an unknown artifact or format is refused before any work", async () => {
+  const { root, store, project } = await seeded();
+  await assert.rejects(() => store({ kind: "export", id: project.id, revision: project.revision, artifact: "release" }), /无效的导出产物/);
+  await assert.rejects(() => store({ kind: "export", id: project.id, revision: project.revision, format: "apk" }), /无效的导出格式/);
+  await assert.rejects(
+    () => store({ kind: "export", id: project.id, revision: project.revision, artifact: "backup", format: "playable" }),
+    /工程备份不能导出/,
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
+test("an export without a starting revision is refused, and a stale one is a conflict", async () => {
+  const { root, store, project } = await seeded();
+  await assert.rejects(
+    () => store({ kind: "export", id: project.id }),
+    /导出需要以当前修订为起点/,
+    "a missing revision must not look like a stale one",
+  );
+  await assert.rejects(() => store({ kind: "export", id: project.id, revision: "nope" }), /工程已被修改/);
+  const planned = await store({ kind: "export", id: project.id, revision: project.revision });
+  assert.equal(planned.revision, project.revision);
+  await rm(root, { recursive: true, force: true });
 });

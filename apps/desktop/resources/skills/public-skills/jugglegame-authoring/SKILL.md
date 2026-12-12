@@ -19,7 +19,9 @@ conversation and nothing else.
 5. `jugglegame_playtest` after any change that affects what a player sees or does; add
    `jugglegame_simulate` when the project ships `logic.js`, and `jugglegame_capture_cover` once the
    frame is worth showing.
-6. `jugglegame_set_status` to `ready` only after validation passes for the current revision and the
+6. `jugglegame_export` when the person wants a deliverable; report the path, file count and size it
+   returns, and nothing about what happened to the file afterwards.
+7. `jugglegame_set_status` to `ready` only after validation passes for the current revision and the
    playtest for that revision did not fail.
 
 A stale revision returns `GAME_REVISION_CONFLICT`: re-read the card and reapply the change. Never
@@ -66,6 +68,20 @@ Three tools observe the game, and they answer three different questions:
 
 Report them as three results, never as one "the game works". A passing simulation plus a failing
 playtest means the rules are sound and the build is not.
+
+## Shipping it
+
+`jugglegame_export` writes three kinds of artifact and they are not interchangeable:
+
+- `runtime` + `zip` — the package a player can open over a local static server. Licences travel with
+  it; the card and the design notes do not.
+- `runtime` + `playable` — one self-contained HTML for an ad slot, capped at 5 MiB. A CDN reference,
+  a media tag or a module import makes it fail rather than ship something half-working.
+- `artifact` `backup` — the card and design files, for migrating or continuing later. It is not a
+  release, and saying so is part of reporting it.
+
+A blocked export names the file and the reason and leaves no file behind. Fix the cause instead of
+retrying, and never describe an artifact as having reached a platform, a store or an audience.
 
 ## Reporting back
 

@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -218,12 +218,18 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       // previous open must not close the context that replaced it.
       child.on("exit", () => { if (current === ctx) close(ctx.lease); });
       child.on("error", () => { if (current === ctx) close(ctx.lease); });
-      child.on("message", ({ id, result, error }) => {
+      child.on("message", ({ id, result, error, code, issues }) => {
         const pending = ctx.requests.get(id);
         if (!pending) return;
         ctx.requests.delete(id);
-        if (error) pending.reject(new Error(error));
-        else pending.resolve(result);
+        if (error) {
+          // The service owns the error vocabulary; dropping the code here would turn every
+          // refusal into an anonymous failure at the renderer and tool boundary.
+          const failure = new Error(error);
+          if (typeof code === "string") failure.code = code;
+          if (Array.isArray(issues)) failure.issues = issues.slice(0, 20);
+          pending.reject(failure);
+        } else pending.resolve(result);
       });
       return { ...(await request(ctx, { kind: "list" })), workspaceRoot: root };
     } catch (error) { close(lease); throw error; }
@@ -295,6 +301,17 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     const error = new Error(reason);
     error.code = "GAME_PLAYTEST_UNVERIFIED";
     return error;
+  }
+
+  /** The dialog asks for the artifact the person asked for: a package, a playable, or a backup. */
+  function saveOptions(artifact, format) {
+    if (artifact === "backup") {
+      return { defaultPath: "JuggleGame-project.zip", filters: [{ name: "JuggleGame 工程备份", extensions: ["zip"] }] };
+    }
+    if (format === "playable") {
+      return { defaultPath: "JuggleGame.html", filters: [{ name: "单文件可玩广告", extensions: ["html"] }] };
+    }
+    return { defaultPath: "JuggleGame.zip", filters: [{ name: "HTML5 ZIP", extensions: ["zip"] }] };
   }
 
   async function frameOf(contents) {
@@ -686,7 +703,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
    * already open, its lease is reused so the agent never disturbs the preview a person is looking
    * at; otherwise a temporary lease runs the work and the previous workspace is put back.
    */
-  const actions = { playtest, simulate, cover };
+  // Export is the one action that writes a file; it goes through the same lease and the same act.
+  const actions = { playtest, simulate, cover, export: (lease, input) => act(lease, { kind: "export", ...input }) };
 
   async function runIn(workspaceId, action, input) {
     const run = actions[observationAction(action)];
@@ -700,7 +718,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     const observe = async lease => {
       // Opening the project is what pins the observation to a revision and pulls fresh bytes.
       await act(lease, { kind: "open", id: projectId });
-      return await run(lease, observation);
+      // Export is the one action that names the project again, because it writes a file for it.
+      return await run(lease, action === "export" ? { ...observation, id: projectId } : observation);
     };
     const already = current && current.workspaceId === workspaceId ? current : null;
     if (already) return await observe(already.lease);
@@ -726,18 +745,43 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     ctx.busy = true;
     try {
       if (input.kind === "export") {
-        const { canceled, filePath } = await dialog.showSaveDialog(getWindow(), {
-          defaultPath: "JuggleGame.zip", filters: [{ name: "HTML5 ZIP", extensions: ["zip"] }],
-        });
-        if (canceled || !filePath) return {};
-        const { archive, revision, warnings } = await request(ctx, input);
+        const artifact = input.artifact === "backup" ? "backup" : "runtime";
+        const format = input.format === "playable" ? "playable" : "zip";
+        // An agent cannot answer a save dialog, and it must not name a path either: the workspace
+        // owns where its own exports land.
+        const automatic = input.save === "workspace";
+        let filePath = "";
+        let revision = input.revision;
+        if (automatic) {
+          // The workspace decides the revision as well as the path, so the artifact is named after
+          // the bytes it actually contains.
+          const target = await request(ctx, { kind: "open", id: input.id });
+          revision = target.project.revision;
+          const directory = path.join(ctx.root, "JuggleGame", "exports", input.id);
+          filePath = path.join(directory, target.project.revision.slice(0, 8) + "-" + artifact + (format === "playable" ? ".html" : ".zip"));
+          await mkdir(directory, { recursive: true });
+        } else {
+          const { canceled, filePath: chosen } = await dialog.showSaveDialog(getWindow(), saveOptions(artifact, format));
+          // Cancelling is a decision, not a failure: nothing is written and the project is untouched.
+          if (canceled || !chosen) return { exported: false, canceled: true };
+          filePath = chosen;
+        }
+        const result = await request(ctx, { ...input, revision, artifact, format });
+        const bytes = format === "playable" ? Buffer.from(String(result.payload), "utf8") : Buffer.from(result.payload);
         const temp = path.join(path.dirname(filePath), ".jugglegame-" + randomUUID());
         try {
-          await writeFile(temp, Buffer.from(archive), { flag: "wx" });
+          await writeFile(temp, bytes, { flag: "wx" });
           if (current !== ctx) throw unavailable();
+          // The artifact appears at the chosen path in one step, or not at all.
           await rename(temp, filePath);
         } finally { await rm(temp, { force: true }); }
-        return { exported: true, revision, warnings };
+        // A newer revision is worth saying out loud, but it does not invalidate what was written.
+        const refreshed = await request(ctx, { kind: "open", id: input.id }).catch(() => null);
+        return {
+          exported: true, canceled: false, artifact, format, revision: result.revision,
+          files: result.files, bytes: result.bytes, path: filePath, issues: result.issues,
+          revisionChanged: Boolean(refreshed && refreshed.project.revision !== result.revision),
+        };
       }
       const { projects, project, files, templates, legacyDirectory, issues } = await request(ctx, input);
       if (current !== ctx) throw unavailable();
