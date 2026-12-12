@@ -10,7 +10,7 @@ export type JuggleGameChatProject = {
   logic?: boolean;
   checks?: {
     validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
-    playtest?: { ok: boolean; stale: boolean };
+    playtest?: { ok: boolean; stale: boolean; failures: number; ms?: number };
   };
 };
 

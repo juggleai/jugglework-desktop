@@ -149,6 +149,15 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                     : `${t("jugglegame.issues")} ${selected.checks.validate.errors}`}
               </span>
             )}
+            {selected?.checks?.playtest && (
+              <span className="rounded-full border border-dls-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="jugglegame-playtest">
+                {selected.checks.playtest.stale
+                  ? t("jugglegame.playtest_stale")
+                  : selected.checks.playtest.ok
+                    ? t("jugglegame.playtest_ok")
+                    : `${t("jugglegame.playtest_failed")} ${selected.checks.playtest.failures}`}
+              </span>
+            )}
             {selected?.externalEdit && (
               <span className="rounded-full border border-amber-7 px-2 py-0.5 text-xs text-amber-11" data-testid="jugglegame-external-edit">
                 {t("jugglegame.external_edit")}

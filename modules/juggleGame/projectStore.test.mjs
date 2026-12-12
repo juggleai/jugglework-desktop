@@ -531,6 +531,49 @@ test("a project reports whether it ships a rules module", async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test("a playtest conclusion is pinned to its revision and goes stale after an edit", async () => {
+  const { root, store, project } = await seeded();
+  await store({ kind: "validate", id: project.id });
+
+  const recorded = await store({
+    kind: "playtest", id: project.id, revision: project.revision,
+    ok: false, ms: 1234,
+    failures: [{ code: "GAME_BLANK_SCREEN", message: "纯色" }],
+    warnings: [],
+    environment: { platform: "win32", runner: "hidden-window" },
+  });
+  assert.equal(recorded.playtest.ok, false);
+  assert.equal(recorded.playtest.revision, project.revision);
+  assert.equal(recorded.playtest.current, true);
+  assert.equal(recorded.project.checks.playtest.ok, false);
+  assert.equal(recorded.project.checks.playtest.stale, false);
+  assert.equal(recorded.project.checks.playtest.failures, 1);
+  assert.equal(recorded.project.checks.playtest.ms, 1234);
+  // Recording an observation must not erase the validation evidence.
+  assert.equal(recorded.project.checks.validate.stale, false);
+
+  // Any later edit makes the old conclusion stale, never "verified".
+  const edited = await store({
+    kind: "write", id: project.id, revision: project.revision,
+    files: [{ name: "src/tweak.js", content: "export const x = 1;\n" }],
+  });
+  assert.equal(edited.project.checks.playtest.stale, true);
+  assert.equal(edited.project.checks.playtest.ok, false);
+
+  // A conclusion for an older revision is stored, but never counted as current.
+  const older = await store({
+    kind: "playtest", id: project.id, revision: project.revision, ok: true, ms: 10,
+  });
+  assert.equal(older.playtest.current, false);
+  assert.equal(older.project.checks.playtest.stale, true);
+
+  await assert.rejects(
+    () => store({ kind: "playtest", id: project.id, revision: "not-a-revision", ok: true }),
+    error => error.code === "GAME_INPUT_INVALID" || /修订/.test(error.message),
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
 test("every refusal carries a stable GAME_ code", async () => {
   const { root, store, project } = await seeded();
   const cases = [

@@ -63,6 +63,22 @@ async function run() {
     assert.equal(result.screenshots[0].label, "start");
     assert.ok(result.screenshots[0].size.width > 0, "a capture must have pixels");
     assert.ok(result.ms < 30_000, "a short script must not stall");
+    assert.equal(result.recorded, true, "the conclusion is written back to the service");
+    assert.equal(result.revision, project.revision);
+    assert.equal(result.environment.runner, "hidden-window");
+
+    // The evidence reaches the card, pinned to the revision it was produced for.
+    const afterRun = (await runtime.act(lease, { kind: "open", id: project.id })).project;
+    assert.equal(afterRun.checks.playtest.ok, true);
+    assert.equal(afterRun.checks.playtest.stale, false);
+    assert.equal(afterRun.checks.playtest.failures, 0);
+
+    // A later edit must make that conclusion stale instead of quietly keeping "passed".
+    const edited = await runtime.act(lease, {
+      kind: "write", id: project.id, revision: afterRun.revision,
+      files: [{ name: "src/touch.js", content: "export const touched = true;\n" }],
+    });
+    assert.equal(edited.project.checks.playtest.stale, true);
 
     // The runner is a renderer the preview did not own: same origin, its own contents.
     const url = project.id + ".jugglegame.invalid";

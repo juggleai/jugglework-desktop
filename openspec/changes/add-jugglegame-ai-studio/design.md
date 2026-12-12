@@ -159,6 +159,8 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 每次试玩从新文档开始，避免脚本之间串状态。就绪判定是「文档完成，且若页面声明了 `data-state` 则已离开 `loading`」，超时给 `GAME_PLAYTEST_NOT_READY`。断言三类失败：资源 404（`GAME_ASSET_LOAD_FAILED`，读渲染器自己的 `responseStatus`）、纯色画面（`GAME_BLANK_SCREEN`，32×18 网格方差 < 4）、脚本输入后画面签名与 `data-state` 都未变（`GAME_NO_VISUAL_RESPONSE`）。没有输入时只给 `GAME_STATIC_SCREEN` 告警，不冒充通过。
 
+结论不是「通过」两个字，而是一条绑定修订的记录：`{ ok, revision, current, at, ms, environment, failures, warnings }`，经同一队列写入 `playtest` 证据，与 `validate` 证据**合并**而非互相覆盖。读取时按各自修订判定过期，所以改一次文件就把上次试玩变成「已过期」，而不是继续显示「通过」。运行时只记录它真正装载的那份字节对应的修订（`ctx.revision` 在每次 `open`/`write` 刷新时更新），因此结论不会挂到后来才出现的版本上。写证据失败只把 `recorded` 置 false，不把一次真实观察变成异常。
+
 顺带修掉一个真实缺陷：`write` 之前只回工程卡，运行时内存里的快照仍是旧字节，导致写完之后预览与试玩看到的还是旧页面；现在写入后强制拉一次 `open` 快照再加载。
 
 ## Risks / Trade-offs

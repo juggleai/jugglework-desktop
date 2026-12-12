@@ -300,15 +300,37 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         warnings.push({ code: "GAME_STATIC_SCREEN", message: "脚本没有输入，画面保持静态，不能证明游戏可以交互" });
       }
 
-      return {
+      const result = {
         ok: failures.length === 0,
         ms: Math.round(performance.now() - started),
         phase,
+        revision: ctx.revision,
         actions,
         screenshots: screenshots.map(({ label, size }) => ({ label, size })),
         failures,
         warnings,
+        environment: {
+          platform: process.platform,
+          arch: process.arch,
+          electron: process.versions.electron,
+          chromium: process.versions.chrome,
+          runner: "hidden-window",
+        },
       };
+      // The service owns evidence, so the conclusion leaves through the same queue as every write.
+      result.recorded = false;
+      if (ctx.projectId && ctx.revision) {
+        try {
+          await request(ctx, {
+            kind: "playtest", id: ctx.projectId, revision: ctx.revision,
+            ok: result.ok, ms: result.ms, failures, warnings, environment: result.environment,
+          });
+          result.recorded = true;
+        } catch {
+          // A failed bookkeeping write must not turn a real observation into a thrown error.
+        }
+      }
+      return result;
     } finally {
       ctx.playing = false;
     }
@@ -342,6 +364,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         const refreshed = await request(ctx, { kind: "open", id: input.id });
         if (current !== ctx) throw unavailable();
         ctx.origin = "https://" + refreshed.project.id + ".jugglegame.invalid";
+        ctx.projectId = refreshed.project.id;
+        ctx.revision = refreshed.project.revision;
         ctx.files = new Map(refreshed.files.map(file => ["/" + file.name, Buffer.from(file.data)]));
         if (!ctx.view) createPreview(ctx);
         await ctx.view.webContents.loadURL(ctx.origin + "/index.html");
@@ -350,6 +374,9 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       }
       if (project) {
         ctx.origin = "https://" + project.id + ".jugglegame.invalid";
+        // A playtest result is pinned to the revision whose files are actually loaded here.
+        ctx.projectId = project.id;
+        ctx.revision = project.revision;
         if (files) ctx.files = new Map(files.map(file => ["/" + file.name, Buffer.from(file.data)]));
         if (!ctx.view) createPreview(ctx);
         await ctx.view.webContents.loadURL(ctx.origin + "/index.html");

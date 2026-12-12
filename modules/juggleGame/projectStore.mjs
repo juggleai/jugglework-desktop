@@ -226,6 +226,34 @@ export async function createProjectStore(workspace) {
   }
 
   /**
+   * Records what an automatic playtest observed for one revision. The conclusion is pinned to that
+   * revision: a later edit makes it stale instead of silently upgrading it to "verified".
+   */
+  async function recordPlaytest(input) {
+    const { dir, project } = await metadata(input.id);
+    if (typeof input.revision !== "string" || !/^[0-9a-f]{64}$/i.test(input.revision)) {
+      throw new Error("试玩结论必须绑定修订");
+    }
+    const failures = Array.isArray(input.failures) ? input.failures : [];
+    const warnings = Array.isArray(input.warnings) ? input.warnings : [];
+    const ms = Number.isFinite(input.ms) ? Math.max(0, Math.round(input.ms)) : 0;
+    const environment = input.environment && typeof input.environment === "object" ? input.environment : {};
+    const entry = {
+      ok: input.ok === true,
+      // A conclusion for an older revision is stored as-is; readers see it as stale.
+      revision: input.revision,
+      current: input.revision === project.revision,
+      at: new Date().toISOString(),
+      ms,
+      environment,
+      failures,
+      warnings,
+    };
+    await writeEvidence(dir, { playtest: entry });
+    return { project: (await metadata(input.id)).project, playtest: entry };
+  }
+
+  /**
    * Remembers the revision the service itself produced last. Anything else found on disk is an
    * edit made outside the service (a native file tool, an external editor) and must be confirmed.
    */
@@ -262,7 +290,14 @@ export async function createProjectStore(workspace) {
           stale: stale(validation),
         },
       } : {}),
-      ...(playtest ? { playtest: { ok: Boolean(playtest.ok), stale: stale(playtest) } } : {}),
+      ...(playtest ? {
+        playtest: {
+          ok: Boolean(playtest.ok),
+          stale: stale(playtest),
+          failures: Array.isArray(playtest.failures) ? playtest.failures.length : 0,
+          ms: Number.isFinite(playtest.ms) ? playtest.ms : undefined,
+        },
+      } : {}),
     };
     return {
       dir, card, state, evidence, status,
@@ -601,11 +636,12 @@ export async function createProjectStore(workspace) {
     if (input.kind === "templates") {
       return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
     }
-    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound"].includes(input.kind)) {
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound", "playtest"].includes(input.kind)) {
       throw new Error("未知游戏操作");
     }
     // Deliberately returns only the binding: listing projects here would hash every tree.
     if (input.kind === "bound") return await boundProject(input);
+    if (input.kind === "playtest") return { ...(await recordPlaytest(input)), projects: await list() };
     if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
     if (input.kind === "meta") return { project: await updateMeta(input), projects: await list() };
     if (input.kind === "file") return { ...(await readProjectFile(input)), projects: await list() };
