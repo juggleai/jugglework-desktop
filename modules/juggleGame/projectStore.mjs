@@ -279,7 +279,9 @@ export async function createProjectStore(workspace) {
     const environment = input.environment && typeof input.environment === "object" ? input.environment : {};
     const diagnostics = await writeDiagnostics(input.id, input);
     const entry = {
+      // A run that could not observe anything is not a failed game; it is an unverified one.
       ok: input.ok === true,
+      verified: input.verified !== false,
       // A conclusion for an older revision is stored as-is; readers see it as stale.
       revision: input.revision,
       current: input.revision === project.revision,
@@ -337,6 +339,7 @@ export async function createProjectStore(workspace) {
       ...(playtest ? {
         playtest: {
           ok: Boolean(playtest.ok),
+          verified: playtest.verified !== false,
           stale: stale(playtest),
           failures: Array.isArray(playtest.failures) ? playtest.failures.length : 0,
           ms: Number.isFinite(playtest.ms) ? playtest.ms : undefined,

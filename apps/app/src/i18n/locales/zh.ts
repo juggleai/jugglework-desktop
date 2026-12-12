@@ -1342,7 +1342,7 @@ export default {
   "jugglegame.playtest_ok": "试玩通过",
   "jugglegame.playtest_failed": "试玩未通过",
   "jugglegame.playtest_stale": "试玩结论已过期",
-  "jugglegame.external_edit": "含服务外修改",
+  "jugglegame.playtest_unverified": "环境不可用，未验证",  "jugglegame.external_edit": "含服务外修改",
   "jugglegame.export_confirm": "确认并导出 ZIP",
   "navigation.toon_factory": "漫剧工厂",
   "navigation.toon_factory_desktop_required": "漫剧工厂需要在 JuggleWork 桌面端打开。",

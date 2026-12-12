@@ -9,7 +9,7 @@ import {
 } from "./juggleGamePlaytest.mjs";
 import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 
-const { BrowserWindow, WebContentsView, session, utilityProcess, dialog } = createRequire(import.meta.url)("electron");
+const { BrowserWindow, WebContentsView, session, utilityProcess, dialog, app } = createRequire(import.meta.url)("electron");
 const unavailable = () => new Error("游戏工坊已关闭，请重新打开");
 const contentPolicy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
 
@@ -211,10 +211,43 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     );
   }
 
+  /**
+   * What the run is allowed to see. A renderer that cannot produce a readable frame, or a Chromium
+   * that reports compositing unavailable, leaves the game unverified — never "passed" and never
+   * "failed", because nothing about the game was actually observed.
+   */
+  function environmentOf() {
+    let gpu = null;
+    try {
+      const status = app.getGPUFeatureStatus();
+      gpu = { compositing: status?.gpu_compositing ?? null };
+    } catch { /* reporting the environment must never be the reason a run dies */ }
+    let acceleration = null;
+    try { acceleration = app.isHardwareAccelerationEnabled?.() ?? null; } catch { /* same */ }
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      chromium: process.versions.chrome,
+      runner: "hidden-window",
+      acceleration,
+      ...(gpu ? { gpu } : {}),
+    };
+  }
+
+  function unverified(reason) {
+    const error = new Error(reason);
+    error.code = "GAME_PLAYTEST_UNVERIFIED";
+    return error;
+  }
+
   async function frameOf(contents) {
     const image = await contents.capturePage();
     const { width, height } = image.getSize();
-    return { image, stats: frameStats({ bgra: image.toBitmap(), width, height }) };
+    if (!image.isEmpty() && width > 0 && height > 0) {
+      return { image, stats: frameStats({ bgra: image.toBitmap(), width, height }) };
+    }
+    throw unverified("渲染器没有产生可读的帧：离屏渲染或 GPU 不可用");
   }
 
   /**
@@ -250,10 +283,19 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     const failures = [];
     const warnings = [];
     try {
-      const runner = createRunner(ctx);
+      let runner;
+      try {
+        runner = createRunner(ctx);
+      } catch (error) {
+        throw unverified("无法创建离屏试玩视图：" + ((error && error.message) || error));
+      }
       const contents = runner.webContents;
       // A fresh document per run: one script must never inherit another script's state.
-      await contents.loadURL(ctx.origin + "/index.html");
+      try {
+        await contents.loadURL(ctx.origin + "/index.html");
+      } catch (error) {
+        throw unverified("试玩视图无法加载页面：" + ((error && error.message) || error));
+      }
       if (current !== ctx) throw unavailable();
       await settle(contents);
 
@@ -374,35 +416,53 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         sheet: null,
         failures,
         warnings,
-        environment: {
-          platform: process.platform,
-          arch: process.arch,
-          electron: process.versions.electron,
-          chromium: process.versions.chrome,
-          runner: "hidden-window",
-        },
+        environment: environmentOf(),
       };
       // The service owns evidence, so the conclusion leaves through the same queue as every write.
-      result.recorded = false;
-      if (ctx.projectId && ctx.revision) {
-        try {
-          if (captured.length > 1) result.sheet = contactSheet(captured);
-          const stored = await request(ctx, {
-            kind: "playtest", id: ctx.projectId, revision: ctx.revision,
-            ok: result.ok, ms: result.ms, failures, warnings, environment: result.environment,
-            selfTests: result.selfTests,
-            screenshots: captured.map(({ label, data }) => ({ label, data })), sheet: result.sheet,
-          });
-          result.recorded = true;
-          result.files = stored?.playtest?.screenshots ?? [];
-          result.sheetFile = stored?.playtest?.sheet ?? null;
-        } catch {
-          // A failed bookkeeping write must not turn a real observation into a thrown error.
-        }
-      }
+      await record(ctx, result, { failures, warnings, captured });
+      return result;
+    } catch (error) {
+      if (error?.code !== "GAME_PLAYTEST_UNVERIFIED") throw error;
+      const result = {
+        ok: false,
+        verified: false,
+        reason: error.message,
+        ms: Math.round(performance.now() - started),
+        phase: null,
+        revision: ctx.revision,
+        actions: [],
+        screenshots: [],
+        selfTests: null,
+        sheet: null,
+        failures: [{ code: "GAME_PLAYTEST_UNVERIFIED", message: error.message }],
+        warnings: [],
+        environment: environmentOf(),
+      };
+      await record(ctx, result, { failures: result.failures, warnings: [], captured: [] });
       return result;
     } finally {
       ctx.playing = false;
+    }
+  }
+
+  /** Evidence is bookkeeping: a failed write never turns an observation into a thrown error. */
+  async function record(target, result, { failures, warnings, captured }) {
+    result.recorded = false;
+    if (!target.projectId || !target.revision) return;
+    try {
+      if (captured.length > 1) result.sheet = contactSheet(captured);
+      const stored = await request(target, {
+        kind: "playtest", id: target.projectId, revision: target.revision,
+        ok: result.ok, verified: result.verified !== false, ms: result.ms,
+        failures, warnings, environment: result.environment,
+        selfTests: result.selfTests,
+        screenshots: captured.map(({ label, data }) => ({ label, data })), sheet: result.sheet,
+      });
+      result.recorded = true;
+      result.files = stored?.playtest?.screenshots ?? [];
+      result.sheetFile = stored?.playtest?.sheet ?? null;
+    } catch {
+      // A failed bookkeeping write must not turn a real observation into a thrown error.
     }
   }
 

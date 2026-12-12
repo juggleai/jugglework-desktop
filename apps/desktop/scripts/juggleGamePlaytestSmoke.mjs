@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, webContents } from "electron";
+import { app, BrowserWindow, nativeImage, webContents } from "electron";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -210,6 +210,35 @@ async function run() {
     assert.equal(failing.selfTests.total, 2);
 
     console.log("PASS missing, malformed, throwing and failing self-tests all fail the run by name");
+
+    // 7.6: a renderer that cannot produce a frame leaves the game unverified, not failed.
+    await swap(`<!doctype html><body data-state="ready" style="margin:0;background:#222">${visible}${hook}</body>`);
+    const proto = Object.getPrototypeOf(runner);
+    const capturePage = proto.capturePage;
+    proto.capturePage = async () => nativeImage.createEmpty();
+    let unverified;
+    try {
+      unverified = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    } finally {
+      proto.capturePage = capturePage;
+    }
+    assert.equal(unverified.verified, false, "no readable frame means no verdict");
+    assert.equal(unverified.ok, false);
+    assert.match(unverified.reason, /帧/);
+    assert.deepEqual(unverified.failures.map(issue => issue.code), ["GAME_PLAYTEST_UNVERIFIED"]);
+    assert.equal(unverified.recorded, true);
+    assert.ok(unverified.environment.gpu !== undefined || unverified.environment.acceleration !== null, "the environment is reported");
+
+    const card = (await runtime.act(lease, { kind: "open", id: project.id })).project;
+    assert.equal(card.checks.playtest.verified, false, "the card must not claim a pass");
+    assert.equal(card.checks.playtest.stale, false);
+
+    // Recovery: with capture working again the same page is judged normally.
+    const recovered = await runtime.playtest(lease, { actions: [{ type: "wait", ms: 80 }] });
+    assert.equal(recovered.verified, undefined);
+    assert.equal(recovered.ok, true, JSON.stringify(recovered.failures));
+
+    console.log("PASS an unavailable renderer reports unverified with a reason, then recovers");
 
     // Closing the workshop takes the runner with it.
     runtime.close(lease);

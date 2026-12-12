@@ -179,6 +179,14 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 执行时机在就绪与空白判定之后、脚本输入之前：脚本可能修好棋盘，但那不能证明刚加载时是健康的。`arcade-2d` 骨架没有这个钩子，所以新建工程的首轮试玩会如实失败——这是设计意图，创作技能里已写明契约，补齐后即通过。
 
+### 20. 环境不可用是第三种结论
+
+「通过 / 失败」二分会在无 GPU、离屏渲染起不来、视图创建失败时撒谎：什么都没观察到，却报告一个结论。所以结果带 `verified` 字段，第三态是**未验证**——`ok:false, verified:false`，附 `reason` 与真实环境（平台、架构、Electron/Chromium 版本、`app.isHardwareAccelerationEnabled()`、`app.getGPUFeatureStatus().gpu_compositing`）。
+
+判据落在「有没有可读的帧」上，而不是猜 Chromium 的内部状态：`capturePage()` 返回空图或 0×0 即 `GAME_PLAYTEST_UNVERIFIED`，因为此时连「是否纯色」都无从判断。视图创建失败与页面加载失败同样归入未验证并带上错误原文。未验证也写进证据（`playtest.verified=false`），卡片与交接文案各有专门措辞，`juggleGamePlaytestBadge()` 这个纯函数保证它不会被渲染成「通过」。
+
+冒烟用故障注入证明这条路径：替换试玩视图的 `capturePage` 让它返回空图，断言 `verified=false`、`reason` 提到「帧」、证据落盘、卡片不显示通过；恢复后再跑一次即得到正常结论——「未验证」不会粘住。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |

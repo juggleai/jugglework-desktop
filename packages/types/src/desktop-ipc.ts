@@ -604,7 +604,7 @@ export type JuggleGameTemplate = {
 };
 export type JuggleGameChecks = {
   validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
-  playtest?: { ok: boolean; stale: boolean; failures: number; ms?: number };
+  playtest?: { ok: boolean; verified: boolean; stale: boolean; failures: number; ms?: number };
 };
 export type JuggleGameProject = {
   id: string;

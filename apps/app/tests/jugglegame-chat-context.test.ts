@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { expect, test } from "bun:test";
-import { juggleGameChatContext, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
+import { juggleGameChatContext, juggleGamePlaytestBadge, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
 
 const base = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -99,4 +99,24 @@ test("handoff never leaks absolute paths or credentials", () => {
 
 test("no project means no context", () => {
   expect(juggleGameChatContext(undefined)).toBeUndefined();
+});
+
+test("an unverified run is never rendered as a pass", () => {
+  // The environment produced no readable frame: the game was not judged, so the badge must say so
+  // even though ok is false and even when a later edit has not happened yet.
+  expect(juggleGamePlaytestBadge({ ok: false, verified: false, stale: false, failures: 1 })).toBe("unverified");
+  // A stale unverified run still reads as stale: re-running is the only way to learn anything.
+  expect(juggleGamePlaytestBadge({ ok: false, verified: false, stale: true, failures: 1 })).toBe("stale");
+  expect(juggleGamePlaytestBadge({ ok: true, verified: true, stale: false, failures: 0 })).toBe("passed");
+  expect(juggleGamePlaytestBadge({ ok: false, verified: true, stale: false, failures: 2 })).toBe("failed");
+  expect(juggleGamePlaytestBadge(undefined)).toBeUndefined();
+});
+
+test("the handoff says out loud that an unverified run is not a verdict", () => {
+  const context = juggleGameChatContext({
+    ...base,
+    checks: { playtest: { ok: false, verified: false, stale: false, failures: 1 } },
+  }) ?? "";
+  expect(context).toContain("unverified");
+  expect(context).not.toContain("last automatic playtest: failed");
 });

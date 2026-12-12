@@ -1,3 +1,11 @@
+export type JuggleGamePlaytestChecks = {
+  ok: boolean;
+  verified?: boolean;
+  stale: boolean;
+  failures: number;
+  ms?: number;
+};
+
 /** Handoff text for the workshop conversation; kept free of session runtime imports. */
 export type JuggleGameChatProject = {
   id: string;
@@ -10,7 +18,7 @@ export type JuggleGameChatProject = {
   logic?: boolean;
   checks?: {
     validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
-    playtest?: { ok: boolean; stale: boolean; failures: number; ms?: number };
+    playtest?: JuggleGamePlaytestChecks;
   };
 };
 
@@ -40,6 +48,19 @@ export const juggleGameAuthoringSkill = "jugglegame-authoring";
 const handoffBriefLimit = 800;
 
 /**
+ * How the card may describe the last automatic playtest. "unverified" exists so a run that observed
+ * nothing can never be rendered as a pass: the environment failed, not the game.
+ */
+export function juggleGamePlaytestBadge(
+  playtest: JuggleGamePlaytestChecks | undefined,
+): "stale" | "unverified" | "passed" | "failed" | undefined {
+  if (!playtest) return undefined;
+  if (playtest.stale) return "stale";
+  if (playtest.verified === false) return "unverified";
+  return playtest.ok ? "passed" : "failed";
+}
+
+/**
  * Handoff context for the workshop conversation: identity, brief, revision and the latest
  * conclusions. Never tokens, absolute paths or other workspaces.
  */
@@ -66,7 +87,7 @@ export function juggleGameChatContext(
     : "last validation: not run for this revision");
   const playtest = project.checks?.playtest;
   lines.push(playtest
-    ? `last automatic playtest: ${playtest.ok ? "passed" : "failed"}${playtest.stale ? " (stale, re-run playtest)" : ""}`
+    ? `last automatic playtest: ${playtest.verified === false ? "unverified (the renderer produced no readable frame; this is not a verdict on the game)" : playtest.ok ? "passed" : "failed"}${playtest.stale ? " (stale, re-run playtest)" : ""}`
     : "last automatic playtest: not run for this revision");
   // The registered tool set is the default: the handoff never advertises a tool that cannot run.
   const tools = references.tools ?? juggleGameToolNames;

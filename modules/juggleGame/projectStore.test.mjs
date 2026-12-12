@@ -154,6 +154,28 @@ test("playtest captures land in diagnostics, outside the project and outside the
   await rm(root, { recursive: true, force: true });
 });
 
+test("an unverified run is stored as unverified, not as a failed game", async () => {
+  const { root, store, project } = await seeded();
+  const recorded = await store({
+    kind: "playtest", id: project.id, revision: project.revision,
+    ok: false, verified: false, ms: 12,
+    failures: [{ code: "GAME_PLAYTEST_UNVERIFIED", message: "渲染器没有产生可读的帧" }],
+    environment: { platform: "win32", runner: "hidden-window", gpu: { compositing: "unavailable_software" } },
+  });
+  assert.equal(recorded.playtest.ok, false);
+  assert.equal(recorded.playtest.verified, false);
+  assert.equal(recorded.project.checks.playtest.verified, false);
+  assert.equal(recorded.project.checks.playtest.stale, false);
+  // The reason survives, so a person can tell an environment failure from a broken game.
+  assert.equal(recorded.playtest.environment.gpu.compositing, "unavailable_software");
+  assert.match(recorded.playtest.failures[0].message, /可读的帧/);
+
+  // A normal run reports verified, and older evidence without the field still reads as verified.
+  const passing = await store({ kind: "playtest", id: project.id, revision: project.revision, ok: true });
+  assert.equal(passing.project.checks.playtest.verified, true);
+  await rm(root, { recursive: true, force: true });
+});
+
 test("export refuses a stale revision", async () => {
   const { store, project } = await seeded();
   await store({ kind: "write", id: project.id, revision: project.revision, files: [{ name: "a.js", content: "1" }] });

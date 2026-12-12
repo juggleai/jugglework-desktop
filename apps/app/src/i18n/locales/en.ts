@@ -1339,6 +1339,7 @@ export default {
   "jugglegame.playtest_ok": "Playtest passed",
   "jugglegame.playtest_failed": "Playtest failed",
   "jugglegame.playtest_stale": "Playtest result is stale",
+  "jugglegame.playtest_unverified": "Unverified: environment unavailable",
   "jugglegame.external_edit": "Edited outside the workshop",
   "jugglegame.export_confirm": "Export ZIP anyway",
   "navigation.toon_factory": "Toon Factory",

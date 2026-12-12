@@ -13,6 +13,7 @@ import { AppInsetSurface } from "./app-inset-surface";
 import { hasCloudDocsOccluder } from "../domains/cloud-docs/cloud-docs-visibility";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
 import { JuggleGameConversation } from "./juggleGameConversation";
+import { juggleGamePlaytestBadge } from "./juggleGameHandoff";
 import { workspaceSessionRoute } from "./workspace-routes";
 
 const covers = import.meta.glob("../../../../../modules/juggleGame/templates/*/cover.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
@@ -128,6 +129,8 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     } finally { if (lease.current === id) setBusy(false); }
   }
 
+  const playtestBadge = juggleGamePlaytestBadge(selected?.checks?.playtest);
+
   return (
     <div className="absolute inset-0 flex min-h-0 overflow-hidden bg-dls-sidebar mac:titlebar-drag" data-testid="jugglegame-surface">
       <AppNavigationRail {...props} />
@@ -149,13 +152,15 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                     : `${t("jugglegame.issues")} ${selected.checks.validate.errors}`}
               </span>
             )}
-            {selected?.checks?.playtest && (
+            {playtestBadge && (
               <span className="rounded-full border border-dls-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="jugglegame-playtest">
-                {selected.checks.playtest.stale
+                {playtestBadge === "stale"
                   ? t("jugglegame.playtest_stale")
-                  : selected.checks.playtest.ok
-                    ? t("jugglegame.playtest_ok")
-                    : `${t("jugglegame.playtest_failed")} ${selected.checks.playtest.failures}`}
+                  : playtestBadge === "unverified"
+                    ? t("jugglegame.playtest_unverified")
+                    : playtestBadge === "passed"
+                      ? t("jugglegame.playtest_ok")
+                      : `${t("jugglegame.playtest_failed")} ${selected?.checks?.playtest?.failures ?? 0}`}
               </span>
             )}
             {selected?.externalEdit && (
@@ -236,7 +241,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
               {templates.map(candidate => {
                 const cover = coverFor(candidate.id);
                 const active = candidate.id === templateId;
-                return (
+  return (
                   <button key={candidate.id} type="button" aria-pressed={active} data-testid={`jugglegame-template-${candidate.id}`}
                     className={`overflow-hidden rounded-xl border text-left ${active ? "border-primary" : "border-dls-border"}`}
                     disabled={busy}
