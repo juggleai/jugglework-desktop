@@ -187,6 +187,18 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 冒烟用故障注入证明这条路径：替换试玩视图的 `capturePage` 让它返回空图，断言 `verified=false`、`reason` 提到「帧」、证据落盘、卡片不显示通过；恢复后再跑一次即得到正常结论——「未验证」不会粘住。
 
+### 21. 规则模拟跑在同一个沙箱渲染器里，而不是 Node
+
+`logic.js` 是 agent 写的代码，如果直接在主进程 `import()`，它就有 `require`、有文件系统、有网络，也能永远不返回——那是把宿主交给被评审的对象。所以模拟复用试玩的隔离渲染器：新开一个隐藏视图，同源同隔离分区，`sandbox: true`、无 preload，页面和脚本由工坊自己提供（`/__jugglegame/simulate.html`、`simulate.js`、`rules.mjs` 三个保留路径，工程文件无法遮蔽），再把工程的 `/logic.js` 作为同源模块动态导入。`rules.mjs` 就是单测跑的那个 `juggleGameSimulation.mjs` 原文，所以「单测通过」和「运行时通过」说的是同一份实现。
+
+**时钟必须显式走**。契约里 tick 是一条无玩家的动作（`applyAction(state, null, {type:"tick"}, ctx)`），生成、计时、拾取都在那条分支里；只跑玩家动作会让 `idle` 从「游戏自己跑」退化成「游戏静止」，并安静地报一个看起来合理的 0 分。这一条是拿 `arcade-2d` 试出来的：漏掉 tick 时它 600 tick 仍是 0 分且状态停在 `playing`，补上后才开始得分。
+
+`ctx` 会随 tick 推进再传给 `setup`/`applyAction`/`validateAction`/`isGameOver`。早先传空对象时 `arcade-2d` 的 `nextSpawn` 直接变 `NaN`——`INVALID_STATE` 如实报错，但根因是我们的调用约定错了，不是模板错了。
+
+**终止只能从线程外发生**：同步死循环不响应任何取消信号，所以超时 15 秒后销毁那个渲染器窗口，报 `GAME_SIMULATION_TIMEOUT`，下一次模拟重新建窗（冒烟验证了「超时→销毁→恢复」）。异常透传为 `GAME_SIMULATION_FAILED` 并带上规则自己的报错原文，非有限状态报 `GAME_SIMULATION_INVALID_STATE` 并指出是哪个玩家的哪个字段，被规则 `validateAction` 拒绝的动作报 `GAME_SIMULATION_INVALID_ACTION` 并指出第几 tick。非法计划在主进程就拒绝，连渲染器都不建。
+
+无 `logic.js` 的工程不返回空结果：`GAME_LOGIC_UNAVAILABLE` 附「改用自动试玩，playtest 会驱动真实画面」的引导——模拟没有规则可跑，而试玩看的是画面，两者不能互相顶替。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |

@@ -1,13 +1,18 @@
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   normalizePlaytestPlan, normalizeSelfTests, wantsSelfTests as shouldRunSelfTests,
   frameStats, isBlank, sheetLayout,
 } from "./juggleGamePlaytest.mjs";
 import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
+import { normalizeSimulation } from "./juggleGameSimulation.mjs";
+
+const simulationTimeoutMs = 15_000;
 
 const { BrowserWindow, WebContentsView, session, utilityProcess, dialog, app } = createRequire(import.meta.url)("electron");
 const unavailable = () => new Error("游戏工坊已关闭，请重新打开");
@@ -23,6 +28,32 @@ const mimeTypes = new Map([
   [".mp4", "video/mp4"], [".webm", "video/webm"], [".woff2", "font/woff2"], [".woff", "font/woff"],
 ]);
 const contentType = name => mimeTypes.get(path.extname(name).toLowerCase()) ?? "application/octet-stream";
+
+/**
+ * The simulation harness is served from the workshop, not from the project, so a game cannot
+ * replace it. It runs inside the playtest renderer: no node, no filesystem, no network, and a
+ * window that can be destroyed when agent-authored rules refuse to return.
+ */
+const harnessScript = `
+import { normalizeSimulation, simulate } from "/__jugglegame/rules.mjs";
+window.__juggleSimulate = async input => {
+  let plan;
+  try { plan = normalizeSimulation(input); }
+  catch (error) { return { error: { code: error.code || "GAME_SIMULATION_INVALID", message: error.message, hint: error.hint } }; }
+  let rules;
+  try { rules = await import("/logic.js"); }
+  catch (error) { return { error: { code: "GAME_SIMULATION_INVALID", message: "无法加载 logic.js：" + String((error && error.message) || error) } }; }
+  try { return { report: simulate(rules, plan) }; }
+  catch (error) { return { error: { code: error.code || "GAME_SIMULATION_FAILED", message: String((error && error.message) || error), hint: error.hint } }; }
+};
+`;
+
+const harnessHtml = `<!doctype html><meta charset="utf-8"><title>rules</title>
+<script type="module" src="/__jugglegame/simulate.js"></script>
+<body data-state="loading"></body>`;
+
+/** The very module the unit tests exercise, served to the renderer so both run identical rules. */
+const harnessRules = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "juggleGameSimulation.mjs"), "utf8");
 
 async function verifyResources(root) {
   const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
@@ -100,13 +131,25 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       details.method !== "GET" || new URL(details.url).origin !== ctx.origin }));
     isolated.protocol.handle("https", req => {
       const url = new URL(req.url);
-      const file = ctx.files.get(url.pathname);
-      if (!file || req.method !== "GET" || url.origin !== ctx.origin) return new Response(null, { status: 404 });
-      return new Response(file, { headers: {
+      if (req.method !== "GET" || url.origin !== ctx.origin) return new Response(null, { status: 404 });
+      const headers = {
         "Content-Type": contentType(url.pathname),
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": contentPolicy, "Referrer-Policy": "no-referrer",
-      } });
+      };
+      // Reserved paths the workshop serves itself; a project file can never shadow them.
+      if (url.pathname === "/__jugglegame/simulate.html") {
+        return new Response(harnessHtml, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+      }
+      if (url.pathname === "/__jugglegame/simulate.js") {
+        return new Response(harnessScript, { headers });
+      }
+      if (url.pathname === "/__jugglegame/rules.mjs") {
+        return new Response(harnessRules, { headers });
+      }
+      const file = ctx.files.get(url.pathname);
+      if (!file) return new Response(null, { status: 404 });
+      return new Response(file, { headers });
     });
     const view = new WebContentsView({ webPreferences: { session: isolated, sandbox: true,
       nodeIntegration: false, contextIsolation: true, webviewTag: false, devTools: false,
@@ -466,6 +509,64 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     }
   }
 
+  /**
+   * Rules without a browser window of their own: the module is imported by the sandboxed harness,
+   * so it has no filesystem, no network and no host. A rule that never returns is stopped by
+   * destroying that window — the only interruption that a synchronous loop cannot ignore.
+   */
+  async function simulate(lease, input) {
+    const ctx = current;
+    if (!ctx || ctx.lease !== lease) throw unavailable();
+    if (!ctx.origin) throw new Error("请先打开一个游戏再模拟规则");
+    const plan = normalizeSimulation(input);
+    if (!ctx.logic) {
+      const missing = new Error("该工程没有 logic.js，规则模拟无从谈起");
+      missing.code = "GAME_LOGIC_UNAVAILABLE";
+      missing.hint = "没有逻辑模块的工程请改用自动试玩：playtest 会驱动真实画面";
+      throw missing;
+    }
+    if (ctx.simulating) {
+      const busy = new Error("上一轮规则模拟还没有结束");
+      busy.code = "GAME_SIMULATION_BUSY";
+      throw busy;
+    }
+    ctx.simulating = true;
+    const started = performance.now();
+    try {
+      const runner = createRunner(ctx);
+      await runner.webContents.loadURL(ctx.origin + "/__jugglegame/simulate.html");
+      if (current !== ctx) throw unavailable();
+      const outcome = await Promise.race([
+        runner.webContents.executeJavaScript(`window.__juggleSimulate(${JSON.stringify(input ?? {})})`, true),
+        delay(simulationTimeoutMs).then(() => ({ timeout: true })),
+      ]);
+      if (outcome?.timeout) {
+        // A hung rule is only interruptible from outside its own thread.
+        if (ctx.runner && !ctx.runner.isDestroyed()) ctx.runner.destroy();
+        ctx.runner = null;
+        const hung = new Error("规则在 " + simulationTimeoutMs + " 毫秒内没有返回，已终止");
+        hung.code = "GAME_SIMULATION_TIMEOUT";
+        throw hung;
+      }
+      if (outcome?.error) {
+        const error = new Error(outcome.error.message);
+        error.code = outcome.error.code;
+        if (outcome.error.hint) error.hint = outcome.error.hint;
+        throw error;
+      }
+      const report = outcome.report;
+      return { ...report, ms: Math.round(performance.now() - started), revision: ctx.revision, environment: environmentOf() };
+    } catch (error) {
+      if (error?.code) throw error;
+      // Anything else came from a dead renderer or a page that would not load.
+      const failed = new Error("规则模拟无法执行：" + ((error && error.message) || error));
+      failed.code = "GAME_SIMULATION_FAILED";
+      throw failed;
+    } finally {
+      ctx.simulating = false;
+    }
+  }
+
   async function act(lease, input) {
     const ctx = current;
     if (!ctx || ctx.lease !== lease) throw unavailable();
@@ -496,6 +597,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         ctx.origin = "https://" + refreshed.project.id + ".jugglegame.invalid";
         ctx.projectId = refreshed.project.id;
         ctx.revision = refreshed.project.revision;
+        ctx.logic = refreshed.project.logic === true;
         ctx.files = new Map(refreshed.files.map(file => ["/" + file.name, Buffer.from(file.data)]));
         if (!ctx.view) createPreview(ctx);
         await ctx.view.webContents.loadURL(ctx.origin + "/index.html");
@@ -507,6 +609,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         // A playtest result is pinned to the revision whose files are actually loaded here.
         ctx.projectId = project.id;
         ctx.revision = project.revision;
+        ctx.logic = project.logic === true;
         if (files) ctx.files = new Map(files.map(file => ["/" + file.name, Buffer.from(file.data)]));
         if (!ctx.view) createPreview(ctx);
         await ctx.view.webContents.loadURL(ctx.origin + "/index.html");
@@ -515,5 +618,5 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       return { projects, project, legacyDirectory, issues, templates };
     } finally { ctx.busy = false; }
   }
-  return { open, act, close, layout, playtest, forget: id => { if (current?.workspaceId === id) close(); } };
+  return { open, act, close, layout, playtest, simulate, forget: id => { if (current?.workspaceId === id) close(); } };
 }
