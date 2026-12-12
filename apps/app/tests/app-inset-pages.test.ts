@@ -167,9 +167,9 @@ describe("secondary app inset shells", () => {
     const meetingStyles = read("react-app/domains/meeting/meeting.css");
 
     expect(meetingPage).not.toContain("查看日程");
-    expect(meetingPage).toContain("upcomingForHome.slice(0, 4).map((entry) => renderHomeItem(entry, true))");
-    expect(meetingPage).toContain("historyForHome.map((entry) => renderHomeItem(entry))");
-    expect(meetingPage).toContain("if (upcoming || current.status === \"live\") openPreview(current)");
+    expect(meetingPage).toContain("upcomingForHome.slice(0, 4).map((occurrence) => renderCalendarHomeItem(occurrence, true))");
+    expect(meetingPage).toContain("historyForHome.map(renderHistoryItem)");
+    expect(meetingPage).toContain('if (current.status === "live") openPreview(current);');
     expect(meetingPage).toContain("onClick={() => void run(() => startCalendarOccurrence(occurrence))}");
     expect(meetingStyles).toContain(".home-meeting-item:hover .home-meeting-start");
     expect(meetingStyles).toContain(".home-meeting-item:focus-within .home-meeting-start");
@@ -221,7 +221,7 @@ describe("secondary app inset shells", () => {
     const previewHost = read("react-app/shell/app-navigation-sidebar-preview.tsx");
     const wrapper = workspaceRoute.slice(workspaceRoute.indexOf("className={settingsVisible ||"), workspaceRoute.indexOf('data-testid="retained-session-surface"'));
     expect(workspaceRoute).toContain("navigationPreview.workspaceTarget");
-    expect(wrapper).toContain("settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible");
+    expect(wrapper).toContain("settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible");
     expect(wrapper).toContain('"invisible absolute inset-0 z-50');
     expect(wrapper).toContain("[&_[data-session-list-preview=true]]:visible");
     expect(wrapper).toContain("[&_[data-session-list-preview=true]]:pointer-events-auto");
@@ -229,7 +229,7 @@ describe("secondary app inset shells", () => {
     expect(wrapper).toContain(': "hidden"');
     expect(wrapper).toContain(': "h-full min-h-0"');
     expect(wrapper).not.toContain("opacity-0");
-    expect(workspaceRoute).toContain("surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}");
+    expect(workspaceRoute).toContain("surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}");
     expect(previewHost).toContain("workspaceTarget: TaskScope | null");
     expect(previewHost).toContain("onWorkspaceTriggerChange");
   });
