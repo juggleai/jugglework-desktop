@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { ComposerDraft } from "../src/app/types";
 import {
   getComposerQueuedDrafts,
+  prepareSkillDraft,
   useComposerStateStore,
 } from "../src/react-app/domains/session/surface/composer-state-store";
 
@@ -23,6 +24,19 @@ function draft(text: string): ComposerDraft {
 
 describe("composer state store", () => {
   beforeEach(reset);
+
+  test("试用技能保留原草稿，标签与提示词同行，只写入来源会话", () => {
+    const store = useComposerStateStore.getState();
+    store.setDraft("source", "已有文字");
+    store.setDraft("other", "另一个会话");
+    const word = { slug: "minimax-docx", displayName: "Word 文档生成" };
+    prepareSkillDraft("source", word, "整理会议纪要");
+    prepareSkillDraft("source", word, "整理会议纪要");
+    const { sessions } = useComposerStateStore.getState();
+    expect(sessions.source.draft).toBe("已有文字 [skill minimax-docx] 整理会议纪要");
+    expect(sessions.source.capabilities).toMatchObject([{ name: word.slug, displayName: word.displayName }]);
+    expect(sessions.other.draft).toBe("另一个会话");
+  });
 
   test("scopes queued drafts by session", () => {
     const { appendQueuedDraft } = useComposerStateStore.getState();

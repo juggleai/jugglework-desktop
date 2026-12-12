@@ -166,28 +166,41 @@ It SHALL list and count both workspace and global skills with scope labels. Work
 - **THEN** 市场的筛选标签、空态与详情操作按钮均显示中文
 
 ### Requirement: 技能中心从 SkillHub 检索并安装技能
-系统 SHALL 提供技能中心弹窗，通过 `https://skillhub.juggle.im` 的匿名 API 检索技能，支持关键字搜索、分页、多选与确认安装。所有 SkillHub 网络调用 MUST 经主进程发起。
+系统 SHALL 提供技能中心弹窗，通过 `https://skillhub.juggle.im` 的匿名 API 检索技能，支持关键字搜索、分页、多选与确认安装。SkillHub API 请求 MUST 经主进程发起。
 
-技能中心 MUST 提供 `推荐 / SkillHub / 已安装` 三个 tab：`SkillHub` 拉全量（`sort=newest`），`推荐` 用热度排序（缺省回落 `newest`），`已安装` 与本地技能按 `slug`/`name` 交叉比对后展示。当 `GET /api/web/labels` 返回非空时 MUST 渲染分类 tab，返回空时 MUST 仅展示「全部」。列表项无图标时 MUST 使用首字母+哈希色占位头像。
+技能中心 MUST 提供 `推荐 / SkillHub / 已安装` 三个 tab：`SkillHub` 拉全量（`sort=newest`），`推荐` 用热度排序（缺省回落 `newest`），`已安装` 直接筛选本工作区与全局的完整本地清单，MUST NOT 受市场分页、搜索结果或网络可用性限制。当 `GET /api/web/labels` 返回非空时 MUST 渲染分类 tab，返回空时 MUST 仅展示「全部」。卡片与详情优先展示市场头像、名称与摘要，图标缺失或不可用时 MUST 使用首字母和哈希色占位。
 
 #### Scenario: 搜索与分页
 - **WHEN** 用户在技能中心输入关键字或翻页
 - **THEN** 系统经主进程调用 `GET /api/web/skills?q=&sort=&page=&size=` 并展示对应结果与总数
 
 #### Scenario: 多选并确认安装
-- **WHEN** 用户勾选若干技能并点击「确认」
+- **WHEN** 用户进入批量安装，跨搜索或分页勾选若干技能后点击「安装」
 - **THEN** 系统对每个新选中技能依次安装，展示逐个进度与失败项，成功后刷新项目技能列表
 
 #### Scenario: 已安装技能标记
 - **WHEN** 某 SkillHub 技能已存在于本地技能列表
-- **THEN** 该项标为「已安装」，在选择态下置为已选且禁用取消
+- **THEN** 该项标为已安装，仍可查看详情，不可重复安装；工作区禁用的技能不可直接试用
+- **AND** 安装前后沿用同一份市场展示信息，内部调用和管理使用技能标识；自定义、插件及其他来源的同名条目不得相互替代
+
+#### Scenario: 查看详情和快捷安装
+- **WHEN** 用户点击技能卡片
+- **THEN** 弹窗展示头像、名称、简介、版本、安装量、最多三条示例和技能 ID，缺少的数据隐藏，不展示使用量
+- **AND** 关闭弹窗保留搜索和列表位置；卡片加号可单独安装，详情内安装成功后留在详情，提供「去试试」
+
+#### Scenario: 会话内试用技能
+- **WHEN** 用户点击「去试试」或某条示例
+- **THEN** 未安装时先安装到来源工作区并确认已进入本地清单，已安装时直接使用
+- **AND** 回到来源会话，保留已有草稿，将技能标签和提示词用空格相连并聚焦输入框，不自动发送
+- **AND** 顶部试用默认使用第一条示例，缺少示例时使用摘要；点击示例使用其原文
+- **AND** 安装或刷新失败时展示错误，不写入草稿；按安装目录确认技能，清单刷新失败后在当前弹窗重试只刷新清单，不重复下载安装；切换工作区或会话后不得将迟到的结果写入其他会话
 
 #### Scenario: 分类数据缺失
 - **WHEN** `GET /api/web/labels` 返回空数组
 - **THEN** 技能中心仅展示「全部」，不渲染分类 tab 行
 
 ### Requirement: 技能安装从 ZIP 解压进项目技能目录
-系统 SHALL 通过主进程从 `GET /api/web/skills/{namespace}/{slug}/download` 获取 ZIP 技能包，解压写入项目 `.opencode/skills/<slug>/`。
+系统 SHALL 通过主进程按展示版本从 `GET /api/web/skills/{namespace}/{slug}/versions/{version}/download` 获取 ZIP 技能包，未提供版本时使用 `GET /api/web/skills/{namespace}/{slug}/download`，解压写入项目 `.opencode/skills/<slug>/`。市场信息缓存按安装路径和技能内容区分，不改写技能文件。
 
 解压 MUST 做 zip-slip 防护：每个条目的目标路径归一化后必须仍位于目标目录内，越界条目 MUST 被跳过并计入失败结果。目标已存在同名技能时 MUST 按覆盖写入。安装结果 MUST 返回成功路径、跳过条目与消息。
 

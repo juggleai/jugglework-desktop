@@ -24,7 +24,7 @@ mock.module("../src/react-app/domains/session/surface/markdown", () => ({
 const readLocalSkill = mock(async (_projectDir: string, name: string) => ({ content: `---\nname: ${name}\n---\nInstructions for ${name}`, path: `/global/${name}/SKILL.md` }));
 const listSkillFiles = mock(async (_dir: string) => ({ files: [{ relPath: "SKILL.md", size: 120 }] }));
 const desktop = await import("../src/app/lib/desktop");
-mock.module("../src/app/lib/desktop", () => ({ ...desktop, desktopBridge: { ...desktop.desktopBridge, readLocalSkill, listSkillFiles } }));
+mock.module("../src/app/lib/desktop", () => ({ ...desktop, desktopBridge: { ...desktop.desktopBridge, readLocalSkill, listSkillFiles, skillhubInstalled: async () => [] } }));
 mock.module("../src/react-app/domains/settings/pages/project-extensions/skill-add-menu", () => ({
   SkillAddMenu: ({ onUpload, onOpenSkillHub }: { onUpload: () => void; onOpenSkillHub: () => void }) => <><button onClick={onUpload}>Upload</button><button onClick={onOpenSkillHub}>SkillHub</button></>,
 }));
@@ -36,6 +36,7 @@ mock.module("../src/react-app/design-system/modals/confirm-modal", () => ({
 }));
 
 const { GlobalSkillsView } = await import("../src/react-app/domains/settings/pages/global-skills-view");
+const { SkillsManagerModal } = await import("../src/react-app/domains/settings/pages/project-extensions/skills-manager-modal");
 const { SkillDetailModal } = await import("../src/react-app/domains/settings/pages/project-extensions/skill-detail-modal");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const noop = () => {};
@@ -217,6 +218,20 @@ test("page mode keeps SkillHub and uninstall confirmation as dialogs", async () 
   expect(root().findAllByProps({ role: "dialog" })).toHaveLength(0);
   await click("SkillHub");
   expect(root().findAllByProps({ role: "dialog" })).toHaveLength(1);
+});
+
+test("会话技能管理按路径打开全局技能详情，避免读到同名工作区文件", async () => {
+  const load = mock(defaults.loadSkillDetail!);
+  await act(async () => {
+    renderer = TestRenderer.create(<SkillsManagerModal open remote={false} projectDir="/workspace" skills={[local]}
+      onClose={noop} onUninstall={noop} onUpload={noop} onRefresh={async () => [local]} loadGlobalSkillDetail={load} />);
+  });
+  await act(async () => root().findByProps({ role: "button" }).props.onClick());
+  expect(load).toHaveBeenCalledWith(local);
+  expect(readLocalSkill).not.toHaveBeenCalled();
+  expect(root().findByType("article").children).toEqual(["Instructions for writer"]);
+  await click(t("project_extensions.detail_tab_files"));
+  expect(text()).toContain("SKILL.md");
 });
 
 test("legacy project modal retains lazy desktop file browsing and strips frontmatter", async () => {

@@ -319,6 +319,8 @@ export type LocalSkillCard = {
 
 /** SkillHub 技能市场检索返回的单个技能条目。 */
 export type SkillHubSkill = {
+  /** 技能目录提供的展示信息，旧版本或自建源可能缺失。 */
+  catalog?: { id?: string; icon?: string; installs?: number; examples?: string[] };
   id: number;
   slug: string;
   displayName: string;
@@ -995,8 +997,13 @@ export type DesktopCommandMap = {
     args: [params: { q?: string; sort?: string; namespace?: string; label?: string; page?: number; size?: number }];
     result: SkillHubSearchResult;
   };
+  /** 按本地技能的真实路径读取已安装版本的 SkillHub 展示信息。 */
+  skillhubInstalled: {
+    args: [projectDir: string, skills: Pick<LocalSkillCard, "name" | "path" | "scope">[]];
+    result: { path: string; skill: SkillHubSkill }[];
+  };
   skillhubInstall: {
-    args: [params: { projectDir?: string; namespace: string; slug: string; version?: string; scope?: "project" | "global" }];
+    args: [params: { projectDir?: string; namespace: string; slug: string; version?: string; scope?: "project" | "global"; skill?: SkillHubSkill }];
     result: SkillHubInstallResult;
   };
 

@@ -1,9 +1,10 @@
 import { captureCloudDocTurn } from "@/app/lib/cloud-doc-turn";
 import { create } from "zustand";
 
+import type { SkillHubSkill } from "@/app/lib/desktop-types";
 import type { ComposerAttachment, ComposerDraft } from "../../../../app/types";
 import type { ComposerMentionKind } from "./composer/mention-encoding";
-import type { ComposerCapabilityKind } from "./composer/capability-tags";
+import { buildCapabilityInstruction, composerCapabilityToken, type ComposerCapabilityKind } from "./composer/capability-tags";
 import { officeInstructionToken, type OfficeComposerGroup } from "./composer/office-selection-draft";
 import type { OfficeSelectionReference } from "@jugglework/types/office";
 
@@ -22,6 +23,9 @@ export type ComposerPastePart = {
  */
 export type ComposerCapabilityPart = {
   kind: ComposerCapabilityKind;
+  /** 仅用于展示，草稿和发送始终使用内部名称。 */
+  displayName?: string;
+  icon?: string;
   name: string;
   prompt: string;
 };
@@ -359,6 +363,29 @@ export const useComposerStateStore = create<ComposerStateStore>((set, get) => ({
     return { sessions, officeEpochs: { ...state.officeEpochs, [sessionId]: (state.officeEpochs[sessionId] ?? 0) + 1 } };
   }),
 }));
+
+/**
+ * 在来源会话的草稿末尾插入技能标签和同行示例，保留附件、已有文本和其他能力。
+ * @param sessionId 来源会话
+ * @param skill 已安装的市场技能
+ * @param prompt 用户选择的提示词
+ */
+export function prepareSkillDraft(sessionId: string, skill: Pick<SkillHubSkill, "slug" | "displayName" | "catalog">, prompt: string) {
+  const state = useComposerStateStore.getState();
+  const name = skill.slug;
+  const token = composerCapabilityToken("skill", name);
+  const capabilities = getComposerCapabilities(state, sessionId).filter((item) => item.kind !== "skill" || item.name !== name);
+  state.setCapabilities(sessionId, [...capabilities, {
+    kind: "skill", name, displayName: skill.displayName, icon: skill.catalog?.icon,
+    prompt: buildCapabilityInstruction("skill", name),
+  }]);
+  const draft = getComposerDraft(state, sessionId);
+  const sample = prompt.trim();
+  const addition = token + " " + sample;
+  if (draft.endsWith(addition)) return;
+  const prefix = draft.replace(token + " ", "").replace(token, "");
+  state.setDraft(sessionId, prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + addition);
+}
 
 export function getComposerDraft(state: ComposerStateStore, sessionId: string): string {
   return state.sessions[sessionId]?.draft ?? "";

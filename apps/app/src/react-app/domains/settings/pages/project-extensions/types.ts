@@ -107,6 +107,10 @@ export type ProjectExtensionsPanelProps = {
   onUninstallSkill: (name: string) => void;
   /** 从本地上传技能到项目。 */
   onUploadSkill: () => void | Promise<void>;
-  /** 安装/卸载后刷新技能列表。 */
-  onRefreshSkills: () => void | Promise<void>;
+  /** 按安装路径读取全局技能的内容及附件。 */
+  loadGlobalSkillDetail: import("./skill-detail-modal").SkillDetailLoader;
+  /** 安装后刷新技能列表并返回最新清单。 */
+  onRefreshSkills: () => Promise<SkillItem[]>;
+  /** 在来源会话中试用技能。 */
+  onTrySkill?: import("./skill-hub-detail").TrySkill;
 };

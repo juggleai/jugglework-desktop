@@ -24,6 +24,7 @@ import { useDesktopPet } from "@/react-app/domains/pet/use-desktop-pet";
 import { DesktopPetHost } from "@/react-app/domains/pet/desktop-pet-host";
 import { abortSessionSafe, forkSession, listCommands, revertSession, setSessionArchived } from "@/app/lib/opencode-session";
 import { resolveModelContextLimit } from "@/react-app/domains/session/surface/composer/context-usage-data";
+import { prepareSkillDraft } from "@/react-app/domains/session/surface/composer-state-store";
 import { requestComposerFocus } from "@/react-app/domains/session/surface/composer/focus-request";
 import { useSessionManagementStore as sessionManagementStore } from "@/react-app/domains/session/sidebar/session-management-store";
 import {
@@ -2602,20 +2603,20 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         onRefreshProviders: sessionProviderAuthStore.refreshProvidersForConnectionTransition,
         onClose: () => sessionProviderAuthStore.closeProviderAuthModal(),
       } : null}
-      settingsSlot={
+      settingsSlot={(sessionId, close) => (
         <SettingsSurface
           embedded
           initialPath="extensions"
           workspaceId={selectedWorkspaceId}
-          onClose={() => {
-            try {
-              window.dispatchEvent(new CustomEvent("jugglework-close-right-pane"));
-            } catch {
-              // ignore
-            }
+          skillSessionId={props.surfaceVisible === false ? undefined : sessionId}
+          onTrySkill={(skill, prompt) => {
+            prepareSkillDraft(sessionId, skill, prompt);
+            close();
+            requestAnimationFrame(() => requestComposerFocus(sessionId, "control"));
           }}
+          onClose={close}
         />
-      }
+      )}
       terminalOpen={terminalOpen}
       onTerminalOpenChange={setTerminalOpen}
       onSessionTabsChange={(tabs) => {

@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { desktopBridge } from "@/app/lib/desktop";
-import type { SkillFileEntry } from "@/app/lib/desktop-types";
+import type { SkillFileEntry, SkillHubSkill } from "@/app/lib/desktop-types";
 import { t } from "@/i18n";
 import type { SkillItem } from "../mcp-view";
 import { MarkdownBlock } from "../../../session/surface/markdown";
@@ -115,13 +115,15 @@ function FileTreeNode({ node, depth }: { node: TreeNode; depth: number }) {
  * @param projectDir 项目根目录（读取 SKILL.md 用）
  * @param onClose 关闭回调
  */
-export function SkillDetailModal({ open, skill, projectDir, onClose, presentation = "modal", loadSkillDetail }: {
+export function SkillDetailModal({ open, skill, entry, projectDir, onClose, presentation = "modal", loadSkillDetail }: {
   /** Page bodies are hosted by CatalogDetailPage, which supplies the title. */
   presentation?: "modal" | "page";
   /** null explicitly disables legacy desktop name lookup when no exact reader exists. */
   loadSkillDetail?: SkillDetailLoader | null;
   open: boolean;
   skill: SkillItem | null;
+  /** 市场展示信息，不参与本地文件查找。 */
+  entry?: SkillHubSkill;
   projectDir: string;
   onClose: () => void;
 }) {
@@ -217,9 +219,9 @@ export function SkillDetailModal({ open, skill, projectDir, onClose, presentatio
     <>
         <Header className={page ? "space-y-3" : "gap-3 pr-8"}>
           {!page ? <div className="flex items-center gap-3">
-            <SkillAvatar name={skill.name} sizeClass="size-10" />
+            <SkillAvatar name={entry?.displayName || skill.name} icon={entry?.catalog?.icon} sizeClass="size-10" />
             <div className="min-w-0">
-              <DialogTitle className="truncate text-lg">{skill.name}</DialogTitle>
+              <DialogTitle className="truncate text-lg">{entry?.displayName || skill.name}</DialogTitle>
               <span className="mt-0.5 inline-block rounded-full bg-dls-bg px-1.5 py-0.5 text-[10px] text-dls-secondary">
                 {t(skill.scope === "global" ? "project_extensions.scope_global" : "project_extensions.scope_workspace")}
               </span>

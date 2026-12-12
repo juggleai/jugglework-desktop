@@ -15,6 +15,7 @@ import {
 import { SkillAvatar } from "./project-extensions/skill-avatar";
 import { SkillDetailModal, type SkillDetailLoader } from "./project-extensions/skill-detail-modal";
 import { SkillAddMenu } from "./project-extensions/skill-add-menu";
+import { useSkillHubCatalog } from "./project-extensions/skill-hub-detail";
 import { SkillHubModal } from "./project-extensions/skill-hub-modal";
 import type { SkillItem } from "./mcp-view";
 import { CatalogHeader, type CatalogSource } from "./catalog-source";
@@ -53,6 +54,7 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
   const detailSkill = detailSelection?.source === props.source ? detailSelection?.skill ?? null : null;
   const [deleteTarget, setDeleteTarget] = useState<SkillItem | null>(null);
   const [hubOpen, setHubOpen] = useState(false);
+  const [hubLocal, setHubLocal] = useState<SkillItem | null>(null);
   const [search, setSearch] = useState("");
   const handledDetailRequest = useRef<GlobalSkillsViewProps["detailRequest"]>(undefined);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -107,14 +109,18 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
   const busy = organization ? Boolean(props.orgSkillsLoading) : personal && props.busy;
   const error = organization ? props.orgSkillsError : personal ? props.error : null;
   const skills = publicCatalog ? publicSkills : organization ? props.organizationSkills ?? [] : personal ? personalSkills : [];
+  const hubCatalog = useSkillHubCatalog(props.canAddSkills && (hubOpen || personal), "", props.skills);
+  const entryFor = (item: SkillItem) => personal ? hubCatalog.get(item.path) : undefined;
+  const detailEntry = detailSkill && entryFor(detailSkill);
   const query = search.trim().toLowerCase();
   const visibleSkills = skills.filter((skill) =>
-    [skill.name, skill.description, skill.path].some((text) => text?.toLowerCase().includes(query)),
+    [skill.name, skill.description, skill.path, entryFor(skill)?.displayName, entryFor(skill)?.summary].some((text) => text?.toLowerCase().includes(query)),
   );
   useEffect(() => {
     setDetailSelection(null);
     setDeleteTarget(null);
     setHubOpen(false);
+    setHubLocal(null);
     setUploadError(null);
   }, [props.source]);
   useEffect(() => {
@@ -143,19 +149,15 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
   useEffect(() => {
     if (!props.canAddSkills) setHubOpen(false);
   }, [props.canAddSkills]);
-  const installedSlugs = useMemo(
-    () => new Set(props.skills.map((skill) => skill.name.trim().toLowerCase())),
-    [props.skills],
-  );
 
   return (
     <>
       {props.detailPresentation === "page" && detailSkill ? (
         <CatalogDetailPage
           categoryLabel={t("settings.tab_skills")}
-          name={detailSkill.name}
-          description={detailSkill.description}
-          icon={<SkillAvatar name={detailSkill.name} sizeClass="size-10" />}
+          name={detailEntry?.displayName || detailSkill.name}
+          description={detailEntry?.summary || detailSkill.description}
+          icon={<SkillAvatar name={detailEntry?.displayName || detailSkill.name} icon={detailEntry?.catalog?.icon} sizeClass="size-10" />}
           onBack={() => setDetailSelection(null)}
         >
           <SkillDetailModal
@@ -195,6 +197,9 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
           ) : visibleSkills.length > 0 ? (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {visibleSkills.map((skill) => {
+                const entry = entryFor(skill);
+                const title = entry?.displayName || skill.name;
+                const summary = entry?.summary || skill.description;
                 const rowDeleting = props.deletingSkillName === skill.name;
                 return (
                   <LayoutSectionItem
@@ -206,12 +211,12 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg pr-7 text-left hover:opacity-80"
                       onClick={() => setDetailSelection({ skill, source: props.source })}
                     >
-                      <SkillAvatar name={skill.name} />
+                      <SkillAvatar name={title} icon={entry?.catalog?.icon} />
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-dls-text">{skill.name}</div>
+                        <div className="truncate text-sm font-medium text-dls-text">{title}</div>
                         {publicCatalog ? <div className="text-xs text-dls-secondary">{t("customization.installed")}</div> : null}
-                        {skill.description ? (
-                          <div className="truncate text-xs text-muted-foreground">{skill.description}</div>
+                        {summary ? (
+                          <div className="truncate text-xs text-muted-foreground">{summary}</div>
                         ) : null}
                         {personal ? <div className="truncate font-mono text-[11px] text-muted-foreground">{skill.path}</div> : null}
                       </div>
@@ -244,16 +249,29 @@ export function GlobalSkillsView(props: GlobalSkillsViewProps) {
 
       {props.detailPresentation !== "page" ? <SkillDetailModal
         open={Boolean(detailSkill)}
+        entry={detailEntry ?? undefined}
         skill={detailSkill ? (organization ? { ...detailSkill, origin: "jugglework-connect" } : detailSkill) : null}
         loadSkillDetail={personal || publicCatalog ? props.loadSkillDetail ?? null : null}
         projectDir={props.projectDir}
         onClose={() => setDetailSelection(null)}
       /> : null}
 
+      {hubLocal && props.canAddSkills && <SkillDetailModal
+        open skill={hubLocal} entry={hubCatalog.get(hubLocal.path)}
+        projectDir={props.projectDir} loadSkillDetail={props.loadSkillDetail ?? null}
+        onClose={() => setHubLocal(null)}
+      />}
+
       <SkillHubModal
         open={props.canAddSkills && hubOpen}
         scope="global"
-        installedSlugs={installedSlugs}
+        skills={props.skills}
+        catalog={hubCatalog}
+        onLocal={(skill) => {
+          setHubOpen(false);
+          if (personal) setDetailSelection({ skill, source: props.source });
+          else setHubLocal(skill);
+        }}
         onClose={() => setHubOpen(false)}
         onInstalled={async (result) => {
           const generation = hubGeneration.current;

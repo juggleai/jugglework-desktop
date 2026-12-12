@@ -43,6 +43,7 @@ import path from "node:path";
 import { unzipSync } from "fflate";
 import { fileURLToPath } from "node:url";
 
+import { cacheSkillHubEntry, readSkillHubEntry } from "./skillhub-catalog.mjs";
 import { configureFakeMediaForTests, createMeetingPermissionRequester, installMediaPermissionHandlers } from "./media-permissions.mjs";
 import { resolveMacArchitectureDownloadUrl } from "./architecture-download.mjs";
 import { registerMigrationIpc } from "./migration.mjs";
@@ -2391,8 +2392,35 @@ async function skillhubSearch(params = {}) {
 }
 
 /**
+ * 根据完整安装清单读取展示信息，兼容服务端的文件路径和桌面端的目录路径。
+ * @param {string} projectDir 当前项目根目录，全局设置传空字符串
+ * @param {Pick<import("@jugglework/types/desktop-ipc").LocalSkillCard, "path" | "name" | "scope">[]} skills 本地技能
+ */
+async function skillhubInstalled(projectDir, skills) {
+  const roots = projectDir ? await collectProjectSkillRoots(projectDir) : [];
+  const globalRoot = path.join(globalOpencodeRoot(), "skills");
+  const cacheDir = path.join(app.getPath("userData"), "skillhub");
+  const entries = await Promise.all(skills.map(async (skill) => {
+    try {
+      const name = validateSkillName(skill.name);
+      const directory = path.resolve(skill.path);
+      const candidates = skill.scope === "global" ? [globalRoot] : roots;
+      const dir = candidates.map((root) => path.join(root, name))
+        .find((dir) => dir === directory || path.join(dir, "SKILL.md") === directory);
+      if (!dir) return null;
+      const entry = await readSkillHubEntry(cacheDir, SKILLHUB_BASE, dir);
+      return entry ? { path: skill.path, skill: entry } : null;
+    } catch {
+      // 本地文件被删除或旧包查询失败时，其他技能仍能正常展示。
+      return null;
+    }
+  }));
+  return entries.filter(Boolean);
+}
+
+/**
  * 从 SkillHub 下载技能包（ZIP）并安装到指定作用域的技能目录。
- * @param {{ projectDir?: string, namespace?: string, slug?: string, version?: string, scope?: "project" | "global" }} params
+ * @param {{ projectDir?: string, namespace?: string, slug?: string, version?: string, scope?: "project" | "global", skill?: import("@jugglework/types/desktop-ipc").SkillHubSkill }} params
  * @returns {Promise<{ ok: boolean, installedPath?: string, skippedEntries?: string[], stdout?: string, stderr?: string, status?: number, message?: string }>}
  */
 async function skillhubInstall(params = {}) {
@@ -2422,6 +2450,7 @@ async function skillhubInstall(params = {}) {
     return execResult(false, "", `Unzip failed: ${error?.message ?? String(error)}`);
   }
 
+  if (!files["SKILL.md"]?.length) return execResult(false, "", "Skill package is missing SKILL.md");
   const skillRoot = await ensureSkillRoot(scope, projectDir);
   const destination = path.join(skillRoot, safeSlug);
   await rm(destination, { recursive: true, force: true });
@@ -2448,6 +2477,11 @@ async function skillhubInstall(params = {}) {
     return execResult(false, "", "Skill package contained no installable files");
   }
 
+  if (params.skill?.slug === safeSlug && params.skill.namespace === namespace) {
+    // 缓存失败不改变已完成的安装结果。
+    await cacheSkillHubEntry(path.join(app.getPath("userData"), "skillhub"), destination,
+      Buffer.from(files["SKILL.md"]).toString("utf8"), params.skill).catch(() => {});
+  }
   return {
     ok: true,
     installedPath: destination,
@@ -3204,6 +3238,7 @@ const desktopCommandHandlers = {
   "skillhubSearch": async (event, ...args) => {
       return skillhubSearch(args[0] ?? {});
   },
+  "skillhubInstalled": async (event, projectDir, skills) => skillhubInstalled(projectDir, skills),
   "skillhubInstall": async (event, ...args) => {
       return skillhubInstall(args[0] ?? {});
   },

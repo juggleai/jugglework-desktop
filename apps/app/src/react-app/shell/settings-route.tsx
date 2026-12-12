@@ -444,6 +444,10 @@ function isHostMarketplaceUnauthorized(error: unknown): boolean {
 }
 
 export type SettingsSurfaceProps = {
+  /** 打开技能面板的会话，切换时丢弃旧面板的试用回调。 */
+  skillSessionId?: string;
+  /** 把已安装的技能和提示词带回原会话。 */
+  onTrySkill?: import("@/react-app/domains/settings/pages/project-extensions/skill-hub-detail").TrySkill;
   embedded?: boolean;
   contentOnly?: boolean;
   /** Render the full plugin catalog when the dedicated Plugins app owns this embedded settings runtime. */
@@ -3258,6 +3262,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
           const sessionSkills = extensionsSnapshot.skills;
           return (
             <ProjectExtensionsPanel
+              key={JSON.stringify([selectedWorkspaceId, selectedWorkspaceRoot, props.skillSessionId])}
+              onTrySkill={props.skillSessionId && !isRemoteWorkspace ? props.onTrySkill : undefined}
               projectDir={selectedWorkspaceRoot}
               isRemoteWorkspace={isRemoteWorkspace}
               busy={busy}
@@ -3271,7 +3277,11 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
               workspacePluginPolicy={workspacePluginPolicy}
               pluginError={sessionPluginError}
               onUninstallSkill={(name) => { void extensionsStore.uninstallSkill(name); }}
-              onRefreshSkills={() => { void extensionsStore.refreshSkills({ force: true }); }}
+              loadGlobalSkillDetail={loadGlobalSkillDetail}
+              onRefreshSkills={async () => {
+                await extensionsStore.refreshSkills({ force: true });
+                return extensionsStore.skills();
+              }}
               onUploadSkill={async () => {
                 const dir = (await pickDirectory({ title: t("project_extensions.upload_skill") })) as string | null;
                 if (!dir) return;

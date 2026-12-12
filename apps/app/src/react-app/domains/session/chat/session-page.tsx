@@ -268,8 +268,8 @@ export type SessionPageProps = {
   onDeleteSession?: (sessionId: string) => Promise<void> | void;
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<void> | void;
   onAccessibleTargetsChange?: (targets: OpenTarget[]) => void;
-  /** Settings content rendered inside the right pane when the settings rail icon is active. */
-  settingsSlot?: React.ReactNode;
+  /** 根据当前聚焦的会话渲染工作区设置，避免分屏时写入另一侧的草稿。 */
+  settingsSlot?: (sessionId: string, close: () => void) => React.ReactNode;
   terminalOpen?: boolean;
   onTerminalOpenChange?: (open: boolean) => void;
   onSessionTabsChange?: (tabs: OpenSessionTab[]) => void;
@@ -2023,7 +2023,7 @@ export function SessionPage(props: SessionPageProps) {
                 >
                   {activeSidePanel === "extensions" && props.settingsSlot ? (
                     <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-background">
-                      {props.settingsSlot}
+                      {actionSessionId && props.settingsSlot(actionSessionId, closeRightPane)}
                     </div>
                   ) : activeSidePanel === "voice" ? (
                     <VoicePanel
