@@ -2,8 +2,10 @@ import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { normalizePlaytestPlan, frameStats, isBlank } from "./juggleGamePlaytest.mjs";
 
-const { WebContentsView, session, utilityProcess, dialog } = createRequire(import.meta.url)("electron");
+const { BrowserWindow, WebContentsView, session, utilityProcess, dialog } = createRequire(import.meta.url)("electron");
 const unavailable = () => new Error("游戏工坊已关闭，请重新打开");
 const contentPolicy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
 
@@ -44,6 +46,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       if (win && !win.isDestroyed()) win.contentView.removeChildView(ctx.view);
       if (!ctx.view.webContents.isDestroyed()) ctx.view.webContents.close();
     }
+    if (ctx.runner && !ctx.runner.isDestroyed()) ctx.runner.destroy();
     ctx.session?.protocol.unhandle("https");
     ctx.files.clear();
     ctx.child?.kill();
@@ -114,6 +117,31 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     getWindow().contentView.addChildView(view);
   }
 
+  /**
+   * The playtest runner is a second view onto the same origin and the same isolated session,
+   * never a second sandbox: no preload, no bridge, no navigation, no downloads. It is hidden from
+   * the user so a playtest never steals focus or covers the preview.
+   */
+  function createRunner(ctx) {
+    if (ctx.runner && !ctx.runner.isDestroyed()) return ctx.runner;
+    const runner = new BrowserWindow({
+      show: false, width: 1280, height: 720, frame: false, skipTaskbar: true,
+      webPreferences: {
+        session: ctx.session, sandbox: true, nodeIntegration: false, contextIsolation: true,
+        webviewTag: false, devTools: false, disableDialogs: true, spellcheck: false,
+        backgroundThrottling: false,
+      },
+    });
+    ctx.runner = runner;
+    const contents = runner.webContents;
+    contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-navigate", event => event.preventDefault());
+    contents.on("will-frame-navigate", event => event.preventDefault());
+    contents.on("render-process-gone", () => close(ctx.lease));
+    return runner;
+  }
+
   async function open(workspaceId, lease) {
     if (typeof lease !== "string" || !/^[\da-f-]{36}$/i.test(lease)) throw new Error("无效的游戏工坊会话");
     close();
@@ -141,6 +169,151 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     } catch (error) { close(lease); throw error; }
   }
 
+  /** Two animation frames on a fresh document: long enough for a first paint, short enough to keep. */
+  async function settle(contents) {
+    await contents.executeJavaScript(
+      "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+      true,
+    );
+  }
+
+  /**
+   * A game is ready when the document is complete and, if it advertises a phase, when the phase
+   * has left "loading". Templates do; a plain page without phases is ready as soon as it loads.
+   */
+  async function waitForReady(contents, waitForReadyMs) {
+    const deadline = Date.now() + waitForReadyMs;
+    for (;;) {
+      const ready = await contents.executeJavaScript(
+        "(() => { const state = document.body && document.body.dataset ? document.body.dataset.state : undefined; return { complete: document.readyState === 'complete', phase: state ?? null }; })()",
+        true,
+      );
+      if (ready.complete && ready.phase !== "loading") return ready;
+      if (Date.now() > deadline) return { ...ready, timedOut: true };
+      await delay(80);
+    }
+  }
+
+  /** Same-origin resources the page failed to load, as the renderer itself reports them. */
+  async function failedResources(contents) {
+    return await contents.executeJavaScript(
+      `(() => {
+        const entries = performance.getEntriesByType("resource");
+        return entries
+          .filter(entry => typeof entry.responseStatus === "number" ? entry.responseStatus >= 400 : false)
+          .map(entry => ({ name: entry.name.split("/").pop(), status: entry.responseStatus }));
+      })()`,
+      true,
+    );
+  }
+
+  async function frameOf(contents) {
+    const image = await contents.capturePage();
+    const { width, height } = image.getSize();
+    return { image, stats: frameStats({ bgra: image.toBitmap(), width, height }) };
+  }
+
+  /**
+   * Runs a validated script against the current game in the hidden runner. The plan is checked
+   * before the runner exists, so an invalid script cannot start a renderer.
+   */
+  async function playtest(lease, input) {
+    const ctx = current;
+    if (!ctx || ctx.lease !== lease) throw unavailable();
+    if (!ctx.origin) throw new Error("请先打开一个游戏再试玩");
+    if (ctx.playing) {
+      const busy = new Error("上一轮试玩还没有结束");
+      busy.code = "GAME_PLAYTEST_BUSY";
+      throw busy;
+    }
+    const plan = normalizePlaytestPlan(input);
+    const waitForReadyMs = Math.min(30_000, Math.max(0, Number(input?.waitForReadyMs ?? 10_000)));
+    ctx.playing = true;
+    const started = performance.now();
+    const failures = [];
+    const warnings = [];
+    try {
+      const runner = createRunner(ctx);
+      const contents = runner.webContents;
+      // A fresh document per run: one script must never inherit another script's state.
+      await contents.loadURL(ctx.origin + "/index.html");
+      if (current !== ctx) throw unavailable();
+      await settle(contents);
+
+      const ready = await waitForReady(contents, waitForReadyMs);
+      if (ready.timedOut) {
+        failures.push({ code: "GAME_PLAYTEST_NOT_READY", message: "游戏在 " + waitForReadyMs + " 毫秒内没有离开加载状态" });
+      }
+      const missing = await failedResources(contents);
+      if (missing.length) {
+        failures.push({ code: "GAME_ASSET_LOAD_FAILED", message: "页面引用的资源没有加载成功", files: missing });
+      }
+
+      const before = await frameOf(contents);
+      if (isBlank(before.stats)) {
+        failures.push({ code: "GAME_BLANK_SCREEN", message: "画面几乎纯色，可能没有渲染内容" });
+      }
+
+      const actions = [];
+      const screenshots = [];
+      let phase = ready.phase;
+      for (const step of plan) {
+        if (step.type === "wait") {
+          await delay(step.ms);
+        } else if (step.type === "key") {
+          contents.sendInputEvent({ type: "keyDown", keyCode: step.key });
+          if (step.durationMs) await delay(step.durationMs);
+          contents.sendInputEvent({ type: "keyUp", keyCode: step.key });
+        } else if (step.type === "mouse") {
+          contents.sendInputEvent({ type: "mouseMove", x: step.x, y: step.y });
+          if (step.action === "click") {
+            contents.sendInputEvent({ type: "mouseDown", x: step.x, y: step.y, button: "left", clickCount: 1 });
+            contents.sendInputEvent({ type: "mouseUp", x: step.x, y: step.y, button: "left", clickCount: 1 });
+          }
+        } else {
+          const frame = await frameOf(contents);
+          screenshots.push({ label: step.label ?? "shot-" + (screenshots.length + 1), size: frame.image.getSize(), image: frame.image });
+        }
+        actions.push(step.type === "screenshot" ? { type: "screenshot", label: screenshots.at(-1)?.label } : step);
+      }
+
+      // A script that touched the game must have changed something: pixels or the reported phase.
+      const touched = plan.some(step => step.type === "key" || (step.type === "mouse" && step.action === "click"));
+      let after = before;
+      if (touched) {
+        await settle(contents);
+        after = await frameOf(contents);
+        const response = await contents.executeJavaScript(
+          "(() => { const state = document.body && document.body.dataset ? document.body.dataset.state : undefined; return state ?? null; })()",
+          true,
+        );
+        const changed = after.stats.signature !== before.stats.signature || response !== phase;
+        if (!changed) {
+          failures.push({
+            code: "GAME_NO_VISUAL_RESPONSE",
+            message: "脚本输入之后画面与状态都没有变化",
+            hint: "确认按键是否被游戏处理，或改用 mouse 点击开始按钮",
+          });
+        }
+        phase = response;
+      } else if (!isBlank(before.stats)) {
+        warnings.push({ code: "GAME_STATIC_SCREEN", message: "脚本没有输入，画面保持静态，不能证明游戏可以交互" });
+      }
+
+      return {
+        ok: failures.length === 0,
+        ms: Math.round(performance.now() - started),
+        phase,
+        actions,
+        screenshots: screenshots.map(({ label, size }) => ({ label, size })),
+        failures,
+        warnings,
+      };
+    } finally {
+      ctx.playing = false;
+    }
+  }
+
   async function act(lease, input) {
     const ctx = current;
     if (!ctx || ctx.lease !== lease) throw unavailable();
@@ -163,6 +336,18 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       }
       const { projects, project, files, templates, legacyDirectory, issues } = await request(ctx, input);
       if (current !== ctx) throw unavailable();
+      // A write returns only the card; the preview and the runner must see the new bytes, so pull
+      // a fresh snapshot instead of serving the files from before the write.
+      if (input.kind === "write" && project) {
+        const refreshed = await request(ctx, { kind: "open", id: input.id });
+        if (current !== ctx) throw unavailable();
+        ctx.origin = "https://" + refreshed.project.id + ".jugglegame.invalid";
+        ctx.files = new Map(refreshed.files.map(file => ["/" + file.name, Buffer.from(file.data)]));
+        if (!ctx.view) createPreview(ctx);
+        await ctx.view.webContents.loadURL(ctx.origin + "/index.html");
+        layout(lease, ctx.bounds);
+        return { projects, project: refreshed.project, legacyDirectory, issues, templates };
+      }
       if (project) {
         ctx.origin = "https://" + project.id + ".jugglegame.invalid";
         if (files) ctx.files = new Map(files.map(file => ["/" + file.name, Buffer.from(file.data)]));
@@ -173,5 +358,5 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       return { projects, project, legacyDirectory, issues, templates };
     } finally { ctx.busy = false; }
   }
-  return { open, act, close, layout, forget: id => { if (current?.workspaceId === id) close(); } };
+  return { open, act, close, layout, playtest, forget: id => { if (current?.workspaceId === id) close(); } };
 }

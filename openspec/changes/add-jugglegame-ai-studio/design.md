@@ -151,6 +151,16 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 随包创作技能 `jugglegame-authoring` 只在交接里按名字注入，正文留在 `resources/skills/public-skills/jugglegame-authoring/SKILL.md`，由 `skill.test.mjs` 守卫：不出现上游名称、绝对路径、发布/社区类词汇，且提到的每个工具都必须是已注册工具。交接同时按工程形态给一句话路由：有 `logic.js` 走规则路线，没有就走纯页面路线。
 
+### 17. 自动试玩：第二个视图，不是第二个沙箱
+
+试玩复用一个隐藏的 `BrowserWindow`，它挂在**同一个隔离会话、同一个虚拟 HTTPS 源、同一套 CSP** 上，与预览视图共享沙箱而不是复制一份：没有 preload、没有宿主桥、没有 node、禁导航、禁下载、禁权限、禁外部连接。它在关窗时随运行时一起销毁；上一轮未结束时再调用返回 `GAME_PLAYTEST_BUSY`。
+
+脚本是数据：`{ actions: [...] }` 先经纯模块 `juggleGamePlaytest.mjs` 校验（最多 40 个动作、等待 0–10s、按键 0–2s、指针 0–4096、总时长 ≤60s），非法输入在渲染器创建之前就被拒（`GAME_PLAYTEST_INVALID`），并附一个合法示例。
+
+每次试玩从新文档开始，避免脚本之间串状态。就绪判定是「文档完成，且若页面声明了 `data-state` 则已离开 `loading`」，超时给 `GAME_PLAYTEST_NOT_READY`。断言三类失败：资源 404（`GAME_ASSET_LOAD_FAILED`，读渲染器自己的 `responseStatus`）、纯色画面（`GAME_BLANK_SCREEN`，32×18 网格方差 < 4）、脚本输入后画面签名与 `data-state` 都未变（`GAME_NO_VISUAL_RESPONSE`）。没有输入时只给 `GAME_STATIC_SCREEN` 告警，不冒充通过。
+
+顺带修掉一个真实缺陷：`write` 之前只回工程卡，运行时内存里的快照仍是旧字节，导致写完之后预览与试玩看到的还是旧页面；现在写入后强制拉一次 `open` 快照再加载。
+
 ## Risks / Trade-offs
 
 | 风险 | 影响 | 缓解 |
