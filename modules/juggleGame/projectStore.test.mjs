@@ -659,3 +659,102 @@ test("every refusal carries a stable GAME_ code", async () => {
   }
   await rm(root, { recursive: true, force: true });
 });
+
+const coverPixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+async function seededCover() {
+  const root = await mkdtemp(path.join(tmpdir(), "jugglegame-cover-"));
+  const store = await createProjectStore(root);
+  const { project } = await store({ kind: "remix", title: "封面游戏" });
+  return { root, store, project };
+}
+
+const refuses = async (store, input, pattern) => {
+  await assert.rejects(() => store({ kind: "cover", ...input }), pattern);
+};
+
+test("a cover is written beside the projects and pinned to its revision", async () => {
+  const { root, store, project } = await seededCover();
+  const recorded = await store({
+    kind: "cover", id: project.id, revision: project.revision,
+    orientation: "landscape", width: 1280, height: 720,
+    environment: { platform: "win32", runner: "hidden-window" }, png: coverPixel,
+  });
+  assert.equal(recorded.cover.width, 1280);
+  assert.equal(recorded.cover.current, true);
+  assert.match(recorded.cover.file, /covers[\\/].*landscape-1280x720\.png$/);
+  assert.ok(await stat(recorded.cover.file), "the cover must actually exist on disk");
+  assert.equal((await readFile(recorded.cover.file)).length, Buffer.from(coverPixel, "base64").length);
+  assert.ok(!recorded.cover.file.includes(path.join("games", project.id)), "a cover must not live inside the project tree");
+
+  // Naming is by ratio, so a re-shoot replaces the same deliverable instead of piling up files.
+  const again = await store({
+    kind: "cover", id: project.id, revision: project.revision,
+    orientation: "landscape", width: 1280, height: 720, png: coverPixel,
+  });
+  assert.equal(again.cover.file, recorded.cover.file);
+
+  const portrait = await store({
+    kind: "cover", id: project.id, revision: project.revision,
+    orientation: "portrait", width: 720, height: 1280, png: coverPixel,
+  });
+  assert.match(portrait.cover.file, /portrait-720x1280\.png$/);
+
+  // Evidence is merged, so a cover never erases the playtest conclusion it sits beside.
+  const ready = await store({ kind: "playtest", id: project.id, revision: project.revision, ok: true });
+  assert.equal(ready.project.checks.playtest.ok, true);
+  const after = await store({ kind: "open", id: project.id });
+  assert.equal(after.project.checks.playtest.ok, true);
+  assert.equal(after.project.revision, project.revision, "a cover must not change the game's revision");
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a cover that is not a cover is refused before anything is written", async () => {
+  const { root, store, project } = await seededCover();
+  const base = { id: project.id, revision: project.revision, png: coverPixel };
+  await refuses(store, { ...base, orientation: "square", width: 1000, height: 1000 }, /封面方向/);
+  await refuses(store, { ...base, orientation: "landscape", width: 1000, height: 1000 }, /比例/);
+  await refuses(store, { ...base, orientation: "landscape", width: 1280, height: 720.5 }, /尺寸/);
+  await refuses(store, { ...base, orientation: "landscape", width: 100, height: 56 }, /尺寸/);
+  // Bytes are only accepted if they are a PNG: a JPEG or a text file is not a cover.
+  await refuses(store, { ...base, orientation: "landscape", width: 1280, height: 720, png: Buffer.from("not a png").toString("base64") }, /PNG/);
+  await refuses(store, { ...base, orientation: "landscape", width: 1280, height: 720, png: "" }, /图像数据/);
+  // No revision means no cover: an unpinned image could belong to any version of the game.
+  await refuses(store, { ...base, revision: undefined, orientation: "landscape", width: 1280, height: 720 }, /绑定修订/);
+  const pending = await stat(path.join(root, "JuggleGame", "covers")).catch(() => null);
+  assert.equal(pending, null, "a refused cover must not create a directory");
+  await rm(root, { recursive: true, force: true });
+});
+
+test("rules simulation is stored as rules evidence, apart from any playtest", async () => {
+  const { root, store, project } = await seededCover();
+  const recorded = await store({
+    kind: "simulate", id: project.id, revision: project.revision,
+    ok: true, over: true, winners: ["p1"], tick: 4, scripts: "reference", ms: 12,
+    environment: { platform: "win32", runner: "hidden-window" },
+  });
+  assert.equal(recorded.simulate.over, true);
+  assert.equal(recorded.simulate.scope, "rule-observations", "the record says what kind of evidence it is");
+  assert.deepEqual(recorded.project.checks.simulate.winners, ["p1"]);
+  assert.equal(recorded.project.checks.simulate.stale, false);
+  // Rules evidence never fills in for a playtest: nothing was rendered, so nothing is claimed.
+  assert.equal(recorded.project.checks.playtest, undefined);
+
+  // The two kinds coexist without overwriting each other, and each goes stale on its own evidence.
+  const withPlaytest = await store({ kind: "playtest", id: project.id, revision: project.revision, ok: true, via: "human" });
+  assert.equal(withPlaytest.project.checks.playtest.via, "human");
+  assert.equal(withPlaytest.project.checks.simulate.over, true);
+
+  const edited = await store({
+    kind: "write", id: project.id, revision: project.revision,
+    files: [{ name: "logic.js", content: "export function setup(){return {}}\nexport function applyAction(s){return s}\nexport function isGameOver(){return {over:false,winners:[]}}\n" }],
+  });
+  assert.equal(edited.project.checks.simulate.stale, true);
+  assert.equal(edited.project.checks.playtest.stale, true);
+
+  // Unpinned conclusions are refused: a tick count belongs to one revision of the rules.
+  await assert.rejects(
+    () => store({ kind: "simulate", id: project.id, ok: true, over: true, winners: [], tick: 1 }),
+    /绑定修订/,
+  );
+});

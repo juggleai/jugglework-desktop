@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { expect, test } from "bun:test";
-import { juggleGameChatContext, juggleGamePlaytestBadge, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
+import { juggleGameChatContext, juggleGameEvidence, juggleGamePlaytestBadge, juggleGameToolNames } from "../src/react-app/shell/juggleGameHandoff";
 
 const base = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -32,7 +32,7 @@ test("handoff carries identity, brief, revision and both conclusions", () => {
 test("an unchecked project says so instead of implying a pass", () => {
   const context = juggleGameChatContext(base) ?? "";
   expect(context).toContain("last validation: not run for this revision");
-  expect(context).toContain("last automatic playtest: not run for this revision");
+  expect(context).toContain("last playtest: not run for this revision");
   expect(context).not.toContain("passed");
 });
 
@@ -119,4 +119,82 @@ test("the handoff says out loud that an unverified run is not a verdict", () => 
   }) ?? "";
   expect(context).toContain("unverified");
   expect(context).not.toContain("last automatic playtest: failed");
+});
+
+test("human, automated and rules evidence are three separate verdicts", () => {
+  const evidence = juggleGameEvidence({
+    playtest: { ok: true, via: "human", stale: false, failures: 0 },
+    simulate: { ok: true, over: true, winners: ["p1"], tick: 4, stale: false },
+    cover: { orientation: "landscape", width: 1280, height: 720, file: "/tmp/cover.png", stale: false },
+  });
+  // A human run is never also reported as the automated one: one stored run, one badge.
+  expect(evidence.human.state).toBe("passed");
+  expect(evidence.auto.state).toBe("missing");
+  expect(evidence.rules.state).toBe("passed");
+  expect(evidence.rules.detail).toContain("p1");
+  expect(evidence.rules.detail).toContain("tick 4");
+  expect(evidence.cover.state).toBe("ready");
+  expect(evidence.cover.detail).toBe("1280×720");
+  // There is no aggregate: the caller must show three rows, not one pass mark.
+  expect(Object.keys(evidence).sort()).toEqual(["auto", "cover", "human", "rules"]);
+  expect("ok" in evidence).toBe(false);
+});
+
+test("a failing rules simulation does not turn a passing playtest into a failure", () => {
+  const evidence = juggleGameEvidence({
+    playtest: { ok: true, via: "auto", stale: false, failures: 0 },
+    simulate: { ok: true, over: false, winners: [], tick: 120, stale: false },
+  });
+  expect(evidence.auto.state).toBe("passed");
+  expect(evidence.human.state).toBe("missing");
+  // "Nobody won" is an ending, not a failure: an idle route is supposed to reach none.
+  expect(evidence.rules.state).toBe("inconclusive");
+  expect(evidence.rules.detail).toBe("tick 120");
+
+  const broken = juggleGameEvidence({ simulate: { ok: false, over: false, winners: [], tick: null, stale: false } });
+  expect(broken.rules.state).toBe("failed");
+  expect(broken.auto.state).toBe("missing");
+});
+
+test("stale evidence stays stale for each kind independently", () => {
+  const evidence = juggleGameEvidence({
+    playtest: { ok: true, via: "auto", stale: true, failures: 0 },
+    simulate: { ok: true, over: true, winners: ["p1"], tick: 3, stale: false },
+    cover: { orientation: "portrait", width: 720, height: 1280, file: "/tmp/cover.png", stale: true },
+  });
+  expect(evidence.auto.state).toBe("stale");
+  expect(evidence.rules.state).toBe("passed");
+  expect(evidence.cover.state).toBe("stale");
+});
+
+test("an unverified run is unverified in the human slot too", () => {
+  const evidence = juggleGameEvidence({ playtest: { ok: false, verified: false, via: "human", stale: false, failures: 1 } });
+  expect(evidence.human.state).toBe("unverified");
+  expect(evidence.human.state).not.toBe("failed");
+  expect(evidence.auto.state).toBe("missing");
+});
+
+test("the handoff names whose playtest it was and keeps rules evidence separate", () => {
+  const human = juggleGameChatContext({
+    ...base,
+    logic: true,
+    checks: { playtest: { ok: true, via: "human", stale: false, failures: 0 } },
+  }) ?? "";
+  expect(human).toContain("last human playtest: passed");
+  expect(human).not.toContain("last automatic playtest");
+
+  const simulated = juggleGameChatContext({
+    ...base,
+    logic: true,
+    checks: {
+      playtest: { ok: true, via: "auto", stale: false, failures: 0 },
+      simulate: { ok: true, over: true, winners: ["p1"], tick: 4, stale: false },
+      cover: { orientation: "landscape", width: 1280, height: 720, file: "/tmp/cover.png", stale: true },
+    },
+  }) ?? "";
+  expect(simulated).toContain("last rule simulation: ended with p1 winning at tick 4");
+  expect(simulated).toContain("does not prove rendering or input");
+  expect(simulated).toContain("cover: 1280×720 landscape (stale, re-shoot after the next edit)");
+  // The project identity line is still there, so nothing was lost by adding evidence kinds.
+  expect(simulated).toContain('"projectId":"' + base.id + '"');
 });

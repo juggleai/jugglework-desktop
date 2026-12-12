@@ -15,6 +15,8 @@ const marker = ".jugglework-jugglegame-v1";
 const evidenceFile = ".jugglework-evidence.json";
 // Diagnostics sit beside the projects so they can never alter a revision or ship in an export.
 const diagnostics = { shots: 12, bytes: 12 * 1024 * 1024 };
+/** A 2160px PNG cover of a rendered scene stays well under this; anything larger is not a cover. */
+const maxCoverBytes = 8 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const states = new Set(["draft", "building", "ready", "failed"]);
 const maxFile = 16 * 1024 * 1024;
@@ -282,6 +284,9 @@ export async function createProjectStore(workspace) {
       // A run that could not observe anything is not a failed game; it is an unverified one.
       ok: input.ok === true,
       verified: input.verified !== false,
+      // A person watching the game and a script driving it are different evidence, so the record
+      // says which one this was instead of letting the UI guess.
+      via: input.via === "human" ? "human" : "auto",
       // A conclusion for an older revision is stored as-is; readers see it as stale.
       revision: input.revision,
       current: input.revision === project.revision,
@@ -297,6 +302,74 @@ export async function createProjectStore(workspace) {
     };
     await writeEvidence(dir, { playtest: entry });
     return { project: (await metadata(input.id)).project, playtest: entry };
+  }
+
+  /**
+   * A simulation is evidence about rules, not about pixels. It is stored beside the playtest
+   * conclusion and never merged with it: "the rules say player 1 wins" cannot stand in for "the
+   * game renders and responds", and the reverse is equally true.
+   */
+  async function recordSimulation(input) {
+    const { dir, project } = await metadata(input.id);
+    if (typeof input.revision !== "string" || !/^[0-9a-f]{64}$/i.test(input.revision)) {
+      throw new Error("规则模拟结论必须绑定修订");
+    }
+    const entry = {
+      ok: input.ok === true,
+      over: input.over === true,
+      winners: Array.isArray(input.winners) ? input.winners.filter(name => typeof name === "string").slice(0, 8) : [],
+      tick: Number.isFinite(input.tick) ? Math.max(0, Math.round(input.tick)) : null,
+      scripts: typeof input.scripts === "string" || Array.isArray(input.scripts) ? input.scripts : null,
+      ms: Number.isFinite(input.ms) ? Math.max(0, Math.round(input.ms)) : 0,
+      // Named so no reader can mistake it for a rendering observation.
+      scope: "rule-observations",
+      revision: input.revision,
+      current: input.revision === project.revision,
+      at: new Date().toISOString(),
+      ...(input.environment && typeof input.environment === "object" ? { environment: input.environment } : {}),
+    };
+    await writeEvidence(dir, { simulate: entry });
+    return { project: (await metadata(input.id)).project, simulate: entry };
+  }
+
+  /**
+   * A cover is a deliverable, so it is written once and named after what it is: a storefront asks
+   * for "the 16:9 cover", not for "the newest file". It sits beside the projects for the same
+   * reason diagnostics do — writing into the tree would change the revision it was taken for.
+   */
+  async function recordCover(input) {
+    const { dir, project } = await metadata(input.id);
+    if (typeof input.revision !== "string" || !/^[0-9a-f]{64}$/i.test(input.revision)) {
+      throw new Error("封面必须绑定修订");
+    }
+    const ratios = { landscape: 16 / 9, portrait: 9 / 16 };
+    const ratio = ratios[input.orientation];
+    if (!ratio) throw new Error("无效的封面方向");
+    const width = Number(input.width);
+    const height = Number(input.height);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 240 || height < 240 || width > 2160 || height > 2160) {
+      throw new Error("无效的封面尺寸");
+    }
+    if (Math.abs(width / height - ratio) / ratio > 0.01) throw new Error("封面尺寸与方向比例不符");
+    if (typeof input.png !== "string" || input.png.length === 0) throw new Error("封面缺少图像数据");
+    if (input.png.length > maxCoverBytes) throw new Error("封面体积超过上限，未写入");
+    const bytes = Buffer.from(input.png, "base64");
+    if (bytes.length < 8 || bytes.readUInt32BE(0) !== 0x89504e47) throw new Error("封面不是 PNG 数据");
+    const file = path.join(root, "covers", input.id, input.orientation + "-" + width + "x" + height + ".png");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+    const cover = {
+      orientation: input.orientation,
+      width, height,
+      file,
+      bytes: bytes.length,
+      revision: input.revision,
+      current: input.revision === project.revision,
+      at: new Date().toISOString(),
+      ...(input.environment && typeof input.environment === "object" ? { environment: input.environment } : {}),
+    };
+    await writeEvidence(dir, { cover });
+    return { project: (await metadata(input.id)).project, cover };
   }
 
   /**
@@ -325,6 +398,8 @@ export async function createProjectStore(workspace) {
     const stale = entry => (entry ? entry.revision !== revision : false);
     const validation = evidence.validate;
     const playtest = evidence.playtest;
+    const simulation = evidence.simulate;
+    const cover = evidence.cover;
     const issues = Array.isArray(validation?.issues) ? validation.issues : [];
     // Only a compact conclusion reaches the renderer; full issues stay behind validate.
     const checks = {
@@ -340,9 +415,34 @@ export async function createProjectStore(workspace) {
         playtest: {
           ok: Boolean(playtest.ok),
           verified: playtest.verified !== false,
+          // Who ran it matters: a person watching the game is different evidence from a script.
+          via: playtest.via === "human" ? "human" : "auto",
           stale: stale(playtest),
           failures: Array.isArray(playtest.failures) ? playtest.failures.length : 0,
           ms: Number.isFinite(playtest.ms) ? playtest.ms : undefined,
+        },
+      } : {}),
+      // Rules are not pixels: a simulation result never stands in for a playtest or vice versa.
+      ...(simulation ? {
+        simulate: {
+          ok: Boolean(simulation.ok),
+          over: Boolean(simulation.over),
+          winners: Array.isArray(simulation.winners) ? simulation.winners.slice(0, 8) : [],
+          tick: Number.isFinite(simulation.tick) ? simulation.tick : null,
+          scripts: simulation.scripts ?? null,
+          stale: stale(simulation),
+          ms: Number.isFinite(simulation.ms) ? simulation.ms : undefined,
+          at: simulation.at,
+        },
+      } : {}),
+      ...(cover ? {
+        cover: {
+          orientation: cover.orientation,
+          width: cover.width,
+          height: cover.height,
+          file: cover.file,
+          stale: stale(cover),
+          at: cover.at,
         },
       } : {}),
     };
@@ -683,12 +783,14 @@ export async function createProjectStore(workspace) {
     if (input.kind === "templates") {
       return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
     }
-    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound", "playtest"].includes(input.kind)) {
+    if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "bound", "playtest", "cover", "simulate"].includes(input.kind)) {
       throw new Error("未知游戏操作");
     }
     // Deliberately returns only the binding: listing projects here would hash every tree.
     if (input.kind === "bound") return await boundProject(input);
     if (input.kind === "playtest") return { ...(await recordPlaytest(input)), projects: await list() };
+    if (input.kind === "cover") return { ...(await recordCover(input)), projects: await list() };
+    if (input.kind === "simulate") return { ...(await recordSimulation(input)), projects: await list() };
     if (input.kind === "bind") return { project: await bindSession(input), projects: await list() };
     if (input.kind === "meta") return { project: await updateMeta(input), projects: await list() };
     if (input.kind === "file") return { ...(await readProjectFile(input)), projects: await list() };

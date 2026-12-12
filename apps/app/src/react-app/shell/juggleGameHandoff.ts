@@ -1,9 +1,31 @@
 export type JuggleGamePlaytestChecks = {
   ok: boolean;
   verified?: boolean;
+  /** Who drove the run: a person at the canvas, or a script. Different evidence, same sandbox. */
+  via?: "human" | "auto";
   stale: boolean;
   failures: number;
   ms?: number;
+};
+
+export type JuggleGameSimulationChecks = {
+  ok: boolean;
+  over: boolean;
+  winners: string[];
+  tick: number | null;
+  scripts?: string | string[] | null;
+  stale: boolean;
+  ms?: number;
+  at?: string;
+};
+
+export type JuggleGameCoverChecks = {
+  orientation: "landscape" | "portrait";
+  width: number;
+  height: number;
+  file: string;
+  stale: boolean;
+  at?: string;
 };
 
 /** Handoff text for the workshop conversation; kept free of session runtime imports. */
@@ -19,6 +41,8 @@ export type JuggleGameChatProject = {
   checks?: {
     validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
     playtest?: JuggleGamePlaytestChecks;
+    simulate?: JuggleGameSimulationChecks;
+    cover?: JuggleGameCoverChecks;
   };
 };
 
@@ -61,6 +85,63 @@ export function juggleGamePlaytestBadge(
 }
 
 /**
+ * The three kinds of evidence stay three kinds. A rule simulation proves the rules terminate and
+ * agree with the reference route; it says nothing about rendering or input. Merging them into one
+ * "passed" badge is exactly the lie this shape exists to prevent, so there is deliberately no
+ * aggregate field here.
+ */
+export type JuggleGameEvidenceState = "missing" | "stale" | "unverified" | "passed" | "failed" | "inconclusive" | "ready";
+
+export type JuggleGameEvidenceItem = {
+  kind: "human" | "auto" | "rules" | "cover";
+  state: JuggleGameEvidenceState;
+  at?: string;
+  /** Short, non-localised facts the UI can format: winners, tick, size. */
+  detail?: string;
+};
+
+export function juggleGameEvidence(checks: JuggleGameChatProject["checks"]): {
+  human: JuggleGameEvidenceItem;
+  auto: JuggleGameEvidenceItem;
+  rules: JuggleGameEvidenceItem;
+  cover: JuggleGameEvidenceItem;
+} {
+  const playtest = checks?.playtest;
+  const human = playtest?.via === "human";
+  const playtestItem = (kind: "human" | "auto"): JuggleGameEvidenceItem => {
+    if (!playtest) return { kind, state: "missing" };
+    const byPerson = playtest.via === "human";
+    // One stored run belongs to exactly one of the two badges, never to both.
+    if (kind === "human" ? !byPerson : byPerson) return { kind, state: "missing" };
+    if (playtest.stale) return { kind, state: "stale" };
+    if (playtest.verified === false) return { kind, state: "unverified" };
+    return { kind, state: playtest.ok ? "passed" : "failed", ...(playtest.failures ? { detail: String(playtest.failures) } : {}) };
+  };
+  const simulate = checks?.simulate;
+  let rules: JuggleGameEvidenceItem = { kind: "rules", state: "missing" };
+  if (simulate) {
+    // "No winner" is not a failure: an idle run is supposed to end without one.
+    const state: JuggleGameEvidenceState = simulate.stale
+      ? "stale"
+      : !simulate.ok ? "failed" : simulate.over ? "passed" : "inconclusive";
+    const facts = [
+      simulate.winners?.length ? simulate.winners.join(", ") : null,
+      Number.isFinite(simulate.tick) ? "tick " + simulate.tick : null,
+    ].filter(Boolean).join(" · ");
+    rules = { kind: "rules", state, ...(facts ? { detail: facts } : {}) };
+  }
+  const cover = checks?.cover;
+  return {
+    human: playtestItem("human"),
+    auto: playtestItem("auto"),
+    rules,
+    cover: cover
+      ? { kind: "cover", state: cover.stale ? "stale" : "ready", detail: cover.width + "×" + cover.height, ...(cover.at ? { at: cover.at } : {}) }
+      : { kind: "cover", state: "missing" },
+  };
+}
+
+/**
  * Handoff context for the workshop conversation: identity, brief, revision and the latest
  * conclusions. Never tokens, absolute paths or other workspaces.
  */
@@ -86,9 +167,22 @@ export function juggleGameChatContext(
     ? `last validation: ${validate.ok ? "passed" : `${validate.errors} blocking and ${validate.warnings} advisory issue(s)`}${validate.stale ? " (stale, re-run validate)" : ""}`
     : "last validation: not run for this revision");
   const playtest = project.checks?.playtest;
+  const whoseRun = playtest?.via === "human" ? "human playtest" : "automatic playtest";
   lines.push(playtest
-    ? `last automatic playtest: ${playtest.verified === false ? "unverified (the renderer produced no readable frame; this is not a verdict on the game)" : playtest.ok ? "passed" : "failed"}${playtest.stale ? " (stale, re-run playtest)" : ""}`
-    : "last automatic playtest: not run for this revision");
+    ? `last ${whoseRun}: ${playtest.verified === false ? "unverified (the renderer produced no readable frame; this is not a verdict on the game)" : playtest.ok ? "passed" : "failed"}${playtest.stale ? " (stale, re-run playtest)" : ""}`
+    : "last playtest: not run for this revision");
+  // Rules evidence is described as its own kind, never as a pass for the game as a whole.
+  const simulate = project.checks?.simulate;
+  if (simulate) {
+    const verdict = simulate.stale ? "stale" : !simulate.ok ? "failed" : simulate.over ? "ended with " + (simulate.winners.length ? simulate.winners.join(", ") + " winning" : "no winner") : "did not reach an ending";
+    lines.push(`last rule simulation: ${verdict} at tick ${simulate.tick ?? "?"} (rules only; it does not prove rendering or input)`);
+  } else {
+    lines.push("last rule simulation: not run for this revision" + (project.logic ? "" : " (no logic.js, use a playtest instead)"));
+  }
+  if (project.checks?.cover) {
+    const cover = project.checks.cover;
+    lines.push(`cover: ${cover.width}×${cover.height} ${cover.orientation}${cover.stale ? " (stale, re-shoot after the next edit)" : ""}`);
+  }
   // The registered tool set is the default: the handoff never advertises a tool that cannot run.
   const tools = references.tools ?? juggleGameToolNames;
   if (tools.length) {

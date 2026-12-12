@@ -604,7 +604,19 @@ export type JuggleGameTemplate = {
 };
 export type JuggleGameChecks = {
   validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
-  playtest?: { ok: boolean; verified: boolean; stale: boolean; failures: number; ms?: number };
+  playtest?: { ok: boolean; verified: boolean; via?: "human" | "auto"; stale: boolean; failures: number; ms?: number };
+  /** Rules evidence: it answers "do the rules terminate and agree", never "does the game play". */
+  simulate?: {
+    ok: boolean;
+    over: boolean;
+    winners: string[];
+    tick: number | null;
+    scripts?: string | string[] | null;
+    stale: boolean;
+    ms?: number;
+    at?: string;
+  };
+  cover?: { orientation: "landscape" | "portrait"; width: number; height: number; file: string; stale: boolean; at?: string };
 };
 export type JuggleGameProject = {
   id: string;

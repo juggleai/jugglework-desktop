@@ -50,6 +50,15 @@ async function run() {
     assert.equal(reference.revision, project.revision);
     assert.ok(reference.timeline.length > 0 && reference.timeline.length <= 100);
     assert.ok(reference.ms < 30_000);
+    assert.equal(reference.recorded, true, "the conclusion is written back as rules evidence");
+
+    // Rules evidence lands in its own slot: nothing was rendered, so no playtest is claimed.
+    const card = (await runtime.act(lease, { kind: "open", id: project.id })).project;
+    assert.equal(card.checks.simulate.over, true);
+    assert.deepEqual(card.checks.simulate.winners, ["p1"]);
+    assert.equal(card.checks.simulate.tick, 4);
+    assert.equal(card.checks.simulate.stale, false);
+    assert.equal(card.checks.playtest, undefined, "a simulation must not be stored as a playtest");
 
     const idle = await runtime.simulate(lease, { scripts: "idle", maxTicks: 120 });
     assert.equal(idle.over, false);

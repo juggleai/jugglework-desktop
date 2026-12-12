@@ -11,6 +11,7 @@ import {
 } from "./juggleGamePlaytest.mjs";
 import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 import { normalizeSimulation } from "./juggleGameSimulation.mjs";
+import { normalizeCover, coverCrop } from "./juggleGameCover.mjs";
 
 const simulationTimeoutMs = 15_000;
 
@@ -169,10 +170,14 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
    * never a second sandbox: no preload, no bridge, no navigation, no downloads. It is hidden from
    * the user so a playtest never steals focus or covers the preview.
    */
-  function createRunner(ctx) {
-    if (ctx.runner && !ctx.runner.isDestroyed()) return ctx.runner;
+  function createRunner(ctx, size = { width: 1280, height: 720 }) {
+    if (ctx.runner && !ctx.runner.isDestroyed()) {
+      const [width, height] = ctx.runner.getContentSize();
+      if (width !== size.width || height !== size.height) ctx.runner.setContentSize(size.width, size.height);
+      return ctx.runner;
+    }
     const runner = new BrowserWindow({
-      show: false, width: 1280, height: 720, frame: false, skipTaskbar: true,
+      show: false, width: size.width, height: size.height, frame: false, skipTaskbar: true,
       webPreferences: {
         session: ctx.session, sandbox: true, nodeIntegration: false, contextIsolation: true,
         webviewTag: false, devTools: false, disableDialogs: true, spellcheck: false,
@@ -460,6 +465,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         failures,
         warnings,
         environment: environmentOf(),
+        // A person pressing play and an agent driving a script are different evidence.
+        via: input?.human === true ? "human" : "auto",
       };
       // The service owns evidence, so the conclusion leaves through the same queue as every write.
       await record(ctx, result, { failures, warnings, captured });
@@ -497,6 +504,8 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       const stored = await request(target, {
         kind: "playtest", id: target.projectId, revision: target.revision,
         ok: result.ok, verified: result.verified !== false, ms: result.ms,
+        // Recorded, not inferred: the badge must not call a scripted run "human".
+        via: result.via === "human" ? "human" : "auto",
         failures, warnings, environment: result.environment,
         selfTests: result.selfTests,
         screenshots: captured.map(({ label, data }) => ({ label, data })), sheet: result.sheet,
@@ -555,7 +564,21 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         throw error;
       }
       const report = outcome.report;
-      return { ...report, ms: Math.round(performance.now() - started), revision: ctx.revision, environment: environmentOf() };
+      const result = { ...report, ms: Math.round(performance.now() - started), revision: ctx.revision, environment: environmentOf(), recorded: false };
+      // Rules evidence is recorded beside the playtest conclusion, never folded into it.
+      if (ctx.projectId && ctx.revision) {
+        try {
+          await request(ctx, {
+            kind: "simulate", id: ctx.projectId, revision: ctx.revision,
+            ok: true, over: result.over === true, winners: result.winners,
+            tick: result.tick, scripts: plan.scripts, ms: result.ms, environment: result.environment,
+          });
+          result.recorded = true;
+        } catch {
+          // A failed bookkeeping write must not turn a real observation into a thrown error.
+        }
+      }
+      return result;
     } catch (error) {
       if (error?.code) throw error;
       // Anything else came from a dead renderer or a page that would not load.
@@ -564,6 +587,89 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       throw failed;
     } finally {
       ctx.simulating = false;
+    }
+  }
+
+  /**
+   * Cover art is captured, not drawn: the same page a player sees, cropped to the ratio a
+   * storefront asks for. A blank frame is refused here, before any bytes exist, because a solid
+   * colour would otherwise become a valid-looking cover for a game that never rendered.
+   */
+  async function cover(lease, input) {
+    const ctx = current;
+    if (!ctx || ctx.lease !== lease) throw unavailable();
+    if (!ctx.origin) throw new Error("请先打开一个游戏再截取封面");
+    const plan = normalizeCover(input);
+    if (ctx.covering) {
+      const busy = new Error("上一张封面还没有截完");
+      busy.code = "GAME_COVER_BUSY";
+      throw busy;
+    }
+    ctx.covering = true;
+    const started = performance.now();
+    try {
+      // The frame is rendered at the cover's own aspect, so the crop is a no-op instead of an
+      // upscale: a 9:16 cover taken from a 16:9 window would otherwise be mostly invented pixels.
+      const source = plan.orientation === "landscape" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+      const runner = createRunner(ctx, source);
+      await runner.webContents.loadURL(ctx.origin + "/index.html");
+      if (current !== ctx) throw unavailable();
+      await settle(runner.webContents);
+      const ready = await waitForReady(runner.webContents, 10_000);
+      const missing = await failedResources(runner.webContents);
+      if (ready.timedOut || missing.length) {
+        const refused = new Error(ready.timedOut
+          ? "游戏在 10 秒内没有离开加载状态，封面会截到加载画面"
+          : "页面资源没有加载成功，封面会截到残缺画面");
+        refused.code = "GAME_COVER_UNREADY";
+        if (missing.length) refused.files = missing;
+        throw refused;
+      }
+
+      const frame = await frameOf(runner.webContents);
+      const crop = coverCrop(frame.image.getSize(), plan);
+      const cropped = frame.image.crop(crop);
+      const size = cropped.getSize();
+      const stats = frameStats({ bgra: cropped.toBitmap(), width: size.width, height: size.height });
+      if (isBlank(stats)) {
+        const blank = new Error("封面区域几乎纯色（方差 " + stats.variance.toFixed(1) + "），可能没有渲染内容");
+        blank.code = "GAME_COVER_BLANK";
+        throw blank;
+      }
+      const image = size.width === plan.width && size.height === plan.height
+        ? cropped
+        : cropped.resize({ width: plan.width, height: plan.height, quality: "best" });
+      const result = {
+        ok: true,
+        verified: true,
+        orientation: plan.orientation,
+        size: image.getSize(),
+        source: frame.image.getSize(),
+        crop,
+        ms: Math.round(performance.now() - started),
+        revision: ctx.revision,
+        environment: environmentOf(),
+        recorded: false,
+        png: image.toPNG().toString("base64"),
+      };
+      // The service owns the disk: a cover only exists once it has been written and pinned.
+      if (ctx.projectId && ctx.revision) {
+        try {
+          const stored = await request(ctx, {
+            kind: "cover", id: ctx.projectId, revision: ctx.revision,
+            orientation: plan.orientation, width: result.size.width, height: result.size.height,
+            environment: result.environment, png: result.png,
+          });
+          result.recorded = true;
+          result.file = stored?.cover?.file ?? null;
+          result.bytes = stored?.cover?.bytes ?? null;
+        } catch {
+          // A failed write must not turn a captured cover into a thrown error.
+        }
+      }
+      return result;
+    } finally {
+      ctx.covering = false;
     }
   }
 
@@ -618,5 +724,5 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       return { projects, project, legacyDirectory, issues, templates };
     } finally { ctx.busy = false; }
   }
-  return { open, act, close, layout, playtest, simulate, forget: id => { if (current?.workspaceId === id) close(); } };
+  return { open, act, close, layout, playtest, simulate, cover, forget: id => { if (current?.workspaceId === id) close(); } };
 }
