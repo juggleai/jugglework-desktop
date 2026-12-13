@@ -219,16 +219,16 @@ const DESKTOP_TIMEOUT_MS = 120_000;
 async function observe(root: string, action: DesktopObservation, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const discovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY?.trim();
   if (!discovery) {
-    throw Object.assign(new Error("观测游戏需要桌面端在运行：请先打开 JuggleWork 的游戏工坊"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+    throw Object.assign(new Error("当前会话未连接桌面端控制通道，请从 JuggleWork 桌面端发起游戏观测"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
   let bridge: { baseUrl?: unknown; token?: unknown };
   try {
     bridge = JSON.parse(await readFile(discovery, "utf8"));
   } catch {
-    throw Object.assign(new Error("桌面端控制通道的发现文件不可读"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+    throw Object.assign(new Error("桌面端控制通道的发现文件不可读"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
-  if (typeof bridge.baseUrl !== "string" || typeof bridge.token !== "string") {
-    throw Object.assign(new Error("桌面端控制通道不可用"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  if (typeof bridge?.baseUrl !== "string" || typeof bridge?.token !== "string") {
+    throw Object.assign(new Error("桌面端控制通道不可用"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
   let response: Response;
   try {
@@ -275,8 +275,10 @@ function compactObservation(result: Record<string, unknown>): Record<string, unk
   };
 }
 
-/** Resolves the workspace the call belongs to and refuses before reading anything. */async function workspaceRoot(context: OpenCodeContext): Promise<string> {
-  const base = context.worktree?.trim() || context.directory?.trim();
+/** Resolves the workspace the call belongs to and refuses before reading anything. */
+async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+  // OpenCode uses "/" as the global project's worktree for non-Git directories.
+  const base = context.directory?.trim() || context.worktree?.trim();
   if (!base) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   let root: string;
   try { root = await realpath(base); } catch {
@@ -330,10 +332,18 @@ const summarize = (project: unknown) => {
 
 export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
   const factoryContext = contextFrom(factoryInput);
+  const callContext = (input: unknown): OpenCodeContext => {
+    const call = contextFrom(input);
+    return {
+      directory: call.directory ?? factoryContext.directory,
+      worktree: call.worktree ?? factoryContext.worktree,
+      sessionId: call.sessionId ?? factoryContext.sessionId,
+    };
+  };
 
   const run = async <T>(executeContext: unknown, work: (root: string) => Promise<T>) => {
     try {
-      const root = await workspaceRoot({ ...factoryContext, ...contextFrom(executeContext) });
+      const root = await workspaceRoot(callContext(executeContext));
       return await work(root);
     } catch (error) {
       return report(error);
@@ -342,7 +352,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
 
   /** Same as run, but the call is bound to this conversation's project before anything is read. */
   const runBound = async <T>(executeContext: unknown, id: string, work: (root: string) => Promise<T>) => {
-    const context = { ...factoryContext, ...contextFrom(executeContext) };
+    const context = callContext(executeContext);
     try {
       const root = await workspaceRoot(context);
       await assertBound(root, context, id);

@@ -290,10 +290,17 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
     }
 
     const workspacePath = resolve(folderPath);
+    const workspaceId = workspaceIdForPath(workspacePath);
+    const gameWorkspace = body.purpose === "jugglegame";
+    const existing = config.workspaces.find(entry => entry.id === workspaceId);
+    if (gameWorkspace || existing?.hidden) {
+      if (existing && (!gameWorkspace || !existing.hidden || (existing.name !== "JuggleGame" && existing.name !== basename(workspacePath)))) {
+        throw new ApiError(409, "workspace_conflict", "Workspace already belongs to another surface");
+      }
+      if (existing) return jsonResponse({ workspaceId: existing.id });
+    }
     await ensureDir(workspacePath);
     await ensureWorkspaceFiles(workspacePath, preset);
-
-    const workspaceId = workspaceIdForPath(workspacePath);
     // Seed the per-workspace jugglework config in the runtime DB (replaces the
     // legacy `.opencode/jugglework.json` file). No-op if a row already exists.
     await seedJuggleWorkWorkspaceConfigIfEmpty(
@@ -304,14 +311,15 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
 
     const workspace: WorkspaceInfo = {
       id: workspaceId,
-      name,
+      name: gameWorkspace ? basename(workspacePath) : name,
+      ...(gameWorkspace ? { hidden: true } : {}),
       path: workspacePath,
       preset,
       workspaceType: "local",
       ...inheritWorkspaceOpencodeConnection(config),
     };
 
-    config.workspaces = [workspace, ...config.workspaces.filter((entry) => entry.id !== workspace.id)];
+    config.workspaces = gameWorkspace ? [...config.workspaces, workspace] : [workspace, ...config.workspaces.filter((entry) => entry.id !== workspace.id)];
     if (!config.authorizedRoots.some((root) => resolve(root) === workspacePath)) {
       config.authorizedRoots = [...config.authorizedRoots, workspacePath];
     }
@@ -330,6 +338,7 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       timestamp: Date.now(),
     });
 
+    if (gameWorkspace) return jsonResponse({ workspaceId: workspace.id }, 201);
     return jsonResponse({
       activeId: workspace.id,
       workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace),

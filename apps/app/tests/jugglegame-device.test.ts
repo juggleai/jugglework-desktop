@@ -98,6 +98,6 @@ describe("the page wires the stage without touching the reported contract", () =
 
   test("switching the size re-reports the new rectangle", () => {
     expect(page()).toContain("device");
-    expect(page()).toContain("}, [selected, creating, compact, libraryOpen, panelOpen, device, filesOpen]);");
+    expect(page()).toContain("}, [selected, creating, compact, panelOpen, device, filesOpen, trialReady, viewerOnly, previewOpen]);");
   });
 });

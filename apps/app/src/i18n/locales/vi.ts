@@ -1490,6 +1490,7 @@ export default {
   "jugglegame.session_unbound": "Chưa có phiên trò chuyện",
   "jugglegame.close": "Đóng",
   "jugglegame.choose_hint": "Chọn một mẫu hoặc bộ khởi đầu bên dưới; bảng bên phải nhận ý tưởng. Mỗi mẫu trở thành một bản sao riêng.",
+  "jugglegame.downloading": "Đang tải mẫu xuống…",
   "jugglegame.working": "Đang làm…",
   "jugglegame.portrait": "Dọc",
   "jugglegame.landscape": "Ngang",

@@ -43,10 +43,10 @@ async function workspace() {
   return mkdtemp(join(tmpdir(), "jugglegame-plugin-"));
 }
 
-async function tools(): Promise<Record<string, Tool>> {
+async function tools(factoryContext?: unknown): Promise<Record<string, Tool>> {
   process.env.JUGGLEWORK_JUGGLEGAME_SERVICE = SERVICE;
   process.env.JUGGLEWORK_NODE_RUNTIME = process.execPath;
-  const plugin = await JuggleWorkJuggleGame();
+  const plugin = await JuggleWorkJuggleGame(factoryContext);
   return plugin.tool as Record<string, Tool>;
 }
 
@@ -89,12 +89,12 @@ describe("JuggleWork JuggleGame plugin", () => {
     }
   });
 
-  test("list, read, write, validate and meta round-trip through the stdio bridge", async () => {
+  test("list, read, write, validate and meta use the non-Git session directory", async () => {
     const root = await workspace();
     try {
       const project = await seeded(root);
-      const exposed = await tools();
-      const context = { directory: root, sessionID: SESSION };
+      const exposed = await tools({ directory: root, worktree: "/" });
+      const context = { sessionID: SESSION };
 
       const listed = JSON.parse(await exposed.jugglegame_list_games.execute({}, context));
       expect(listed.ok).toBe(true);
@@ -289,7 +289,7 @@ describe("JuggleWork JuggleGame plugin", () => {
       const noContext = JSON.parse(await exposed.jugglegame_list_games.execute({}, {}));
       expect(noContext.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
 
-      const unrelated = JSON.parse(await exposed.jugglegame_list_games.execute({}, { directory: empty }));
+      const unrelated = JSON.parse(await exposed.jugglegame_list_games.execute({}, { directory: empty, worktree: "/" }));
       expect(unrelated.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
     } finally {
       await rm(empty, { recursive: true, force: true });
@@ -305,7 +305,7 @@ describe("observation tools", () => {
     const { jugglegame_playtest } = await tools();
     const answer = JSON.parse(await jugglegame_playtest.execute({ id: project.id }, { worktree: root, sessionId: SESSION }));
     expect(answer.ok).toBe(false);
-    expect(answer.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
+    expect(answer.code).toBe("GAME_BRIDGE_UNAVAILABLE");
     await rm(root, { recursive: true, force: true });
   });
 
@@ -340,7 +340,7 @@ describe("observation tools", () => {
       const { jugglegame_playtest, jugglegame_simulate, jugglegame_capture_cover } = await tools();
       const played = JSON.parse(await jugglegame_playtest.execute(
         { id: project.id, actions: [{ type: "wait", ms: 100 }] },
-        { worktree: root, sessionId: SESSION },
+        { directory: root, worktree: "/", sessionId: SESSION },
       ));
       expect(seen[0].auth).toBe("Bearer secret-token");
       expect(seen[0].body).toMatchObject({ root: resolve(root), action: "playtest", input: { projectId: project.id } });

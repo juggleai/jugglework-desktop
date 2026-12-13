@@ -4,7 +4,8 @@ import { Plus, X } from "lucide-react";
 
 import { t } from "@/i18n";
 
-import { juggleGameCover } from "./jugglegameCover";
+import { TemplateCover } from "./jugglegameTemplateCover";
+import type { remoteCovers } from "./jugglegameRemote";
 import { canRemixDraft, canStartDraft } from "./jugglegameDraft";
 import { juggleGamePlaytestBadge } from "./juggleGameHandoff";
 
@@ -26,6 +27,7 @@ const timestamp = (at: string | undefined) => {
  */
 export function JuggleGameCreatePanel(props: {
   templates: JuggleGameTemplate[];
+  observeCover: ReturnType<typeof remoteCovers>;
   templateId: string;
   brief: string;
   title: string;
@@ -38,7 +40,6 @@ export function JuggleGameCreatePanel(props: {
   onCancel: () => void;
 }) {
   const chosen = props.templates.find(candidate => candidate.id === props.templateId);
-  const cover = chosen ? juggleGameCover(chosen.id) : undefined;
   const draft = { open: true, templateId: props.templateId, title: props.title, brief: props.brief };
   return (
     <form
@@ -50,7 +51,7 @@ export function JuggleGameCreatePanel(props: {
       }}
     >
       <div className="flex items-start gap-3 border-b border-dls-border px-4 py-3">
-        {cover ? <img src={cover} alt="" className="h-12 w-20 shrink-0 rounded-md border border-dls-border object-cover" /> : null}
+        {chosen && <TemplateCover key={chosen.id} template={chosen} observe={props.observeCover} thumbnail />}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-dls-text" data-testid="jugglegame-create-template">{chosen?.title ?? ""}</p>
           <p className="text-xs text-dls-secondary">

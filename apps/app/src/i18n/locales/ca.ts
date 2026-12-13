@@ -1506,6 +1506,7 @@ export default {
   "jugglegame.session_unbound": "Encara no hi ha xat de creació",
   "jugglegame.close": "Tanca",
   "jugglegame.choose_hint": "Tria una plantilla o un kit inicial aquí sota; el panell de la dreta recull la idea. Cada plantilla es converteix en una còpia pròpia.",
+  "jugglegame.downloading": "S’està baixant la plantilla…",
   "jugglegame.working": "Treballant…",
   "jugglegame.portrait": "Vertical",
   "jugglegame.landscape": "Horitzontal",

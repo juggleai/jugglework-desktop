@@ -120,6 +120,45 @@ function safeRelative(name) {
   return parts.join("/");
 }
 
+const licenseFile = name => /^(?:NOTICE\.txt|LICENSE(?:\.txt|\.md)?)$/i.test(name);
+const webAsset = /\.(?:html?|css|js|mjs|json|txt|md|png|jpe?g|gif|webp|svg|avif|ico|wav|ogg|mp3|m4a|aac|flac|webm|mp4|woff2?|ttf|otf|glb|gltf|bin|wasm)$/i;
+
+// Main verifies the archive digest. These are unpacked files, not the archive bytes.
+async function stageVerified(stage, templateId, verified) {
+  const { entry, files } = verified ?? {};
+  if (typeof templateId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(templateId) ||
+      entry?.id !== templateId || entry.kind !== "template" ||
+      !(typeof entry.version === "string" && entry.version.trim() || Number.isSafeInteger(entry.version) && entry.version > 0) ||
+      typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(entry.sha256) ||
+      !Number.isSafeInteger(entry.bytes) || entry.bytes <= 0 || typeof entry.license !== "string" || !entry.license.trim() ||
+      !Array.isArray(files) || files.length > 4096) throw new Error("模板清单格式无效");
+
+  const seen = new Set();
+  const required = new Set(["game.json", "index.html", "NOTICE.txt"]);
+  let total = 0;
+  for (const file of files) {
+    const name = safeRelative(file?.name);
+    const key = name.toLowerCase();
+    if (name !== file.name || seen.has(key) || /[<>:"|?*\x00-\x1f]/.test(name) ||
+        name.split("/").some(part => /[. ]$|^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part)) ||
+        (!webAsset.test(name) && !licenseFile(name)) || /(?:^|\/)(?:package\.json|desktop\.ini|autorun\.inf)$/.test(key) ||
+        key === "project-backup.txt" || !(file.data instanceof Uint8Array)) {
+      throw new Error("无效的文件名或模板数据：" + name);
+    }
+    seen.add(key);
+    if (required.delete(name) && !file.data.byteLength) throw new Error("模板缺少文件内容：" + name);
+    if (file.data.byteLength > maxFile) throw new Error("单个文件不得超过 16 MiB：" + name);
+    total += file.data.byteLength;
+    if (total > maxTree) throw new Error("工程超过 64 MiB");
+    const target = path.join(stage, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await checkedDirectory(path.dirname(target));
+    await writeFile(target, file.data, { flag: "wx" });
+  }
+  if (required.size) throw new Error("模板缺少文件：" + [...required].join(", "));
+  return { templateVersion: entry.version, templateSha256: entry.sha256, templateLicense: entry.license };
+}
+
 /** Walks the project tree, rejecting links and skipping transient dotfiles. */
 async function walk(directory, prefix = "") {
   const names = [];
@@ -192,20 +231,20 @@ export async function createProjectStore(workspace) {
     } finally { await handle.close(); }
   }
 
-  async function fingerprint(file) {
+  async function fingerprint(file, cache = hashCache) {
     const info = await lstat(file);
-    const cached = hashCache.get(file);
+    const cached = cache.get(file);
     if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) { metrics.cached++; return cached.hash; }
     const hash = info.size > streamThreshold
       ? await digestStreaming(file, info.size)
       : digest(await readRegular(file, maxFile));
     metrics.hashed++;
-    hashCache.set(file, { size: info.size, mtimeMs: info.mtimeMs, hash });
+    cache.set(file, { size: info.size, mtimeMs: info.mtimeMs, hash });
     return hash;
   }
 
   /** Content digest of the whole project tree; independent of timestamps and order. */
-  async function revisionOf(directory) {
+  async function revisionOf(directory, cache = hashCache) {
     const started = Date.now();
     const names = await walk(directory);
     const hash = createHash("sha256");
@@ -214,7 +253,7 @@ export async function createProjectStore(workspace) {
       const size = (await lstat(path.join(directory, ...name.split("/")))).size;
       total += size;
       if (total > maxTree) throw new Error("工程超过 64 MiB，无法计算修订");
-      hash.update(name + "\0" + size + "\0" + await fingerprint(path.join(directory, ...name.split("/"))) + "\n");
+      hash.update(name + "\0" + size + "\0" + await fingerprint(path.join(directory, ...name.split("/")), cache) + "\n");
     }
     metrics.revisions++;
     metrics.files = names.length;
@@ -388,8 +427,8 @@ export async function createProjectStore(workspace) {
    * Remembers the revision the service itself produced last. Anything else found on disk is an
    * edit made outside the service (a native file tool, an external editor) and must be confirmed.
    */
-  async function recordWitness(directory) {
-    await writeEvidence(directory, { witness: { revision: await revisionOf(directory), at: new Date().toISOString() } });
+  async function recordWitness(directory, cache = hashCache) {
+    await writeEvidence(directory, { witness: { revision: await revisionOf(directory, cache), at: new Date().toISOString() } });
   }
 
   async function metadata(id) {
@@ -513,25 +552,38 @@ export async function createProjectStore(workspace) {
     return { id: entry.id, dir: directory };
   }
 
-  async function remix(title, templateId) {
-    if (typeof title !== "string" || !title.trim() || title.length > 100) throw new Error("请输入 1 至 100 字的项目名称");
-    const { id: templateName, dir: templateDir } = await templateDirectory(templateId);
+  async function instantiate(input, title, brief) {
+    const local = input.verifiedTemplate === undefined
+      ? await templateDirectory(brief ? input.templateId ?? starterTemplate : input.templateId) : null;
     const id = randomUUID();
-    const stage = await mkdtemp(path.join(games, ".remix-"));
+    const stage = await mkdtemp(path.join(games, brief ? ".create-" : ".remix-"));
     try {
-      await cp(templateDir, stage, { recursive: true });
+      let provenance;
+      if (local) await cp(local.dir, stage, { recursive: true });
+      else provenance = await stageVerified(stage, input.templateId, input.verifiedTemplate);
       await updateCard(stage, (card, now) => {
+        if (!card || typeof card !== "object" || Array.isArray(card)) throw new Error("模板清单中的 game.json 无效");
+        if (!local) {
+          delete card.sessionId;
+          delete card.sessionIds;
+          delete card.brief;
+        }
         Object.assign(card, {
-          id, title: title.trim(), titleCustomized: true, source: "mine", remixOf: templateName,
-          status: "draft", createdAt: now, updatedAt: now,
+          id, title, titleCustomized: true, source: "mine", remixOf: local?.id ?? input.templateId,
+          ...provenance, status: "draft", ...(brief ? { brief } : {}), createdAt: now, updatedAt: now,
         });
       });
+      if (!local) {
+        const card = JSON.parse(await readRegular(path.join(stage, "game.json"), 256 * 1024));
+        await playableFiles(stage, normalizePersistedRemixState(card.remixState));
+      }
+      if (!local) await recordWitness(stage, new Map());
       await rename(stage, path.join(games, id));
-      await recordWitness(path.join(games, id));
+      if (local) await recordWitness(path.join(games, id));
     } finally {
       await rm(stage, { recursive: true, force: true });
     }
-    return (await metadata(id)).project;
+    return id;
   }
 
   /**
@@ -542,23 +594,7 @@ export async function createProjectStore(workspace) {
     const brief = typeof input.brief === "string" ? input.brief.trim() : "";
     if (!brief) throw new Error("请先写下想做的游戏，一句话也可以");
     if (brief.length > briefLimit) throw new Error("创意描述不得超过 " + briefLimit + " 字");
-    const { id: templateName, dir: templateDir } = await templateDirectory(input.templateId ?? starterTemplate);
-    const id = randomUUID();
-    const stage = await mkdtemp(path.join(games, ".create-"));
-    try {
-      await cp(templateDir, stage, { recursive: true });
-      await updateCard(stage, (card, now) => {
-        Object.assign(card, {
-          id, title: starterTitle(brief), titleCustomized: true, source: "mine", remixOf: templateName,
-          status: "draft", brief, createdAt: now, updatedAt: now,
-        });
-      });
-      await rename(stage, path.join(games, id));
-      await recordWitness(path.join(games, id));
-    } finally {
-      await rm(stage, { recursive: true, force: true });
-    }
-    return id;
+    return instantiate(input, starterTitle(brief), brief);
   }
 
   /** Remarks the starter chassis cannot satisfy on its own, surfaced next to the validation issues. */
@@ -588,7 +624,12 @@ export async function createProjectStore(workspace) {
     if (project.revision !== input.revision) throw new Error("项目已修改，请重新打开后再保存");
     const sessionId = input.sessionId;
     if (typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("无效的会话标识");
-    await updateCard(dir, (card, now) => { card.sessionId = sessionId; card.updatedAt = now; });
+    await updateCard(dir, (card, now) => {
+      const previous = Array.isArray(card.sessionIds) ? card.sessionIds : [];
+      card.sessionIds = [...new Set([...previous, card.sessionId, sessionId].filter(id => typeof id === "string" && /^[\w-]{8,128}$/.test(id)))];
+      card.sessionId = sessionId;
+      card.updatedAt = now;
+    });
     await recordWitness(dir);
     return (await metadata(input.id)).project;
   }
@@ -635,7 +676,7 @@ export async function createProjectStore(workspace) {
       if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
       try {
         const card = JSON.parse(await readRegular(path.join(games, entry.name, "game.json"), 256 * 1024));
-        if (card.sessionId === sessionId && card.id === entry.name) return { projectId: entry.name };
+        if (card.id === entry.name && (card.sessionId === sessionId || (Array.isArray(card.sessionIds) && card.sessionIds.includes(sessionId)))) return { projectId: entry.name };
       } catch { /* an unreadable card never masks the rest */ }
     }
     return {};
@@ -654,11 +695,12 @@ export async function createProjectStore(workspace) {
     if (!files.length && !deletes.length) throw new Error("没有需要写入的文件");
     if (files.length + deletes.length > 200) throw new Error("单次最多写入 200 个文件");
 
+    const protectedFile = name => isMetadata(name) || (card.templateSha256 && licenseFile(name));
     const planned = [];
     let batch = 0;
     for (const file of files) {
       const name = safeRelative(file.name);
-      if (isMetadata(name)) throw new Error("请使用元数据接口修改 game.json：" + name);
+      if (protectedFile(name)) throw new Error("请使用元数据接口修改 game.json 或保留许可文件：" + name);
       const data = typeof file.base64 === "string"
         ? Buffer.from(file.base64, "base64")
         : Buffer.from(String(file.content ?? ""), "utf8");
@@ -669,12 +711,12 @@ export async function createProjectStore(workspace) {
     }
     const removals = deletes.map(name => {
       const safe = safeRelative(name);
-      if (isMetadata(safe)) throw new Error("不能删除项目元数据：" + safe);
+      if (protectedFile(safe)) throw new Error("不能删除项目元数据或许可文件：" + safe);
       return safe;
     });
     if (input.replaceAll) {
       for (const name of await walk(dir)) {
-        if (!isMetadata(name) && !planned.some(file => file.name === name) && !removals.includes(name)) removals.push(name);
+        if (!protectedFile(name) && !planned.some(file => file.name === name) && !removals.includes(name)) removals.push(name);
       }
     }
 
@@ -781,6 +823,10 @@ export async function createProjectStore(workspace) {
 
   async function snapshot(id) {
     const { dir, state, project } = await metadata(id);
+    return { project, files: await playableFiles(dir, state) };
+  }
+
+  async function playableFiles(dir, state) {
     const files = [];
     let total = 0;
     for (const name of await walk(dir)) {
@@ -792,7 +838,7 @@ export async function createProjectStore(workspace) {
       if (total > 32 * 1024 * 1024) throw new Error("预览资源超过 32 MiB");
       files.push({ name, data });
     }
-    return { project, files };
+    return files;
   }
 
   /**
@@ -850,6 +896,22 @@ export async function createProjectStore(workspace) {
       { name: "NOTICE.txt", data: await readFile(path.join(moduleRoot, "NOTICE.txt")) },
     ];
 
+    // Keep each ZIP path unique and carry the template attribution into single-file exports too.
+    let attribution = "";
+    if (card.templateSha256) {
+      if (!all.includes("NOTICE.txt")) throw new Error("导出前校验失败：缺少模板 NOTICE.txt");
+      attribution = String(card.templateLicense);
+      for (const name of all.filter(licenseFile)) {
+        const data = await readRegular(path.join(dir, name), maxFile);
+        attribution += "\n" + data.toString();
+        const bundled = extra.find(file => file.name.toLowerCase() === name.toLowerCase());
+        if (bundled) {
+          bundled.data = Buffer.concat([data, Buffer.from("\n\n"), bundled.data]);
+          result.files = result.files.filter(file => file.name !== name);
+        } else if (!shipped.includes(name)) extra.push({ name, data });
+      }
+    }
+
     let payload;
     let issues = baseIssues;
     if (format === "playable") {
@@ -865,6 +927,7 @@ export async function createProjectStore(workspace) {
         }];
       }
       payload = inline.html;
+      if (attribution) payload += "\n<pre hidden>" + attribution.replaceAll("&", "&amp;").replaceAll("<", "&lt;") + "</pre>";
       const bytes = Buffer.byteLength(payload, "utf8");
       const sized = exportIssues({ ...planned, hasPlan: true, hasCover: true, format, bytes });
       issues = [...issues.filter(issue => issue.code !== "GAME_PLAYABLE_TOO_LARGE"), ...sized.filter(issue => issue.code === "GAME_PLAYABLE_TOO_LARGE")];
@@ -916,9 +979,11 @@ export async function createProjectStore(workspace) {
       return { project: shot.project, files: shot.files, issues: [...starterNotes(input.brief), ...validation.issues], projects: await list() };
     }
     if (input.kind === "remix") {
-      const created = await remix(input.title, input.templateId);
-      const validation = await validate({ id: created.id });
-      const shot = await snapshot(created.id);
+      const { title } = input;
+      if (typeof title !== "string" || !title.trim() || title.length > 100) throw new Error("请输入 1 至 100 字的项目名称");
+      const id = await instantiate(input, title.trim());
+      const validation = await validate({ id });
+      const shot = await snapshot(id);
       return { project: shot.project, files: shot.files, issues: validation.issues, projects: await list() };
     }
     if (input.kind === "tune") {

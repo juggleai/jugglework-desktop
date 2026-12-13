@@ -168,10 +168,10 @@ function syncServerState(request: Promise<SessionGroupServerState | null> | unde
     });
 }
 
-export const useSessionManagementStore = create<SessionManagementStore>()(
+export const createSessionManagementStore = (storageKey: string, initialPins: string[] = []) => create<SessionManagementStore>()(
   persist(
-    (set) => ({
-      pinnedIds: [],
+    (set, get) => ({
+      pinnedIds: initialPins,
       orderByWorkspace: {},
       groupsByWorkspace: {},
 
@@ -208,7 +208,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
           };
         });
         syncServerState(
-          sessionGroupSyncHandler?.assignGroup(workspaceId, sessionId, groupId),
+          storageKey === "jugglework.react.sessionManagement" ? sessionGroupSyncHandler?.assignGroup(workspaceId, sessionId, groupId) : undefined,
           workspaceId,
         );
       },
@@ -225,7 +225,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
             },
           };
         });
-        syncServerState(sessionGroupSyncHandler?.createGroup(workspaceId, group), workspaceId);
+        if (storageKey === "jugglework.react.sessionManagement") syncServerState(sessionGroupSyncHandler?.createGroup(workspaceId, group), workspaceId);
       },
 
       renameGroup: (workspaceId, groupId, label) => {
@@ -241,7 +241,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
             },
           };
         });
-        syncServerState(sessionGroupSyncHandler?.renameGroup(workspaceId, groupId, label), workspaceId);
+        if (storageKey === "jugglework.react.sessionManagement") syncServerState(sessionGroupSyncHandler?.renameGroup(workspaceId, groupId, label), workspaceId);
       },
 
       reorderGroups: (workspaceId, groupIds) => {
@@ -266,7 +266,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
             },
           };
         });
-        syncServerState(sessionGroupSyncHandler?.reorderGroups(workspaceId, groupIds), workspaceId);
+        if (storageKey === "jugglework.react.sessionManagement") syncServerState(sessionGroupSyncHandler?.reorderGroups(workspaceId, groupIds), workspaceId);
       },
 
       toggleGroupExpanded: (workspaceId, groupId) =>
@@ -306,7 +306,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
         }),
 
       removeGroup: (workspaceId, groupId, destinationGroupId = null) => {
-        const ws = useSessionManagementStore.getState().groupsByWorkspace[workspaceId] ?? EMPTY_GROUP_STATE;
+        const ws = get().groupsByWorkspace[workspaceId] ?? EMPTY_GROUP_STATE;
         const validDestinationGroupId = destinationGroupId && ws.groups.some(
           (group) => group.id === destinationGroupId && group.id !== groupId,
         ) ? destinationGroupId : null;
@@ -332,7 +332,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
             },
           };
         });
-        syncServerState(
+        if (storageKey === "jugglework.react.sessionManagement") syncServerState(
           sessionGroupSyncHandler?.removeGroup(
             workspaceId,
             groupId,
@@ -350,7 +350,7 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
         }),
     }),
     {
-      name: "jugglework.react.sessionManagement",
+      name: storageKey,
       storage: createJSONStorage(() => localStorage),
     },
   ),
@@ -360,20 +360,21 @@ export const useSessionManagementStore = create<SessionManagementStore>()(
 // Selectors (keep render-stable references via shallow selectors)
 // ---------------------------------------------------------------------------
 
+export const useSessionManagementStore = createSessionManagementStore("jugglework.react.sessionManagement");
 const EMPTY_PINNED = new Set<string>();
 const EMPTY_ORDER: string[] = [];
 
-export function usePinnedSessionIds(): Set<string> {
-  const ids = useSessionManagementStore((s) => s.pinnedIds);
+export function usePinnedSessionIds(useStore = useSessionManagementStore): Set<string> {
+  const ids = useStore((s) => s.pinnedIds);
   // Derive a Set; reference-stable when the array is the same object.
   // Consumers only need membership checks so Set is ideal.
   return ids.length ? new Set(ids) : EMPTY_PINNED;
 }
 
-export function useSessionOrder(workspaceId: string): string[] {
-  return useSessionManagementStore((s) => s.orderByWorkspace[workspaceId] ?? EMPTY_ORDER);
+export function useSessionOrder(workspaceId: string, useStore = useSessionManagementStore): string[] {
+  return useStore((s) => s.orderByWorkspace[workspaceId] ?? EMPTY_ORDER);
 }
 
-export function useWorkspaceGroups(workspaceId: string): WorkspaceGroupState {
-  return useSessionManagementStore((s) => s.groupsByWorkspace[workspaceId] ?? EMPTY_GROUP_STATE);
+export function useWorkspaceGroups(workspaceId: string, useStore = useSessionManagementStore): WorkspaceGroupState {
+  return useStore((s) => s.groupsByWorkspace[workspaceId] ?? EMPTY_GROUP_STATE);
 }

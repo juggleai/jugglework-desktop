@@ -1490,6 +1490,7 @@ export default {
   "jugglegame.session_unbound": "ยังไม่มีแชทสร้าง",
   "jugglegame.close": "ปิด",
   "jugglegame.choose_hint": "เลือกเทมเพลตหรือชุดเริ่มต้นด้านล่าง แล้วพิมพ์ไอเดียในแผงด้านขวา เทมเพลตจะกลายเป็นสำเนาของตัวเอง",
+  "jugglegame.downloading": "กำลังดาวน์โหลดเทมเพลต…",
   "jugglegame.working": "กำลังทำงาน…",
   "jugglegame.portrait": "แนวตั้ง",
   "jugglegame.landscape": "แนวนอน",

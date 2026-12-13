@@ -1489,6 +1489,7 @@ export default {
   "jugglegame.session_unbound": "作成チャットはまだありません",
   "jugglegame.close": "閉じる",
   "jugglegame.choose_hint": "下からテンプレートかスターターキットを選ぶと、右のパネルでアイデアを書けます。テンプレートはそれぞれ独立したコピーになります。",
+  "jugglegame.downloading": "テンプレートをダウンロード中…",
   "jugglegame.working": "処理中…",
   "jugglegame.portrait": "縦向き",
   "jugglegame.landscape": "横向き",

@@ -24,13 +24,14 @@ import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
 import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import net from "node:net";
 import { existsSync } from "node:fs";
 import {
   cp,
   mkdir,
+  realpath,
   readFile,
   readdir,
   rename,
@@ -1611,16 +1612,81 @@ const toonFactoryRuntime = createToonFactoryRuntime({
   moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2"),
   packaged: app.isPackaged,
 });
+const gameWorkspaces = new Map();
+let pendingGameLease = null;
+async function ensureGameWorkspace(sourceId, directory) {
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const source = workspaces.find(item => item.id === sourceId && item.workspaceType === "local" && !item.hidden);
+  if (!source) throw new Error("游戏工坊需要本地工作区");
+  const scope = createHash("sha256").update(sourceId).digest("hex");
+  const folderPath = directory ?? path.join(app.getPath("userData"), "game-workspaces", scope);
+  const access = await runtimeManager.juggleworkServerInfo();
+  if (!access?.baseUrl || !access.hostToken) throw new Error("游戏工作区服务不可用");
+  const response = await nodeFetch(`${access.baseUrl}/workspaces/local`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
+    headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+    body: JSON.stringify({ folderPath, purpose: "jugglegame" }),
+  });
+  if (!response.ok) throw new Error(`游戏工作区初始化失败 (${response.status})`);
+  const { workspaceId } = await response.json();
+  if (typeof workspaceId !== "string" || !workspaceId || workspaceId === sourceId) throw new Error("游戏工作区无效");
+  gameWorkspaces.set(workspaceId, { id: workspaceId, path: folderPath, workspaceType: "local", sourceId });
+  await inheritManagedProviders(access, workspaceId, sourceId);
+  return workspaceId;
+}
+
+/**
+ * A hidden game workspace never passes through the renderer's cloud-provider
+ * sync, so it starts with no managed provider and its chat acts as if no model
+ * is available. Copy the source workspace's scope on every open so later cloud
+ * imports keep flowing into the game surface too. Best-effort: a provider
+ * problem must not block opening the project.
+ */
+async function inheritManagedProviders(access, workspaceId, sourceId) {
+  try {
+    const response = await nodeFetch(`${access.baseUrl}/workspace/${encodeURIComponent(workspaceId)}/managed-provider-inherit`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+      headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+      body: JSON.stringify({ from: sourceId }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+import { createGameWorkspaceRouter } from "./gameWorkspaceRouter.mjs";
+import { configuredTemplates } from "./gameTemplateDefaults.mjs";
+let gameCache;
+function templateCache() {
+  return gameCache ??= configuredTemplates(app.getPath("userData"));
+}
 const juggleGameRuntime = createJuggleGameRuntime({
   getWindow: () => mainWindow,
   moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"),
   async resolveWorkspace(id) {
+    if (gameWorkspaces.has(id)) return gameWorkspaces.get(id).path;
     const { workspaces } = await workspaceStore.readWorkspaceState();
     const workspace = workspaces.find(item => item.id === id);
     if (!workspace || workspace.workspaceType !== "local" || !path.isAbsolute(workspace.path)) {
       throw new Error("游戏工坊需要本地工作区");
     }
     return workspace.path;
+  },
+});
+const gameRouter = createGameWorkspaceRouter({
+  templateCache,
+  runtime: juggleGameRuntime,
+  ensure: ensureGameWorkspace,
+  indexRoot: () => path.join(app.getPath("userData"), "game-workspace-index"),
+  async chooseDirectory() {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "选择或新建游戏工作区文件夹",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const root = await realpath(result.filePaths[0]);
+    if (!path.basename(root) || existsSync(path.join(root, "JuggleGame"))) throw new Error("请选择新的游戏工作区文件夹");
+    return root;
   },
 });
 function assertJuggleGameHost(event) {
@@ -1637,7 +1703,7 @@ function assertJuggleGameHost(event) {
 async function juggleGameHostRequest(input) {
   const action = observationAction(input?.action);
   const { workspaces } = await workspaceStore.readWorkspaceState();
-  const workspaceId = workspaceIdForRoot(workspaces, input?.root);
+  const workspaceId = workspaceIdForRoot([...gameWorkspaces.values(), ...workspaces], input?.root);
   return await juggleGameRuntime.runIn(workspaceId, action, input?.input ?? {});
 }
 
@@ -2727,11 +2793,14 @@ const desktopCommandHandlers = {
   "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
   "juggleGameOpen": async (event, workspaceId, lease) => {
     assertJuggleGameHost(event);
-    return juggleGameRuntime.open(workspaceId, lease);
+    pendingGameLease = lease;
+    const gameWorkspaceId = await ensureGameWorkspace(workspaceId);
+    if (pendingGameLease !== lease) throw new Error("游戏工坊已切换");
+    return gameRouter.open(workspaceId, gameWorkspaceId, lease);
   },
   "juggleGameAction": async (event, lease, input) => {
     assertJuggleGameHost(event);
-    return juggleGameRuntime.act(lease, input);
+    return gameRouter.act(lease, input);
   },
   "juggleGameLayout": async (event, lease, rect) => {
     assertJuggleGameHost(event);
@@ -2739,6 +2808,8 @@ const desktopCommandHandlers = {
   },
   "juggleGameClose": async (event, lease) => {
     assertJuggleGameHost(event);
+    if (pendingGameLease === lease) pendingGameLease = null;
+    gameRouter.forget(lease);
     juggleGameRuntime.close(lease);
   },
   "toonFactoryOpen": async (event, ...args) => {
@@ -2894,6 +2965,9 @@ const desktopCommandHandlers = {
   "workspaceForget": async (event, ...args) => {
       const workspaceId = String(args[0] ?? "").trim();
       juggleGameRuntime.forget(workspaceId);
+      for (const [id, game] of gameWorkspaces) {
+        if (game.sourceId === workspaceId) { juggleGameRuntime.forget(id); gameWorkspaces.delete(id); }
+      }
       if (toonFactoryRuntime.state().workspaceId === workspaceId) await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearProjectGrants(workspaceId);
       return workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId));

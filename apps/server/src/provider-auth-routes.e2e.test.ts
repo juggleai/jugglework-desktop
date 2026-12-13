@@ -450,6 +450,78 @@ describe("workspace provider auth routes", () => {
     });
   });
 
+  test("internal workspace inherits a visible workspace's managed provider scope", async () => {
+    const id = "lpr_inherit";
+    const local = { id: "local", models: { own: {} } };
+    const managed = { id, models: { chat: {} } };
+    const { base, root, config } = await boot({ all: [local, managed], default: {}, connected: ["local", id] });
+    const client = { authorization: `Bearer ${CLIENT_TOKEN}`, "content-type": "application/json" };
+    process.env.OPENCODE_CONFIG_DIR = join(root, "global");
+    process.env.XDG_CONFIG_HOME = join(root, "xdg");
+    await mkdir(process.env.OPENCODE_CONFIG_DIR, { recursive: true });
+    const hiddenPath = join(root, "hidden");
+    await mkdir(hiddenPath, { recursive: true });
+    const hidden = { ...config.workspaces[0]!, id: "ws_hidden", name: "JuggleGame", path: hiddenPath, directory: hiddenPath, hidden: true };
+    config.workspaces.push(hidden);
+    config.authorizedRoots.push(hiddenPath);
+
+    const put = (path: string, body: unknown) =>
+      fetch(`${base}${path}`, { method: "PUT", headers: hostHeaders(), body: JSON.stringify(body) });
+    const inherit = (target: string, from: string) =>
+      fetch(`${base}/workspace/${target}/managed-provider-inherit`, {
+        method: "POST", headers: hostHeaders(), body: JSON.stringify({ from }),
+      });
+    const catalogOf = async (workspaceId: string) => {
+      const response = await fetch(`${base}/workspace/${workspaceId}/opencode/provider`, { headers: client });
+      expect(response.status).toBe(200);
+      const { all, connected } = await response.json() as { all: Array<{ id: string }>; connected: string[] };
+      return { all, connected };
+    };
+
+    // The visible workspace carries a complete managed provider scope.
+    const revision = (await (await fetch(`${base}/managed-provider-authority`, { method: "DELETE", headers: hostHeaders() }))
+      .json() as { revision: string }).revision;
+    const { id: authorityId } = await (await fetch(`${base}/managed-provider-authority`, {
+      method: "PUT", headers: hostHeaders(),
+      body: JSON.stringify({ revision, deployment: "https://cloud.example.test/jwork/api", userId: "user", organizationId: "personal", session: "a".repeat(64) }),
+    })).json() as { id: string };
+    const gateway = "https://provider.example.test/jwork/api/gateway/v1/lpr_inherit";
+    const providerConfig = { npm: "@ai-sdk/openai-compatible", env: [cloudGatewayCredentialEnvName(id)], options: { baseURL: gateway }, models: { chat: {} } };
+    await writeRuntimeOpencodeConfig(config, "ws_1", () => ({ provider: { [id]: providerConfig }, disabled_providers: ["opencode"] }));
+    const { mirror } = await (await put(`/workspace/ws_1/cloud-provider-mirror/${id}`, { organizationId: "personal", value: "credential" }))
+      .json() as { mirror: Record<string, unknown> };
+    expect((await put(`/workspace/ws_1/cloud-provider-imports/${id}`, { item: {
+      cloudProviderId: id, providerId: id, organizationId: "personal", authorityId, metadataVersion: 10,
+      modelIds: ["chat"], providerConfigFingerprint: cloudProviderConfigFingerprint(providerConfig), gatewayMirror: mirror,
+    } })).status).toBe(200);
+    expect((await put("/workspace/ws_1/managed-provider-readiness", { authorityId, ready: true })).status).toBe(200);
+    expect(await catalogOf("ws_1")).toEqual({ all: [local, managed], connected: ["local", id] });
+
+    // Hidden workspaces never run the renderer's cloud sync, so they start blind.
+    expect(await catalogOf("ws_hidden")).toEqual({ all: [local], connected: ["local"] });
+
+    expect((await inherit("ws_hidden", "ws_1")).status).toBe(200);
+    expect(await catalogOf("ws_hidden")).toEqual({ all: [local, managed], connected: ["local", id] });
+    const runtimeConfig = await (await fetch(`${base}/workspace/ws_hidden/runtime-config`, { headers: client })).json() as
+      { runtime: { provider?: Record<string, unknown>; disabled_providers?: string[] } };
+    expect(Object.keys(runtimeConfig.runtime.provider ?? {})).toEqual([id]);
+    expect(runtimeConfig.runtime.disabled_providers).toEqual(["opencode"]);
+    const stored = await (await fetch(`${base}/workspace/ws_hidden/cloud-provider-imports/${id}`, { headers: hostHeaders() })).json() as
+      { item: { organizationId?: string } | null };
+    expect(stored.item?.organizationId).toBe("personal");
+
+    // Fencing the identity withdraws the inherited scope until it is re-readied.
+    await fetch(`${base}/managed-provider-authority`, { method: "DELETE", headers: hostHeaders() });
+    expect(await catalogOf("ws_hidden")).toEqual({ all: [local], connected: ["local"] });
+
+    // The route only moves scope from a visible workspace into an internal one.
+    const denied = await inherit("ws_1", "ws_hidden");
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).code).toBe("managed_provider_inherit_denied");
+    expect((await inherit("ws_hidden", "ws_hidden")).status).toBe(400);
+    expect((await inherit("ws_1", "ws_1")).status).toBe(400);
+  });
+
   test("blocks client-token proxy bypasses on every OpenCode mount", async () => {
     const { upstreamRequests, base } = await boot();
     const headers = { authorization: `Bearer ${CLIENT_TOKEN}`, "content-type": "application/json" };

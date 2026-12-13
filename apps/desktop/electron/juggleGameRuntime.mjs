@@ -71,6 +71,7 @@ async function verifyResources(root) {
     const hash = createHash("sha256").update(await readFile(path.join(root, name))).digest("hex");
     if (hash !== expected) throw new Error("游戏工坊资源校验失败：" + name);
   }
+  return manifest;
 }
 
 export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot }) {
@@ -212,7 +213,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     try {
       const root = await resolveWorkspace(workspaceId);
       ctx.root = root;
-      await verifyResources(moduleRoot);
+      ctx.resources = await verifyResources(moduleRoot);
       if (current !== ctx) throw unavailable();
       const child = utilityProcess.fork(path.join(moduleRoot, "service.mjs"), [root], {
         serviceName: "JuggleWork JuggleGame", env: {}, stdio: "ignore",
@@ -748,6 +749,52 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     if (ctx.busy) throw new Error("游戏工坊正在处理上一项操作");
     ctx.busy = true;
     try {
+      if (input.kind === "stop-template") {
+        if (!ctx.templatePreview) return {};
+        ctx.templatePreview = false;
+        layout(lease, null);
+        ctx.files.clear();
+        void ctx.view?.webContents.loadURL("about:blank").catch(() => {});
+        return {};
+      }
+      if (input.kind === "try-template") {
+        const id = input.templateId;
+        if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id)) throw new Error("无效模板标识");
+        const prefix = `templates/${id}/`;
+        const files = new Map();
+        let total = 0;
+        // Only the router can supply a signature-verified snapshot. Never mix it with bundled files.
+        if (input.verifiedTemplate) {
+          const { entry, files: snapshot } = input.verifiedTemplate;
+          if (entry.id !== id || entry.version !== input.version) throw new Error("模板版本不匹配");
+          for (const { name, data } of snapshot) {
+            if (name === "game.json" || name.startsWith("design/") || /\.(md|txt)$/i.test(name)) continue;
+            files.set("/" + name, data);
+          }
+        } else for (const [name, expected] of Object.entries(ctx.resources.files)) {
+          if (!name.startsWith(prefix)) continue;
+          const relative = name.slice(prefix.length);
+          if (relative === "game.json" || relative.startsWith("design/") || relative.endsWith(".md") || relative.split("/").some(part => part.startsWith("."))) continue;
+          const bytes = await readFile(path.join(moduleRoot, name));
+          total += bytes.length;
+          if (total > 32 * 1024 * 1024 || createHash("sha256").update(bytes).digest("hex") !== expected) {
+            throw new Error("模板试玩资源校验失败");
+          }
+          files.set("/" + relative, bytes);
+        }
+        if (!files.has("/index.html")) throw new Error("模板缺少试玩入口");
+        if (current !== ctx) throw unavailable();
+        layout(lease, null);
+        ctx.templatePreview = true;
+        ctx.origin = `https://${randomUUID()}.jugglegame.invalid`;
+        ctx.projectId = undefined;
+        ctx.revision = undefined;
+        ctx.logic = false;
+        ctx.files = files;
+        if (!ctx.view) createPreview(ctx);
+        await ctx.view.webContents.loadURL(ctx.origin + "/index.html");
+        return {};
+      }
       if (input.kind === "export") {
         const artifact = input.artifact === "backup" ? "backup" : "runtime";
         const format = input.format === "playable" ? "playable" : "zip";
@@ -810,6 +857,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         return { projects, project: refreshed.project, legacyDirectory, issues, templates };
       }
       if (project) {
+        ctx.templatePreview = false;
         ctx.origin = "https://" + project.id + ".jugglegame.invalid";
         // A playtest result is pinned to the revision whose files are actually loaded here.
         ctx.projectId = project.id;

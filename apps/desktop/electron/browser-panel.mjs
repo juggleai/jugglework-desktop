@@ -2,6 +2,7 @@
 // proxy configuration, and browser IPC registrations. Extracted from
 // main.mjs as a factory so the main process only owns window creation.
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { app, WebContentsView, clipboard, session, shell } from "electron";
@@ -14,6 +15,7 @@ const BROWSER_DEFAULT_URL = "about:blank";
 const BROWSER_NEW_TAB_URL = "https://www.google.com";
 const BROWSER_TARGET_RESOLVE_TIMEOUT_MS = 2500;
 const BROWSER_TARGET_RESOLVE_INTERVAL_MS = 80;
+const BROWSER_VIEWPORT_TIMEOUT_MS = 3000;
 const MENU_OVERLAY_HTML = "overlay.html";
 const MENU_OVERLAY_WIDTH = 196;
 const MENU_OVERLAY_HEIGHT = 176;
@@ -162,6 +164,31 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       tab_id: tab.tabId,
       url,
     };
+  }
+
+  async function waitForBrowserViewport(tabId) {
+    const deadline = Date.now() + BROWSER_VIEWPORT_TIMEOUT_MS;
+    const timedOut = delay(BROWSER_VIEWPORT_TIMEOUT_MS, false, { ref: false });
+    while (Date.now() < deadline) {
+      const view = getBrowserTab(tabId)?.view;
+      if (!view || view.webContents.isDestroyed()) {
+        throw new Error("The built-in browser tab was closed before its viewport was ready.");
+      }
+      const mainWindow = window();
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView.children.includes(view)) {
+        const { width, height } = view.getBounds();
+        if (width > 0 && height > 0) {
+          // Native bounds can be committed before Chromium lays out the page.
+          const ready = await Promise.race([
+            view.webContents.executeJavaScript("window.innerWidth > 0 && window.innerHeight > 0").catch(() => false),
+            timedOut,
+          ]);
+          if (ready) return;
+        }
+      }
+      await delay(BROWSER_TARGET_RESOLVE_INTERVAL_MS);
+    }
+    throw new Error("The built-in browser viewport is unavailable. Open the browser side panel in a conversation and try again.");
   }
 
   function getBrowserTab(tabId = activeBrowserTabId) {
@@ -749,7 +776,11 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   function registerIpc(ipcMain) {
     ipcMain.handle("jugglework:browser:show", (_event, bounds) => attachBrowserView(bounds));
     ipcMain.handle("jugglework:browser:hide", () => hideBrowserView());
-    ipcMain.handle("jugglework:browser:openUrl", (_event, url, provider) => openBrowserUrlForAutomation(url, provider));
+    ipcMain.handle("jugglework:browser:openUrl", async (_event, url, provider) => {
+      const opened = await openBrowserUrlForAutomation(url, provider);
+      await waitForBrowserViewport(opened.tab_id);
+      return opened;
+    });
     ipcMain.handle("jugglework:browser:navigate", (_event, url) => {
       const view = getActiveBrowserView() ?? createBrowserTab("about:blank", { select: true }).view;
       view.webContents.loadURL(normalizeBrowserUrl(url));

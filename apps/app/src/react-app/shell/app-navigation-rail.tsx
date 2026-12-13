@@ -1038,7 +1038,9 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             ) : null}
             {juggleGamePinned ? (
               <RailButton label={t("navigation.jugglegame")} active={juggleGameActive} disabled={!workspaceId}
-                onClick={juggleGame} testId="app-rail-pinned-jugglegame" onPreviewMenuChange={props.onPreviewMenuChange}>
+                onClick={juggleGame} testId="app-rail-pinned-jugglegame" onPreviewMenuChange={props.onPreviewMenuChange}
+                appPreviewTarget={juggleGameActive ? "jugglegame" : undefined}
+                onAppPreviewChange={appSidebarPreview.onTriggerChange}>
                 <JuggleGameRailIcon active={juggleGameActive} />
               </RailButton>
             ) : null}

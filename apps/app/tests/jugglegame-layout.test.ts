@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
+import { gameCatalog } from "../src/react-app/shell/jugglegameCatalog";
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -15,16 +16,18 @@ describe("workshop shell", () => {
     expect(source).toContain('<AppInsetSurface className="flex-col" testId="jugglegame-inset">');
   });
 
-  test("keeps the three zones the spec names: library, canvas, panel", () => {
+  test("starts with library and canvas, opening the panel on demand", () => {
     const source = page();
+    expect(source).not.toContain("<header");
+    expect(source).toContain("[panelOpen, setPanelOpen] = useState(false)");
     expect(source).toContain("<JuggleGameSidebar");
     expect(source).toContain('data-testid="jugglegame-main"');
     expect(source).toContain('data-testid="jugglegame-chat"');
     expect(source).toContain('data-testid="jugglegame-statusbar"');
     expect(sidebar()).toContain('data-testid="jugglegame-library"');
-    // The library lists both a person's games and the templates they can copy.
-    expect(sidebar()).toContain("jugglegame-project-");
-    expect(sidebar()).toContain("jugglegame-template-");
+    expect(sidebar()).not.toContain("jugglegame.my_games");
+    expect(sidebar()).not.toContain("jugglegame-project-");
+    expect(sidebar()).not.toContain("jugglegame-template-");
   });
 
   test("shares the workspace sidebar width and its interactions with the other surfaces", () => {
@@ -38,18 +41,23 @@ describe("workshop shell", () => {
     expect(source).toContain("data-app-secondary-sidebar-frame");
   });
 
-  test("stacks below the width where three columns stop fitting and returns focus on close", () => {
+  test("shares the rail preview when collapsed and closes after selecting an item", () => {
+    const rail = read("react-app/shell/app-navigation-rail.tsx");
+    const preview = read("react-app/shell/app-navigation-sidebar-preview.tsx");
+    expect(rail).toContain('appPreviewTarget={juggleGameActive ? "jugglegame" : undefined}');
+    expect(page()).toContain("publishGameSidebar({ ...sidebarProps, onNavigate: closePreview })");
+    expect(page()).toContain("publishGameSidebar(null)");
+    expect(preview).toContain("<JuggleGameSidebar preview {...props.gameSidebar} />");
+  });
+
+  test("uses a drawer for the compact creation panel and restores focus", () => {
     const source = page();
     expect(source).toContain("juggleGameIsCompact(frame.clientWidth)");
     expect(source).toContain("new ResizeObserver(measure)");
-    // The two panels become drawers, and each trigger says whether its drawer is open.
-    expect(source).toContain("aria-expanded={libraryOpen}");
-    expect(source).toContain("aria-pressed={panelVisible}");
-    expect(source).toContain('"absolute inset-y-0 left-0 z-20');
+    expect(source).toContain("aria-pressed={panelOpen}");
     expect(source).toContain('"absolute inset-y-0 right-0 z-20');
     // Escape closes whichever drawer is open, and focus goes back to the button that opened it.
     expect(source).toContain('event.key !== "Escape"');
-    expect(source).toContain("libraryTrigger.current?.focus()");
     expect(source).toContain("panelTrigger.current?.focus()");
   });
 });
@@ -73,14 +81,38 @@ describe("workshop wording", () => {
     for (const [name, source] of [["page", page()], ["sidebar", sidebar()], ["panel", panel()]] as const) {
       expect({ name, cjk: source.match(/[\u4e00-\u9fff]/g) }).toEqual({ name, cjk: null });
     }
-    expect(page()).toContain('t("jugglegame.library")');
+    expect(sidebar()).toContain('t("jugglegame.library")');
     expect(page()).toContain('t("jugglegame.panel")');
-    expect(sidebar()).toContain('t("jugglegame.my_games")');
-    expect(sidebar()).toContain('t("jugglegame.templates")');
+    expect(sidebar()).toContain('t("navigation.jugglegame")');
+    expect(sidebar()).not.toContain('Gamepad2');
+    expect(sidebar()).toContain('<AppSidebar previewTaskScope="local" embeddedList=');
+    expect(sidebar()).not.toContain('function sessionRow');
+    expect(sidebar()).toContain('t("jugglegame.catalog")');
+    expect(sidebar()).not.toContain('t("jugglegame.templates")');
   });
 });
 
 describe("empty state and starting a game", () => {
+  test("catalog navigation clears the canvas and creation drawer", () => {
+    expect(sidebar()).toContain("props.onOpenCatalog()");
+    expect(page()).toMatch(/onOpenCatalog: \(\) => \{\s*setSelected\(undefined\);\s*setDraft\(cancelDraft\(\)\);\s*setPanelOpen\(false\)/);
+  });
+
+  test("filters counts by search and preserves manifest order after sorting", () => {
+    const templates = [
+      { id: "b", title: "Beta", description: "Arcade", orientation: "portrait", kind: "kit", license: "", logic: false },
+      { id: "a", title: "Alpha", description: "Arcade", orientation: "landscape", kind: "template", license: "", logic: true },
+    ] as const;
+    const source = [...templates];
+    expect(gameCatalog(source, " ARCADE ", "all", "title").items.map(x => x.id)).toEqual(["a", "b"]);
+    expect(gameCatalog(source, "", "all", "default").items[0].id).toBe("b");
+    const known = [{ ...source[0], id: "tidebreaker" }, { ...source[1], id: "tilt-temple" }];
+    expect(gameCatalog(known, "beta", "puzzle", "default").items).toEqual([]);
+    expect(gameCatalog(known, "beta", "racing", "default").counts).toEqual([
+      { key: "all", count: 1 }, { key: "racing", count: 1 }, { key: "puzzle", count: 0 },
+    ]);
+    expect(gameCatalog(known, "", "puzzle", "default").items.map(x => x.id)).toEqual(["tilt-temple"]);
+  });
   test("offers the shelf as cards and keeps the brief in the panel", () => {
     expect(page()).toContain('data-testid="jugglegame-template-cards"');
     expect(page()).toContain("jugglegame-card-");

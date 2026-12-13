@@ -1506,6 +1506,7 @@ export default {
   "jugglegame.session_unbound": "Pas encore de discussion de création",
   "jugglegame.close": "Fermer",
   "jugglegame.choose_hint": "Choisissez un modèle ou un kit de départ ci-dessous ; le panneau de droite recueille l'idée. Chaque modèle devient sa propre copie.",
+  "jugglegame.downloading": "Téléchargement du modèle…",
   "jugglegame.working": "En cours…",
   "jugglegame.portrait": "Portrait",
   "jugglegame.landscape": "Paysage",

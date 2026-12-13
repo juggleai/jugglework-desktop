@@ -1497,6 +1497,7 @@ export default {
   "jugglegame.session_unbound": "Ainda sem chat de criação",
   "jugglegame.close": "Fechar",
   "jugglegame.choose_hint": "Escolha um modelo ou kit inicial abaixo; o painel à direita recebe a ideia. Cada modelo vira uma cópia própria.",
+  "jugglegame.downloading": "Baixando modelo…",
   "jugglegame.working": "Trabalhando…",
   "jugglegame.portrait": "Retrato",
   "jugglegame.landscape": "Paisagem",

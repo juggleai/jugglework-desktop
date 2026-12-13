@@ -596,6 +596,11 @@ export type JuggleGameStatus = "draft" | "building" | "ready" | "failed";
 /** One row of the workshop's file panel: what the preview ships, by name and size, never bytes. */
 export type JuggleGameFileEntry = { name: string; bytes: number };
 export type JuggleGameTemplate = {
+  version?: string;
+  genre?: string;
+  coverSha256?: string;
+  bytes?: number;
+  sha256?: string;
   id: string;
   title: string;
   description: string;
@@ -621,6 +626,9 @@ export type JuggleGameChecks = {
   cover?: { orientation: "landscape" | "portrait"; width: number; height: number; file: string; stale: boolean; at?: string };
 };
 export type JuggleGameProject = {
+  gameWorkspaceId?: string;
+  workspacePath?: string;
+  sessionIds?: string[];
   id: string;
   title: string;
   status: JuggleGameStatus;
@@ -647,6 +655,11 @@ export type JuggleGameAction =
   | { kind: "create"; brief: string; templateId?: string }
   | { kind: "remix"; title: string; templateId?: string }
   | { kind: "templates" }
+  | { kind: "remote-catalog" }
+  | { kind: "remote-cover"; templateId: string; version: string }
+  | { kind: "create-workspace"; version?: string; draft: { kind: "remix"; title: string; templateId?: string } | { kind: "create"; brief: string; templateId?: string } }
+  | { kind: "try-template"; templateId: string; version?: string }
+  | { kind: "stop-template" }
   | { kind: "open"; id: string; revision?: string; confirmExternal?: boolean }
   | { kind: "export"; id: string; revision?: string; confirmExternal?: boolean; artifact?: JuggleGameArtifact; format?: JuggleGameExportFormat }
   | { kind: "validate"; id: string }
@@ -657,6 +670,9 @@ export type JuggleGameAction =
   | { kind: "file"; id: string; path: string }
   | { kind: "write"; id: string; revision: string; files: JuggleGameFile[]; deletePaths?: string[]; replaceAll?: boolean };
 export type JuggleGameResult = {
+  coverUrl?: string;
+  gameWorkspaceId?: string;
+  workspaceRoot?: string;
   projects?: JuggleGameProject[];
   templates?: JuggleGameTemplate[];
   project?: JuggleGameProject;
@@ -820,7 +836,7 @@ export type DesktopCommandMap = {
   /** Resolves ok once the canvas has drawn exactly this revision. */
   meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
     history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
-  juggleGameOpen: { args: [workspaceId: string, lease: string]; result: { projects: JuggleGameProject[]; legacyDirectory?: boolean; workspaceRoot?: string } };
+  juggleGameOpen: { args: [workspaceId: string, lease: string]; result: { gameWorkspaceId: string; projects: JuggleGameProject[]; legacyDirectory?: boolean; workspaceRoot?: string } };
   juggleGameAction: { args: [lease: string, action: JuggleGameAction]; result: JuggleGameResult };
   juggleGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
   juggleGameClose: { args: [lease?: string]; result: void };

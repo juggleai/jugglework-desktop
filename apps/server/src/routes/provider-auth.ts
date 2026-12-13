@@ -4,7 +4,12 @@ import { resolve, sep } from "node:path";
 
 import { ApiError } from "../errors.js";
 import { readJuggleWorkWorkspaceConfig, writeJuggleWorkWorkspaceConfig } from "../jugglework-workspace-config-store.js";
-import { readRuntimeOpencodeConfig, runtimeDisabledProviderList } from "../runtime-opencode-config-store.js";
+import { readEffectiveWorkspaceOpencodeConfig } from "../effective-workspace-opencode-config.js";
+import {
+  readRuntimeOpencodeConfig,
+  runtimeDisabledProviderList,
+  writeRuntimeOpencodeConfig,
+} from "../runtime-opencode-config-store.js";
 import type { ServerConfig, WorkspaceInfo } from "../types.js";
 import type { EnvService } from "../env-file.js";
 import {
@@ -151,6 +156,61 @@ export function registerProviderAuthRoutes(options: RegisterProviderAuthRoutesOp
       throw new ApiError(409, "stale_managed_provider_authority", "Managed provider scope changed");
     }
     return jsonResponse({ ok: true });
+  });
+  /**
+   * Copy a visible workspace's managed provider scope into an internal hidden
+   * workspace.
+   *
+   * Hidden workspaces (the JuggleGame project surface) run against the same
+   * engine but never pass through the renderer's cloud-provider sync, so their
+   * catalog filter drops every managed provider and the composer falls back to
+   * "model unavailable". The copy covers the three things that gate a managed
+   * provider: the effective runtime provider config, the cloud import baseline
+   * that authorizes the gateway credential, and the workspace readiness binding.
+   * The caller repeats it on every open, so later imports stay in step.
+   */
+  addRoute(routes, "POST", "/workspace/:id/managed-provider-inherit", "host-token", async (ctx) => {
+    ensureWritable(config);
+    const target = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const from = typeof body.from === "string" ? body.from.trim() : "";
+    if (!from || from === target.id) {
+      throw new ApiError(400, "invalid_managed_provider_inherit", "A different source workspace is required");
+    }
+    const source = await resolveWorkspace(config, from);
+    // Only internal surfaces inherit, and only from a workspace the person
+    // actually sees. Inheriting from a hidden workspace would launder a scope
+    // onto a visible one.
+    if (source.hidden || !target.hidden || target.workspaceType === "remote" || source.workspaceType === "remote") {
+      throw new ApiError(403, "managed_provider_inherit_denied", "Only internal workspaces inherit a visible workspace's provider scope");
+    }
+    const [sourceEffective, sourceRuntime, sourceWorkspaceConfig] = await Promise.all([
+      readEffectiveWorkspaceOpencodeConfig(config, source),
+      readRuntimeOpencodeConfig(config, source.id),
+      readJuggleWorkWorkspaceConfig(config, source.id),
+    ]);
+    const provider = record(sourceEffective.provider) ?? {};
+    const disabledProviders = Array.isArray(sourceEffective.disabled_providers)
+      ? sourceEffective.disabled_providers.filter((id): id is string => typeof id === "string")
+      : sourceRuntime.disabled_providers;
+    await writeRuntimeOpencodeConfig(config, target.id, (current) => ({
+      ...current,
+      provider,
+      ...(disabledProviders ? { disabled_providers: disabledProviders } : {}),
+    }));
+    const imports = importedProviders(sourceWorkspaceConfig);
+    await writeJuggleWorkWorkspaceConfig(config, target.id, (current) => ({
+      ...current,
+      cloudImports: { ...(record(current.cloudImports) ?? {}), providers: imports },
+    }));
+    const sourceScope = authority.forWorkspace(source.id);
+    const ready = sourceScope ? authority.setWorkspaceReady(sourceScope.id, target.id, true) : false;
+    return jsonResponse({
+      ok: true,
+      providers: Object.keys(provider),
+      imports: Object.keys(imports),
+      ready,
+    });
   });
   addRoute(routes, "GET", "/workspace/:id/managed-provider-inventory", "host-token", async (ctx) => {
     const workspace = await resolveWorkspace(config, ctx.params.id);

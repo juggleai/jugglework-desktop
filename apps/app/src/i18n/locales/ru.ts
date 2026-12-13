@@ -1607,6 +1607,7 @@ export default {
   "jugglegame.session_unbound": "Чата создания ещё нет",
   "jugglegame.close": "Закрыть",
   "jugglegame.choose_hint": "Выберите шаблон или стартовый набор ниже — идея вводится в панели справа. Каждый шаблон становится отдельной копией.",
+  "jugglegame.downloading": "Скачивание шаблона…",
   "jugglegame.working": "Работаем…",
   "jugglegame.portrait": "Портретная",
   "jugglegame.landscape": "Альбомная",

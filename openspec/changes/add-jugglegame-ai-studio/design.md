@@ -213,7 +213,7 @@ Agent 跑在 OpenCode 引擎进程，工坊服务跑在桌面端。桥接不复�
 
 试玩、模拟、封面都要渲染器，而渲染器在 Electron 主进程里；Agent 插件只连得到 `service.mjs`（`projectStore`）。所以观测另走一条已经存在的通道：`ui-control-server.mjs` 新增 `POST /jugglegame/request`，与 `/office/selection`、`/native-actions/request` 同一套 Bearer 令牌与发现文件（`JUGGLEWORK_UI_CONTROL_DISCOVERY`）。
 
-**认领按工作区路径，不按 id**。插件只知道 `context.worktree`；让它传 id 意味着它得猜一个自己从未见过的标识，而猜错就可能指到别人打开的工作区。`workspaceIdForRoot()` 只接受绝对路径、只匹配 `workspaceType === "local"` 且解析后相等的条目，其余一律 `GAME_WORKSPACE_UNAVAILABLE`。
+**按会话工作区路径认领**。插件优先用 OpenCode 会话的 `directory`；上下文只提供 `worktree` 时才使用它。非 Git 会话的 `worktree` 可能是全局项目的 `/`。`workspaceIdForRoot()` 只接受绝对路径，并匹配 `workspaceType === "local"` 且解析后相等的条目。工作区无法认领时返回 `GAME_WORKSPACE_UNAVAILABLE`，桌面控制通道无法发现或未注册时返回 `GAME_BRIDGE_UNAVAILABLE`。
 
 **租约复用而不是新开**：若这个人正在看同一个工作区，直接用它现有的 lease，预览不闪；否则临时开一个 lease，结束时关掉并把原先的工作区（含原 lease）重新打开——一次 Agent 观测不该把别人的画面拆掉。
 

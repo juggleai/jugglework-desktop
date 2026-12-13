@@ -1506,6 +1506,7 @@ export default {
   "jugglegame.session_unbound": "Aún no hay chat de creación",
   "jugglegame.close": "Cerrar",
   "jugglegame.choose_hint": "Elige una plantilla o un kit inicial aquí abajo; el panel de la derecha recoge la idea. Cada plantilla se convierte en una copia propia.",
+  "jugglegame.downloading": "Descargando plantilla…",
   "jugglegame.working": "Trabajando…",
   "jugglegame.portrait": "Vertical",
   "jugglegame.landscape": "Horizontal",

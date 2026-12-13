@@ -159,7 +159,7 @@ export function createUiControlServer({ appName, appIdentifier, getWindow, prepa
         }
         if (request.method === "POST" && url.pathname === "/jugglegame/request") {
           if (!juggleGameRequest) {
-            sendJsonResponse(response, 200, { ok: false, code: "GAME_WORKSPACE_UNAVAILABLE", error: "游戏工坊通道不可用" });
+            sendJsonResponse(response, 200, { ok: false, code: "GAME_BRIDGE_UNAVAILABLE", error: "游戏工坊通道不可用" });
             return;
           }
           try {
