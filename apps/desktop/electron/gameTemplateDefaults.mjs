@@ -1,6 +1,6 @@
 import { createHash, createPublicKey } from 'node:crypto'
 import path from 'node:path'
-import { createGameTemplateCache } from './gameTemplateCache.mjs'
+import { createGameTemplateCache, downloadTemplateData } from './gameTemplateCache.mjs'
 import coverPins from './gameCoverPins.mjs'
 
 export const defaultSources = [
@@ -12,16 +12,36 @@ export const defaultSources = [
   ['https://downloads.jugglework.cn/game-templates/v1/batch6', 'MCowBQYDK2VwAyEAAunOAc5UTnADGXuGyUt4IDs8UXMEVUhrZd6NTHQ6uQ4='],
 ]
 
+export const defaultLibraryUrl = 'https://work.jugglework.cn/jwork/api/v1/game-templates/library'
+
 export function configuredTemplates(root, env = process.env) {
   const url = env.JUGGLEWORK_GAME_TEMPLATE_URL?.trim()
   const raw = env.JUGGLEWORK_GAME_TEMPLATE_PUBLIC_KEY?.trim()
   if (url === '' || raw === '' || Boolean(url) !== Boolean(raw)) return null
   const sources = url ? [[url, 'MCowBQYDK2VwAyEA' + raw]] : defaultSources
-  const caches = sources.map(([baseUrl, spki]) => {
+  const libraryUrl = url ? null : new URL(env.JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL || defaultLibraryUrl)
+  const loopback = ['localhost','127.0.0.1','[::1]'].includes(libraryUrl?.hostname)
+  if (!url && (libraryUrl.username || libraryUrl.password || libraryUrl.hash ||
+    !(libraryUrl.protocol === 'https:' || (loopback && libraryUrl.protocol === 'http:')))) throw Error('Invalid game library URL')
+  let library, refreshing
+  async function loadLibrary() {
+    const raw = await downloadTemplateData(libraryUrl, 8 * 1024 ** 2)
+    const response = JSON.parse(raw)
+    if (response.schemaVersion !== 1 || !Array.isArray(response.sources)) throw Error('Invalid game library schema')
+    const batches = new Map()
+    for (const item of response.sources) {
+      if (!item || typeof item.id !== 'string' || !item.catalog || batches.has(item.id)) throw Error('Invalid game library source')
+      batches.set(item.id, Buffer.from(JSON.stringify(item.catalog)))
+    }
+    if (!sources.every((_, i)=>batches.has(`batch${i+1}`))) throw Error('Incomplete game library')
+    return batches
+  }
+  const caches = sources.map(([baseUrl, spki], i) => {
     const der = Buffer.from(spki, 'base64')
     const publicKey = createPublicKey({key: der, format:'der', type:'spki'})
     const scope = createHash('sha256').update(baseUrl).update(der.subarray(-32)).digest('hex')
-    return createGameTemplateCache({baseUrl,publicKey,coverPins:url ? undefined : coverPins,cacheDir:path.join(root,'game-template-cache',scope), maxCacheBytes: Math.floor(512 * 1024 ** 2 / sources.length)})
+    const loadCatalog = url ? undefined : async()=> (await library).get(`batch${i+1}`)
+    return createGameTemplateCache({baseUrl,publicKey,loadCatalog,coverPins:url ? undefined : coverPins,cacheDir:path.join(root,'game-template-cache',scope), maxCacheBytes: Math.floor(512 * 1024 ** 2 / sources.length)})
   })
   if (caches.length === 1) return caches[0]
   let routes = new Map()
@@ -30,17 +50,22 @@ export function configuredTemplates(root, env = process.env) {
     if (!item || item.entry.version !== version) throw Error('未找到已验证的模板版本')
     return item.cache
   }
+  async function update() {
+    library = loadLibrary()
+    // Cache reads may precede attaching their handlers to the shared request.
+    void library.catch(()=>{})
+    const responses = await Promise.allSettled(caches.map(cache=>cache.catalog()))
+    const failed = responses.find(r=>r.status==='rejected')
+    if (failed) throw failed.reason
+    const next = new Map()
+    responses.forEach((r,i)=>{ if (r.status==='fulfilled') for (const entry of r.value) {
+      if (!next.has(entry.id)) next.set(entry.id,{entry,cache:caches[i]})
+    }})
+    routes = next
+    return [...routes.values()].map(item=>item.entry)
+  }
   return {
-    async catalog() {
-      const responses = await Promise.allSettled(caches.map(cache=>cache.catalog()))
-      if (responses.every(r=>r.status==='rejected')) throw responses[0].reason
-      const next = new Map()
-      responses.forEach((r,i)=>{ if (r.status==='fulfilled') for (const entry of r.value) {
-        if (!next.has(entry.id)) next.set(entry.id,{entry,cache:caches[i]})
-      }})
-      routes = next
-      return [...routes.values()].map(item=>item.entry)
-    },
+    catalog:()=> refreshing ??= update().finally(()=>{ refreshing=undefined }),
     resolve:(id,v)=>source(id,v).resolve(id,v), cover:(id,v)=>source(id,v).cover(id,v),
   }
 }

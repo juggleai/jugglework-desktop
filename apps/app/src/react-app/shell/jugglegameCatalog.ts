@@ -1,5 +1,6 @@
 import type { JuggleGameAction, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
 import manifest from "../../../../../modules/juggleGame/templates/manifest.json";
+import { t, type Language } from "../../i18n";
 
 // Browsing bundled metadata does not require a writable workspace lease.
 export const bundledTemplates: JuggleGameTemplate[] = manifest.templates.map(item => ({
@@ -26,6 +27,25 @@ export function createFromTemplate(templates: JuggleGameTemplate[], draft: Creat
 
 export type CatalogCategory = string;
 
+const genreKeys = {
+  arcade: "jugglegame.genre.arcade", board: "jugglegame.genre.board",
+  brick_breaker: "jugglegame.genre.brick_breaker", casual: "jugglegame.genre.casual",
+  platformer: "jugglegame.genre.platformer", puzzle: "jugglegame.genre.puzzle",
+  racing: "jugglegame.genre.racing", roguelike: "jugglegame.genre.roguelike",
+  shooter: "jugglegame.genre.shooter", simulation: "jugglegame.genre.simulation",
+  sports: "jugglegame.genre.sports", story: "jugglegame.genre.story",
+  strategy: "jugglegame.genre.strategy", "tower-defense": "jugglegame.genre.tower_defense",
+  other: "jugglegame.genre.other",
+} as const;
+
+function knownGenre(key: string): key is keyof typeof genreKeys {
+  return Object.hasOwn(genreKeys, key);
+}
+
+export function gameGenreLabel(key: string, language: Language) {
+  return t(key === "all" ? "extensions.filter_all" : genreKeys[knownGenre(key) ? key : "other"], language);
+}
+
 const genreByTemplate = new Map([
   ["arcade-2d", "arcade"],
   ["arkanoid-blocks", "brick_breaker"],
@@ -34,9 +54,9 @@ const genreByTemplate = new Map([
 ]);
 
 export function gameGenre(template: JuggleGameTemplate) {
-  const genre = template.genre?.trim();
+  const genre = template.genre?.trim().toLowerCase();
   if (genre === "brick-breaker") return "brick_breaker";
-  return genre && genre !== "all" ? genre : genreByTemplate.get(template.id) ?? "other";
+  return genre && knownGenre(genre) ? genre : genreByTemplate.get(template.id) ?? "other";
 }
 
 export function gameCatalog(templates: JuggleGameTemplate[], query: string, category: CatalogCategory, sort: string) {

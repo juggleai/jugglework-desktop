@@ -10,13 +10,14 @@ import { getDisplaySessionTitle } from "@/app/lib/session-title";
 import { createSidebarSectionsStore } from "../domains/session/sidebar/sidebar-sections-store";
 import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameResult, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
 import { ChevronLeft, ChevronRight, Download, FileCode2, Maximize, MessageSquare, Minimize, RotateCw, X, Sparkles, Play } from "lucide-react";
-import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, mergeTemplates, type CatalogCategory } from "./jugglegameCatalog";
+import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, mergeTemplates, type CatalogCategory } from "./jugglegameCatalog";
 import { useAppNavigationSidebarPreview } from "./app-navigation-sidebar-preview";
 import { juggleGameOpen, juggleGameClose, juggleGameAction, juggleGameLayout } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/lib/runtime-env";
 import { denSessionUpdatedEvent } from "@/app/lib/den-session-events";
 import { isDenCredentialAuthorityChange } from "@/app/lib/toon-factory-auth-lifecycle";
 import { t } from "@/i18n";
+import { useLocale } from "@/i18n/use-locale";
 import { AppNavigationRail, APP_NAVIGATION_RAIL_WIDTH } from "./app-navigation-rail";
 import { APP_INSET_SIDEBAR_OFFSET } from "./workspace-shell-layout";
 import { SessionWorkspaceLabel } from "../domains/session/chat/session-heading";
@@ -41,18 +42,12 @@ import { TemplateCover } from "./jugglegameTemplateCover";
 import { juggleGameBytes, juggleGamePlaytestBadge } from "./juggleGameHandoff";
 
 const button = "inline-flex items-center justify-center gap-2 rounded-lg border border-dls-border px-3 py-2 text-sm hover:bg-dls-active disabled:opacity-50";
-const categoryLabels = { all: "extensions.filter_all", arcade: "jugglegame.genre.arcade", brick_breaker: "jugglegame.genre.brick_breaker", racing: "jugglegame.genre.racing", puzzle: "jugglegame.genre.puzzle", other: "jugglegame.genre.other" } as const;
-
-function genreLabel(key: string) {
-  if (Object.hasOwn(categoryLabels, key)) return t(categoryLabels[key as keyof typeof categoryLabels]);
-  return key.replace(/[-_]/g, " ").replace(/^./, first => first.toUpperCase());
-}
-
 function GameGenreStrip({ counts, category, onSelect }: {
   counts: ReturnType<typeof gameCatalog>["counts"];
   category: CatalogCategory;
   onSelect: (category: CatalogCategory) => void;
 }) {
+  const locale = useLocale();
   const strip = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -84,7 +79,7 @@ function GameGenreStrip({ counts, category, onSelect }: {
           {counts.map(({ key, count }) => (
             <button key={key} type="button" aria-pressed={category === key} onClick={() => onSelect(key)}
               className="flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-dls-border px-4 font-semibold hover:bg-dls-hover aria-pressed:bg-foreground aria-pressed:text-background">
-              {genreLabel(key)}<span className="text-xs font-normal tabular-nums opacity-70">{count}</span>
+              {gameGenreLabel(key, locale)}<span className="text-xs font-normal tabular-nums opacity-70">{count}</span>
             </button>
           ))}
         </div>
@@ -139,10 +134,12 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const [selected, setSelected] = useState<JuggleGameProject>();
   const [local, setLocal] = useState(bundledTemplates);
   const [remote, setRemote] = useState<{ lease: string; templates: JuggleGameTemplate[] }>();
+  const [catalogFailedLease, setCatalogFailedLease] = useState("");
   const templates = useMemo(() => mergeTemplates(local, remote?.templates ?? []), [local, remote]);
   const [downloading, setDownloading] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CatalogCategory>("all");
+  const locale = useLocale();
   const [sort, setSort] = useState("default");
   const catalog = useMemo(() => gameCatalog(templates, query, category, sort), [templates, query, category, sort]);
   const [draft, setDraft] = useState<JuggleGameDraft>(emptyDraft);
@@ -220,11 +217,11 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
 
   useEffect(() => {
     const id = lease.current;
-    if (!browsing || !gameId || !id || remote) return;
+    if (!browsing || !gameId || !id || remote || catalogFailedLease === id) return;
     return requestCatalog(id, juggleGameAction, templates => {
       if (lease.current === id) setRemote({ lease: id, templates });
-    });
-  }, [browsing, gameId, remote]);
+    }, () => { if (lease.current === id) setCatalogFailedLease(id); });
+  }, [browsing, gameId, remote, catalogFailedLease]);
 
   useEffect(() => {
     if (selected?.id && gameId) rememberLastProject(gameId, selected.id);
@@ -671,7 +668,13 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                     </select>
                   </div>
                 </div>
-                {!catalog.items.length && <p role="status" className="py-12 text-center text-sm text-dls-secondary">{t("jugglegame.no_results")}</p>}
+                {!remote && <div role="status" className="mb-3 text-sm text-dls-secondary">
+                  {catalogFailedLease && catalogFailedLease === lease.current ? <>
+                    {t("jugglegame.catalog_unavailable")}
+                    <button type="button" className="ms-2 underline" onClick={() => setCatalogFailedLease("")}>{t("jugglegame.catalog_retry")}</button>
+                  </> : t("jugglegame.catalog_loading")}
+                </div>}
+                {!catalog.items.length && (remote || catalogFailedLease === lease.current && !!catalogFailedLease) && <p role="status" className="py-12 text-center text-sm text-dls-secondary">{t("jugglegame.no_results")}</p>}
                 <ul className="gap-4 [column-width:17rem] [column-count:4]" aria-label={t("jugglegame.templates")} data-testid="jugglegame-template-cards">
                   {catalog.items.map(candidate => {
                     const active = creating && candidate.id === draft.templateId;
@@ -689,7 +692,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                           </span>
                           <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent pl-4 pr-24 pb-4 pt-12 text-white">
                             <span className="block truncate text-base font-semibold">{candidate.title}</span>
-                            <span className="mt-1 block truncate text-xs opacity-80">{genreLabel(gameGenre(candidate))} · {t(candidate.orientation === "landscape" ? "jugglegame.landscape" : "jugglegame.portrait")}</span>
+                            <span className="mt-1 block truncate text-xs opacity-80">{gameGenreLabel(gameGenre(candidate), locale)} · {t(candidate.orientation === "landscape" ? "jugglegame.landscape" : "jugglegame.portrait", locale)}</span>
                           </span>
                         </button>
                         <button type="button" data-testid={`jugglegame-try-${candidate.id}`} aria-pressed={trial?.id === candidate.id}

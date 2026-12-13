@@ -10,7 +10,7 @@ assert.ok(Number.isSafeInteger(expected) && expected>0,'Pass expected remote cou
 const root=await mkdtemp(join(tmpdir(),'template-check-'))
 const network=globalThis.fetch
 async function check(mode) {
-  const cache=configuredTemplates(root,{})
+  const cache=configuredTemplates(root,{JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL:process.env.JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL})
   const entries=await cache.catalog()
   assert.equal(entries.length,expected)
   assert.deepEqual(entries.filter(t=>!t.coverSha256).map(t=>t.id),[], 'Missing covers')

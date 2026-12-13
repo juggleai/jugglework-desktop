@@ -193,6 +193,10 @@ Desktop 主进程：校验、下载、缓存、选择指定版本
 
 第十五节的 4 个纯代码候选已发布。`scripts/game-templates/apache6.mjs` 保留 SDK 接入前的入口与逻辑，附完整 Apache-2.0 LICENSE 和 NOTICE.txt；封面来自本批 Electron 试玩截图。`reports/game-templates-batch6-release/catalog.json` 和 `reports/batch6-shots/shots.json` 记录目录及截图。七牛 `game-templates/v1/batch6/` 的 9 个对象均已匿名下载验哈希。`node scripts/game-templates/check-defaults.mjs 417` 在线与模拟离线均通过，含内置共 421 个 ID。旧安装版需要更新默认信任配置。
 
+## 十七、统一模板目录
+
+桌面默认通过 `https://work.jugglework.cn/jwork/api/v1/game-templates/library` 一次请求六批签名目录，完整验证后更新列表。目录由 `jugglework-server` 的 `routers/game_templates_library.json` 维护，服务端运行时不读取七牛目录。七牛仍提供包和封面；旧 CDN 目录文件保留供旧客户端兼容。已验证缓存的路径不变。发布顺序为先部署服务端、确认新接口，再发布桌面端。联调可用 `JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL` 指向测试接口。
+
 ## 附：本次分析用到的临时探针
 
 - 全量统计与分档：遍历 `game.json`、文件清单、`provenance.json`，统计入口/钩子/封面/ESM/Worker/fetch/体积分位。

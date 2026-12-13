@@ -2,11 +2,11 @@ import type { JuggleGameAction, JuggleGameResult, JuggleGameTemplate } from "@ju
 
 type Dispatch = (lease: string, action: JuggleGameAction) => Promise<JuggleGameResult>;
 
-export function requestCatalog(lease: string, dispatch: Dispatch, publish: (templates: JuggleGameTemplate[]) => void) {
+export function requestCatalog(lease: string, dispatch: Dispatch, publish: (templates: JuggleGameTemplate[]) => void, onError?: () => void) {
   let active = true;
   void dispatch(lease, { kind: "remote-catalog" }).then(result => {
     if (active) publish(result.templates ?? []);
-  }).catch(() => { /* Keep the local shelf usable and retry on the next visit. */ });
+  }).catch(() => { if (active) onError?.(); });
   return () => { active = false; };
 }
 

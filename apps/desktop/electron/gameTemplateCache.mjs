@@ -53,7 +53,7 @@ function signedCatalog(raw, key) {
   return { revision: data.revision, hash: sha256(bytes), revoked, entries };
 }
 
-async function download(url, limit) {
+export async function downloadTemplateData(url, limit) {
   const response = await fetch(url, { redirect: "manual", credentials: "omit", signal: AbortSignal.timeout(15000) });
   try {
     if (response.status !== 200) {
@@ -158,7 +158,7 @@ async function statFile(file) {
 
 // The main process owns one instance per private cache directory. Serialize
 // reservations and atomic replacements, not network transfers.
-export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {} }) {
+export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog }) {
   function readCatalog(raw) {
     const catalog = signedCatalog(raw, key);
     for (const entry of catalog.entries.values()) {
@@ -240,7 +240,8 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
     }
     let raw;
     try {
-      raw = await download(new URL("catalog", base), MAX_CATALOG);
+      raw = loadCatalog ? await loadCatalog() : await downloadTemplateData(new URL("catalog", base), MAX_CATALOG);
+      check(raw.length <= MAX_CATALOG, "Catalog too large");
     } catch (error) {
       if (current && (error instanceof TypeError || error.name === "TimeoutError" || error.status >= 500)) return current;
       throw error;
@@ -288,7 +289,7 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
       }
     }
     if (stat) await unlink(file);
-    const data = await download(new URL(`${cover ? "covers" : "packs"}/${name}`, base), limit);
+    const data = await downloadTemplateData(new URL(`${cover ? "covers" : "packs"}/${name}`, base), limit);
     check(data.length && (cover || data.length === limit) && sha256(data) === hash, "Template size or SHA256 mismatch");
     const result = cover ? data : { files: unpack(data), size: data.length };
     await store(file, data);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, mergeTemplates } from "../src/react-app/shell/jugglegameCatalog";
+import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, mergeTemplates } from "../src/react-app/shell/jugglegameCatalog";
 import { remoteCovers, requestCatalog } from "../src/react-app/shell/jugglegameRemote";
 
 const cloud = { ...bundledTemplates[0], id: "cloud", genre: "tower-defense", version: "v2", coverSha256: "hash" };
@@ -34,6 +34,15 @@ test("new genres become filters and counts follow search without losing empty ta
   expect(gameCatalog(templates, "tower", "all", "default").counts).toEqual([
     { key: "all", count: 1 }, { key: "tower-defense", count: 1 }, { key: "brick_breaker", count: 0 },
   ]);
+});
+
+test("all shipped genres and unknown genres use the selected language", () => {
+  for (const key of ["all", "arcade", "board", "brick_breaker", "casual", "platformer", "puzzle", "racing", "roguelike", "shooter", "simulation", "sports", "story", "strategy", "tower-defense", "other"]) {
+    expect(gameGenreLabel(key, "zh")).toMatch(/\p{Script=Han}/u);
+    expect(gameGenreLabel(key, "en")).toMatch(/^[A-Za-z]+(?: [A-Za-z]+)*$/);
+  }
+  expect(gameGenre({ ...cloud, genre: "future-genre" })).toBe("other");
+  expect(gameGenreLabel("future-genre", "zh")).toBe("其他");
 });
 
 test("brief and direct copy both pin the displayed version outside the draft", () => {
