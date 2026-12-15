@@ -1,7 +1,7 @@
 # session-history-pagination Specification
 
 ## Purpose
-TBD - created by archiving change paginate-session-history. Update Purpose after archive.
+Keep session opening responsive by loading a bounded snapshot and paginating older messages without losing the reader's position or disrupting live updates.
 ## Requirements
 ### Requirement: Session opening remains bounded
 The application SHALL open a session with one bounded snapshot containing no more than the latest 140 raw messages and SHALL NOT prefetch older history before the user requests or approaches it.
@@ -24,7 +24,7 @@ The system SHALL expose an opaque older-history cursor and an accurate older-his
 - **AND** the system reports that no older history remains
 
 ### Requirement: Older history loads automatically on each deliberate upward gesture at the top
-The session surface SHALL load at most one older page per deliberate user gesture while the transcript is within the top threshold (240px), and SHALL also provide an explicit accessible load control. A deliberate gesture is an upward wheel, a touch drag toward the top, or an upward keyboard command (`ArrowUp`, `PageUp`, `Home`). Programmatic scrolling SHALL NOT start a load. The surface SHALL NOT continuously drain history merely because the viewport remains underfilled or the top sentinel remains visible.
+The session surface SHALL load at most one older page per deliberate upward gesture within the 240px top threshold and SHALL provide an explicit accessible load control. Programmatic scrolling, a visible top sentinel, or an underfilled viewport alone SHALL NOT start a load.
 
 #### Scenario: User scrolls into the top threshold
 - **WHEN** older history exists, no page is loading and the user scrolls upward from outside the top threshold into it
@@ -32,7 +32,7 @@ The session surface SHALL load at most one older page per deliberate user gestur
 
 #### Scenario: User keeps pulling upward while already at the top
 - **WHEN** older history exists, no page is loading and the transcript is already within the top threshold or cannot scroll further
-- **AND** the user performs an upward wheel, touch or keyboard gesture
+- **AND** the user scrolls the wheel upward, drags toward the top by touch, or presses `ArrowUp`, `PageUp`, or `Home`
 - **THEN** the surface requests exactly one older page without requiring a click
 
 #### Scenario: Repeated gestures do not stack requests
@@ -43,11 +43,15 @@ The session surface SHALL load at most one older page per deliberate user gestur
 - **WHEN** the gesture is downward, the transcript is farther than the top threshold from the top, or no older history remains
 - **THEN** no older page is requested
 
+#### Scenario: Scroll position changes without user intent
+- **WHEN** the transcript scrolls programmatically or the top sentinel remains visible without another deliberate user gesture
+- **THEN** the surface does not automatically request another older page
+
 #### Scenario: Initial messages do not fill the viewport
 - **WHEN** older history exists but the initial transcript is not scrollable
 - **THEN** the surface exposes an explicit load-earlier control
 - **AND** the next upward gesture loads one page
-- **AND** it does not automatically load every remaining page without further user gestures
+- **AND** an underfilled viewport alone does not start another request
 
 ### Requirement: Prepending preserves the reading position
 The session surface SHALL preserve the first visible message and its viewport offset while an older page is prepended, with a height-delta fallback when the original anchor cannot be restored.

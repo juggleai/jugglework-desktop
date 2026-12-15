@@ -13,10 +13,7 @@ export const simulationLimits = {
 };
 
 const fail = (code, message, hint) => {
-  const error = new Error(message);
-  error.code = code;
-  if (hint) error.hint = hint;
-  return error;
+  return Object.assign(new Error(message), { code, ...(hint ? { hint } : {}) });
 };
 
 const isPlainObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -105,8 +102,10 @@ export function actionAt(steps, tick) {
 /**
  * Runs one bounded simulation. `module` is the loaded `logic.js` namespace, so the caller decides
  * where that code came from: this function only enforces the contract and the caps.
+ * @param {{ referenceRoute?: { fromTick: number, toTick: number, action: unknown }[] | null }} [options]
  */
-export function simulate(module, plan, { referenceRoute } = {}) {
+export function simulate(module, plan, options = {}) {
+  const { referenceRoute } = options;
   if (!module || typeof module.setup !== "function" || typeof module.applyAction !== "function") {
     throw fail("GAME_SIMULATION_INVALID", "logic.js 必须导出 setup 与 applyAction", {
       hint: "参考模板 tilt-temple/logic.js 的导出集合：setup、validateAction、applyAction、viewFor、isGameOver、referenceRoute",

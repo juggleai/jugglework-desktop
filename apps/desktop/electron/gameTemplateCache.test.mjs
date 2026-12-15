@@ -11,8 +11,10 @@ import { createGameTemplateCache } from "./gameTemplateCache.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const hash = data => createHash("sha256").update(data).digest("hex");
+/** @type {[string, string, number?][]} */
 const baseFiles = [["game.json", '{"entry":"index.html"}'], ["index.html", "hello"]];
 
+/** @param {[string, string, number?][]} [files] */
 function zip(files = [...baseFiles, ["assets/", ""], ["assets/球.js", "ok"]]) {
   const locals = [], central = [];
   let offset = 0;
@@ -78,8 +80,10 @@ async function fixture(t) {
     await state.stop();
     await rm(cacheDir, { recursive: true, force: true });
   });
-  const baseUrl = `http://127.0.0.1:${server.address().port}/games`;
-  state.open = (key = publicKey) => createGameTemplateCache({ baseUrl, publicKey: key, cacheDir });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}/games`;
+  state.open = (/** @type {import('node:crypto').KeyObject | string} */ key = publicKey) => createGameTemplateCache({ baseUrl, publicKey: key, cacheDir });
   state.cache = state.open();
   return state;
 }
@@ -139,14 +143,17 @@ test("bad signatures, metadata and rollback cannot replace trusted state", async
 test("withdrawal blocks cached assets, in-flight responses and later offline reads", async t => {
   const s = await fixture(t);
   await s.cache.cover("demo", "1");
-  const started = Promise.withResolvers();
+  /** @type {(response: import('node:http').ServerResponse) => void} */
+  let signalStarted;
+  /** @type {Promise<import('node:http').ServerResponse>} */
+  const started = new Promise(resolve => { signalStarted = resolve; });
   s.intercept = (req, res) => {
     if (!req.url.endsWith(".zip")) return false;
-    started.resolve(res);
+    signalStarted(res);
     return true;
   };
   const result = s.cache.resolve("demo", "1");
-  const response = await started.promise;
+  const response = await started;
   s.catalog.revision++;
   s.catalog.revoked.push(s.entry.sha256);
   assert.deepEqual(await s.cache.catalog(), []);

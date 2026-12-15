@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change integrate-windows-window-controls. Update Purpose after archive.
+Define how the Windows desktop workspace integrates native window controls, branding, and navigation while preserving native window behavior and keeping application controls interactive.
 
 ## Requirements
 

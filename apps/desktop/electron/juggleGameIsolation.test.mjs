@@ -65,10 +65,14 @@ test("a page cannot open a window or navigate away from its origin", () => {
 });
 
 test("an agent cannot name where an export lands, and cannot invent an action", () => {
-  const act = block("async function act(lease, input)", 2000);
-  assert.match(act, /const automatic = input\.save === "workspace"/);
-  assert.match(act, /path\.join\(ctx\.root, "JuggleGame", "exports", input\.id\)/);
+  const act = block("async function act(lease, input)", source.length);
+  const start = act.indexOf('if (input.kind === "export") {');
+  const end = act.indexOf("const result = await request(ctx, { ...input, revision, artifact, format });", start);
+  assert.ok(start >= 0 && end > start, "expected the export destination selection before the service request");
+  const destination = act.slice(start, end);
+  assert.match(destination, /const automatic = input\.save === "workspace"/);
+  assert.match(destination, /path\.join\(ctx\.root, "JuggleGame", "exports", input\.id\)/);
   // The save dialog is the only other path, and the person at the machine answers it.
-  assert.match(act, /dialog\.showSaveDialog/);
+  assert.match(destination, /dialog\.showSaveDialog/);
   assert.match(source, /const run = actions\[observationAction\(action\)\]/);
 });

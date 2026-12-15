@@ -19,10 +19,7 @@ const namedKeys = new Set([
 ]);
 
 const fail = (message, hint) => {
-  const error = new Error(message);
-  error.code = "GAME_PLAYTEST_INVALID";
-  if (hint) error.hint = hint;
-  return error;
+  return Object.assign(new Error(message), { code: "GAME_PLAYTEST_INVALID", ...(hint ? { hint } : {}) });
 };
 
 const isPlainObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -203,5 +200,4 @@ export function sheetLayout(sizes) {
     height,
   };
 }
-
 

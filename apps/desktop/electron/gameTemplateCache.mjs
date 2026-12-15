@@ -158,6 +158,7 @@ async function statFile(file) {
 
 // The main process owns one instance per private cache directory. Serialize
 // reservations and atomic replacements, not network transfers.
+/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>}} options */
 export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog }) {
   function readCatalog(raw) {
     const catalog = signedCatalog(raw, key);

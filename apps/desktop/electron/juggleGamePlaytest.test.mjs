@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { frameStats, isBlank, normalizePlaytestPlan, normalizeSelfTests, playtestLimits, sheetLayout, wantsSelfTests } from "./juggleGamePlaytest.mjs";
 
 const rejects = (input, code = "GAME_PLAYTEST_INVALID") => {
-  assert.throws(() => normalizePlaytestPlan(input), error => error.code === code);
+  assert.throws(() => normalizePlaytestPlan(input), { code });
 };
 
 test("a plan is flattened into validated steps", () => {
@@ -93,7 +93,7 @@ test("self-tests run by default and only a boolean can disable them", () => {
   assert.equal(wantsSelfTests({ actions: [] }), true);
   assert.equal(wantsSelfTests({ actions: [], selfTests: true }), true);
   assert.equal(wantsSelfTests({ actions: [], selfTests: false }), false);
-  assert.throws(() => wantsSelfTests({ actions: [], selfTests: "no" }), error => error.code === "GAME_PLAYTEST_INVALID");
+  assert.throws(() => wantsSelfTests({ actions: [], selfTests: "no" }), { code: "GAME_PLAYTEST_INVALID" });
 });
 
 test("the hook result is normalised to named assertions", () => {
@@ -119,7 +119,7 @@ test("a hook that reports nothing usable is rejected, not ignored", () => {
     Object.fromEntries(Array.from({ length: playtestLimits.assertions + 1 }, (_, index) => ["t" + index, true])),
   ];
   for (const value of bad) {
-    assert.throws(() => normalizeSelfTests(value), error => error.code === "GAME_PLAYTEST_INVALID", JSON.stringify(value)?.slice(0, 60));
+    assert.throws(() => normalizeSelfTests(value), { code: "GAME_PLAYTEST_INVALID" }, JSON.stringify(value)?.slice(0, 60));
   }
   const error = (() => { try { normalizeSelfTests({}); } catch (caught) { return caught; } })();
   assert.ok(error.hint?.example?.ready, "the rejection must show a valid hook result");

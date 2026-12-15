@@ -230,9 +230,10 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         if (error) {
           // The service owns the error vocabulary; dropping the code here would turn every
           // refusal into an anonymous failure at the renderer and tool boundary.
-          const failure = new Error(error);
-          if (typeof code === "string") failure.code = code;
-          if (Array.isArray(issues)) failure.issues = issues.slice(0, 20);
+          const failure = Object.assign(new Error(error), {
+            ...(typeof code === "string" ? { code } : {}),
+            ...(Array.isArray(issues) ? { issues: issues.slice(0, 20) } : {}),
+          });
           pending.reject(failure);
         } else pending.resolve(result);
       });
@@ -303,8 +304,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
   }
 
   function unverified(reason) {
-    const error = new Error(reason);
-    error.code = "GAME_PLAYTEST_UNVERIFIED";
+    const error = Object.assign(new Error(reason), { code: "GAME_PLAYTEST_UNVERIFIED" });
     return error;
   }
 
@@ -349,8 +349,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     if (!ctx || ctx.lease !== lease) throw unavailable();
     if (!ctx.origin) throw new Error("请先打开一个游戏再试玩");
     if (ctx.playing) {
-      const busy = new Error("上一轮试玩还没有结束");
-      busy.code = "GAME_PLAYTEST_BUSY";
+      const busy = Object.assign(new Error("上一轮试玩还没有结束"), { code: "GAME_PLAYTEST_BUSY" });
       throw busy;
     }
     const plan = normalizePlaytestPlan(input);
@@ -559,14 +558,14 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     if (!ctx.origin) throw new Error("请先打开一个游戏再模拟规则");
     const plan = normalizeSimulation(input);
     if (!ctx.logic) {
-      const missing = new Error("该工程没有 logic.js，规则模拟无从谈起");
-      missing.code = "GAME_LOGIC_UNAVAILABLE";
-      missing.hint = "没有逻辑模块的工程请改用自动试玩：playtest 会驱动真实画面";
+      const missing = Object.assign(new Error("该工程没有 logic.js，规则模拟无从谈起"), {
+        code: "GAME_LOGIC_UNAVAILABLE",
+        hint: "没有逻辑模块的工程请改用自动试玩：playtest 会驱动真实画面",
+      });
       throw missing;
     }
     if (ctx.simulating) {
-      const busy = new Error("上一轮规则模拟还没有结束");
-      busy.code = "GAME_SIMULATION_BUSY";
+      const busy = Object.assign(new Error("上一轮规则模拟还没有结束"), { code: "GAME_SIMULATION_BUSY" });
       throw busy;
     }
     ctx.simulating = true;
@@ -583,14 +582,14 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         // A hung rule is only interruptible from outside its own thread.
         if (ctx.runner && !ctx.runner.isDestroyed()) ctx.runner.destroy();
         ctx.runner = null;
-        const hung = new Error("规则在 " + simulationTimeoutMs + " 毫秒内没有返回，已终止");
-        hung.code = "GAME_SIMULATION_TIMEOUT";
+        const hung = Object.assign(new Error("规则在 " + simulationTimeoutMs + " 毫秒内没有返回，已终止"), { code: "GAME_SIMULATION_TIMEOUT" });
         throw hung;
       }
       if (outcome?.error) {
-        const error = new Error(outcome.error.message);
-        error.code = outcome.error.code;
-        if (outcome.error.hint) error.hint = outcome.error.hint;
+        const error = Object.assign(new Error(outcome.error.message), {
+          code: outcome.error.code,
+          ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
+        });
         throw error;
       }
       const report = outcome.report;
@@ -612,8 +611,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     } catch (error) {
       if (error?.code) throw error;
       // Anything else came from a dead renderer or a page that would not load.
-      const failed = new Error("规则模拟无法执行：" + ((error && error.message) || error));
-      failed.code = "GAME_SIMULATION_FAILED";
+      const failed = Object.assign(new Error("规则模拟无法执行：" + ((error && error.message) || error)), { code: "GAME_SIMULATION_FAILED" });
       throw failed;
     } finally {
       ctx.simulating = false;
@@ -631,8 +629,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     if (!ctx.origin) throw new Error("请先打开一个游戏再截取封面");
     const plan = normalizeCover(input);
     if (ctx.covering) {
-      const busy = new Error("上一张封面还没有截完");
-      busy.code = "GAME_COVER_BUSY";
+      const busy = Object.assign(new Error("上一张封面还没有截完"), { code: "GAME_COVER_BUSY" });
       throw busy;
     }
     ctx.covering = true;
@@ -648,11 +645,10 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       const ready = await waitForReady(runner.webContents, 10_000);
       const missing = await failedResources(runner.webContents);
       if (ready.timedOut || missing.length) {
-        const refused = new Error(ready.timedOut
+        const refused = Object.assign(new Error(ready.timedOut
           ? "游戏在 10 秒内没有离开加载状态，封面会截到加载画面"
-          : "页面资源没有加载成功，封面会截到残缺画面");
-        refused.code = "GAME_COVER_UNREADY";
-        if (missing.length) refused.files = missing;
+          : "页面资源没有加载成功，封面会截到残缺画面"),
+          { code: "GAME_COVER_UNREADY", ...(missing.length ? { files: missing } : {}) });
         throw refused;
       }
 
@@ -662,8 +658,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       const size = cropped.getSize();
       const stats = frameStats({ bgra: cropped.toBitmap(), width: size.width, height: size.height });
       if (isBlank(stats)) {
-        const blank = new Error("封面区域几乎纯色（方差 " + stats.variance.toFixed(1) + "），可能没有渲染内容");
-        blank.code = "GAME_COVER_BLANK";
+        const blank = Object.assign(new Error("封面区域几乎纯色（方差 " + stats.variance.toFixed(1) + "），可能没有渲染内容"), { code: "GAME_COVER_BLANK" });
         throw blank;
       }
       const image = size.width === plan.width && size.height === plan.height
@@ -714,8 +709,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
   async function runIn(workspaceId, action, input) {
     const run = actions[observationAction(action)];
     if (typeof workspaceId !== "string" || !workspaceId.trim()) {
-      const missing = new Error("无法确定这次观测属于哪个工作区");
-      missing.code = "GAME_WORKSPACE_UNAVAILABLE";
+      const missing = Object.assign(new Error("无法确定这次观测属于哪个工作区"), { code: "GAME_WORKSPACE_UNAVAILABLE" });
       throw missing;
     }
     const projectId = observationProjectId(input);

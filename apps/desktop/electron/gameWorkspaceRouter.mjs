@@ -11,7 +11,7 @@ export function createGameWorkspaceRouter({ runtime, ensure, indexRoot, chooseDi
   }
   async function open(source, home, lease) {
     const file = path.join(indexRoot(), createHash('sha256').update(source).digest('hex') + '.json');
-    const ctx = current = { source, home, lease, file, active: home, records: new Map() };
+    const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [] };
     const result = await runtime.open(home, lease);
     check(ctx);
     ctx.homeProjects = result.projects;

@@ -26,7 +26,7 @@ export function configuredTemplates(root, env = process.env) {
   let library, refreshing
   async function loadLibrary() {
     const raw = await downloadTemplateData(libraryUrl, 8 * 1024 ** 2)
-    const response = JSON.parse(raw)
+    const response = JSON.parse(raw.toString('utf8'))
     if (response.schemaVersion !== 1 || !Array.isArray(response.sources)) throw Error('Invalid game library schema')
     const batches = new Map()
     for (const item of response.sources) {

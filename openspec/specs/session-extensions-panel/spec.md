@@ -8,15 +8,14 @@ Define how the session-side extensions panel groups connectors and skills, expos
 
 ### Requirement: 会话右侧扩展面板按类别分组展示
 
-The session top-right Settings panel SHALL present Instructions, Connectors, Skills, and Plugins as separate groups. It SHALL distinguish globally available items from workspace-local items without treating the application catalog as the workspace's installed inventory.
-
-The panel SHALL retain its narrow width and fixed padding, show counts without skill avatar previews, and omit unimplemented Experts/Automation placeholders. Dedicated catalog navigation SHALL remain separate from the session panel.
+The session top-right Settings panel SHALL group Instructions, Connectors, Skills, and Plugins, distinguish global and workspace-local inventory from the application catalog, show counts without skill avatar previews, and keep dedicated catalog navigation separate. It SHALL retain its narrow width and fixed padding and omit unimplemented Experts/Automation placeholders.
 
 #### Scenario: Open workspace settings
 
 - **WHEN** a user opens Settings from a session
 - **THEN** the panel shows Instructions, Connectors, Skills, and Plugins
 - **AND** the plugin group shows the global and workspace inventory rather than a duplicate installation catalog
+- **AND** the panel shows counts without skill avatar previews and keeps dedicated catalog navigation separate
 
 #### Scenario: 打开会话右侧扩展面板
 - **WHEN** 用户在会话页点击右侧配置 icon 打开「扩展」
@@ -29,6 +28,7 @@ The panel SHALL retain its narrow width and fixed padding, show counts without s
 #### Scenario: 面板默认宽度与留白
 - **WHEN** 面板在大屏会话页打开
 - **THEN** 以窄默认宽度呈现，内容左右留白与面板标题栏对齐，不随视口断点放大
+- **AND** 内容区域保留固定内边距
 
 #### Scenario: 预留分组占位
 - **WHEN** 面板渲染分组列表

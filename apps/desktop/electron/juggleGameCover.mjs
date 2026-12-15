@@ -14,9 +14,7 @@ const limits = {
 const ratios = { landscape: 16 / 9, portrait: 9 / 16 };
 
 function invalid(message) {
-  const error = new Error(message);
-  error.code = "GAME_COVER_INVALID";
-  return error;
+  return Object.assign(new Error(message), { code: "GAME_COVER_INVALID" });
 }
 
 /**

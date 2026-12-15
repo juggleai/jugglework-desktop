@@ -5,7 +5,7 @@ import * as arcade from "../../../modules/juggleGame/templates/arcade-2d/logic.j
 import * as temple from "../../../modules/juggleGame/templates/tilt-temple/logic.js";
 import { normalizeSimulation, simulationLimits, simulate } from "./juggleGameSimulation.mjs";
 
-const codeOf = (run, code) => assert.throws(run, error => error.code === code);
+const codeOf = (run, code) => assert.throws(run, { code });
 
 test("routes are normalised, and only legal shapes are accepted", () => {
   assert.deepEqual(normalizeSimulation(undefined), { players: 1, maxTicks: 2500, route: "reference", steps: null });

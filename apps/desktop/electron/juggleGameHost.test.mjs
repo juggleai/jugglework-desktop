@@ -25,13 +25,13 @@ test("a workspace path becomes its id, and anything else is refused", () => {
 test("only the observation actions exist, and export is one of them", () => {
   for (const action of ["playtest", "simulate", "cover", "export"]) assert.equal(observationAction(action), action);
   for (const bad of ["publish", "", "Playtest", undefined]) {
-    assert.throws(() => observationAction(bad), error => error.code === "GAME_UNKNOWN_ACTION");
+    assert.throws(() => observationAction(bad), { code: "GAME_UNKNOWN_ACTION" });
   }
 });
 
 test("an observation without a project is refused before anything is opened", () => {
   assert.equal(observationProjectId({ projectId: "abc" }), "abc");
   for (const bad of [{}, { projectId: "   " }, { projectId: 7 }, null]) {
-    assert.throws(() => observationProjectId(bad), error => error.code === "GAME_PROJECT_NOT_BOUND");
+    assert.throws(() => observationProjectId(bad), { code: "GAME_PROJECT_NOT_BOUND" });
   }
 });
