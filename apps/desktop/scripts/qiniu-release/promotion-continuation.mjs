@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { artifactKey, channelManifestKey, LEGACY_BUCKET, publicUrl, versionManifestKey } from "./constants.mjs";
+import { artifactKey, channelManifestKey, CDN_ORIGIN, DEFAULT_BUCKET, LEGACY_BUCKET, publicUrl, RELEASE_CDN_ORIGIN, versionManifestKey } from "./constants.mjs";
 import { assertNoSecrets, assertPromotionEvidence, assertRecordedPromotion, replaceEvidence, withEvidenceResults, writeEvidence } from "./evidence.mjs";
 import { normalizeArtifacts, validateMacManifest } from "./manifest.mjs";
 import { inspectArtifact, isCanonicalSha512, metadataForBuffer } from "./metadata.mjs";
@@ -57,6 +57,17 @@ function continuationPolicy(version, { standingPolicy = "", releasePolicy } = {}
 }
 const PACKAGES = ["apps/app/package.json", "apps/desktop/package.json", "apps/server/package.json"];
 const TYPES = ["zip", "dmg", "zip.blockmap", "dmg.blockmap"];
+// Only the reviewed, already uploaded 1.2.46 candidate can use the new write route.
+const NEW_BUCKET_CONTINUATION = Object.freeze({
+  version: "1.2.46",
+  sourceCommit: "580dc0bdcd11203e14a1610c87202f9689368001",
+  predecessor: "5524c0731ee9a0a44f903335a9f3e7007345f62fe5c9a6e77507fa2c603a1470",
+  manifest: "c793c0a7ea39a5b7afb751f64b6161252cad11583e0b45f1c4d254600918d12a",
+  zip: "5b35c6e5e52cef83f38071efd9aeae627adc29d38a2808eb97e5fea26e5c64e1",
+  dmg: "31c070bb43e0667c6778e09db55154fd3f0b5c101501a0ff5d7d30d4e9bd63bc",
+  "zip.blockmap": "8470afdb30629c31e2014135349357944962ffb1f9bb2b55c817f7220d580c5c",
+  "dmg.blockmap": "bd95c988906065b5d30aa1a030cfad37bfb6199f66f1bf90b73e092b71110cf4",
+});
 const failureDetails = new WeakMap();
 const ERROR_NAMES = ["Error", "TypeError", "SyntaxError", "RangeError", "AbortError", "TimeoutError", "AggregateError"];
 const ERROR_CODES = ["ENOENT", "EEXIST", "EACCES", "EPERM", "ENOSPC", "EIO", "ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENOBUFS", "ABORT_ERR", "ERR_BUFFER_OUT_OF_BOUNDS"];
@@ -168,6 +179,10 @@ export function assertContinuationInputs(environment) {
     throw new Error("Continuation requires workflow_dispatch on dev for promotion-only stable/mac/arm64");
   }
   if (environment.CANDIDATE_RECORD !== candidateRecord) throw new Error("Candidate record path is fixed for the exact version");
+  if (environment.VERSION === NEW_BUCKET_CONTINUATION.version
+    && (!environment.GITHUB_REPOSITORY || environment.GITHUB_WORKFLOW_REF !== `${environment.GITHUB_REPOSITORY}/.github/workflows/qiniu-desktop-release.yml@refs/heads/dev`)) {
+    throw new Error("New bucket continuation requires the serialized Qiniu Desktop Release workflow on dev");
+  }
 }
 
 export function candidatePlan(record, dist, { standingPolicy = "" } = {}) {
@@ -179,6 +194,8 @@ export function candidatePlan(record, dist, { standingPolicy = "" } = {}) {
   }
   const evidence = record.evidence;
   const version = evidence?.version;
+  const newBucket = version === NEW_BUCKET_CONTINUATION.version;
+  const origin = newBucket ? RELEASE_CDN_ORIGIN : CDN_ORIGIN;
   const { exceptions } = continuationPolicy(version, { standingPolicy, releasePolicy: record.releasePolicy });
   if (evidence.channel !== "stable" || evidence.platform !== "mac"
     || JSON.stringify(evidence.architectures) !== '["arm64"]' || evidence.artifacts?.length !== 4
@@ -189,14 +206,19 @@ export function candidatePlan(record, dist, { standingPolicy = "" } = {}) {
     const matches = evidence.artifacts.filter((item) => item.key === key && item.name === name);
     if (matches.length !== 1) throw new Error(`Candidate inventory mismatch: ${name}`);
     const item = matches[0];
-    if (item.url !== undefined && item.url !== publicUrl(key)) throw new Error("Unapproved artifact URL");
-    return { ...item, name, key, type, arch: "arm64", path: path.join(dist, name), url: publicUrl(key) };
+    if (item.url !== undefined && item.url !== publicUrl(key, origin)) throw new Error("Unapproved artifact URL");
+    return { ...item, name, key, type, arch: "arm64", path: path.join(dist, name), url: publicUrl(key, origin) };
   });
   const manifestKey = versionManifestKey(version, "mac");
   const manifest = {
     ...evidence.manifest, name: "latest-mac.yml", type: "manifest", key: manifestKey,
-    url: publicUrl(manifestKey), path: path.join(dist, `qiniu-v${version}-latest-mac.yml`),
+    url: publicUrl(manifestKey, origin), path: path.join(dist, `qiniu-v${version}-latest-mac.yml`),
   };
+  if (newBucket && (record.sourceCommit !== NEW_BUCKET_CONTINUATION.sourceCommit
+    || record.expectedPreviousChannelDigest !== NEW_BUCKET_CONTINUATION.predecessor
+    || [...objects, manifest].some((item) => item.sha256 !== NEW_BUCKET_CONTINUATION[item.type]))) {
+    throw new Error("New bucket continuation requires the exact uploaded 1.2.46 objects, source and predecessor");
+  }
   for (const item of [...objects, manifest]) {
     if (!Number.isSafeInteger(item.size) || item.size <= 0 || !/^[a-f0-9]{64}$/.test(item.sha256 ?? "")
       || !isCanonicalSha512(item.sha512) || !/^[A-Za-z0-9_-]{28}$/.test(item.etag ?? "")
@@ -204,8 +226,9 @@ export function candidatePlan(record, dist, { standingPolicy = "" } = {}) {
   }
   const plan = {
     version, channel: "stable", platform: "mac", architectures: ["arm64"],
-    objects: normalizeArtifacts({ version, platform: "mac", artifacts: objects }), manifest,
-    channelManifest: { key: channelManifestKey("stable", "mac"), url: publicUrl(channelManifestKey("stable", "mac")) },
+    ...(newBucket ? { origin } : {}),
+    objects: normalizeArtifacts({ version, platform: "mac", artifacts: objects, origin }), manifest,
+    channelManifest: { key: channelManifestKey("stable", "mac"), url: publicUrl(channelManifestKey("stable", "mac"), origin) },
   };
   assertPromotionEvidence(plan, evidence, exceptions);
   if (standingPolicy && JSON.stringify(record.releasePolicy) !== JSON.stringify(standingPolicyEvidence(plan, evidence, exceptions).releasePolicy)) {
@@ -363,7 +386,7 @@ export async function verifyRestoredPackages(plan, { parent, platform = process.
           || bundle.mediaTools.manifest.signingTeam !== "H7PDHSK3C7")) throw new Error("Current candidate requires verified signed media tools");
         return bundle;
       });
-      const updater = await gate(`${type}.updater`, () => checks.verifyPackagedUpdaterConfiguration(app));
+      const updater = await gate(`${type}.updater`, () => checks.verifyPackagedUpdaterConfiguration(app, { migrated: plan.origin === RELEASE_CDN_ORIGIN }));
       const trust = await gate(`${type}.apple-trust`, () => {
         const result = checks.verifyAppleTrust(app);
         if (result.notarization.status !== "accepted" || result.staple.status !== "validated" || result.gatekeeper.status !== "accepted") {
@@ -398,10 +421,12 @@ export async function continuePromotion({ record, recordSha256, toolingCommit, d
   fetchImpl, verifyPackages = verifyRestoredPackages, verificationOnly = false, standingPolicy = "", now = () => new Date(), persist = replaceEvidence }) {
   if (typeof verificationOnly !== "boolean") throw new Error("verificationOnly must be boolean");
   const plan = candidatePlan(record, directory, { standingPolicy });
+  if (plan.origin === RELEASE_CDN_ORIGIN && qiniu?.bucket !== DEFAULT_BUCKET) throw new Error("New bucket continuation requires the jugglework bucket");
   const { candidateRecord, exceptions } = continuationPolicy(plan.version, { standingPolicy, releasePolicy: record.releasePolicy });
   const evidencePath = path.join(directory, "release-evidence.json");
   let evidence = structuredClone(record.evidence);
-  evidence = withEvidenceResults(evidence, { continuation: {
+  const policy = plan.origin === RELEASE_CDN_ORIGIN ? standingPolicyEvidence(plan, evidence, exceptions) : {};
+  evidence = withEvidenceResults(evidence, { ...policy, continuation: {
     candidateRecord, recordSha256, sourceCommit: record.sourceCommit, toolingCommit, receipts: record.receipts,
     ...(standingPolicy ? { releasePolicy: record.releasePolicy } : {}),
     expectedPreviousChannelDigest: record.expectedPreviousChannelDigest, actor, verificationOnly, status: "started", checkpoints: [],
@@ -485,13 +510,14 @@ export async function main({ argv = process.argv.slice(2), environment = process
   assertContinuationInputs(context);
   const candidate = await loadCandidate({ root, environment: context });
   if (argv[0] === "--validate-only") return;
-  if (!verificationOnly) throw new Error("Legacy continuation is read-only; use the new release route for promotion");
+  const newBucket = context.VERSION === NEW_BUCKET_CONTINUATION.version;
+  if (!verificationOnly && !newBucket) throw new Error("Legacy continuation is read-only; use the new release route for promotion");
   if (!environment.RUNNER_TEMP) throw new Error("RUNNER_TEMP is required");
   // The workflow creates this private directory before invoking the continuation.
   const directory = path.join(environment.RUNNER_TEMP, "qiniu-promotion-continuation");
   await continueRelease({ ...candidate, directory, verificationOnly,
     actor: `github-${environment.GITHUB_RUN_ID}-${environment.GITHUB_RUN_ATTEMPT}`,
-    qiniu: adapter({ bucket: LEGACY_BUCKET }),
+    qiniu: adapter({ bucket: newBucket ? DEFAULT_BUCKET : LEGACY_BUCKET }),
   });
 }
 

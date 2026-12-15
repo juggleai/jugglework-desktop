@@ -94,6 +94,12 @@ Risk: inherited long-lived cache headers may leave clients stale despite one mat
 
 Use `resume` only after a partial immutable upload. Existing keys are accepted only when Qiniu size and ETag exactly match local metadata; a mismatch fails and is never overwritten. Missing keys are uploaded in binary-first, manifest-last order. Do not use `upload-version` for an existing key because normal publication intentionally refuses it.
 
+### Exact 1.2.46 new-bucket continuation
+
+After separate production approval and review of the committed tooling and `apps/desktop/release-records/1.2.46-candidate.json` on `dev`, use **Qiniu Desktop Release** with `mode=promotion-only`, `version=1.2.46`, `channel=stable`, `platform=mac`, `candidate_record=apps/desktop/release-records/1.2.46-candidate.json`, and `standing_policy=stable-mac-arm64-standing-policy`. Use `verification_only=true` / `promote=false` for read-only diagnostics or `verification_only=false` / `promote=true` for the approved promotion. Other continuation candidates remain read-only.
+
+This job runs in the existing `qiniu-desktop-release-stable-mac` concurrency group and `qiniu-desktop-release` environment. Confirm `dev` is allowed, any required reviewers have approved, and the existing CI credentials can read `jugglework`, create/delete the owned lock, overwrite the exact Stable manifest key and refresh `downloads.jugglework.cn`. It reuses the five immutable objects, verifies restored package trust and fresh authenticated/public digests, and uses the existing promotion logic to verify the approved 1.2.45 predecessor and lock ownership before overwriting Stable. It never rebuilds or uploads an immutable object. A post-write failure in refresh, read-back or promotion evidence persistence retains the lock for audited recovery. Do not proceed to Den on failure or infer cache convergence from a successful read-back.
+
 ## Lock Recovery
 
 The production workflow serializes runs by channel with `cancel-in-progress: false`; do not bypass that workflow for production promotion. The Qiniu lock is defense in depth, not a substitute for scheduler concurrency.

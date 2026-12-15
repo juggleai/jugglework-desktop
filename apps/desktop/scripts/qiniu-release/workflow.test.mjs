@@ -425,6 +425,20 @@ test("production scheduler serializes channel/platform publishers without cancel
   assert.match(workflow, /^concurrency:\s*\n  group: qiniu-desktop-release-\$\{\{ inputs\.channel \}\}-\$\{\{ inputs\.platform \}\}\s*\n  cancel-in-progress: false\s*$/m);
 });
 
+test("exact continuation shares the existing production job and validates before qshell authentication", async () => {
+  const workflow = parseYaml(await readFile(new URL("../../../../.github/workflows/qiniu-desktop-release.yml", import.meta.url), "utf8"));
+  const job = workflow.jobs["promote-existing-macos-arm64"];
+  assert.equal(job.environment, "qiniu-desktop-release");
+  assert.equal(job.if, "inputs.mode == 'promotion-only'");
+  const index = (pattern) => job.steps.findIndex((step) => pattern.test(step.run ?? ""));
+  const versionGate = index(/false:true\) test "\$VERSION" = 1\.2\.46/);
+  const validate = index(/promotion-continuation\.mjs --validate-only/);
+  const authenticate = index(/qshell account/);
+  const verify = index(/promotion-continuation\.mjs --verify-only/);
+  assert.ok(versionGate >= 0 && versionGate < validate && validate < authenticate && authenticate < verify);
+  assert.match(job.steps[verify].run, /test "\$VERIFICATION_ONLY" = false\s+node apps\/desktop\/scripts\/qiniu-release\/promotion-continuation\.mjs\n/);
+});
+
 test("promotion-only installs the source-pinned pnpm under Node 24 without a conflicting action version", async () => {
   const workflow = parseYaml(await readFile(new URL("../../../../.github/workflows/qiniu-desktop-release.yml", import.meta.url), "utf8"));
   const steps = workflow.jobs["promote-existing-macos-arm64"].steps;

@@ -304,7 +304,7 @@ jobs:
           retention-days: 90
 
   promote-existing-macos-arm64:
-    name: Verify and promote the committed macOS arm64 candidate without rebuilding
+    name: Verify the committed macOS arm64 candidate or promote exact 1.2.46 without rebuilding
     if: inputs.mode == 'promotion-only'
     runs-on: macos-26
     timeout-minutes: 120
@@ -328,7 +328,7 @@ jobs:
           test "$CHANNEL" = stable
           test "$RELEASE_PLATFORM" = mac
           case "${VERIFICATION_ONLY-false}:$PROMOTE" in
-            false:true) test "$PROMOTE" = true ;;
+            false:true) test "$VERSION" = 1.2.46 ;; # Legacy continuations are read-only.
             true:false) test "$PROMOTE" = false ;;
             *) exit 1 ;;
           esac

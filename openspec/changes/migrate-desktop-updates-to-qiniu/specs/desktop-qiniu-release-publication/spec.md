@@ -39,6 +39,12 @@ Releases selecting `stable-mac-arm64-standing-policy` version 1 SHALL use legal 
 - **AND** manifest/object digests, immutable key paths, approved predecessor, original accepted App/DMG receipts and fresh package/media/Apple/CDN verification SHALL remain strongly bound before promotion
 - **AND** no hard-coded latest-version allowlist SHALL prevent explicitly selected `1.2.36`; wrong paths, uncommitted/mismatched candidates or absent policy SHALL stop before authentication or remote effects
 
+#### Scenario: Resume exact macOS ARM64 Stable 1.2.46 from the new bucket
+- **WHEN** the existing Qiniu Desktop Release workflow is dispatched from `dev` in `promotion-only` mode for the committed 1.2.46 candidate and the standing policy is explicitly selected
+- **THEN** continuation SHALL bind the candidate to the reviewed source commit, digests of all five already uploaded objects and the approved 1.2.45 predecessor, with no rebuild, immutable upload or bootstrap
+- **AND** it SHALL restore and verify package trust and the full immutable CDN bytes on `downloads.jugglework.cn`, use the `jugglework` bucket and the existing `qiniu-desktop-release-stable-mac` concurrency group with cancellation disabled, and retain every existing new-origin lock, predecessor/race, CDN refresh, mutable read-back and evidence gate
+- **AND** verification-only SHALL stop before any lock or write, and historical continuation SHALL remain read-only
+
 ### Requirement: Versioned desktop release objects are immutable
 Every published desktop version SHALL have an immutable version directory under `jugglework/releases/v<version>/`, and the release process MUST refuse to overwrite an existing versioned object.
 

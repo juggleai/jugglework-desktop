@@ -1,0 +1,116 @@
+{
+  "schema": "com.juggleai.jugglework.promotion-candidate",
+  "schemaVersion": 1,
+  "sourceCommit": "580dc0bdcd11203e14a1610c87202f9689368001",
+  "expectedPreviousChannelDigest": "5524c0731ee9a0a44f903335a9f3e7007345f62fe5c9a6e77507fa2c603a1470",
+  "releasePolicy": {
+    "scope": "stable-mac-arm64-standing-policy",
+    "policyVersion": 1,
+    "minVersion": "1.2.35",
+    "currentCoordinates": {
+      "version": "1.2.46",
+      "channel": "stable",
+      "platform": "mac",
+      "architecture": "arm64",
+      "commit": "580dc0bdcd11203e14a1610c87202f9689368001",
+      "immutableManifestDigest": "c793c0a7ea39a5b7afb751f64b6161252cad11583e0b45f1c4d254600918d12a",
+      "mutableManifestKey": "jugglework/releases/stable/mac/latest-mac.yml"
+    },
+    "reasons": {
+      "canary": "User standing authorization: skip the unattempted real installed-client upgrade canary for this release.",
+      "mutableCacheControl": "User standing authorization: skip only mutable Cache-Control metadata mutation and required-value validation."
+    }
+  },
+  "receipts": {
+    "app": {"schema":"com.juggleai.jugglework.macos-notarization-receipt","schemaVersion":1,"producer":"electron-after-sign","version":"1.2.46","bundleIdentifier":"com.juggleai.jugglework","submissionId":"2cd69bea-107c-4463-bd93-82fb7ceb375f","status":"accepted","staple":"validated","createdAt":"2026-12-15T11:45:42.346Z"},
+    "dmg": {"schema":"com.juggleai.jugglework.macos-dmg-notarization-receipt","schemaVersion":1,"producer":"finalize-macos-artifacts","version":"1.2.46","architecture":"arm64","artifactName":"jugglework-mac-arm64-1.2.46.dmg","teamIdentifier":"H7PDHSK3C7","submissionId":"f39b807c-5824-4ee1-8e65-adaae5cbb344","status":"accepted","staple":"validated","gatekeeper":"accepted","createdAt":"2026-12-15T11:50:19.994Z"}
+  },
+  "evidence": {
+    "schema": "com.juggleai.jugglework.qiniu-release-evidence",
+    "schemaVersion": 2,
+    "version": "1.2.46",
+    "commit": "580dc0bdcd11203e14a1610c87202f9689368001",
+    "platform": "mac",
+    "architectures": ["arm64"],
+    "channel": "stable",
+    "artifacts": [
+      {"name":"jugglework-mac-arm64-1.2.46.zip","key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip","size":480574469,"sha256":"5b35c6e5e52cef83f38071efd9aeae627adc29d38a2808eb97e5fea26e5c64e1","sha512":"jlotC0NPsi8UwV+OAEcdKQWJ94yXWEhTbwmiol1Aa3gPpyRj9SKV7sf7FoEr8cy356hkXnOgckfZQ7SzLtvwfw==","etag":"lkqsuHe0kT_ZIaR66Di7olK2NjGP","mime":"application/zip"},
+      {"name":"jugglework-mac-arm64-1.2.46.dmg","key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg","size":484490566,"sha256":"31c070bb43e0667c6778e09db55154fd3f0b5c101501a0ff5d7d30d4e9bd63bc","sha512":"zTcErzh1Cvt/zChSrBUaDdGXcBGNCvqWavQVhLWs97Oy4MC8S/ASxty0tkcdd86EPaLmyBMfS6fG8nFBk5g/GA==","etag":"ltKStgCY2NgMlRXIYOQ-RFERVgR6","mime":"application/x-apple-diskimage"},
+      {"name":"jugglework-mac-arm64-1.2.46.zip.blockmap","key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip.blockmap","size":505688,"sha256":"8470afdb30629c31e2014135349357944962ffb1f9bb2b55c817f7220d580c5c","sha512":"rxmojwChMv6dpp7B9nauxpGf8LhQKTv1ulmx8z7TADx09G25qMJAF872gcd6T0ljoWuVUCuwlzMJX7IIJXjt8w==","etag":"FlQ5PRaY7osSSj25sUcZDsUnJv2k","mime":"application/octet-stream"},
+      {"name":"jugglework-mac-arm64-1.2.46.dmg.blockmap","key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg.blockmap","size":503442,"sha256":"bd95c988906065b5d30aa1a030cfad37bfb6199f66f1bf90b73e092b71110cf4","sha512":"ajGMsW8wdh1nC0XwLdfMJMjq1iLmkZYd/HkX7Hed/k9vNSHVzr1NjC5uYjFcd/lHjIQ5t3hPh1+ekRvgSmyqwg==","etag":"FgmCPyoZyAw12kRB3Swas8U1J4kh","mime":"application/octet-stream"}
+    ],
+    "manifest": {"key":"jugglework/releases/v1.2.46/mac/latest-mac.yml","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/latest-mac.yml","sha256":"c793c0a7ea39a5b7afb751f64b6161252cad11583e0b45f1c4d254600918d12a","sha512":"Ii//XQ5d94NxJS6inN3i2XgzMi0nTbCNw8vGc4QMPUko1aMCvxbqFYWVBKqwvshbc7CFp+erotY8VvgWpEBjzQ==","size":706,"etag":"FvqD-pvTXniDUTqZCt5V86gDMFLe","mime":"text/yaml"},
+    "localVerification": {
+      "schema": "com.juggleai.jugglework.macos-local-verification",
+      "schemaVersion": 1,
+      "producer": "verify-packaged-macos",
+      "version": "1.2.46",
+      "platform": "mac",
+      "architectures": ["arm64"],
+      "verifiedAt": "2026-12-15T11:51:17.244Z",
+      "releaseState": "release",
+      "credentialState": "available",
+      "identity": {"bundleIdentifier":"com.juggleai.jugglework","teamIdentifier":"H7PDHSK3C7"},
+      "codesign": {"status":"accepted","deep":true,"strict":true},
+      "hardenedRuntime": {"status":"enabled"},
+      "notarization": {"status":"accepted","submissionId":"2cd69bea-107c-4463-bd93-82fb7ceb375f"},
+      "staple": {"status":"validated"},
+      "gatekeeper": {"status":"accepted"},
+      "dmg": {
+        "signature": {"status":"accepted","teamIdentifier":"H7PDHSK3C7"},
+        "notarization": {"status":"accepted","submissionId":"f39b807c-5824-4ee1-8e65-adaae5cbb344"},
+        "staple": {"status":"validated"},
+        "gatekeeper": {"status":"accepted"},
+        "image": {"status":"verified"}
+      },
+      "artifacts": [
+        {"name":"jugglework-mac-arm64-1.2.46.zip","size":480574469,"sha256":"5b35c6e5e52cef83f38071efd9aeae627adc29d38a2808eb97e5fea26e5c64e1","sha512":"jlotC0NPsi8UwV+OAEcdKQWJ94yXWEhTbwmiol1Aa3gPpyRj9SKV7sf7FoEr8cy356hkXnOgckfZQ7SzLtvwfw==","etag":"lkqsuHe0kT_ZIaR66Di7olK2NjGP","mime":"application/zip"},
+        {"name":"jugglework-mac-arm64-1.2.46.dmg","size":484490566,"sha256":"31c070bb43e0667c6778e09db55154fd3f0b5c101501a0ff5d7d30d4e9bd63bc","sha512":"zTcErzh1Cvt/zChSrBUaDdGXcBGNCvqWavQVhLWs97Oy4MC8S/ASxty0tkcdd86EPaLmyBMfS6fG8nFBk5g/GA==","etag":"ltKStgCY2NgMlRXIYOQ-RFERVgR6","mime":"application/x-apple-diskimage"},
+        {"name":"jugglework-mac-arm64-1.2.46.zip.blockmap","size":505688,"sha256":"8470afdb30629c31e2014135349357944962ffb1f9bb2b55c817f7220d580c5c","sha512":"rxmojwChMv6dpp7B9nauxpGf8LhQKTv1ulmx8z7TADx09G25qMJAF872gcd6T0ljoWuVUCuwlzMJX7IIJXjt8w==","etag":"FlQ5PRaY7osSSj25sUcZDsUnJv2k","mime":"application/octet-stream"},
+        {"name":"jugglework-mac-arm64-1.2.46.dmg.blockmap","size":503442,"sha256":"bd95c988906065b5d30aa1a030cfad37bfb6199f66f1bf90b73e092b71110cf4","sha512":"ajGMsW8wdh1nC0XwLdfMJMjq1iLmkZYd/HkX7Hed/k9vNSHVzr1NjC5uYjFcd/lHjIQ5t3hPh1+ekRvgSmyqwg==","etag":"FgmCPyoZyAw12kRB3Swas8U1J4kh","mime":"application/octet-stream"}
+      ],
+      "manifest": {"name":"qiniu-v1.2.46-latest-mac.yml","size":706,"sha256":"c793c0a7ea39a5b7afb751f64b6161252cad11583e0b45f1c4d254600918d12a","sha512":"Ii//XQ5d94NxJS6inN3i2XgzMi0nTbCNw8vGc4QMPUko1aMCvxbqFYWVBKqwvshbc7CFp+erotY8VvgWpEBjzQ==","etag":"FvqD-pvTXniDUTqZCt5V86gDMFLe","mime":"text/yaml"},
+      "packagedUpdater": {
+        "app": {"provider":"generic","url":"https://downloads.jugglework.cn/jugglework/releases/stable/mac","monotonic":true},
+        "zip": {"provider":"generic","url":"https://downloads.jugglework.cn/jugglework/releases/stable/mac","monotonic":true},
+        "dmg": {"provider":"generic","url":"https://downloads.jugglework.cn/jugglework/releases/stable/mac","monotonic":true}
+      }
+    },
+    "canary": null,
+    "workflow": {
+      "local": {"status":"verified","verifiedAt":"2026-12-15T11:51:17.244Z"},
+      "immutable": {
+        "status": "verified",
+        "qiniuChecks": [
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip","size":480574469,"etag":"lkqsuHe0kT_ZIaR66Di7olK2NjGP","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg","size":484490566,"etag":"ltKStgCY2NgMlRXIYOQ-RFERVgR6","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip.blockmap","size":505688,"etag":"FlQ5PRaY7osSSj25sUcZDsUnJv2k","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg.blockmap","size":503442,"etag":"FgmCPyoZyAw12kRB3Swas8U1J4kh","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/latest-mac.yml","size":706,"etag":"FvqD-pvTXniDUTqZCt5V86gDMFLe","verified":true}
+        ],
+        "verifiedAt": "2026-12-15T12:21:03.416Z"
+      },
+      "cdn": {
+        "status": "verified",
+        "qiniuChecks": [
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip","size":480574469,"etag":"lkqsuHe0kT_ZIaR66Di7olK2NjGP","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg","size":484490566,"etag":"ltKStgCY2NgMlRXIYOQ-RFERVgR6","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip.blockmap","size":505688,"etag":"FlQ5PRaY7osSSj25sUcZDsUnJv2k","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg.blockmap","size":503442,"etag":"FgmCPyoZyAw12kRB3Swas8U1J4kh","verified":true},
+          {"key":"jugglework/releases/v1.2.46/mac/latest-mac.yml","size":706,"etag":"FvqD-pvTXniDUTqZCt5V86gDMFLe","verified":true}
+        ],
+        "cdnChecks": [
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip","https":true,"mime":"application/zip","contentLength":480574469,"range":true,"size":480574469,"sha256":"5b35c6e5e52cef83f38071efd9aeae627adc29d38a2808eb97e5fea26e5c64e1","sha512":"jlotC0NPsi8UwV+OAEcdKQWJ94yXWEhTbwmiol1Aa3gPpyRj9SKV7sf7FoEr8cy356hkXnOgckfZQ7SzLtvwfw==","checkedAt":"2026-12-15T12:22:00.677Z","cacheControl":"public, max-age=31536000"},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg","https":true,"mime":"application/x-apple-diskimage","contentLength":484490566,"range":true,"size":484490566,"sha256":"31c070bb43e0667c6778e09db55154fd3f0b5c101501a0ff5d7d30d4e9bd63bc","sha512":"zTcErzh1Cvt/zChSrBUaDdGXcBGNCvqWavQVhLWs97Oy4MC8S/ASxty0tkcdd86EPaLmyBMfS6fG8nFBk5g/GA==","checkedAt":"2026-12-15T12:22:50.511Z","cacheControl":"public, max-age=31536000"},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip.blockmap","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.zip.blockmap","https":true,"mime":"application/octet-stream","contentLength":505688,"range":true,"size":505688,"sha256":"8470afdb30629c31e2014135349357944962ffb1f9bb2b55c817f7220d580c5c","sha512":"rxmojwChMv6dpp7B9nauxpGf8LhQKTv1ulmx8z7TADx09G25qMJAF872gcd6T0ljoWuVUCuwlzMJX7IIJXjt8w==","checkedAt":"2026-12-15T12:22:51.273Z","cacheControl":"public, max-age=31536000"},
+          {"key":"jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg.blockmap","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/arm64/jugglework-mac-arm64-1.2.46.dmg.blockmap","https":true,"mime":"application/octet-stream","contentLength":503442,"range":true,"size":503442,"sha256":"bd95c988906065b5d30aa1a030cfad37bfb6199f66f1bf90b73e092b71110cf4","sha512":"ajGMsW8wdh1nC0XwLdfMJMjq1iLmkZYd/HkX7Hed/k9vNSHVzr1NjC5uYjFcd/lHjIQ5t3hPh1+ekRvgSmyqwg==","checkedAt":"2026-12-15T12:22:52.332Z","cacheControl":"public, max-age=31536000"},
+          {"key":"jugglework/releases/v1.2.46/mac/latest-mac.yml","url":"https://downloads.jugglework.cn/jugglework/releases/v1.2.46/mac/latest-mac.yml","https":true,"mime":"text/yaml","contentLength":706,"range":true,"size":706,"sha256":"c793c0a7ea39a5b7afb751f64b6161252cad11583e0b45f1c4d254600918d12a","sha512":"Ii//XQ5d94NxJS6inN3i2XgzMi0nTbCNw8vGc4QMPUko1aMCvxbqFYWVBKqwvshbc7CFp+erotY8VvgWpEBjzQ==","checkedAt":"2026-12-15T12:22:52.895Z","cacheControl":"public, max-age=31536000"}
+        ],
+        "verifiedAt": "2026-12-15T12:22:52.897Z"
+      },
+      "promotion": null
+    },
+    "den": {"publishedVersionReadBack":"","latestVersionReadBack":""},
+    "timestamps": {"createdAt":"2026-12-15T11:51:34.756Z","updatedAt":"2026-12-15T12:22:52.897Z"}
+  }
+}
