@@ -1,0 +1,103 @@
+import { afterAll, beforeEach, expect, mock, test } from "bun:test";
+import * as React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+
+class Rect {
+  constructor(public left: number, public top: number, public width: number, public height: number) {}
+  get right() { return this.left + this.width; }
+  get bottom() { return this.top + this.height; }
+}
+class Observer { observe() {} disconnect() {} }
+const globals = {
+  IS_REACT_ACT_ENVIRONMENT: true,
+  window: new EventTarget(),
+  document: Object.assign(new EventTarget(), { body: {}, documentElement: { lang: "en" }, querySelectorAll: () => [] }),
+  DOMRect: Rect, ResizeObserver: Observer, MutationObserver: Observer,
+};
+const saved = Object.keys(globals).map(key => [key, Reflect.get(globalThis, key)] as const);
+Object.assign(globalThis, globals);
+afterAll(() => {
+  for (const [key, value] of saved) {
+    if (value === undefined) Reflect.deleteProperty(globalThis, key);
+    else Reflect.set(globalThis, key, value);
+  }
+});
+
+const calls: any[][] = [];
+let waitForOpen: Promise<void> | undefined;
+const desktop = { ...await import("../src/app/lib/desktop") };
+mock.module("../src/react-app/shell/jugglegameCover", () => ({ juggleGameCover: () => undefined }));
+mock.module("../src/app/lib/desktop", () => ({
+  ...desktop,
+  async juggleGameOpen(id: string, lease: string) {
+    calls.push(["workspace", lease, id]);
+    await waitForOpen;
+    return { gameWorkspaceId: id, projects: [] };
+  },
+  async juggleGameAction(lease: string, action: any) {
+    calls.push([action.kind, lease, action]);
+    if (action.kind === "export") return { canceled: true };
+    if (action.kind === "validate") return { issues: [{ message: "missing asset" }] };
+    return { project: { id: action.id, title: action.id, revision: "rev1" } };
+  },
+  async juggleGameLayout(lease: string, bounds: unknown) { calls.push(["layout", lease, bounds]); },
+  async juggleGameClose(lease: string) { calls.push(["close", lease]); },
+}));
+afterAll(() => { mock.module("../src/app/lib/desktop", () => desktop); });
+const { SessionGamePanel, sessionGameProjectId } = await import("../src/react-app/domains/session/chat/session-game-panel");
+const { t } = await import("../src/i18n");
+beforeEach(() => { calls.length = 0; waitForOpen = undefined; });
+
+const panel = (id: string) => <SessionGamePanel workspaceId={`workspace-${id}`} projectId={id} onClose={() => {}} />;
+async function mount(id: string) {
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(panel(id), { createNodeMock: () => ({ getBoundingClientRect: () => new Rect(20, 60, 500, 600) }) });
+  });
+  return tree;
+}
+async function click(tree: ReactTestRenderer, label: string) {
+  const button = tree.root.findAllByType("button").find(b => b.props["aria-label"] === label || b.children.includes(label));
+  await act(async () => { button!.props.onClick(); });
+}
+
+test("only local game metadata with a project id enables the panel", () => {
+  const game = { workspaceType: "local", projectType: "game", gameProjectId: "g" };
+  expect(sessionGameProjectId(game)).toBe("g");
+  expect(sessionGameProjectId({ ...game, workspaceType: "remote" })).toBeUndefined();
+  expect(sessionGameProjectId({ ...game, projectType: undefined })).toBeUndefined();
+  expect(sessionGameProjectId({ ...game, gameProjectId: " " })).toBeUndefined();
+});
+
+test("workspace and project are opened in order; refresh and unmount release their own lease", async () => {
+  const tree = await mount("alpha");
+  const lease = calls[0][1];
+  expect(calls).toEqual([["workspace", lease, "workspace-alpha"], ["open", lease, { kind: "open", id: "alpha" }],
+    ["layout", lease, { x: 20, y: 60, width: 500, height: 600 }]]);
+  await click(tree, t("jugglegame.device_portrait"));
+  expect(calls.at(-1)![2].height).toBeGreaterThan(calls.at(-1)![2].width);
+  await click(tree, t("jugglegame.device_landscape"));
+  expect(calls.at(-1)![2].height).toBeLessThan(calls.at(-1)![2].width);
+  await click(tree, t("jugglegame.refresh"));
+  const second = calls.at(-1)![1];
+  expect(second).not.toBe(lease);
+  expect(calls).toContainEqual(["close", lease]);
+  await click(tree, t("jugglegame.validate"));
+  expect(tree.root.findByProps({ role: "status" }).children).toContain("missing asset");
+  await click(tree, t("jugglegame.export_playable"));
+  expect(calls.at(-1)).toEqual(["export", second, { kind: "export", id: "alpha", revision: "rev1", format: "playable", confirmExternal: false }]);
+  await act(async () => tree.unmount());
+  expect(calls.slice(-2)).toEqual([["layout", second, null], ["close", second]]);
+});
+
+test("a delayed workspace open cannot replace the next project", async () => {
+  let resolve!: () => void;
+  waitForOpen = new Promise<void>(done => { resolve = done; });
+  const tree = await mount("old");
+  waitForOpen = undefined;
+  await act(async () => tree.update(panel("new")));
+  await act(async () => resolve());
+  expect(calls[1]).toEqual(["close", calls[0][1]]);
+  expect(calls.filter(([kind]) => kind === "open").map(call => call[2].id)).toEqual(["new"]);
+  await act(async () => tree.unmount());
+});

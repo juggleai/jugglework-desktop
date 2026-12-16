@@ -59,6 +59,8 @@ type SessionGroupSyncStatus = {
 };
 
 type SessionManagementState = {
+  /** Kept with the imported settings so clearing a pin/archive survives reloads. */
+  gameImports?: Record<string, { sessions: string[]; archived: Record<string, number> }>;
   pinnedIds: string[];
   orderByWorkspace: Record<string, string[]>;
   groupsByWorkspace: Record<string, WorkspaceGroupState>;

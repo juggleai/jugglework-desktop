@@ -8,6 +8,7 @@ import type { CloudMcpSubmitReadiness } from "../../connections/use-cloud-mcp-su
 import type { CloudMcpSubmissionResult } from "../../connections/cloud-mcp-submit-readiness";
 import { compactSession, isCompactSessionCommand, shellInSession } from "@/app/lib/opencode-session";
 import { isNewSessionCommand } from "../surface/composer/slash-command";
+import { needsCloudPreflight } from "../surface/composer/capability-tags";
 import { officeSubmissionFromDraft } from "../surface/composer/office-selection-draft";
 import { useComposerStateStore } from "../surface/composer-state-store";
 import { mergeImageGenerationSystemContext } from "../surface/composer/image-generation";
@@ -98,7 +99,7 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
     const canDispatch = () => input.isCurrent() && input.validateGeneration()
       && (!usesManagedModel || managedProviderConfirmationCurrent(scopeEpoch));
     return await input.cloudSubmit({
-      skipGate: !draft.parts.some((part) => part.type === "capability" && ["cloud-skill", "cloud-mcp", "extension"].includes(part.kind)),
+      skipGate: !draft.parts.some((part) => part.type === "capability" && needsCloudPreflight(part.kind, part.name)),
       sessionId, providerModel: model ? { provider: model.providerID, model: model.modelID } : undefined,
       validateBeforeSend: canDispatch,
       send: async () => {

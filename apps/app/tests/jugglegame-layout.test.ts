@@ -26,6 +26,8 @@ describe("workshop shell", () => {
     expect(source).toContain('data-testid="jugglegame-statusbar"');
     expect(sidebar()).toContain('data-testid="jugglegame-library"');
     expect(sidebar()).not.toContain("jugglegame.my_games");
+    expect(sidebar()).not.toContain("workspaceSessionGroups");
+    expect(source).toContain("shell.openGameSession(target, sessionId)");
     expect(sidebar()).not.toContain("jugglegame-project-");
     expect(sidebar()).not.toContain("jugglegame-template-");
   });
@@ -84,8 +86,8 @@ describe("workshop wording", () => {
     expect(sidebar()).toContain('t("jugglegame.library")');
     expect(page()).toContain('t("jugglegame.panel")');
     expect(sidebar()).toContain('t("navigation.jugglegame")');
-    expect(sidebar()).not.toContain('Gamepad2');
-    expect(sidebar()).toContain('<AppSidebar previewTaskScope="local" embeddedList=');
+    expect(sidebar()).not.toContain('<AppSidebar');
+    expect(sidebar().match(/<button\b/g)).toHaveLength(1);
     expect(sidebar()).not.toContain('function sessionRow');
     expect(sidebar()).toContain('t("jugglegame.catalog")');
     expect(sidebar()).not.toContain('t("jugglegame.templates")');

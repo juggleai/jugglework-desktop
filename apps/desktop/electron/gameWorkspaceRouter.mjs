@@ -1,26 +1,64 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+
+export async function indexedGames(userData) {
+  const dir = path.join(userData, 'game-workspace-index');
+  const games = [];
+  for (const item of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!item.isFile() || !/^[a-f0-9]{64}\.json$/.test(item.name)) continue;
+    const file = path.join(dir, item.name);
+    const entries = await readFile(file, 'utf8').then(JSON.parse).catch(() => null);
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const { root, workspaceId, project } = entry ?? {};
+      if (typeof root !== 'string' || !path.isAbsolute(root) || typeof workspaceId !== 'string' ||
+          typeof project?.id !== 'string' || !project.id ||
+          path.dirname(root) === path.join(userData, 'game-workspaces')) continue;
+      games.push({ root, workspaceId, gameProjectId: project.id, file });
+    }
+  }
+  return games;
+}
 
 // The renderer can choose a project ID, never a workspace path. Keep the directory
 // index outside the game trees so editing a game cannot grant access to another root.
-export function createGameWorkspaceRouter({ runtime, ensure, indexRoot, chooseDirectory, templateCache = () => null }) {
+export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot, chooseDirectory, templateCache = () => null }) {
   let current;
   function check(ctx) {
     if (!ctx || ctx !== current) throw new Error('游戏工坊已切换');
   }
-  async function open(source, home, lease) {
-    const file = path.join(indexRoot(), createHash('sha256').update(source).digest('hex') + '.json');
+  async function open(source, home, lease, direct) {
+    const file = direct?.file ?? path.join(indexRoot(), createHash('sha256').update(source).digest('hex') + '.json');
     const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [] };
+    if (direct) {
+      if (await realpath(direct.path) !== direct.path) throw new Error('游戏目录已变更');
+      check(ctx);
+      ctx.direct = direct;
+    }
     const result = await runtime.open(home, lease);
     check(ctx);
     ctx.homeProjects = result.projects;
     const saved = await readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return '[]'; throw e; });
     check(ctx);
     for (const entry of JSON.parse(saved)) ctx.records.set(entry.project.id, entry);
+    if (direct) {
+      const project = result.projects.find(p => p.id === direct.gameProjectId);
+      if (!project) throw new Error('找不到游戏项目');
+      ctx.homeProjects = [];
+      updateRecord(ctx, project, direct.path, home);
+    }
     return { ...result, projects: list(ctx), gameWorkspaceId: home };
   }
-  const list = ctx => [...Array.from(ctx.records.values(), entry => ({ ...entry.project, workspacePath: entry.root, gameWorkspaceId: entry.workspaceId })).reverse(), ...ctx.homeProjects];
+  function updateRecord(ctx, project, root, workspaceId) {
+    const old = ctx.records.get(project.id)?.project;
+    project.sessionIds = [...new Set([...(old?.sessionIds ?? []), old?.sessionId, project.sessionId].filter(Boolean))];
+    project.workspacePath = root;
+    project.gameWorkspaceId = workspaceId;
+    ctx.records.set(project.id, { root, project, workspaceId });
+  }
+  const list = ctx => [...Array.from(ctx.records.values(), entry => ({ ...entry.project, workspacePath: entry.root, gameWorkspaceId: entry.workspaceId }))
+    .filter(p => !ctx.direct || p.id === ctx.direct.gameProjectId || ctx.created?.has(p.id)).reverse(), ...ctx.homeProjects];
   async function persist(ctx) {
     await mkdir(indexRoot(), { recursive: true });
     const temp = ctx.file + '.' + randomUUID();
@@ -48,12 +86,14 @@ export function createGameWorkspaceRouter({ runtime, ensure, indexRoot, chooseDi
       let root;
       let target = ctx.active;
       const creating = input.kind === 'create-workspace';
+      if (ctx.direct && input.id && input.kind !== 'open' && ctx.records.get(input.id)?.workspaceId !== ctx.active) throw new Error('找不到游戏项目');
       if (creating) {
         action = input.draft;
         if (!['create', 'remix'].includes(action.kind) || !/^[a-z0-9-]+$/.test(action.templateId ?? '')) throw new Error('无效的游戏模板');
         root = await chooseDirectory(action.templateId);
         if (!root) return { canceled: true };
       } else if (input.kind === 'open') {
+        if (ctx.direct && !list(ctx).some(p => p.id === input.id)) throw new Error('找不到游戏项目');
         root = ctx.records.get(input.id)?.root;
         if (!root && !ctx.homeProjects.some(p => p.id === input.id)) throw new Error('找不到游戏项目');
         target = ctx.home;
@@ -69,7 +109,8 @@ export function createGameWorkspaceRouter({ runtime, ensure, indexRoot, chooseDi
       if (root) {
         if (await realpath(root) !== root) throw new Error('游戏目录已变更');
         check(ctx);
-        target = await ensure(ctx.source, root);
+        target = ctx.direct && input.id === ctx.direct.gameProjectId && !creating
+          ? ctx.home : await ensure(ctx.source, root, creating ? undefined : input.id);
       }
       check(ctx);
       if (target !== ctx.active) {
@@ -81,17 +122,15 @@ export function createGameWorkspaceRouter({ runtime, ensure, indexRoot, chooseDi
       check(ctx);
       if (result.project) {
         const project = result.project;
-        if (target === ctx.home) ctx.homeProjects = result.projects ?? ctx.homeProjects;
+        if (target === ctx.home && !ctx.direct) ctx.homeProjects = result.projects ?? ctx.homeProjects;
         else {
           root ??= ctx.records.get(project.id)?.root;
           if (!root) throw new Error('找不到游戏工作区');
-          const old = ctx.records.get(project.id)?.project;
-          const sessionIds = new Set([...(old?.sessionIds ?? []), old?.sessionId, project.sessionId].filter(Boolean));
-          project.sessionIds = [...sessionIds];
-          project.workspacePath = root;
-          project.gameWorkspaceId = target;
-          ctx.records.set(project.id, { root, project, workspaceId: target });
+          updateRecord(ctx, project, root, target);
+          if (creating && ctx.direct) (ctx.created ??= new Set()).add(project.id);
           await persist(ctx);
+          if (creating) await publish?.({ workspaceId: target, root, gameProjectId: project.id });
+          check(ctx);
         }
         return { ...result, projects: list(ctx), gameWorkspaceId: target, workspaceRoot: root };
       }

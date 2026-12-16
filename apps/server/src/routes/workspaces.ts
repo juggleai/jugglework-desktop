@@ -195,6 +195,7 @@ function serializeWorkspaceConfigEntry(workspace: WorkspaceInfo): Record<string,
     preset: workspace.preset,
     workspaceType: workspace.workspaceType,
     ...(workspace.hidden ? { hidden: true } : {}),
+    ...(workspace.projectType === "game" ? { projectType: "game", gameProjectId: workspace.gameProjectId } : {}),
     ...(workspace.fileAssistantManaged ? { fileAssistantManaged: true } : {}),
     ...(workspace.remoteType ? { remoteType: workspace.remoteType } : {}),
     ...(!isLocalWorkspace && workspace.baseUrl ? { baseUrl: workspace.baseUrl } : {}),
@@ -244,6 +245,27 @@ export async function persistServerWorkspaceState(config: ServerConfig): Promise
   }
 }
 
+export type IndexedGame = { workspaceId: string; root: string; gameProjectId: string };
+
+// Only the embedded host supplies these bindings, never a request body or a
+// workspace-owned file. Do not recreate forgotten registrations from the index.
+export async function publishGameWorkspaces(config: ServerConfig, games: IndexedGame[]) {
+  if (config.readOnly || !games.length) return;
+  const changes = new Map<WorkspaceInfo, WorkspaceInfo>();
+  for (const game of games) {
+    const entry = config.workspaces.find(item => item.id === game.workspaceId);
+    if (!entry?.hidden || entry.fileAssistantManaged || entry.workspaceType !== "local" ||
+        entry.path !== game.root || !game.gameProjectId) continue;
+    const next = { ...entry, projectType: "game" as const, gameProjectId: game.gameProjectId };
+    delete next.hidden;
+    changes.set(entry, next);
+  }
+  if (!changes.size) return;
+  const workspaces = config.workspaces.map(entry => changes.get(entry) ?? entry);
+  await persistServerWorkspaceState({ ...config, workspaces });
+  config.workspaces = config.workspaces.map(entry => changes.get(entry) ?? entry);
+}
+
 export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions): void {
   const {
     routes,
@@ -291,8 +313,19 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
 
     const workspacePath = resolve(folderPath);
     const workspaceId = workspaceIdForPath(workspacePath);
-    const gameWorkspace = body.purpose === "jugglegame";
-    const existing = config.workspaces.find(entry => entry.id === workspaceId);
+    const creatingGame = body.purpose === "jugglegame-project";
+    const gameWorkspace = creatingGame || body.purpose === "jugglegame";
+    const existing = config.workspaces.find(entry => entry.id === workspaceId ||
+      (entry.projectType === "game" && entry.path === workspacePath));
+    if (creatingGame && existing) throw new ApiError(409, "workspace_conflict", "Workspace already registered");
+    if (existing?.projectType === "game" && existing.path === workspacePath) {
+      if (gameWorkspace) {
+        if (body.gameProjectId !== existing.gameProjectId) throw new ApiError(409, "workspace_conflict", "Game project mismatch");
+        return jsonResponse({ workspaceId: existing.id });
+      }
+      return jsonResponse({ activeId: existing.id, workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace), persisted: true });
+    }
+    if (gameWorkspace && body.gameProjectId) throw new ApiError(409, "workspace_conflict", "Game workspace is no longer registered");
     if (gameWorkspace || existing?.hidden) {
       if (existing && (!gameWorkspace || !existing.hidden || (existing.name !== "JuggleGame" && existing.name !== basename(workspacePath)))) {
         throw new ApiError(409, "workspace_conflict", "Workspace already belongs to another surface");

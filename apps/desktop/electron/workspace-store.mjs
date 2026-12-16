@@ -819,6 +819,8 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
       workspaceType: input.workspaceType === "remote" ? "remote" : "local",
       ...(input.fileAssistantManaged === true ? { fileAssistantManaged: true } : {}),
       ...(input.hidden === true ? { hidden: true } : {}),
+      ...(input.workspaceType !== 'remote' && !input.hidden && input.projectType === 'game' && input.gameProjectId
+        ? { projectType: 'game', gameProjectId: input.gameProjectId } : {}),
       remoteType: input.remoteType ?? null,
       baseUrl: input.baseUrl ?? null,
       directory: input.directory ?? null,
@@ -1013,6 +1015,26 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
     return nextState;
   }
 
+  async function syncGameWorkspaces(entries) {
+    const games = entries.filter(w => w.projectType === 'game' && w.gameProjectId && !w.hidden && w.workspaceType === 'local');
+    if (!games.length) return;
+    const state = await readWorkspaceState();
+    let changed = false;
+    for (const { id, name, path, preset, gameProjectId } of games) {
+      const old = state.workspaces.find(w => w.id === id);
+      if (!old) {
+        state.workspaces.push(normalizeWorkspaceEntry({ id, name, path, preset, projectType: 'game', gameProjectId }));
+      } else {
+        if (old.path !== path || old.workspaceType === 'remote' || old.fileAssistantManaged ||
+            (!old.hidden && old.projectType === 'game' && old.gameProjectId === gameProjectId)) continue;
+        delete old.hidden;
+        Object.assign(old, { projectType: 'game', gameProjectId });
+      }
+      changed = true;
+    }
+    if (changed) await writeWorkspaceState(state);
+  }
+
   async function mutateWorkspaceState(mutator) {
     const current = await readWorkspaceState();
     const next = await mutator({ ...current, workspaces: [...current.workspaces] });
@@ -1022,6 +1044,8 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
       ...workspace,
       ...(currentById.get(workspace.id)?.fileAssistantManaged === true ? { fileAssistantManaged: true } : {}),
       ...(currentById.get(workspace.id)?.hidden === true ? { hidden: true } : {}),
+      ...(currentById.get(workspace.id)?.projectType === 'game' && currentById.get(workspace.id).path === workspace.path
+        ? { projectType: 'game', gameProjectId: currentById.get(workspace.id).gameProjectId } : {}),
     }));
     return writeWorkspaceState(next);
   }
@@ -1340,6 +1364,7 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
     setDesktopBootstrapConfig,
     setRuntimeActiveWorkspace,
     setSelectedWorkspace,
+    syncGameWorkspaces,
     updateRemoteWorkspace,
     updateWorkspaceDisplayName,
     writeWorkspaceJuggleWorkConfig,

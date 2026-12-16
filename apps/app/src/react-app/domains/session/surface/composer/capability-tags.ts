@@ -9,6 +9,12 @@
 /** 能力标签的种类：本地技能、云端（未安装）技能、扩展、MCP 服务。 */
 export type ComposerCapabilityKind = "skill" | "cloud-skill" | "extension" | "mcp" | "cloud-mcp";
 
+/** JuggleGame runs through the local project service, not Cloud MCP. */
+export function needsCloudPreflight(kind: ComposerCapabilityKind, name: string) {
+  if (kind === "extension") return name.trim().toLowerCase() !== "jugglegame";
+  return kind === "cloud-skill" || kind === "cloud-mcp";
+}
+
 const CAPABILITY_KINDS: ComposerCapabilityKind[] = ["skill", "cloud-skill", "extension", "mcp", "cloud-mcp"];
 
 const CAPABILITY_TOKEN_RE = /^\[(cloud-skill|cloud-mcp|skill|extension|mcp) (.+)\]$/;

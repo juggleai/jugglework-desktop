@@ -8,6 +8,7 @@ import * as managedOpencodeModule from "./managed-opencode.js";
 import { juggleworkRuntimeConfigFilePath } from "./jugglework-runtime-config.js";
 import { writeRuntimeOpencodeConfig } from "./runtime-opencode-config-store.js";
 import * as serverModule from "./server.js";
+import * as runtimeDb from "./runtime-db.js";
 import type { ServerConfig } from "./types.js";
 
 const ENV_NAMES = [
@@ -139,6 +140,59 @@ async function logLines(path: string): Promise<string[]> {
 }
 
 describe("embedded server lifecycle", () => {
+  test.serial("游戏索引只迁移匹配的旧登记，新工程发布后立即可见且重启保留", async () => {
+    const fixture = await createFixture();
+    // The workspace config store caches connections for the process lifetime.
+    // Windows requires releasing those handles before removing this fixture.
+    const open = runtimeDb.openRuntimeSqliteDatabase;
+    const connections = new Set<runtimeDb.RuntimeSqliteDatabase>();
+    const spy = spyOn(runtimeDb, "openRuntimeSqliteDatabase").mockImplementation(async path => {
+      const db = await open(path);
+      const close = db.close;
+      connections.add(db);
+      db.close = () => { connections.delete(db); close(); };
+      return db;
+    });
+    try {
+      const root = join(fixture.root, "legacy");
+      const binding = { workspaceId: "original-id", root, gameProjectId: "project-1" };
+      const options = { ...managedOptions(fixture, "games"), workspaces: [], manageOpencode: false,
+        indexedGames: [binding, { ...binding, workspaceId: "review" }] };
+      await writeFile(options.configPath!, JSON.stringify({ workspaces: [
+        { id: "ordinary", path: join(fixture.root, "ordinary") },
+        { id: binding.workspaceId, path: root, name: "重命名的旧工程", hidden: true },
+        { id: "review", path: join(fixture.root, "review"), hidden: true },
+        { id: "home", name: "JuggleGame", path: join(fixture.root, "home-game"), hidden: true },
+      ] }));
+      const server = await startEmbeddedServer(options);
+      fixture.handles.push(server);
+      const headers = { Authorization: "Bearer server-token", "X-JuggleWork-Host-Token": "host-token", "Content-Type": "application/json" };
+      const list = async () => (await (await fetch(`${server.url}/workspaces`, { headers })).json() as { items: ServerConfig["workspaces"] }).items;
+      const before = await list();
+      expect(before.map(w => w.id)).toEqual(["ordinary", "original-id"]);
+      expect(before[0]).not.toHaveProperty("projectType");
+      expect(before[1]).toMatchObject({ path: root, projectType: "game", gameProjectId: "project-1", workspaceType: "local" });
+      const folderPath = join(fixture.root, "new-game");
+      const register = (purpose: string) => fetch(`${server.url}/workspaces/local`, { method: "POST", headers, body: JSON.stringify({ purpose, folderPath }) });
+      const created = await register("jugglegame-project");
+      expect(created.status).toBe(201);
+      const { workspaceId } = await created.json() as { workspaceId: string };
+      expect(await list()).toHaveLength(2);
+      await server.publishGameWorkspace({ workspaceId, root: folderPath, gameProjectId: "project-2" });
+      expect((await list())[2]).toMatchObject({ id: workspaceId, gameProjectId: "project-2" });
+      expect((await register("local")).ok).toBe(true);
+      await server.stop();
+      const restored = await startEmbeddedServer(options);
+      fixture.handles.push(restored);
+      expect(restored.config.workspaces.filter(w => w.hidden).map(w => w.id)).toEqual(["review", "home"]);
+      expect(restored.config.workspaces.filter(w => w.projectType === "game").map(w => w.gameProjectId)).toEqual(["project-1", "project-2"]);
+    } finally {
+      spy.mockRestore();
+      for (const handle of fixture.handles) await handle.stop();
+      for (const db of connections) db.close();
+      await fixture.restore();
+    }
+  });
   test.serial("零用户工作区使用文件助手默认目录启动受管引擎", async () => {
     const fixture = await createFixture();
     try {

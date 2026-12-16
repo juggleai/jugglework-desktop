@@ -17,6 +17,7 @@ export type SidebarSection = {
 };
 
 type SidebarSectionsState = {
+  importedGameSectionIds?: string[];
   sortMode: ChatSortMode;
   sections: SidebarSection[];
   /** Order of top-level sidebar groups: pinned, projects, recent, and custom sections. */

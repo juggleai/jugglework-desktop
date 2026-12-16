@@ -2,7 +2,9 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
-import { ArrowLeft, ArrowRight, Cloud, Columns2, Folders, Globe, Mic2, PanelLeftIcon, Settings2, Terminal, TextSearch, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Cloud, Columns2, Folders, Globe, Mic2, PanelLeftIcon, Play, Settings2, Terminal, TextSearch, X, Zap } from "lucide-react";
+import { SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
+import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 
 import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
@@ -404,6 +406,14 @@ export function SessionPage(props: SessionPageProps) {
   const extensionsRailActive = activeSidePanel === "extensions";
   const voiceRailActive = activeSidePanel === "voice";
   const isLocalWorkspace = props.selectedWorkspaceDisplay.workspaceType !== "remote";
+  const gameProjectId = !props.embedded && isLocalWorkspace && isElectronRuntime()
+    ? sessionGameProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
+        ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
+    : undefined;
+  const gameKey = gameProjectId && JSON.stringify([props.selectedWorkspaceId, gameProjectId]);
+  const [collapsedGame, setCollapsedGame] = useState<string>();
+  const surfaceVisible = useSessionSurfaceVisible();
+  const gameOpen = surfaceVisible && !!gameKey && collapsedGame !== gameKey;
   const openFileInPanel = useFilesPanelStore((state) => state.openFile);
   const setFilesPanelFullscreen = useFilesPanelStore((state) => state.setFullscreen);
   const filesPanelFullscreen = useFilesPanelStore((state) => (
@@ -1248,6 +1258,13 @@ export function SessionPage(props: SessionPageProps) {
             showBadge={false}
           />
         ) : null}
+        {gameKey && (
+          <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl aria-pressed:bg-primary/10 aria-pressed:text-primary mac:titlebar-no-drag"
+            title={t("jugglegame.game_preview")} aria-label={t("jugglegame.game_preview")} aria-pressed={gameOpen}
+            onClick={() => setCollapsedGame(gameOpen ? gameKey : undefined)}>
+            <Play size={17} aria-hidden />
+          </Button>
+        )}
         <SessionWorkspaceLabel name={props.embedded ? undefined : workspaceName} root={props.selectedWorkspaceDisplay.workspaceType === "remote" ? undefined : props.selectedWorkspaceRoot} />
         {props.busyHint ? (
           <span className="hidden text-[12px] text-dls-secondary lg:inline">
@@ -1522,7 +1539,7 @@ export function SessionPage(props: SessionPageProps) {
             onLayoutChanged={sidePanelOpen ? commitBrowserPanelWidth : undefined}
             className="min-h-0 flex-1"
           >
-            <ResizablePanel minSize="360px" className="min-w-0">
+            <ResizablePanel minSize={gameOpen ? "30%" : "360px"} className="min-w-0">
               <main className="flex h-full min-w-0 flex-col overflow-hidden">
           <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1 overflow-hidden">
             <ResizablePanel minSize="180px" className="min-h-0">
@@ -1909,6 +1926,15 @@ export function SessionPage(props: SessionPageProps) {
 
               </main>
             </ResizablePanel>
+            {gameOpen && gameProjectId ? (
+              <>
+                <ResizableHandle withHandle />
+                <ResizablePanel id="session-game" defaultSize={sidePanelOpen ? "30%" : "45%"} minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
+                  <SessionGamePanel key={gameKey} workspaceId={props.selectedWorkspaceId} projectId={gameProjectId}
+                    onClose={() => setCollapsedGame(gameKey)} />
+                </ResizablePanel>
+              </>
+            ) : null}
               {sidePanelOpen ? (
               <>
                 <ResizableHandle withHandle className="hidden lg:flex" />

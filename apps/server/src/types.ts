@@ -21,6 +21,8 @@ export interface WorkspaceConfig {
   preset?: string;
   workspaceType?: WorkspaceType;
   hidden?: boolean;
+  projectType?: "game";
+  gameProjectId?: string;
   fileAssistantManaged?: boolean;
   remoteType?: RemoteType;
   baseUrl?: string;
@@ -44,6 +46,8 @@ export interface WorkspaceInfo {
   preset: string;
   workspaceType: WorkspaceType;
   hidden?: boolean;
+  projectType?: "game";
+  gameProjectId?: string;
   fileAssistantManaged?: boolean;
   remoteType?: RemoteType;
   baseUrl?: string;

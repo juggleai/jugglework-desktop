@@ -55,6 +55,8 @@ export function buildWorkspaceInfos(
       preset: workspace.preset?.trim() || (workspaceType === "remote" ? "remote" : "starter"),
       workspaceType,
       hidden: workspace.hidden,
+      ...(workspaceType === "local" && !workspace.hidden && workspace.projectType === "game" && workspace.gameProjectId?.trim()
+        ? { projectType: "game" as const, gameProjectId: workspace.gameProjectId } : {}),
       fileAssistantManaged: workspace.fileAssistantManaged,
       remoteType,
       baseUrl: workspace.baseUrl,

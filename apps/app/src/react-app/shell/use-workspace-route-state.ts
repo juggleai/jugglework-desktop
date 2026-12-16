@@ -594,6 +594,7 @@ export function useWorkspaceRouteState(input: UseWorkspaceRouteStateInput) {
       setBaseUrl(normalizedBaseUrl);
       setToken(resolvedToken);
       setHostToken(resolvedHostToken);
+      workspacesRef.current = nextWorkspaces;
       setWorkspaces(nextWorkspaces);
       const nextSessionsByWorkspaceId = Object.fromEntries(cachedEntries.map((entry) => [entry.workspaceId, entry.sessions]));
       sessionsByWorkspaceIdRef.current = nextSessionsByWorkspaceId;

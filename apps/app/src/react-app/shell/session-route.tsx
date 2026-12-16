@@ -1959,9 +1959,18 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   });
   const openTaskSearch = useCallback(() => setSessionSearchOpen(true), [setSessionSearchOpen]);
   const workspaceShellActions = useMemo(() => ({
+    refreshGames: async () => { await refreshRouteState(); },
+    openGameSession: openSessionForNavigation,
+    selectGameWorkspace: (id: string) => {
+      navigateToWorkspaceSession(id);
+      void activateWorkspaceForNavigation(id);
+    },
+    gameWorkspaces: () => workspacesRef.current.flatMap(w =>
+      w.workspaceType === "local" && !w.hidden && w.projectType === "game" && w.gameProjectId
+        ? [{ id: w.id, project: w.gameProjectId, title: w.displayNameResolved || w.name }] : []),
     openTaskSearch,
     openCreateWorkspace: handleOpenCreateWorkspace,
-  }), [handleOpenCreateWorkspace, openTaskSearch]);
+  }), [handleOpenCreateWorkspace, openTaskSearch, refreshRouteState, openSessionForNavigation, workspacesRef, navigateToWorkspaceSession, activateWorkspaceForNavigation]);
   useRegisterWorkspaceShellActions(workspaceShellActions);
   useReactRenderWatchdog("SessionRoute", {
     selectedSessionId,

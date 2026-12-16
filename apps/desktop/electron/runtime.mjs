@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 
 import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { createSandboxRuntime } from "./sandbox-runtime.mjs";
+import { indexedGames } from "./gameWorkspaceRouter.mjs";
 
 const __runtimeDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -645,7 +646,7 @@ export function resolveOfficeEngineResourceDirectory({ isPackaged, desktopRoot, 
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -1195,6 +1196,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       corsOrigins: ["*"],
       approvalMode: "auto",
       configPath: serverConfigPath,
+      indexedGames: await indexedGames(userDataDir),
       workspaces: workspacePaths,
       token: tokens.clientToken,
       hostToken: tokens.hostToken,
@@ -1209,6 +1211,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       modelsUrl: denModelsCatalogUrl(readDenBaseUrl?.()) ?? undefined,
     });
     inProcessServer = handle;
+    await syncGameWorkspaces?.(handle.config.workspaces);
     juggleworkServerState.managedOpencodeExecution = handle.managedOpencodeExecution ?? null;
     engineState.managedByServer = Boolean(handle.managedOpencode);
     engineState.managedPid = handle.managedOpencode?.pid ?? null;
@@ -1624,6 +1627,14 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     engineInstall,
     juggleworkServerInfo,
     managedServerAccess,
+    gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
+    async publishGameWorkspace(game) {
+      const handle = inProcessServer;
+      if (!handle) throw new Error('游戏工作区服务不可用');
+      await handle.publishGameWorkspace(game);
+      if (!handle.config.workspaces.some(w => w.id === game.workspaceId && w.gameProjectId === game.gameProjectId && !w.hidden)) throw new Error('游戏工作区登记失败');
+      await syncGameWorkspaces?.(handle.config.workspaces);
+    },
     hasActiveSessionRuns,
     listActiveSessionRuns,
     reconcileActiveSessionRuns,

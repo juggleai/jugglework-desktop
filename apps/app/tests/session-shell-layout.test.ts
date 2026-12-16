@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { compile } from "tailwindcss";
 
 const sessionPage = readFileSync(new URL("../src/react-app/domains/session/chat/session-page.tsx", import.meta.url), "utf8");
+const sessionHeading = readFileSync(new URL("../src/react-app/domains/session/chat/session-heading.tsx", import.meta.url), "utf8");
 const appSidebar = readFileSync(new URL("../src/react-app/domains/session/sidebar/app-sidebar.tsx", import.meta.url), "utf8");
 const appNavigationRail = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
 const workspaceAppRoute = readFileSync(new URL("../src/react-app/shell/workspace-app-route.tsx", import.meta.url), "utf8");
@@ -178,7 +179,8 @@ describe("desktop session shell layout", () => {
     expect(actions.split(" ")).toContain("gap-1.5");
     expect(actions.split(" ")).toContain("windows:max-md:gap-0");
     expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]"');
-    expect(sessionPage).toContain('inline-flex size-2.5 shrink-0 rounded-full windows:max-md:hidden');
+    expect(sessionPage).toContain('<SessionReadiness ');
+    expect(sessionHeading).toContain('inline-flex size-2.5 shrink-0 rounded-full windows:max-md:hidden');
     expect(sessionPage).toContain('sm:block windows:max-md:hidden" aria-hidden="true"');
     expect(sessionPage).toContain('className="windows:max-md:size-8 windows:max-md:px-0 mac:titlebar-no-drag"');
     expect(sessionPage).toContain('<span className="windows:max-md:hidden">{t("den.signin_button")}</span>');

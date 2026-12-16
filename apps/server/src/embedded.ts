@@ -20,12 +20,14 @@ import {
 } from "./server.js";
 import { ensureLocalWorkspaceFiles } from "./workspace-init.js";
 import { findManagedEngineWorkspace } from "./workspaces.js";
+import { publishGameWorkspaces, type IndexedGame } from "./routes/workspaces.js";
 import { ensureFileAssistantWorkspace } from "./office/file-assistant-workspace.js";
 import { keepJuggleWorkRuntimeConfigFileFresh, writeJuggleWorkRuntimeConfigFile } from "./jugglework-runtime-config.js";
 import { sweepLegacyOpenCodeConfig } from "./legacy-config-sweep.js";
 import type { ServerConfig, WorkspaceInfo } from "./types.js";
 
 export type EmbeddedServerOptions = CliArgs & {
+  indexedGames?: IndexedGame[];
   /** 文件助手默认目录，验收可使用隔离目录。 */
   fileAssistantRoot?: string;
   /** 桌面宿主显式传入随安装包交付的 SDK 目录，不从外部 App 查找。 */
@@ -50,6 +52,7 @@ export type EmbeddedServerOptions = CliArgs & {
 };
 
 export type EmbeddedServerHandle = {
+  publishGameWorkspace: (game: IndexedGame) => Promise<void>;
   /** Bound port the HTTP server is listening on. */
   port: number;
   /** Full base URL, e.g. http://127.0.0.1:48123 */
@@ -72,6 +75,7 @@ export type EmbeddedServerHandle = {
 
 export async function startEmbeddedServer(options: EmbeddedServerOptions): Promise<EmbeddedServerHandle> {
   const config = await resolveServerConfig(options);
+  await publishGameWorkspaces(config, options.indexedGames ?? []);
   config.managedRuntime = options.manageOpencode === true;
   config.trustedLegacyHostTokenHashes = [...new Set(
     (options.trustedLegacyHostTokenHashes ?? [])
@@ -255,6 +259,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
 
   return {
     port: server.port,
+    publishGameWorkspace: game => publishGameWorkspaces(config, [game]),
     url: `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`,
     config,
     managedOpencodeExecution: managedOpencode?.execution ?? null,

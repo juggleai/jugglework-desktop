@@ -21,6 +21,7 @@ import {
   Share2,
   Folder,
   FolderOpen,
+  Gamepad2,
   Tag,
   X,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import { LayoutGroup, LazyMotion, Reorder, domMax, m, useDragControls } from "mo
 
 import { getDisplaySessionTitle } from "../../../../app/lib/session-title";
 import type { WorkspaceInfo } from "../../../../app/lib/desktop";
+import { isLocalGame, migrateGameSessions, readGameLibraries, restoreGameArchive, withGameArchives } from "./game-session-migration";
 import { JuggleWorkDenHelpLink } from "../../workspace/jugglework-den-help-link";
 import { isRemoteWorkerUnreachableState } from "../../workspace/remote-workspace-diagnostics";
 import type { OpenCreateWorkspace } from "../../workspace/types";
@@ -1005,9 +1007,30 @@ function WorkspaceListBody(props: AppSidebarProps) {
   // Automation runs need a registered workspace so their sessions remain addressable,
   // but those internal directories are not user-created local workspaces and must not
   // appear in the ordinary workspace/session sidebar.
-  const sidebarWorkspaceSessionGroups = React.useMemo(
+  const visibleGroups = React.useMemo(
     () => props.workspaceSessionGroups.filter((group) => !group.workspace.automationManaged && !group.workspace.fileAssistantManaged && !group.workspace.hidden),
     [props.workspaceSessionGroups],
+  );
+  const libraries = React.useRef<ReturnType<typeof readGameLibraries> | null>(null);
+  // Seed the local mirror before the route's initial server group sync.
+  React.useLayoutEffect(() => {
+    if (props.embeddedList) return;
+    for (const group of visibleGroups) {
+      if (!isLocalGame(group.workspace)) continue;
+      try {
+        libraries.current ??= readGameLibraries(localStorage);
+        migrateGameSessions(group, libraries.current);
+      } catch (error) {
+        console.warn("[game-sidebar] local migration unavailable", error);
+        break;
+      }
+    }
+  }, [visibleGroups, props.embeddedList]);
+  const gameImports = useSessionManagementStore(state => state.gameImports);
+  const sidebarWorkspaceSessionGroups = React.useMemo(
+    () => props.embeddedList || !gameImports ? visibleGroups : visibleGroups.map(group =>
+      withGameArchives(group, gameImports[group.workspace.id]?.archived)),
+    [visibleGroups, gameImports, props.embeddedList],
   );
   const lastWorkspaceByScope = useTaskScopeStore((state) => state.lastWorkspaceByScope);
   const rememberWorkspace = useTaskScopeStore((state) => state.rememberWorkspace);
@@ -1201,7 +1224,10 @@ function WorkspaceListBody(props: AppSidebarProps) {
     onCreateTaskInWorkspace: props.onCreateTaskInWorkspace,
     onOpenRenameSession: props.onOpenRenameSession,
     onOpenDeleteSession: props.onOpenDeleteSession,
-    onArchiveSession: props.onArchiveSession,
+    onArchiveSession: props.embeddedList || !gameImports || !props.onArchiveSession ? props.onArchiveSession : (id, archived) => {
+      if (!archived && restoreGameArchive(id)) return;
+      props.onArchiveSession?.(id, archived);
+    },
     onOpenCreateGroupModal: props.onOpenCreateGroupModal,
     onOpenRenameWorkspace: props.onOpenRenameWorkspace,
     onShareWorkspace: props.onShareWorkspace,
@@ -2290,6 +2316,11 @@ function WorkspaceHeader({
           <FolderOpen className={cn("size-4.5", isLoading && "animate-pulse")} strokeWidth={1.8} />
         ) : (
           <Folder className={cn("size-4.5", isLoading && "animate-pulse")} strokeWidth={1.8} />
+        )}
+        {isLocalGame(workspace) && (
+          <Gamepad2 aria-hidden="true" strokeWidth={2.2}
+            style={{ width: 10, height: 10 }}
+            className="pointer-events-none absolute -right-px -bottom-px rounded bg-[var(--app-secondary-sidebar-bg)]" />
         )}
       </span>
       <div

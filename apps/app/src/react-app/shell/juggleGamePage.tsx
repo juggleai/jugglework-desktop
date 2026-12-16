@@ -29,6 +29,8 @@ import { useUiStateStore } from "./ui-state-store";
 import { appInsetSidebarCssWidth, useWorkspaceShellLayout } from "./workspace-shell-layout";
 import { hasCloudDocsOccluder } from "../domains/cloud-docs/cloud-docs-visibility";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
+import { useWorkspaceShellActions } from "./workspace-shell-actions";
+import { readLastSessionFor } from "./session-memory";
 import { JuggleGameConversation } from "./juggleGameConversation";
 import { cancelDraft, draftAction, emptyDraft, startDraft, type JuggleGameDraft } from "./jugglegameDraft";
 import { juggleGameIsCompact, juggleGameOccluded } from "./jugglegameLayout";
@@ -102,6 +104,8 @@ function rememberLastProject(workspaceId: string, id: string) {
 
 export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) {
   const enabled = useJuggleGameEnabled();
+  const shell = useWorkspaceShellActions();
+  const [games, setGames] = useState<{id:string;project:string;title:string}[]>([]);
   const [gameId, setGameId] = useState("");
   const sectionStore = useMemo(() => createSidebarSectionsStore(`jugglegame:sections:v1:${gameId || props.workspaceId}`), [gameId, props.workspaceId]);
   const [history, setHistory] = useState<GameHistory>({});
@@ -189,13 +193,16 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     setProjects([]); setSelected(undefined); setDraft(cancelDraft()); setError(""); setNotice(""); setBusy(true);
     void juggleGameOpen(props.workspaceId, id).then(async ({ projects: items, workspaceRoot: root, gameWorkspaceId }) => {
       if (lease.current !== id) return;
-      if (!gameWorkspaceId || gameWorkspaceId === props.workspaceId || !root) {
+      if (!gameWorkspaceId || !root) {
         void juggleGameClose(id).catch(() => {});
         throw new Error(t("jugglegame.workspace_not_ready"));
       }
       setGameId(gameWorkspaceId);
       setHistory(readGameHistory(gameWorkspaceId));
       setProjects(items);
+      void shell.refreshGames?.().then(() => {
+        if (lease.current === id) setGames(shell.gameWorkspaces?.() ?? []);
+      });
       if (root) setWorkspaceRoot(root);
       const library = await juggleGameAction(id, { kind: "templates" }).then(result => result.templates).catch(() => undefined);
       if (lease.current === id && library?.length) setLocal(library);
@@ -213,7 +220,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       window.removeEventListener(denSessionUpdatedEvent, revoke);
       lease.current = ""; void juggleGameClose(id).catch(() => {});
     };
-  }, [props.workspaceId, attempt, enabled]);
+  }, [props.workspaceId, attempt, enabled, shell]);
 
   useEffect(() => {
     const id = lease.current;
@@ -323,6 +330,36 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       const result = await juggleGameAction(id, action);
       if (lease.current !== id) return;
       if (result.canceled && action.kind === "create-workspace") return;
+      if (result.project && result.gameWorkspaceId && result.workspaceRoot &&
+          (action.kind === "create-workspace" || action.kind === "open") && shell.openGameSession) {
+        const target = result.gameWorkspaceId;
+        const project = result.project;
+        const directory = result.workspaceRoot;
+        if (result.projects) setProjects(result.projects);
+        setDraft(cancelDraft());
+        await shell.refreshGames?.();
+        if (lease.current !== id) return;
+        const registered = shell.gameWorkspaces?.() ?? [];
+        setGames(registered);
+        if (!registered.some(g => g.id === target && g.project === project.id)) throw new Error(t("jugglegame.workspace_not_ready"));
+        const { juggleworkServerBaseUrl: baseUrl, juggleworkServerAuth: auth } = server.getSnapshot();
+        const endpoint = createWorkspaceServerClientResolver({ baseUrl, token: auth.token, hostToken: auth.hostToken })({ id: target, workspaceType: "local" });
+        if (!endpoint?.opencodeBaseUrl) throw new Error(t("jugglegame.workspace_not_ready"));
+        const sdk = createClient(endpoint.opencodeBaseUrl, directory, { mode: "jugglework", token: endpoint.token });
+        let sessionId = session === undefined ? readLastSessionFor(target) || project.sessionId : session;
+        if (sessionId) {
+          const existing = unwrap(await sdk.session.get({ sessionID: sessionId, directory }));
+          if (existing.id !== sessionId || existing.directory.replaceAll("\\", "/") !== directory.replaceAll("\\", "/")) throw new Error(t("jugglegame.chat_missing"));
+        } else {
+          sessionId = unwrap(await sdk.session.create({ directory })).id;
+          if (lease.current !== id) return;
+          await juggleGameAction(id, {kind:"bind", id:project.id, revision:project.revision, sessionId});
+        }
+        if (lease.current !== id) return;
+        rememberLastProject(gameId, project.id);
+        shell.openGameSession(target, sessionId);
+        return project;
+      }
       if (result.project && result.gameWorkspaceId) {
         const independent = result.gameWorkspaceId !== gameId && !!result.workspaceRoot;
         setEditor(independent ? { id: result.gameWorkspaceId, root: result.workspaceRoot! } : undefined);
@@ -355,7 +392,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     } catch (e) {
       if (lease.current === id) setError(e instanceof Error ? e.message : String(e));
     } finally { if (lease.current === id) { setBusy(false); setDownloading(false); } }
-  }, [busy, gameId, selected?.id]);
+  }, [busy, gameId, selected?.id, shell, server]);
 
   const stopTrial = useCallback(() => {
     if (!trial) return;
@@ -430,7 +467,14 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
 
   const playtestBadge = juggleGamePlaytestBadge(selected?.checks?.playtest);
   const sidebarProps = useMemo(() => ({
-    projects, history, sectionStore, management, selectedId: creating ? undefined : selected?.id, selectedSession: creating ? undefined : selected?.sessionId, connected: !!gameId,
+    projects: projects.filter(p => !p.workspacePath), games, history, sectionStore, management, selectedId: creating ? undefined : selected?.id, selectedSession: creating ? undefined : selected?.sessionId, connected: !!gameId,
+    onOpenGame: (target: string) => {
+      const known = projects.find(p => p.gameWorkspaceId === target);
+      const last = readLastSessionFor(target) || known?.sessionId;
+      if (last) shell.openGameSession?.(target, last);
+      else if (known) void run({kind:"open",id:known.id});
+      else shell.selectGameWorkspace?.(target);
+    },
     onReorder: (order: string[]) => updateList({ order }),
     onEditProject: async (id: string, title: string | null) => {
       if (title !== null) updateList({ names: { ...listPrefs.names, [id]: title } });
@@ -485,7 +529,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       setExported(null);
     },
     onNew: () => startCreate(),
-  }), [projects, history, gameId, sectionStore, management, listPrefs, updateList, server, workspaceRoot, sessionUpdated, moveSession, run, catalogOpen, selected, templates.length, busy, creating, startCreate]);
+  }), [projects, games, shell, history, gameId, sectionStore, management, listPrefs, updateList, server, workspaceRoot, sessionUpdated, moveSession, run, catalogOpen, selected, templates.length, busy, creating, startCreate]);
   useEffect(() => {
     if (sidebarOpen) return;
     publishGameSidebar({ ...sidebarProps, onNavigate: closePreview });

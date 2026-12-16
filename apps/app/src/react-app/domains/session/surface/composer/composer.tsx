@@ -23,6 +23,7 @@ import { t } from "@/i18n";
 import { isJuggleWorkExtensionEnabled, isJuggleWorkExtensionHidden, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "@/react-app/domains/settings/extension-state";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
+import { JuggleGameRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { ModelBehaviorSelect } from "@/components/model-behavior-select";
 import { ModelSelect } from "@/components/model-select";
 import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge";
@@ -395,6 +396,9 @@ function mcpStatusBadgeClass(status: McpServerStatus) {
 }
 
 function extensionIcon(entry: McpDirectoryInfo, size = 16) {
+  if (entry.id === "jugglegame") {
+    return <span className="inline-flex shrink-0 text-gray-9" style={{ width: size, height: size }}><JuggleGameRailIcon active={false} /></span>;
+  }
   const serviceUrl = typeof entry.url === "string" ? entry.url : undefined;
   const iconUrl = resolveExtensionIconUrl({ iconSrc: entry.iconSrc, iconSlug: entry.iconSlug, serviceUrl });
   if (iconUrl) {
