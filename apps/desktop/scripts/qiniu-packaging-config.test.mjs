@@ -67,10 +67,19 @@ describe("Qiniu packaged updater configuration", () => {
     assert.deepEqual(config.win.extraResources.find((entry) => entry.to === "icons"), {
       from: "resources/icons",
       to: "icons",
-      filter: ["icon.png"],
+      filter: ["icon.png", "icon.ico"],
     });
     const icon = readFileSync(new URL("../resources/icons/icon.png", import.meta.url));
     assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    const ico = readFileSync(new URL("../resources/icons/icon.ico", import.meta.url));
+    assert.equal(ico.readUInt32LE(0), 0x00010000);
+    const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, index) => {
+      const offset = 6 + 16 * index;
+      assert.equal(ico[offset], ico[offset + 1]);
+      assert.ok(ico.readUInt32LE(offset + 12) + ico.readUInt32LE(offset + 8) <= ico.length);
+      return ico[offset] || 256;
+    });
+    for (const size of [16, 24, 32, 48, 64, 128, 256]) assert.ok(sizes.includes(size));
   });
 
   it("passes an unprefixed certificate name to electron-builder while keeping the full helper identity", () => {

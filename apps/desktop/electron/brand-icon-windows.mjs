@@ -81,7 +81,8 @@ export function windowsInstalledShortcutFileName(appName) {
 }
 
 export function windowsInstalledExecutablePath({ packaged, execPath, resourcesPath, shortcutPath }) {
-  if (!packaged) return execPath;
+  // Preserve the real install directory, including custom and machine-wide installs.
+  if (!packaged || !/\\System32\\config\\systemprofile\\AppData\\Local\\Programs\\/i.test(execPath)) return execPath;
   return [
     shortcutPath.split(/[\\/]AppData[\\/]/i)[0],
     "AppData",
@@ -90,6 +91,23 @@ export function windowsInstalledExecutablePath({ packaged, execPath, resourcesPa
     resourcesPath.replace(/[\\/]resources$/i, "").split(/[\\/]/).pop(),
     execPath.split(/[\\/]/).pop(),
   ].join("\\");
+}
+
+export function windowsStockIcon({ executable, packaged, iconPath, loadIcon, fallback }) {
+  let image;
+  if (iconPath) {
+    try {
+      const ico = loadIcon(iconPath);
+      if (ico && !ico.isEmpty()) image = ico;
+    } catch {
+      // A missing or invalid optional image must not prevent startup.
+    }
+  }
+  return {
+    image: image ?? fallback,
+    // In development the executable belongs to Electron, not JuggleWork.
+    appIconPath: packaged || !image ? executable : iconPath,
+  };
 }
 
 export function windowsBrandShortcutDetails({ target, appId, appIconPath, appName }) {
@@ -105,6 +123,11 @@ export function windowsBrandShortcutDetails({ target, appId, appIconPath, appNam
 
 export function writeWindowsBrandShortcut(shellApi, shortcutPath, details, shortcutExists) {
   return shellApi.writeShortcutLink(shortcutPath, shortcutExists ? "replace" : "create", details);
+}
+
+export function matchesWindowsStockShortcut(link, details) {
+  return link.target === details.target && link.appUserModelId === details.appUserModelId &&
+    link.icon === details.target && link.iconIndex === 0 && !link.args;
 }
 
 const WINDOWS_TASKBAR_REFRESH_DELAY_MS = 250;

@@ -14,6 +14,14 @@ The macOS arm64 Stable route starting at `1.2.41` SHALL use bucket `jugglework` 
 - **AND** evidence SHALL record both absence checks rather than a predecessor digest, and retain immutable-cache, Qiniu size/ETag, CDN refresh, public Range and full digest verification
 - **AND** the standing policy SHALL waive only its existing canary and mutable Cache-Control actions; other versions SHALL continue to require a real expected predecessor digest
 
+#### Scenario: Initialize Windows Stable with exact 1.2.46 from the local CLI
+- **WHEN** a separately approved operator selects local `promote-channel --bootstrap manual-transition-windows-1.2.46`
+- **THEN** the mode SHALL be accepted only for exact Stable Windows `1.2.46`, both `arm64` and `x64`, bucket `jugglework`, and the exact new-origin shared `stable/windows/latest.yml`, without a predecessor digest or any exception other than the separately selected absent-canary exception
+- **AND** the publisher SHALL retain digest-bound signing and ARM64 NSIS payload verification and fresh authenticated and full public immutable object verification; both physical native canaries SHALL be required unless the absent-canary exception applies
+- **AND** before and under the owned platform/channel lock, the publisher SHALL check authenticated Qiniu absence before and after an exact public HTTP 404 with `Document not found`, and SHALL recheck lock ownership before an insert-only channel write; existing objects, unexpected responses, loss of ownership or insert collisions SHALL fail closed
+- **AND** channel size/ETag, conditional mutable Cache-Control update and verification, CDN refresh, exact public SHA-256 and size read-back, and durable evidence with the selected mode and both absence proofs SHALL be required before unlocking; a potentially mutating failure SHALL retain the lock for audited recovery
+- **AND** the default versioned plan and existing matching evidence SHALL remain usable without a schema change; the separate Windows `manual-transition-windows-1.2.42` mode and normal approved-predecessor behavior SHALL remain unchanged
+
 ### Requirement: Stable macOS ARM64 standing policy is explicitly selected per release
 Releases selecting `stable-mac-arm64-standing-policy` version 1 SHALL use legal exact stable macOS ARM64 versions at or above `1.2.35`, independent audited reasons and durable release-bound evidence.
 
@@ -441,8 +449,8 @@ Each mutable desktop channel manifest SHALL have its own cooperative non-overwri
 - **THEN** promotion fails before channel replacement
 - **AND** the workflow does not claim that the provider supplied atomic CAS
 
-### Requirement: Windows stable promotion requires native dual-architecture canaries
-Stable Windows promotion SHALL require successful targeted-feed canaries on one physical x64 Windows machine and one physical arm64 Windows machine. Both canaries SHALL install from the exact shared immutable manifest proposed for stable; CI checks, virtual machines, emulation, and cross-architecture execution SHALL NOT substitute for either native canary.
+### Requirement: Windows stable promotion requires native dual-architecture canaries by default
+Stable Windows promotion SHALL require successful targeted-feed canaries on one physical x64 Windows machine and one physical arm64 Windows machine, except for the explicit absent-canary exception below. Both canaries SHALL install from the exact shared immutable manifest proposed for stable; CI checks, virtual machines, emulation, and cross-architecture execution SHALL NOT substitute for either native canary.
 
 #### Scenario: Both physical canaries pass
 - **WHEN** supported lower signed versions on physical x64 and arm64 machines check the immutable target feed
@@ -450,15 +458,21 @@ Stable Windows promotion SHALL require successful targeted-feed canaries on one 
 - **AND** each result verifies Authenticode publisher identity, manifest digest, user data, workspace authorization, and required application behavior
 - **AND** the release may proceed to stable Windows promotion
 
-#### Scenario: A canary is absent or fails
-- **WHEN** either architecture lacks a physical-machine result or observes a wrong architecture, wrong publisher, failed install, failed restart, or mismatched manifest digest
+#### Scenario: Canary evidence is absent without a waiver, or present but invalid
+- **WHEN** the aggregate is absent without an applicable exception, or a supplied aggregate is incomplete, failed or mismatched
 - **THEN** `stable/windows/latest.yml` and Den metadata remain unchanged
 
+#### Scenario: Operator explicitly waives an absent Windows Stable canary
+- **WHEN** the operator invokes local `promote-channel` for Windows Stable `1.2.46` or later with both architectures, an entirely absent aggregate canary, and `--pre-canary-exception-reason` of at least 20 trimmed characters
+- **THEN** the CLI SHALL waive only the canary gate and persist `workflow.promotion.preCanaryException` with version-specific scope `stable-windows-<version>-only` and the trimmed reason, validating the record again after reading it from disk before unlocking
+- **AND** a supplied passing canary SHALL be validated and no waiver recorded; failed, incomplete or mismatched evidence SHALL NOT be bypassed
+- **AND** signed local verification, immutable verification, approved predecessor verification or exact `1.2.46` bootstrap with all absence and insert-only safeguards, lock ownership, mutable cache metadata, CDN refresh and exact public read-back SHALL remain mandatory
+
 ### Requirement: Windows rollout orders stable promotion before Den announcement
-Normal Windows rollout SHALL complete immutable publication, CDN verification, both native canaries, stable promotion, cache refresh, and public stable-manifest digest read-back before Den advertises the version. Den updates SHALL be applied and read back in China first and overseas second. Organization allowlists SHALL remain separate explicitly authorized policy actions.
+Windows rollout SHALL complete immutable publication, CDN verification, the applicable canary gate, stable promotion, cache refresh, and public stable-manifest digest read-back before Den advertises the version. Den updates SHALL be applied and read back in China first and overseas second. Organization allowlists SHALL remain separate explicitly authorized policy actions.
 
 #### Scenario: Stable promotion and Den announcement succeed
-- **WHEN** both canaries pass and the `stable/windows` lock is acquired against the expected previous digest
+- **WHEN** both canaries pass or the explicit absent-canary exception applies, and the `stable/windows` lock is acquired with the applicable predecessor or bootstrap checks
 - **THEN** the workflow promotes and publicly verifies `stable/windows/latest.yml` before changing Den
 - **AND** it updates and verifies China Den before overseas Den
 - **AND** the evidence records each completed boundary in order

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import {
@@ -21,7 +24,9 @@ import {
 } from "./evidence.mjs";
 import { metadataForBuffer } from "./metadata.mjs";
 import { CDN_ORIGIN, RELEASE_CDN_ORIGIN, usesNewReleaseOrigin } from "./constants.mjs";
-import { WINDOWS_BOOTSTRAP } from "./bootstrap.mjs";
+import { WINDOWS_BOOTSTRAP, WINDOWS_1246_BOOTSTRAP } from "./bootstrap.mjs";
+import { runCli } from "./cli.mjs";
+import { createReleasePlan } from "./plan.mjs";
 import { promoteChannel } from "./workflow.mjs";
 
 function plan(version = "1.2.15", channel = "stable") {
@@ -217,6 +222,32 @@ function windowsPromotionEvidence(releasePlan = windowsPlan()) {
   }, "2026-09-08T03:00:00.000Z");
 }
 
+const windowsWaiverReason = "Operator approved skipping only the absent Windows aggregate canary";
+
+test("Windows canary exception cannot waive failed, partial, or mismatched evidence", async () => {
+  const plan = windowsPlan("1.2.47");
+  const options = { preCanaryExceptionReason: windowsWaiverReason, expectedPreviousChannelDigest: "a".repeat(64),
+    dryRun: true, qiniu: { setCacheControl() {} }, refresh() {} };
+  const evidence = windowsPromotionEvidence(plan);
+  const passing = await promoteChannel(plan, evidence, options);
+  assert.equal(passing.preCanaryException, undefined);
+  for (const mutate of [
+    (e) => { e.canary.result = "failed"; },
+    (e) => { e.canary.manifestSha256 = "wrong"; },
+    (e) => { e.canary.runs.pop(); },
+    (e) => { e.canary.runs[0].artifactSha256 = "wrong"; },
+    (e) => { e.canary = false; },
+  ]) {
+    const invalid = structuredClone(evidence);
+    mutate(invalid);
+    await assert.rejects(promoteChannel(plan, invalid, options), /canary/i);
+  }
+  delete evidence.canary;
+  const dryRun = await promoteChannel(plan, evidence, options);
+  assert.deepEqual(dryRun.preCanaryException, { scope: "stable-windows-1.2.47-only", reason: windowsWaiverReason });
+  await assert.rejects(promoteChannel(plan, evidence, { ...options, expectedPreviousChannelDigest: undefined }), /approved predecessor digest/);
+});
+
 test("Windows migrated evidence follows plan origin and retains trusted and physical canary gates", () => {
   const plan = windowsPlan("1.2.42");
   assertPromotionEvidence(plan, windowsPromotionEvidence(plan));
@@ -237,15 +268,27 @@ test("Windows migrated evidence follows plan origin and retains trusted and phys
   }
 });
 
-test("Windows bootstrap retains absence, ownership, immutable, cache, refresh and durable read-back gates", async () => {
-  for (const failure of [null, "no-bootstrap", "canary", "signature", "immutable", "held-lock", "404", "race", "ownership", "collision", "cache", "refresh", "digest", "persist"]) {
-    const plan = windowsPlan("1.2.42");
+for (const [version, bootstrap] of [["1.2.42", WINDOWS_BOOTSTRAP], ["1.2.46", WINDOWS_1246_BOOTSTRAP]]) {
+test(`Windows ${version} bootstrap retains absence, ownership, immutable, cache, refresh and durable read-back gates`, async (t) => {
+  const failures = {
+    "no-bootstrap": version === "1.2.42" ? /requires explicit .* bootstrap/ : /requires an explicit approved predecessor digest/,
+    canary: /canary/i, signature: /Authenticode/i, immutable: /Qiniu stat mismatch/, "held-lock": /Promotion lock is held/,
+    exists: /object exists/, "public-exists": /requires public HTTP 404; received 200/, "404": /does not prove Qiniu object absence/,
+    race: /object exists/, ownership: /lock ownership changed/, collision: /insert collision/,
+    cache: /cache failure/, refresh: /refresh failure/, digest: /digest|length/i, persist: /persist failure/,
+  };
+  for (const failure of [null, ...(version === "1.2.46" ? ["waived"] : []), ...Object.keys(failures)]) await t.test(failure ?? "success", async () => {
+    const plan = windowsPlan(version);
     const evidence = windowsPromotionEvidence(plan);
+    const waived = version === "1.2.46" && failure !== "canary" && failure !== null;
     const state = new Map([...plan.objects, plan.manifest].map((item) => [item.key, { ...item, content: item.content ?? `${item.arch}-${item.type}` }]));
     const lockKey = "jugglework/releases/locks/stable-windows.lock";
+    const channelKey = plan.channelManifest.key;
+    const existing = { content: "existing channel" };
+    if (failure === "exists") state.set(channelKey, existing);
     if (failure === "held-lock") state.set(lockKey, { etag: "held" });
     if (failure === "immutable") state.get(plan.objects[0].key).etag = "wrong";
-    if (failure === "canary") evidence.canary = null;
+    if (waived || failure === "canary") evidence.canary = null;
     if (failure === "signature") evidence.localVerification.artifacts[0].authenticode.status = "untrusted";
     const calls = [];
     let absence = 0;
@@ -256,7 +299,7 @@ test("Windows bootstrap retains absence, ownership, immutable, cache, refresh an
       async readContent() { throw new Error("bootstrap must not read predecessor"); },
       async assertObjectAbsent(key) {
         calls.push(["absence", key]);
-        if (failure === "race" && ++absence === 3) state.set(key, { etag: "raced" });
+        if (failure === "race" && ++absence === 4) state.set(key, { etag: "raced" });
         if (state.has(key)) throw new Error("object exists");
         if (failure === "ownership" && calls.filter(([op]) => op === "absence").length === 4) state.set(lockKey, { etag: "stolen" });
       },
@@ -275,14 +318,20 @@ test("Windows bootstrap retains absence, ownership, immutable, cache, refresh an
       async delete(key) { calls.push(["delete", key]); state.delete(key); },
     };
     const operation = promoteChannel(plan, evidence, {
-      qiniu, bootstrap: failure === "no-bootstrap" ? undefined : WINDOWS_BOOTSTRAP,
-      refresh: async () => { calls.push(["refresh"]); if (failure === "refresh") throw new Error("refresh failure"); refreshed = true; },
+      qiniu, bootstrap: failure === "no-bootstrap" ? undefined : bootstrap,
+      preCanaryExceptionReason: waived ? `  ${windowsWaiverReason}  ` : undefined,
+      refresh: async (urls) => { calls.push(["refresh"]); assert.deepEqual(urls, [plan.channelManifest.url]); if (failure === "refresh") throw new Error("refresh failure"); refreshed = true; },
       readBack: (url, digest, options) => import("./cdn.mjs").then(({ readBackDigest }) => readBackDigest(url, digest, { ...options, attempts: 1 })),
       fetchImpl: async (url, request) => {
         const key = new URL(url).pathname.slice(1);
         const item = state.get(key);
-        if (!item) return failure === "404" ? Response.json({ error: "routing error" }, { status: 404 })
-          : Response.json({ error: "Document not found" }, { status: 404 });
+        if (!item) {
+          assert.equal(key, channelKey);
+          calls.push(["public-absence", key]);
+          if (failure === "public-exists") return new Response("existing channel");
+          return Response.json({ error: failure === "404" ? "routing error" : "Document not found" }, { status: 404 });
+        }
+        if (key === channelKey) calls.push(["public-readback", key]);
         const range = request.headers?.Range;
         const body = failure === "digest" && key === plan.channelManifest.key ? "wrong" : item.content;
         return new Response(request.method === "HEAD" ? null : range ? body.slice(0, 1) : body, {
@@ -291,26 +340,159 @@ test("Windows bootstrap retains absence, ownership, immutable, cache, refresh an
         });
       },
       onPromotionVerified: async (result) => {
+        calls.push(["persist"]);
         assert.equal(refreshed, true);
         assert.equal(state.has(lockKey), true);
         const recorded = withEvidenceResults(evidence, { workflow: { promotion: { ...result, status: "verified", promotedAt: result.readBack.checkedAt } } });
-        assertRecordedPromotion(plan, recorded);
-        delete recorded.workflow.promotion.bootstrap;
-        assert.throws(() => assertRecordedPromotion(plan, recorded), /requires bootstrap evidence/);
+        assertRecordedPromotion(plan, recorded, { expectedBootstrap: bootstrap });
+        assert.deepEqual(result.preCanaryException, waived ? { scope: `stable-windows-${version}-only`, reason: windowsWaiverReason } : null);
+        if (waived) {
+          for (const mutate of [
+            (e) => { delete e.workflow.promotion.preCanaryException; },
+            (e) => { e.workflow.promotion.preCanaryException.scope = "stable-windows-1.2.47-only"; },
+            (e) => { e.workflow.promotion.preCanaryException.reason = "short"; },
+            (e) => { e.canary = windowsCanary(plan); },
+          ]) {
+            const changed = JSON.parse(JSON.stringify(recorded));
+            mutate(changed);
+            assert.throws(() => assertRecordedPromotion(plan, changed), /canary/i);
+          }
+          const changed = structuredClone(recorded);
+          changed.workflow.promotion.preCanaryException.reason = "Another sufficiently long but unselected reason";
+          assert.throws(() => assertRecordedPromotion(plan, changed, { expectedWindowsCanaryException: result.preCanaryException }), /selected promotion exception/);
+        }
+        const missing = structuredClone(recorded);
+        delete missing.workflow.promotion.bootstrap;
+        assert.throws(() => assertRecordedPromotion(plan, missing, { expectedBootstrap: bootstrap }), /requires bootstrap evidence|selected bootstrap mode/);
+        for (const proof of ["preLock", "postLock"]) {
+          const incomplete = structuredClone(recorded);
+          delete incomplete.workflow.promotion.bootstrap[proof];
+          assert.throws(() => assertRecordedPromotion(plan, incomplete, { expectedBootstrap: bootstrap }), /missing absence proof/);
+        }
         if (failure === "persist") throw new Error("persist failure");
       },
     });
-    if (failure) await assert.rejects(operation);
+    if (failure && failure !== "waived") await assert.rejects(operation, failures[failure]);
     else {
       const result = await operation;
-      assert.equal(result.bootstrap.mode, WINDOWS_BOOTSTRAP);
+      assert.equal(result.bootstrap.mode, bootstrap);
       assert.equal(result.bootstrap.insertOnly, true);
-      assert.equal(calls.filter(([op]) => op === "absence").length, 4);
+      assert.deepEqual(calls.filter(([op]) => op !== "stat"), [
+        ["absence", channelKey], ["public-absence", channelKey], ["absence", channelKey],
+        ["upload", lockKey, { overwrite: false }],
+        ["absence", channelKey], ["public-absence", channelKey], ["absence", channelKey],
+        ["upload", channelKey, { overwrite: false }], ["cache", channelKey], ["refresh"],
+        ["public-readback", channelKey], ["persist"], ["delete", lockKey],
+      ]);
       assert.equal(result.cacheControl.verified, true);
     }
     if (["no-bootstrap", "canary", "signature"].includes(failure)) assert.deepEqual(calls, []);
+    if (["exists", "public-exists"].includes(failure)) {
+      assert.equal(state.get(channelKey), failure === "exists" ? existing : undefined);
+      assert.ok(!calls.some(([op]) => ["upload", "cache", "refresh", "persist", "delete"].includes(op)));
+    }
     assert.equal(state.has(lockKey), ["held-lock", "ownership", "collision", "cache", "refresh", "digest", "persist"].includes(failure));
+  });
+});
+}
+
+test("Windows 1.2.46 CLI persists the waiver under lock and still verifies the approved predecessor", async (t) => {
+  const dist = await mkdtemp(path.join(tmpdir(), "qiniu-windows-waiver-"));
+  t.after(() => rm(dist, { recursive: true, force: true }));
+  const planOptions = { version: "1.2.46", channel: "stable", platform: "windows", architectures: ["arm64", "x64"], dist };
+  for (const arch of planOptions.architectures) {
+    const dir = path.join(dist, arch);
+    await mkdir(dir);
+    const name = `jugglework-win-${arch}-1.2.46.exe`;
+    const { size, sha512 } = metadataForBuffer(`${arch}-exe`, name);
+    await writeFile(path.join(dir, name), `${arch}-exe`);
+    await writeFile(path.join(dir, `${name}.blockmap`), `${arch}-exe.blockmap`);
+    await writeFile(path.join(dir, "latest.yml"), JSON.stringify({ version: "1.2.46", files: [{ url: name, size, sha512 }], path: name, sha512 }));
   }
+  const plan = await createReleasePlan(planOptions);
+  for (const status of ["matches", "missing", "wrong", "changed-under-lock", "corrupt-reread", "failed-canary-on-disk"]) await t.test(status, async () => {
+    const evidence = windowsPromotionEvidence(plan);
+    evidence.canary = status === "failed-canary-on-disk" ? { ...evidence.canary, result: "failed" } : null;
+    const evidencePath = path.join(dist, `${status}.json`);
+    await writeFile(evidencePath, JSON.stringify(evidence));
+    const canaryPath = path.join(dist, "passed-canary.json");
+    if (status === "failed-canary-on-disk") await writeFile(canaryPath, JSON.stringify(windowsCanary(plan)));
+    const channelKey = plan.channelManifest.key;
+    const lockKey = "jugglework/releases/locks/stable-windows.lock";
+    const predecessor = "version: 1.2.45\n";
+    const state = new Map([...plan.objects, plan.manifest].map((item) => [item.key, { ...item, content: item.content ?? `${item.arch}-${item.type}` }]));
+    const writes = [];
+    let reads = 0;
+    const qiniu = {
+      bucket: "jugglework",
+      async stat(key) { return state.get(key) ?? null; },
+      async readContent(key) {
+        assert.equal(key, channelKey);
+        reads++;
+        if (status === "missing") return null;
+        return status === "wrong" || (status === "changed-under-lock" && reads === 2) ? "different bytes" : predecessor;
+      },
+      async assertObjectAbsent() { assert.fail("normal promotion must not use bootstrap absence checks"); },
+      async uploadContent(key, content, mime, options) {
+        writes.push([key, options.overwrite]);
+        state.set(key, { ...metadataForBuffer(content, key), content });
+      },
+      async setCacheControl(key, value) { return { ...state.get(key), cacheControl: value }; },
+      async delete(key) { state.delete(key); },
+    };
+    const digest = metadataForBuffer(predecessor, channelKey).sha256;
+    const operation = runCli([
+      "promote-channel", "--version", plan.version, "--platform", "windows", "--channel", "stable", "--arch", "arm64,x64",
+      "--bucket", "jugglework", "--dist", dist, "--evidence", evidencePath, "--expected-previous-channel-digest", digest,
+      "--pre-canary-exception-reason", windowsWaiverReason,
+      ...(status === "failed-canary-on-disk" ? ["--canary", canaryPath] : []),
+    ], {
+      qiniu, output() {},
+      async read(file, encoding) {
+        const content = await readFile(file, encoding);
+        const record = JSON.parse(content);
+        if (record.workflow?.promotion) {
+          assert.equal(state.has(lockKey), true);
+          if (status === "corrupt-reread") record.workflow.promotion.preCanaryException.reason = "Altered waiver reason on disk read-back";
+        }
+        return JSON.stringify(record);
+      },
+      refresh: async () => {},
+      fetchImpl: async (url, request) => {
+        const item = state.get(new URL(url).pathname.slice(1));
+        const range = request.headers?.Range;
+        return new Response(request.method === "HEAD" ? null : range ? item.content.slice(0, 1) : item.content, {
+          status: range ? 206 : 200, headers: { "content-type": item.mime, "content-length": range ? 1 : item.size, "cache-control": "public, max-age=31536000",
+            ...(range ? { "content-range": `bytes 0-0/${item.size}` } : {}) },
+        });
+      },
+    });
+    if (status === "matches") {
+      const result = await operation;
+      assert.equal(result.bootstrap, undefined);
+      assert.equal(result.lock.expectedPreviousChannelDigest, digest);
+      assert.deepEqual(writes, [[lockKey, false], [channelKey, true]]);
+      assert.equal(reads, 2);
+      const recorded = JSON.parse(await readFile(evidencePath, "utf8"));
+      assertRecordedPromotion(plan, recorded);
+      assert.deepEqual(recorded.workflow.promotion.preCanaryException, { scope: "stable-windows-1.2.46-only", reason: windowsWaiverReason });
+    } else if (status === "corrupt-reread") {
+      await assert.rejects(operation, /selected promotion exception/);
+      assert.deepEqual(writes, [[lockKey, false], [channelKey, true]]);
+    } else if (status === "failed-canary-on-disk") {
+      await assert.rejects(operation, /passed aggregated Windows update canary/);
+      assert.deepEqual(writes, []);
+    } else if (status === "changed-under-lock") {
+      await assert.rejects(operation, /changed after lock acquisition/);
+      assert.deepEqual(writes, [[lockKey, false]]);
+      assert.equal(reads, 2);
+    } else {
+      await assert.rejects(operation, /does not match the approved predecessor digest/);
+      assert.deepEqual(writes, []);
+      assert.equal(reads, 1);
+    }
+    assert.equal(state.has(lockKey), status === "corrupt-reread");
+  });
 });
 
 test("recursively rejects and redacts broad secret-like evidence key names", () => {
@@ -982,5 +1164,5 @@ test("Windows rejects macOS evidence and all Apple-only promotion exceptions", (
   assert.throws(() => assertLocalVerification(releasePlan, localVerification()), /Windows local verification schema/);
   const evidence = createEvidence({ plan: releasePlan, commit: "abc", localVerification: windowsLocalVerification(releasePlan), canary: windowsCanary(releasePlan) });
   assert.throws(() => assertPromotionEvidence(releasePlan, evidence, { notarizationExceptionReason: "Audited but forbidden Windows Apple exception" }), /only for macOS/);
-  assert.throws(() => assertPromotionEvidence(releasePlan, evidence, { preCanaryExceptionReason: "Audited but forbidden Windows pre-canary exception" }), /only for macOS/);
+  assert.throws(() => assertPromotionEvidence(releasePlan, evidence, { preCanaryExceptionReason: "Audited but forbidden Windows pre-canary exception" }), /restricted to Windows Stable >=1\.2\.46/);
 });

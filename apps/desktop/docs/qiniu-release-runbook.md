@@ -100,9 +100,32 @@ After separate production approval and review of the committed tooling and `apps
 
 This job runs in the existing `qiniu-desktop-release-stable-mac` concurrency group and `qiniu-desktop-release` environment. Confirm `dev` is allowed, any required reviewers have approved, and the existing CI credentials can read `jugglework`, create/delete the owned lock, overwrite the exact Stable manifest key and refresh `downloads.jugglework.cn`. It reuses the five immutable objects, verifies restored package trust and fresh authenticated/public digests, and uses the existing promotion logic to verify the approved 1.2.45 predecessor and lock ownership before overwriting Stable. It never rebuilds or uploads an immutable object. A post-write failure in refresh, read-back or promotion evidence persistence retains the lock for audited recovery. Do not proceed to Den on failure or infer cache convergence from a successful read-back.
 
+### Local Windows Stable 1.2.46 first publication
+
+After separate production approval, use the local CLI's `promote-channel --bootstrap manual-transition-windows-1.2.46` only for exact Windows Stable `1.2.46` with `arm64,x64`. It targets bucket `jugglework` and only the shared channel object `https://downloads.jugglework.cn/jugglework/releases/stable/windows/latest.yml`. The mode is not a credential or a CI continuation option. It cannot be combined with `--expected-previous-channel-digest`, the macOS standing policy, or signing/cache exceptions. The `1.2.42` bootstrap remains separate; without bootstrap, `1.2.46` uses the ordinary approved-predecessor path.
+
+Reuse the original staging directory, plan inputs (including the same `--release-date` if used), and matching release evidence. Do not regenerate the versioned manifest or re-upload already verified immutable objects for this step. The default `plan` output and versioned manifest bytes are unchanged. Before promotion, require signed Windows local verification (including the trusted timestamp, ARM64 NSIS payload and post-sign blockmaps) and recorded Qiniu/CDN checks for all five immutable objects.
+
+For Windows Stable `1.2.46` and later, the operator may explicitly supply `--pre-canary-exception-reason TEXT` on each `promote-channel` (at least 20 characters after trimming). It applies only when the entire aggregate canary is absent, including with the exact `1.2.46` bootstrap. Failed, incomplete or mismatched evidence blocks promotion; do not remove or replace it to use the exception. A passing aggregate is used without recording a waiver. Without the flag, matching targeted-feed canaries from separate native physical ARM64 and x64 machines remain mandatory; use `verify-only --canary PATH` to attach the real aggregate. When used, the exception is written and verified on reread as `workflow.promotion.preCanaryException` with scope `stable-windows-<version>-only` and the trimmed reason. It does not establish that installation, relaunch or retained state were verified.
+
+Review the effective operation locally in PowerShell:
+
+```powershell
+node apps/desktop/scripts/qiniu-release/cli.mjs promote-channel `
+  --version 1.2.46 --channel stable --platform windows --arch arm64,x64 `
+  --bucket jugglework --dist $dist --evidence $evidence `
+  --bootstrap manual-transition-windows-1.2.46 `
+  --pre-canary-exception-reason "Operator authorized skipping only the absent Windows Stable 1.2.46 upgrade canary" `
+  --dry-run
+```
+
+Dry-run reports `overwrite: false` and `expectedAbsent`; it does not prove remote absence. Before an approved live run, serialize it against other `stable/windows` publishers. The live path rechecks immutable Qiniu/CDN bytes, verifies authenticated Qiniu absence both before and after the exact public Qiniu `404` (`Document not found`), and repeats that sequence under the owned Windows Stable promotion lock. If either source shows an existing object, stop; never delete it to make bootstrap pass. The tool inserts the channel manifest without overwrite, verifies size/ETag, conditionally sets and verifies `Cache-Control: no-cache, no-store, must-revalidate`, refreshes the CDN, verifies public SHA-256 and size, and writes and rereads evidence with both absence proofs before releasing its lock. A potentially mutating failure retains the lock for audited recovery. This tooling change does not authorize a live run or Den updates.
+
+For an approved promotion to an existing Windows Stable channel, omit `--bootstrap` and use `--expected-previous-channel-digest $approvedSha256` with the authenticated, independently approved predecessor SHA-256. Use the actual release version and reason. Remove `--dry-run` only for the approved, serialized live run.
+
 ## Lock Recovery
 
-The production workflow serializes runs by channel with `cancel-in-progress: false`; do not bypass that workflow for production promotion. The Qiniu lock is defense in depth, not a substitute for scheduler concurrency.
+The production workflow serializes runs by channel with `cancel-in-progress: false`; do not bypass that workflow for production promotion except for the separately approved local Windows Stable 1.2.46 first-publication procedure above. The Qiniu lock is defense in depth, not a substitute for serializing publishers.
 
 Lock contention means another publisher may be active. Inspect CI concurrency and the lock's Qiniu `putTime`; textual and JSON `putTime` values are normalized to exact decimal strings so JavaScript number precision cannot collapse distinct timestamps. Do not delete a live lock. After confirming the publisher has terminated and the channel state is understood, record the operator and reason, dry-run recovery, then recover explicitly:
 

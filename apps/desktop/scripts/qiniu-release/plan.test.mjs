@@ -111,7 +111,7 @@ test("1.2.41 Stable arm64 plan points all objects and manifest entries to the ex
 test("Windows stable 1.2.42 and later migrate both architectures and shared manifests together", async (t) => {
   const dist = await mkdtemp(path.join(os.tmpdir(), "qiniu-windows-origin-"));
   t.after(() => rm(dist, { recursive: true, force: true }));
-  for (const version of ["1.2.41", "1.2.42", "1.2.43"]) {
+  for (const version of ["1.2.41", "1.2.42", "1.2.43", "1.2.46"]) {
     await Promise.all(["arm64", "x64"].map((arch) => stageWindowsArchitecture(dist, arch, version)));
     for (const channel of ["stable", "alpha"]) {
       const plan = await createReleasePlan({ version, channel, platform: "windows", architectures: ["x64", "arm64"], dist });
@@ -122,6 +122,9 @@ test("Windows stable 1.2.42 and later migrate both architectures and shared mani
       assert.match(plan.manifest.content, /\/windows\/x64\//);
       assert.doesNotMatch(plan.manifest.content, /^path:|^sha512:/m);
       assert.equal(plan.actions.some((action) => action.includes("insert-only")), channel === "stable" && version === "1.2.42");
+      if (channel === "stable" && version === "1.2.46") {
+        assert.equal(plan.actions.at(-5), "overwrite channel manifest jugglework/releases/stable/windows/latest.yml");
+      }
     }
   }
 });

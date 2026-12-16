@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { parseArguments, runCli, usage } from "./cli.mjs";
-import { WINDOWS_BOOTSTRAP } from "./bootstrap.mjs";
+import { WINDOWS_BOOTSTRAP, WINDOWS_1246_BOOTSTRAP } from "./bootstrap.mjs";
 
 const REQUIRED = [
   "--version", "1.2.15",
@@ -24,6 +24,38 @@ test("Windows bootstrap is exact stable 1.2.42 dual-architecture jugglework with
     [...base, "--standing-policy", "stable-mac-arm64-standing-policy"]]) assert.throws(() => parse(args));
   assert.throws(() => parseArguments(["plan", ...base, "--bootstrap", WINDOWS_BOOTSTRAP]), /only accepted/);
   assert.match(usage(), /manual-transition-windows-1\.2\.42/);
+});
+
+test("Windows 1.2.46 has its own promote-only bootstrap mode", () => {
+  const base = REQUIRED.with(1, "1.2.46").with(5, "windows");
+  const flags = ["--bootstrap", WINDOWS_1246_BOOTSTRAP];
+  const predecessor = ["--expected-previous-channel-digest", "a".repeat(64)];
+  const parse = (args, extra = flags) => parseArguments(["promote-channel", ...args, ...extra]);
+  assert.equal(parse([...base.with(7, "x64,arm64"), "--bucket", "jugglework"]).options.bootstrap, WINDOWS_1246_BOOTSTRAP);
+  assert.equal(parse(base, predecessor).options.expectedPreviousChannelDigest, predecessor[1]);
+  for (const args of [base.with(1, "1.2.42"), base.with(1, "1.2.45"), base.with(1, "1.2.47"), base.with(3, "alpha"),
+    base.with(5, "mac").with(7, "arm64"), base.with(7, "arm64"), base.with(7, "x64,x64"), [...base, "--bucket", "juggleim"],
+    [...base, ...predecessor], [...base, "--standing-policy", "stable-mac-arm64-standing-policy"]]) assert.throws(() => parse(args));
+  assert.throws(() => parse(base, ["--bootstrap", WINDOWS_BOOTSTRAP]), /bootstrap/);
+  for (const command of ["plan", "verify-local", "upload-version", "resume", "verify-only"]) {
+    assert.throws(() => parseArguments([command, ...base, ...flags]), /only accepted/);
+  }
+  assert.match(usage(), /manual-transition-windows-1\.2\.46/);
+});
+
+test("Windows pre-canary reason is explicit, promote-only and scoped by SemVer", () => {
+  const base = REQUIRED.with(1, "1.2.46").with(5, "windows");
+  const reason = "Operator approved skipping only the absent Windows canary";
+  const flags = ["--pre-canary-exception-reason", `  ${reason}  `];
+  for (const version of ["1.2.46", "1.2.47", "1.3.0"]) {
+    assert.equal(parseArguments(["promote-channel", ...base.with(1, version), ...flags]).options.preCanaryExceptionReason, reason);
+  }
+  assert.equal(parseArguments(["promote-channel", ...base, ...flags, "--bootstrap", WINDOWS_1246_BOOTSTRAP]).options.bootstrap, WINDOWS_1246_BOOTSTRAP);
+  for (const args of [base.with(1, "1.2.45"), base.with(1, "1.2.42"), base.with(3, "alpha"), base.with(7, "x64")]) {
+    assert.throws(() => parseArguments(["promote-channel", ...args, ...flags]));
+  }
+  assert.throws(() => parseArguments(["promote-channel", ...base, ...flags.with(1, "  too short  ")]), /audited reason/);
+  assert.throws(() => parseArguments(["verify-only", ...base, ...flags]), /only accepted by promote-channel/);
 });
 
 test("CLI strictly parses release coordinates and dry-run", () => {

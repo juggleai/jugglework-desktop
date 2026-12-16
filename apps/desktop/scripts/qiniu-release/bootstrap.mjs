@@ -3,7 +3,10 @@ import { STANDING_POLICY_SCOPE } from "./standing-policy.mjs";
 
 export const BOOTSTRAP = "manual-transition-1.2.41";
 export const WINDOWS_BOOTSTRAP = "manual-transition-windows-1.2.42";
+export const WINDOWS_1246_BOOTSTRAP = "manual-transition-windows-1.2.46";
 
+// Only the original transitions require bootstrap unconditionally. The 1.2.46
+// Windows entry is opt-in at promotion and does not change the versioned plan.
 export function requiresBootstrap(plan) {
   return plan.origin === RELEASE_CDN_ORIGIN && usesNewReleaseOrigin(plan)
     && ((plan.platform === "mac" && plan.version === "1.2.41")
@@ -13,8 +16,9 @@ export function requiresBootstrap(plan) {
 export function assertBootstrap(plan, { bootstrap, bucket, standingPolicy, expectedPreviousChannelDigest }) {
   const mac = bootstrap === BOOTSTRAP && plan.platform === "mac" && plan.version === "1.2.41"
     && standingPolicy === STANDING_POLICY_SCOPE;
-  const windows = bootstrap === WINDOWS_BOOTSTRAP && plan.platform === "windows" && plan.version === "1.2.42"
-    && !standingPolicy;
+  const windows = plan.platform === "windows" && !standingPolicy
+    && ((plan.version === "1.2.42" && bootstrap === WINDOWS_BOOTSTRAP)
+      || (plan.version === "1.2.46" && bootstrap === WINDOWS_1246_BOOTSTRAP));
   if ((!mac && !windows) || bucket !== DEFAULT_BUCKET
     || !usesNewReleaseOrigin(plan)
     || expectedPreviousChannelDigest !== undefined) throw new Error("Invalid manual-transition bootstrap coordinates or predecessor");

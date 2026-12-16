@@ -143,6 +143,8 @@ import {
   windowsBrandShortcutFileName,
   windowsInstalledShortcutFileName,
   windowsInstalledExecutablePath,
+  windowsStockIcon,
+  matchesWindowsStockShortcut,
   writeWindowsBrandShortcut,
   windowsIconFromNativeImage,
 } from "./brand-icon-windows.mjs";
@@ -382,8 +384,17 @@ function brandIconWindowsPath() {
   return path.join(app.getPath("userData"), "brand-icon.ico");
 }
 
-function defaultAppWindowsIconPath() {
-  return path.join(app.getPath("userData"), "jugglework-stock.ico");
+function defaultWindowsIcon() {
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, "icons", "icon.ico")
+    : path.resolve(__dirname, "../resources/icons/icon.ico");
+  return windowsStockIcon({
+    executable: windowsExecutablePath(),
+    packaged: app.isPackaged,
+    iconPath: !isDevMode && existsSync(iconPath) ? iconPath : null,
+    loadIcon: (file) => nativeImage.createFromPath(file),
+    fallback: APP_ICON_IMAGE,
+  });
 }
 
 let cachedWindowsProgramsPath = null;
@@ -441,21 +452,29 @@ async function registerWindowsBrandShortcut(appId, appIconPath) {
   const shortcutPath = windowsBrandShortcutPath();
   const shortcutTempPath = `${shortcutPath}.${process.pid}.tmp.lnk`;
   await mkdir(path.dirname(shortcutPath), { recursive: true });
-  // Recreate instead of replacing in place. Explorer can retain the old
-  // target and search metadata when a prior installer owned this path.
-  await rm(shortcutPath, { force: true });
-  await rm(shortcutTempPath, { force: true });
   const details = windowsBrandShortcutDetails({
     target: windowsExecutablePath(),
     appId,
     appIconPath,
     appName: currentDisplayAppName,
   });
-  const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
-  if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
-  await rename(shortcutTempPath, shortcutPath);
-  if (shell.readShortcutLink(shortcutPath).target !== details.target) {
-    repairWindowsShortcutTarget(shortcutPath, details);
+  let reuse = false;
+  if (appId === APP_IDENTIFIER && appIconPath === details.target && existsSync(shortcutPath)) {
+    try {
+      reuse = matchesWindowsStockShortcut(shell.readShortcutLink(shortcutPath), details);
+    } catch {
+      // Replace unreadable shortcuts using the same path as legacy icons.
+    }
+  }
+  if (!reuse) {
+    // Stage the replacement first so a failed write cannot remove the old shortcut.
+    await rm(shortcutTempPath, { force: true });
+    const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
+    if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
+    await rename(shortcutTempPath, shortcutPath);
+    if (shell.readShortcutLink(shortcutPath).target !== details.target) {
+      repairWindowsShortcutTarget(shortcutPath, details);
+    }
   }
   const previousShortcutPath = await readWindowsBrandShortcutMarker();
   if (previousShortcutPath && previousShortcutPath !== shortcutPath) {
@@ -466,13 +485,6 @@ async function registerWindowsBrandShortcut(appId, appIconPath) {
   }
   await writeFile(windowsBrandShortcutMarkerPath(), shortcutPath, "utf8");
   return shortcutPath;
-}
-
-async function removeWindowsBrandShortcut() {
-  if (process.platform !== "win32") return;
-  const shortcutPath = await readWindowsBrandShortcutMarker();
-  if (shortcutPath) await rm(shortcutPath, { force: true });
-  await rm(windowsBrandShortcutMarkerPath(), { force: true });
 }
 
 function resolveBrandIconImage() {
@@ -523,7 +535,7 @@ async function applyAppIconImage(image, { taskbarIconPath = null, taskbarAppId =
         image,
         appId: taskbarAppId,
         appIconPath: taskbarIconPath,
-        relaunchCommand: windowsExecutablePath(),
+        relaunchCommand: `"${windowsExecutablePath()}"`,
         relaunchDisplayName: currentDisplayAppName,
       });
     } else {
@@ -541,23 +553,16 @@ async function applyDefaultAppIconImage(expectedSequence = null) {
   let taskbarIconPath = null;
   if (process.platform === "win32") {
     try {
-      await removeWindowsBrandShortcut();
       app.setAppUserModelId(APP_IDENTIFIER);
     } catch (error) {
-      return brandIconFailure("shortcut-remove-failed", error);
+      return brandIconFailure("os-apply-failed", error);
     }
-    if (image && !image.isEmpty()) {
+    const stock = defaultWindowsIcon();
+    image = stock.image;
+    taskbarIconPath = stock.appIconPath;
+    if (!image || image.isEmpty()) {
       try {
-        taskbarIconPath = defaultAppWindowsIconPath();
-        await writeWindowsIconFile(image, taskbarIconPath);
-      } catch (error) {
-        return brandIconFailure("stock-icon-unavailable", error);
-      }
-    } else {
-      try {
-        const executableIcon = await app.getFileIcon(process.execPath, { size: "large" });
-        if (executableIcon && !executableIcon.isEmpty()) image = executableIcon;
-        taskbarIconPath = process.execPath;
+        image = await app.getFileIcon(taskbarIconPath, { size: "large" });
       } catch (error) {
         return brandIconFailure("stock-icon-unavailable", error);
       }
@@ -774,10 +779,7 @@ async function registerWindowsDisplayShortcut() {
     await registerWindowsBrandShortcut(windowsBrandAppUserModelId(APP_IDENTIFIER, sourceUrl), iconPath);
     return;
   }
-  const stockImage = APP_ICON_IMAGE ?? await app.getFileIcon(windowsExecutablePath(), { size: "large" });
-  const iconPath = defaultAppWindowsIconPath();
-  await writeWindowsIconFile(stockImage, iconPath);
-  await registerWindowsBrandShortcut(APP_IDENTIFIER, iconPath);
+  await registerWindowsBrandShortcut(APP_IDENTIFIER, defaultWindowsIcon().appIconPath);
 }
 
 async function applyCachedBrandIcon(image, sourceUrl, expectedSequence = null) {
@@ -3730,7 +3732,8 @@ async function createMainWindow() {
   const bootSidecar = await readBrandIconSidecar();
   const bootSourceUrl = typeof bootSidecar?.sourceUrl === "string" ? bootSidecar.sourceUrl : null;
   const cachedBrandImage = bootSourceUrl ? resolveBrandIconImage() : null;
-  const windowIconImage = cachedBrandImage ?? APP_ICON_IMAGE;
+  const stockIcon = process.platform === "win32" && !cachedBrandImage ? defaultWindowsIcon() : null;
+  const windowIconImage = cachedBrandImage ?? stockIcon?.image ?? APP_ICON_IMAGE;
   if (process.platform === "win32" && cachedBrandImage && bootSourceUrl) {
     try {
       const taskbarIconPath = await ensureWindowsBrandIcon(cachedBrandImage);
@@ -3803,6 +3806,9 @@ async function createMainWindow() {
   mainWindow.webContents.on("render-process-gone", () => cloudDocsPanel.detachWindow(docsOwnerWindow));
   if (cachedBrandImage && bootSourceUrl) {
     await applyCachedBrandIcon(cachedBrandImage, bootSourceUrl);
+  } else if (stockIcon && windowIconImage && !windowIconImage.isEmpty()) {
+    // Give Explorer a stable EXE resource before the first taskbar button exists.
+    await applyAppIconImage(windowIconImage, { taskbarIconPath: stockIcon.appIconPath });
   }
   applicationMenu.applyVisibility(mainWindow);
 
@@ -3812,10 +3818,13 @@ async function createMainWindow() {
   });
   mainWindow.setTitle(currentDisplayAppName);
 
+  if (process.platform === "win32") {
+    // Also covers the first show from the tray after a hidden launch.
+    mainWindow.setSkipTaskbar(false);
+  }
   mainWindow.once("ready-to-show", () => {
     mainWindow?.setTitle(currentDisplayAppName);
     if (!startMainWindowHidden) {
-      if (process.platform === "win32") mainWindow?.setSkipTaskbar(false);
       mainWindow?.show();
       flushPendingDeepLinks();
     }
@@ -4183,7 +4192,9 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
       });
     }
     if (process.platform === "win32") {
-      await registerWindowsDisplayShortcut();
+      await registerWindowsDisplayShortcut().catch((error) => {
+        console.warn("[brand-icon] could not update the Start Menu shortcut", error);
+      });
     }
     if (process.platform !== "linux") {
       await applyDesktopBootstrapBrandIcon(bootstrapConfig, applyBrandIconUrl);

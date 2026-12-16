@@ -22,13 +22,14 @@ import {
   createEvidence,
   replaceEvidence,
   withEvidenceResults,
+  windowsPreCanaryException,
   writeEvidence,
 } from "./evidence.mjs";
 import { createReleasePlan, printablePlan } from "./plan.mjs";
 import { createQshellAdapter } from "./qshell.mjs";
 import { promoteChannel, recoverPromotionLock, uploadVersion, verifyCdn } from "./workflow.mjs";
 import { assertStandingPolicy } from "./standing-policy.mjs";
-import { assertBootstrap } from "./bootstrap.mjs";
+import { assertBootstrap, BOOTSTRAP, WINDOWS_BOOTSTRAP, WINDOWS_1246_BOOTSTRAP } from "./bootstrap.mjs";
 
 const COMMANDS = new Set([
   "plan",
@@ -78,6 +79,10 @@ export function parseArguments(argv) {
   assertPlatform(options.platform);
   if (options.platform === "windows") assertWindowsReleaseVersion(options.version);
   options.architectures = normalizeReleaseArchitectures(architectures, options.platform);
+  if (options.platform === "windows" && options.preCanaryExceptionReason !== undefined) {
+    if (command !== "promote-channel") throw new Error("The Windows pre-canary exception is only accepted by promote-channel");
+    options.preCanaryExceptionReason = windowsPreCanaryException(options, options.preCanaryExceptionReason).reason;
+  }
   if (options.standingPolicy) assertStandingPolicy(options, options);
   const migrated = usesNewReleaseOrigin(options);
   const bucket = migrated ? DEFAULT_BUCKET : LEGACY_BUCKET;
@@ -216,7 +221,10 @@ export async function runCli(argv, {
   }
   const evidence = await loadEvidence(options.evidence, read);
   if (command === "promote-channel") {
-    if (options.canary) evidence.canary = assertCanary(plan, await loadJson(options.canary, "canary verification", read));
+    if (options.canary) {
+      if (plan.platform === "windows" && options.preCanaryExceptionReason && evidence.canary != null) assertCanary(plan, evidence.canary);
+      evidence.canary = assertCanary(plan, await loadJson(options.canary, "canary verification", read));
+    }
     const result = await promoteChannel(plan, evidence, {
       qiniu,
       refresh: refresh ?? qiniu.refresh?.bind(qiniu),
@@ -253,9 +261,11 @@ export async function runCli(argv, {
             promotedAt: now().toISOString(),
           } },
         }, now().toISOString());
-        assertRecordedPromotion(plan, persisted);
+        const recordedOptions = { expectedBootstrap: options.bootstrap,
+          ...(plan.platform === "windows" ? { expectedWindowsCanaryException: verified.preCanaryException } : {}) };
+        assertRecordedPromotion(plan, persisted, recordedOptions);
         await updateEvidence(options.evidence, persisted);
-        assertRecordedPromotion(plan, await loadEvidence(options.evidence, read));
+        assertRecordedPromotion(plan, await loadEvidence(options.evidence, read), recordedOptions);
       },
     });
     output(result);
@@ -265,9 +275,10 @@ export async function runCli(argv, {
 }
 
 export function usage() {
-  const bootstrapUsage = "Manual-transition bootstrap: promote-channel --bootstrap manual-transition-1.2.41 (macOS standing policy and its two reasons still required) or --bootstrap manual-transition-windows-1.2.42 (exact stable Windows 1.2.42 arm64,x64; trusted verification and both physical canaries required). Both require the jugglework bucket and verified absence, and are mutually exclusive with --expected-previous-channel-digest. Legacy release routes are read-only.\n\n";
+  const bootstrapUsage = `Manual-transition bootstrap: promote-channel --bootstrap ${BOOTSTRAP} (macOS standing policy and its two reasons still required), ${WINDOWS_BOOTSTRAP}, or ${WINDOWS_1246_BOOTSTRAP} (local first publication of the exact Windows Stable version named by the mode). Windows bootstrap requires arm64,x64 and trusted verification. All bootstrap modes require the jugglework bucket and verified absence, and are mutually exclusive with --expected-previous-channel-digest. Without bootstrap, Windows Stable >=1.2.46 requires an approved predecessor digest. Legacy release routes are read-only.\n\n`;
+  const windowsUsage = "Windows Stable >=1.2.46: promote-channel --pre-canary-exception-reason TEXT (at least 20 trimmed characters) waives only an absent aggregate canary, including for the exact 1.2.46 bootstrap. Failed or mismatched evidence is rejected. Without the exception, both physical native canaries are required. Signing, locks, bootstrap absence or predecessor checks, Cache-Control, CDN refresh and public read-back remain required.\n\n";
   const standingUsage = "Standing policy is opt-in per release: --standing-policy stable-mac-arm64-standing-policy --pre-canary-exception-reason TEXT --metadata-exception-reason TEXT --expected-previous-channel-digest SHA256. Only exact stable/mac/arm64 >=1.2.35, including 1.2.36, is eligible; two independent trimmed reasons >=20 characters are required. Canary is waived only when absent; supplied failed/mismatched evidence is rejected. Only mutable Cache-Control mutation/validation is skipped; notarization, lock/predecessor/race/size/ETag, immutable/full public digests, CDN refresh and public read-back remain required.\n\n";
-  return bootstrapUsage + standingUsage + historicalUsage().replace("Future 1.2.35 is not authorized", "Without explicit standing policy, 1.2.35 and later are not authorized by historical scopes");
+  return bootstrapUsage + windowsUsage + standingUsage + historicalUsage().replace("Future 1.2.35 is not authorized", "Without explicit standing policy, 1.2.35 and later are not authorized by historical scopes");
 }
 
 function historicalUsage() {

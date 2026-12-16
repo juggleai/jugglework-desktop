@@ -9,6 +9,7 @@ import {
   assertWindowsReleaseVersion,
   compareSemver,
   normalizeReleaseArchitectures,
+  usesNewReleaseOrigin,
 } from "./constants.mjs";
 import { assertBootstrap, requiresBootstrap } from "./bootstrap.mjs";
 
@@ -455,14 +456,34 @@ export function assertEvidenceMatchesPlan(plan, evidence) {
   return evidence;
 }
 
-export function assertRecordedPromotion(plan, evidence) {
+export function assertRecordedPromotion(plan, evidence, { expectedBootstrap, expectedWindowsCanaryException } = {}) {
   assertEvidenceMatchesPlan(plan, evidence);
   const promotion = evidence.workflow?.promotion;
   const cacheException = promotion?.cacheException;
   const metadataException = promotion?.metadataException;
   const standing = metadataException?.scope === STANDING_POLICY_SCOPE;
+  const canaryException = promotion?.preCanaryException;
+  if (plan.platform === "windows") {
+    if (canaryException != null) {
+      const expected = windowsPreCanaryException(plan, canaryException.reason);
+      if (canaryException.scope !== expected.scope || canaryException.reason !== expected.reason || evidence.canary != null) {
+        throw new Error("Recorded Windows canary exception must match the release and apply only when canary evidence is absent");
+      }
+    }
+    if (expectedWindowsCanaryException !== undefined
+      && ((canaryException ?? null)?.scope !== expectedWindowsCanaryException?.scope
+        || (canaryException ?? null)?.reason !== expectedWindowsCanaryException?.reason)) {
+      throw new Error("Recorded Windows canary exception does not match the selected promotion exception");
+    }
+    assertPromotionEvidence(plan, evidence, { preCanaryExceptionReason: canaryException?.reason });
+  } else if (typeof canaryException?.scope === "string" && canaryException.scope.startsWith("stable-windows-")) {
+    throw new Error("Recorded Windows canary exception is not authorized for this release");
+  }
   if (requiresBootstrap(plan) && promotion?.bootstrap === undefined) {
     throw new Error("Recorded first new Stable promotion requires bootstrap evidence");
+  }
+  if (expectedBootstrap !== undefined && promotion?.bootstrap?.mode !== expectedBootstrap) {
+    throw new Error("Recorded promotion does not match the selected bootstrap mode");
   }
   if (promotion?.bootstrap !== undefined) {
     const record = promotion.bootstrap;
@@ -584,6 +605,16 @@ function assertStablePreCanaryException(plan, reason) {
   return reason.trim();
 }
 
+export function windowsPreCanaryException(plan, reason) {
+  if (plan.platform !== "windows" || !usesNewReleaseOrigin(plan) || compareSemver(plan.version, "1.2.46") < 0) {
+    throw new Error("The Windows pre-canary exception is restricted to Windows Stable >=1.2.46 with arm64,x64");
+  }
+  if (typeof reason !== "string" || reason.trim().length < 20) {
+    throw new Error("The Windows pre-canary exception requires an explicit audited reason of at least 20 trimmed characters");
+  }
+  return { scope: `stable-windows-${plan.version}-only`, reason: reason.trim() };
+}
+
 function assertStableCacheException(plan, reason) {
   if (plan.channel !== "stable" || !["1.2.23", "1.2.24", "1.2.25", "1.2.26"].includes(plan.version) || !sameArray(plan.architectures, ["arm64"])) {
     throw new Error("The cache exception is restricted to stable macOS arm64 1.2.23, 1.2.24, 1.2.25, or 1.2.26");
@@ -617,18 +648,20 @@ export function assertPromotionEvidence(plan, evidence, {
     assertStableMetadataException(plan, metadataExceptionReason);
     if (cacheExceptionReason) throw new Error("Metadata and cache exceptions cannot be combined");
   }
-  if (plan.platform !== "mac" && (notarizationExceptionReason || preCanaryExceptionReason)) {
-    throw new Error("Apple notarization and pre-canary exceptions are allowed only for macOS releases");
+  if (plan.platform !== "mac" && notarizationExceptionReason) {
+    throw new Error("Apple notarization exceptions are allowed only for macOS releases");
   }
+  const windowsWaiver = plan.platform === "windows" && preCanaryExceptionReason !== ""
+    ? windowsPreCanaryException(plan, preCanaryExceptionReason) : null;
   if (notarizationExceptionReason) {
     assertStableNotarizationException(plan, notarizationExceptionReason);
     assertLocalVerification(plan, evidence.localVerification, { stable: false });
   } else {
     assertLocalVerification(plan, evidence.localVerification);
   }
-  if (preCanaryExceptionReason) {
-    if (!standingPolicy) assertStablePreCanaryException(plan, preCanaryExceptionReason);
-    if (evidence.canary !== null && evidence.canary !== undefined) assertCanary(plan, evidence.canary);
+  if (windowsWaiver || preCanaryExceptionReason) {
+    if (!windowsWaiver && !standingPolicy) assertStablePreCanaryException(plan, preCanaryExceptionReason);
+    if (evidence.canary != null) assertCanary(plan, evidence.canary);
   } else {
     assertCanary(plan, evidence.canary);
   }

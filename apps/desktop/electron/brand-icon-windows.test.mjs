@@ -11,6 +11,8 @@ import {
   windowsBrandShortcutFileName,
   windowsInstalledShortcutFileName,
   windowsInstalledExecutablePath,
+  windowsStockIcon,
+  matchesWindowsStockShortcut,
   writeWindowsBrandShortcut,
   windowsIconFromNativeImage,
 } from "./brand-icon-windows.mjs";
@@ -174,6 +176,43 @@ test("builds a per-user Start Menu shortcut with the branded Windows identity", 
     iconIndex: 0,
     appUserModelId: "com.juggleai.jugglework.brand.1234",
   });
+});
+
+test("stock window uses the shipped ICO but Explorer uses resource zero of the actual EXE", async () => {
+  const executable = "D:\\Custom Apps\\JuggleWork\\JuggleWork.exe";
+  const iconPath = "D:\\Custom Apps\\JuggleWork\\resources\\icons\\icon.ico";
+  assert.equal(windowsInstalledExecutablePath({ packaged: true, execPath: executable }), executable);
+  const ico = { isEmpty: () => false };
+  const stock = windowsStockIcon({ packaged: true, executable, iconPath, loadIcon: (file) => {
+    assert.equal(file, iconPath);
+    return ico;
+  } });
+  assert.equal(stock.image, ico);
+  const shortcut = windowsBrandShortcutDetails({ target: executable, appIconPath: stock.appIconPath, appId: "app", appName: "JuggleWork" });
+  assert.equal(shortcut.icon, executable);
+  assert.equal(shortcut.iconIndex, 0);
+  assert.equal(matchesWindowsStockShortcut(shortcut, shortcut), true);
+  assert.equal(matchesWindowsStockShortcut({ ...shortcut, icon: "jugglework-stock.ico" }, shortcut), false);
+  assert.equal(matchesWindowsStockShortcut({ ...shortcut, appUserModelId: "app.brand.test" }, shortcut), false);
+  const calls = [];
+  await applyWindowsTaskbarIcon({
+    isVisible: () => false,
+    setAppDetails: (details) => calls.push(details),
+    setIcon: (image) => calls.push(image),
+  }, { ...stock, appId: "app", relaunchCommand: `"${executable}"`, relaunchDisplayName: "JuggleWork" });
+  assert.equal(calls[0].appIconPath, executable);
+  assert.equal(calls[0].appIconIndex, 0);
+  assert.deepEqual(calls[1], { appId: "app" });
+  assert.equal(calls[2], ico);
+});
+
+test("stock window falls back to PNG when the ICO cannot be loaded", () => {
+  const fallback = { isEmpty: () => false };
+  for (const loadIcon of [() => ({ isEmpty: () => true }), () => { throw new Error("invalid ICO"); }]) {
+    const stock = windowsStockIcon({ executable: "app.exe", packaged: true, iconPath: "icon.ico", loadIcon, fallback });
+    assert.equal(stock.appIconPath, "app.exe");
+    assert.equal(stock.image, fallback);
+  }
 });
 
 test("anchors a packaged shortcut target to the active Windows user profile", () => {
