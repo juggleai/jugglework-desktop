@@ -110,6 +110,10 @@ export function windowsStockIcon({ executable, packaged, iconPath, loadIcon, fal
   };
 }
 
+export function shouldRegisterWindowsShortcut(platform, packaged, devMode) {
+  return platform === "win32" && packaged && !devMode;
+}
+
 export function windowsBrandShortcutDetails({ target, appId, appIconPath, appName }) {
   return {
     target,

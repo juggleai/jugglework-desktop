@@ -140,6 +140,7 @@ import {
   applyWindowsTaskbarIcon,
   windowsBrandAppUserModelId,
   windowsBrandShortcutDetails,
+  shouldRegisterWindowsShortcut,
   windowsBrandShortcutFileName,
   windowsInstalledShortcutFileName,
   windowsInstalledExecutablePath,
@@ -448,9 +449,12 @@ function repairWindowsShortcutTarget(shortcutPath, details) {
 }
 
 async function registerWindowsBrandShortcut(appId, appIconPath) {
-  if (process.platform !== "win32") return null;
+  // A development profile can receive the production display name and a legacy
+  // marker pointing to the installed shortcut. Never write or remove it from dev.
+  if (!shouldRegisterWindowsShortcut(process.platform, app.isPackaged, isDevMode)) return null;
   const shortcutPath = windowsBrandShortcutPath();
-  const shortcutTempPath = `${shortcutPath}.${process.pid}.tmp.lnk`;
+  // Explorer indexes every .lnk under Programs, including abandoned staging files.
+  const shortcutTempPath = path.join(app.getPath("userData"), `shortcut-${randomUUID()}.lnk`);
   await mkdir(path.dirname(shortcutPath), { recursive: true });
   const details = windowsBrandShortcutDetails({
     target: windowsExecutablePath(),
@@ -468,10 +472,13 @@ async function registerWindowsBrandShortcut(appId, appIconPath) {
   }
   if (!reuse) {
     // Stage the replacement first so a failed write cannot remove the old shortcut.
-    await rm(shortcutTempPath, { force: true });
-    const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
-    if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
-    await rename(shortcutTempPath, shortcutPath);
+    try {
+      const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
+      if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
+      await rename(shortcutTempPath, shortcutPath);
+    } finally {
+      await rm(shortcutTempPath, { force: true });
+    }
     if (shell.readShortcutLink(shortcutPath).target !== details.target) {
       repairWindowsShortcutTarget(shortcutPath, details);
     }

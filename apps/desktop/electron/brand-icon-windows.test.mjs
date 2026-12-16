@@ -8,6 +8,7 @@ import {
   WINDOWS_ICON_SIZES,
   windowsBrandAppUserModelId,
   windowsBrandShortcutDetails,
+  shouldRegisterWindowsShortcut,
   windowsBrandShortcutFileName,
   windowsInstalledShortcutFileName,
   windowsInstalledExecutablePath,
@@ -158,6 +159,14 @@ test("restores a visible taskbar button when refresh staging fails", async () =>
   }), /refresh failed/);
 
   assert.deepEqual(calls, [["skip", true], "wait", ["skip", false]]);
+});
+
+test("only the installed Windows app owns Start Menu shortcuts even with identical brand names", () => {
+  assert.equal(shouldRegisterWindowsShortcut("win32", true, false), true);
+  assert.equal(shouldRegisterWindowsShortcut("win32", false, true), false);
+  assert.equal(shouldRegisterWindowsShortcut("win32", false, false), false);
+  assert.equal(shouldRegisterWindowsShortcut("win32", true, true), false);
+  assert.equal(shouldRegisterWindowsShortcut("darwin", true, false), false);
 });
 
 test("builds a per-user Start Menu shortcut with the branded Windows identity", () => {
