@@ -2757,7 +2757,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
           }}
           // Extra top padding while the find bar is open so it never covers
           // the first message (short transcripts cannot scroll it clear).
-          className={`${fileHost ? "px-2" : "subtle-scrollbar px-3 sm:px-5"} absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-4 ${findOwned ? "pt-16" : "pt-4"}`}
+          className={`${fileHost ? "px-2" : "subtle-scrollbar px-3 sm:px-5"} absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-4 ${findOwned ? "pt-16" : "pt-[var(--session-message-top,1rem)]"}`}
         >
           {/* Assistant rows add 32px horizontal padding on each side at the
                desktop breakpoint, so an 864px column aligns their 800px text

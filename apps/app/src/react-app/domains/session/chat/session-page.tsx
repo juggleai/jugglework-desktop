@@ -70,6 +70,7 @@ import { useShellConfig } from "../../../shell/shell-config";
 import { type SidePanelItem, useUiStateStore } from "../../../shell/ui-state-store";
 
 import { isElectronRuntime } from "../../../../app/utils";
+import { desktopHostPlatform } from "../../../../app/lib/desktop";
 import { isCollectibleArtifactTarget, isLocalhostBrowserTarget, isOpenableFileTarget, type OpenTarget } from "../artifacts/open-target";
 import { allowsAutomaticFileOpen, type OpenTargetOptions } from "@/lib/target-provider";
 import { VoicePanel } from "../voice/voice-panel";
@@ -1197,17 +1198,9 @@ export function SessionPage(props: SessionPageProps) {
     }
   };
 
-  const sessionTopBar = (
-    <header
-      className={cn(
-        "z-10 flex h-[var(--session-shell-top-inset)] min-h-[var(--session-shell-top-inset)] shrink-0 items-center justify-between border-b border-dls-border/70 bg-dls-sidebar px-4 md:px-6 windows:pr-0 mac:titlebar-drag",
-        !props.embedded && !shellConfig.sidebar && "windows:pl-[var(--workspace-brand-end,76px)]",
-        !props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]",
-        !props.embedded && shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[var(--workspace-brand-end,76px)]",
-      )}
-      style={{ WebkitAppRegion: "drag" } as CSSProperties}
-      data-session-shell-topbar
-      >
+  const useWorkspaceToolbar = !props.embedded && isElectronRuntime() && desktopHostPlatform() === "windows";
+  const sessionTitle = (
+    <>
         {!props.embedded && shellConfig.sidebar && !sidebarOpen ? (
           <span
             aria-hidden="true"
@@ -1279,10 +1272,14 @@ export function SessionPage(props: SessionPageProps) {
         ) : null}
       </div>
 
+    </>
+  );
+
+  const sessionActions = (
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1.5 text-gray-10 windows:max-md:gap-0 windows:mr-[138px] mac:titlebar-no-drag",
-          !props.embedded && "windows:max-md:[&>button]:size-[26px]",
+          "flex shrink-0 items-center gap-1.5 text-gray-10 windows:max-md:gap-0 mac:titlebar-no-drag",
+          useWorkspaceToolbar ? "h-12 justify-end overflow-x-auto px-4 bg-dls-surface" : "windows:mr-[138px]",
         )}
         style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         data-session-topbar-actions
@@ -1302,7 +1299,7 @@ export function SessionPage(props: SessionPageProps) {
                 </Button>
               }
             />
-            <TooltipContent>Find in conversation (⌘F)</TooltipContent>
+            <TooltipContent>Find in conversation ({useWorkspaceToolbar ? "Ctrl+F" : "⌘F"})</TooltipContent>
           </Tooltip>
         ) : null}
         {showCloudSignIn ? (
@@ -1398,6 +1395,22 @@ export function SessionPage(props: SessionPageProps) {
           <Settings2 size={17} />
         </Button>
       </div>
+  );
+
+  const sessionTopBar = (
+    <header
+      className={cn(
+        "z-10 flex h-[var(--session-shell-top-inset)] min-h-[var(--session-shell-top-inset)] shrink-0 items-center justify-between border-b border-dls-border/70 bg-dls-sidebar px-4 md:px-6 mac:titlebar-drag",
+        useWorkspaceToolbar ? "windows:pr-[138px]" : "windows:pr-0",
+        !props.embedded && !shellConfig.sidebar && "windows:pl-[var(--workspace-brand-end,76px)]",
+        !props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]",
+        !props.embedded && shellConfig.sidebar && !sidebarOpen && "mac:pl-[76px] windows:pl-[var(--workspace-brand-end,76px)]",
+      )}
+      style={{ WebkitAppRegion: "drag" } as CSSProperties}
+      data-session-shell-topbar
+    >
+      {sessionTitle}
+      {!useWorkspaceToolbar && sessionActions}
     </header>
   );
 
@@ -1546,7 +1559,8 @@ export function SessionPage(props: SessionPageProps) {
             className="min-h-0 flex-1"
           >
             <ResizablePanel minSize={gameOpen ? "30%" : "360px"} className="min-w-0">
-              <main className="flex h-full min-w-0 flex-col overflow-hidden">
+              <main className={cn("flex h-full min-w-0 flex-col overflow-hidden", useWorkspaceToolbar && "[--session-message-top:0px]")}>
+                {useWorkspaceToolbar && sessionActions}
           <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1 overflow-hidden">
             <ResizablePanel minSize="180px" className="min-h-0">
             <div className="relative h-full min-w-0 overflow-hidden bg-dls-surface mac:bg-dls-surface/85 mac:backdrop-blur-2xl mac:backdrop-saturate-150">
