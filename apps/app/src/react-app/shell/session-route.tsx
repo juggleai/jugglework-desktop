@@ -187,6 +187,7 @@ import { isOrdinaryWorkspace } from "@/app/lib/workspace-visibility";
 import { filterProviderList } from "@/app/utils/providers";
 import { ensureDesktopLocalJuggleWorkConnection } from "./desktop-local-jugglework";
 import { manualSessionCreation, manualSessionCreationKey } from "./manual-session-creation";
+import { queueGameBinding } from "../domains/session/chat/game-session-bindings";
 import { useManualSessionPending } from "./use-manual-session-pending";
 import { useReloadCoordinator } from "./reload-coordinator";
 import { useShellConfig } from "./shell-config";
@@ -1584,6 +1585,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         const routeContext = activeRouteContextRef.current;
         try {
           const forked = await forkSession(opencodeClient, targetSessionId, messageId ?? undefined);
+          queueGameBinding(selectedWorkspace, forked.id);
           rememberPendingCreatedSession(selectedWorkspaceId, forked.id);
           setSessionsByWorkspaceId((current) => {
             const next = {
@@ -1852,6 +1854,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         await workspaceClient.session.create({ directory: workspace.path?.trim() || undefined }),
       );
       createdSessionId = session.id;
+      queueGameBinding(workspace, session.id);
       if (intent?.prompt !== undefined) saveSessionDraft(workspaceId, session.id, { text: intent.prompt, mode: "prompt" });
       if (intent?.groupId) sessionManagementStore.getState().assignGroup(workspaceId, session.id, intent.groupId);
       if (workspaceId === selectedWorkspaceId) {

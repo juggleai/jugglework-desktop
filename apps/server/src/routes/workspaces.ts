@@ -249,12 +249,13 @@ export type IndexedGame = { workspaceId: string; root: string; gameProjectId: st
 
 // Only the embedded host supplies these bindings, never a request body or a
 // workspace-owned file. Do not recreate forgotten registrations from the index.
-export async function publishGameWorkspaces(config: ServerConfig, games: IndexedGame[]) {
+export async function publishGameWorkspaces(config: ServerConfig, games: IndexedGame[], allowLocalConversion = false) {
   if (config.readOnly || !games.length) return;
   const changes = new Map<WorkspaceInfo, WorkspaceInfo>();
   for (const game of games) {
     const entry = config.workspaces.find(item => item.id === game.workspaceId);
-    if (!entry?.hidden || entry.fileAssistantManaged || entry.workspaceType !== "local" ||
+    if (!entry || (!entry.hidden && !allowLocalConversion) || entry.fileAssistantManaged || entry.workspaceType !== "local" ||
+        entry.gameProjectId || entry.projectType ||
         entry.path !== game.root || !game.gameProjectId) continue;
     const next = { ...entry, projectType: "game" as const, gameProjectId: game.gameProjectId };
     delete next.hidden;

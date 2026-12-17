@@ -41,7 +41,14 @@ if (process.parentPort) {
       index = buffer.indexOf("\n");
       if (!line) continue;
       let message;
-      try { message = JSON.parse(line); } catch { continue; }
+      try {
+        message = JSON.parse(line);
+        const verified = message?.input?.verifiedTemplate;
+        if (verified && Array.isArray(verified.files)) {
+          verified.files = verified.files.map(file => typeof file?.base64 === 'string'
+            ? {name:file.name, data:Buffer.from(file.base64,'base64')} : file);
+        }
+      } catch { continue; }
       settle(message, reply => process.stdout.write(JSON.stringify(reply) + "\n"));
     }
   });

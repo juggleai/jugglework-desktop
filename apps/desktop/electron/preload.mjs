@@ -119,6 +119,11 @@ try {
 }
 
 contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
+  onGameInitialized(callback) {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("jugglegame:initialized", handler);
+    return () => ipcRenderer.removeListener("jugglegame:initialized", handler);
+  },
   invokeDesktop(command, ...args) {
     return ipcRenderer.invoke("jugglework:desktop", command, ...args);
   },

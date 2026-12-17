@@ -1333,6 +1333,7 @@ export default {
   "jugglegame.catalog": "Game templates",
   "jugglegame.try_template": "Play",
   "jugglegame.game_preview": "Game preview",
+  "jugglegame.starter_title": "Initial template: {{title}}",
   "jugglegame.try_playing": "Playing",
   "jugglegame.trial_loading": "Loading preview…",
   "jugglegame.trial_maximize": "Maximize viewer",

@@ -1628,6 +1628,10 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     juggleworkServerInfo,
     managedServerAccess,
     gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
+    localGameTarget(root) {
+      const entries = inProcessServer?.config.workspaces.filter(w => !w.hidden && !w.fileAssistantManaged && w.workspaceType === 'local' && w.path === root);
+      return entries?.length === 1 ? entries[0] : undefined;
+    },
     async publishGameWorkspace(game) {
       const handle = inProcessServer;
       if (!handle) throw new Error('游戏工作区服务不可用');

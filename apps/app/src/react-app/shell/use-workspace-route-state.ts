@@ -6,6 +6,7 @@
 // session-route.tsx as the final step of its decomposition; the route keeps
 // composition, handlers, and JSX.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listenForGameInitialization } from "../domains/session/chat/game-session-bindings";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { isOrdinaryWorkspace, ordinaryWorkspaceId } from "@/app/lib/workspace-visibility";
 import type { Session } from "@opencode-ai/sdk/v2/client";
@@ -169,6 +170,9 @@ export function useWorkspaceRouteState(input: UseWorkspaceRouteStateInput) {
   const [token, setToken] = useState("");
   const [hostToken, setHostToken] = useState("");
   const [workspaces, setWorkspaces] = useState<RouteWorkspace[]>([]);
+  useEffect(() => {
+    if (!embedded) return listenForGameInitialization<RouteWorkspace>(setWorkspaces);
+  }, [embedded]);
   const [workspaceOrderIds, setWorkspaceOrderIds] = useState<string[]>(() => readWorkspaceOrderIds());
   const [sessionsByWorkspaceId, setSessionsByWorkspaceId] = useState<Record<string, RouteSession[]>>({});
   const [workspaceSessionLoadStateById, setWorkspaceSessionLoadStateById] = useState<Record<string, WorkspaceSessionLoadState>>({});

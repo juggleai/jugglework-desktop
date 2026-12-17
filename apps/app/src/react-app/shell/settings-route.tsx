@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "@/components/ui/sonner";
 import { manualSessionCreation, manualSessionCreationKey } from "./manual-session-creation";
+import { queueGameBinding } from "../domains/session/chat/game-session-bindings";
 
 import { getMcpServerName, SUGGESTED_PLUGINS, type McpDirectoryInfo } from "@/app/constants";
 import type { EnablementContext } from "@/app/enablement";
@@ -1229,6 +1230,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         await opencodeClient.session.create({ directory: selectedWorkspaceRoot || undefined }),
       );
       createdSessionId = session.id;
+      queueGameBinding(selectedWorkspace, session.id);
       if (paletteCreationContextRef.current === paletteCreationContext) {
         navigate(workspaceSessionRoute(selectedWorkspaceId, session.id));
       }
@@ -1240,7 +1242,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       toast.dismiss(pendingToast);
     }
     });
-  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
+  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspace, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
   // Settings refreshes provider auth whenever the picker opens (the session
   // route does not need this; its provider state is kept fresh elsewhere).
   useEffect(() => {

@@ -14,8 +14,8 @@
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, parse, resolve } from "node:path";
 import { z } from "zod";
 
 type ToolArgs = Record<string, unknown>;
@@ -48,6 +48,35 @@ const bridges = new Map<string, Bridge>();
 let sequence = 0;
 
 const metadata = z.object({ id: z.string().trim().min(1) });
+
+const templateId = z.string().trim().min(1).max(128).regex(/^[a-z0-9-]+$/);
+const templateVersion = z.string().trim().min(1).max(64).regex(/^[\w.+-]+$/);
+const searchTemplatesArgs = z.object({
+  query: z.string().trim().min(1).max(200).describe("Describe the core gameplay, controls and objective."),
+  limit: z.number().int().min(1).max(20).default(5),
+});
+const templateSummary = z.object({
+  id: templateId,
+  title: z.string().min(1).max(200),
+  description: z.string().max(1000),
+  genre: z.string().max(100),
+  version: templateVersion.optional(),
+  orientation: z.enum(["landscape", "portrait"]),
+});
+
+const initializeArgs = z.object({
+  brief: z.string().trim().min(1).max(4000).describe("Summarize the user's explicit game creation or editing request."),
+  templateId: templateId.optional().describe("Omit for automatic matching, use a matching search result id, or 'blank' to force a blank start."),
+  version: templateVersion.optional().describe("Required for cloud templates: copy the exact version from search. Omit for built-in templates, blank and automatic matching."),
+});
+const initializeResult = metadata.extend({
+  revision: z.string().min(1),
+  workspaceId: z.string().min(1),
+  created: z.boolean(),
+  starterTitle: z.string().max(200).optional(),
+  templateId: templateId.optional(),
+  fallbackReason: z.string().max(1000).optional(),
+});
 
 const playtestArgs = metadata.extend({
   actions: z.array(z.record(z.string(), z.unknown())).max(40).optional()
@@ -207,7 +236,7 @@ function request(root: string, input: Record<string, unknown>): Promise<unknown>
   });
 }
 
-type DesktopObservation = "playtest" | "simulate" | "cover" | "export";
+type DesktopObservation = "initialize" | "search-templates" | "playtest" | "simulate" | "cover" | "export";
 
 const DESKTOP_TIMEOUT_MS = 120_000;
 
@@ -275,15 +304,22 @@ function compactObservation(result: Record<string, unknown>): Record<string, unk
   };
 }
 
-/** Resolves the workspace the call belongs to and refuses before reading anything. */
-async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+/** Initialization needs a real workspace, but only the desktop may create its workshop. */
+async function resolveWorkspace(context: OpenCodeContext): Promise<string> {
   // OpenCode uses "/" as the global project's worktree for non-Git directories.
   const base = context.directory?.trim() || context.worktree?.trim();
-  if (!base) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
-  let root: string;
-  try { root = await realpath(base); } catch {
+  if (!base || !isAbsolute(base)) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  try {
+    const root = await realpath(base);
+    if (root !== parse(root).root && (await stat(root)).isDirectory()) return root;
+  } catch {
     throw Object.assign(new Error("The workspace directory is not readable."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   }
+  throw Object.assign(new Error("A non-root workspace directory is required."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+}
+
+async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+  const root = await resolveWorkspace(context);
   if (!existsSync(join(root, "JuggleGame"))) {
     throw Object.assign(new Error("This workspace has no game workshop yet."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   }
@@ -296,16 +332,21 @@ function payload(result: unknown, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ ok: true, ...rest, ...extra }, null, 2);
 }
 
+function requireSession(context: OpenCodeContext): string {
+  const sessionId = context.sessionId?.trim();
+  if (!sessionId) {
+    throw Object.assign(new Error("This call has no session identity, so it cannot touch a game project."), { code: "GAME_SESSION_UNAVAILABLE" });
+  }
+  return sessionId;
+}
+
 /**
  * A call may only touch the project this conversation owns. The check reads cards only, and it
  * runs before any project file is opened, so a guessed id from another conversation or another
  * workspace gets a refusal instead of a read.
  */
 async function assertBound(root: string, context: OpenCodeContext, id: string): Promise<void> {
-  const sessionId = context.sessionId?.trim();
-  if (!sessionId) {
-    throw Object.assign(new Error("This call has no session identity, so it cannot touch a game project."), { code: "GAME_SESSION_UNAVAILABLE" });
-  }
+  const sessionId = requireSession(context);
   const binding = await request(root, { kind: "bound", sessionId }) as { projectId?: unknown };
   const boundId = typeof binding.projectId === "string" ? binding.projectId : undefined;
   if (!boundId) {
@@ -362,8 +403,51 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
     }
   };
 
+  // Both calls can precede workshop creation. Only runtime context supplies identity.
+  const runInSession = async (executeContext: unknown, work: (root: string, sessionId: string) => Promise<string>) => {
+    const context = callContext(executeContext);
+    try {
+      const root = await resolveWorkspace(context);
+      const sessionId = requireSession(context);
+      if (!/^[\w-]{8,128}$/.test(sessionId)) return failure("GAME_SESSION_UNAVAILABLE", "Invalid session identity.");
+      return await work(root, sessionId);
+    } catch (error) {
+      return report(error);
+    }
+  };
+
   return {
     tool: {
+      jugglegame_search_templates: {
+        description: "Search starters before initializing a new game only for an explicit creation request. Match core gameplay, not just theme or title. Avoid unrelated templates; use 'blank' if none fits. Search does not create or change a project.",
+        args: searchTemplatesArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const { query, limit } = searchTemplatesArgs.parse(rawArgs);
+          return runInSession(executeContext, async (root, sessionId) => {
+            const { templates } = await observe(root, "search-templates", { query, limit, sessionId });
+            if (!Array.isArray(templates)) return failure("GAME_FAILED", "Invalid template search response.");
+            const summaries = z.array(templateSummary).safeParse(templates.slice(0, limit));
+            if (!summaries.success) return failure("GAME_FAILED", "Invalid template summary.");
+            return payload({ templates: summaries.data });
+          });
+        },
+      },
+
+      jugglegame_initialize: {
+        description: "Call ONLY when the user explicitly asks to create or edit a game. Never call for questions, advice, plugin selection alone, or ordinary chat. For new games omit templateId and version to auto-match, or use jugglegame_search_templates and select only a core gameplay match (cloud: id and exact version; built-in: id only). Use templateId='blank' rather than an unrelated starter. Existing projects are reused unchanged; omit template options for edits. Use the returned id with jugglegame_get_game before writing.",
+        args: initializeArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = initializeArgs.parse(rawArgs);
+          if (args.version && (!args.templateId || args.templateId === "blank")) {
+            return failure("GAME_INVALID_TEMPLATE", "A version requires a cloud template id.");
+          }
+          return runInSession(executeContext, async (root, sessionId) => {
+            const result = await observe(root, "initialize", { ...args, sessionId });
+            return payload(initializeResult.parse(result));
+          });
+        },
+      },
+
       jugglegame_list_games: {
         description: "List the games in this workspace's game workshop, newest metadata first by title. Use it to find the id to work on; it never reads game sources.",
         args: z.object({}).shape,

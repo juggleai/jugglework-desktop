@@ -22,6 +22,8 @@ import { createNativeActionsApi } from "./native-actions-api.mjs";
 import "./socket-tos-compat.mjs";
 import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
 import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
+import { createGameInitializer } from "./gameInitialize.mjs";
+import { createStarterPicker } from "./gameStarter.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -1715,7 +1717,42 @@ function assertJuggleGameHost(event) {
  * path rather than id: the plugin already knows the workspace it is bound to, and an id it
  * guessed could belong to a workspace the person never opened.
  */
+const gameStarters = createStarterPicker(app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"), templateCache);
+const initializeLocalGame = createGameInitializer({
+  pickStarter: gameStarters.pick,
+  userDataDir: app.getPath("userData"),
+  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"),
+  resolveLocal: root => runtimeManager.localGameTarget(root),
+  confirm: async ({ root }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const en = !app.getLocale().startsWith("zh");
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: "question", title: "JuggleGame", defaultId: 0, cancelId: 0,
+      buttons: en ? ["Cancel", "Create game"] : ["取消", "创建游戏"],
+      message: en ? "This folder is not empty. Convert this workspace to a game workspace?" : "当前目录非空，是否将此工作区转换为游戏工作区？",
+      detail: `${root}\n${en ? "Creates a JuggleGame folder without replacing existing files." : "将新增 JuggleGame 文件夹，不覆盖现有文件。"}`,
+    });
+    return choice.response === 1;
+  },
+  publish: game => runtimeManager.publishGameWorkspace(game),
+});
+
 async function juggleGameHostRequest(input) {
+  if (input?.action === "initialize" || input?.action === "search-templates") {
+    const { sessionId, brief, templateId, version, query, limit } = input.input ?? {};
+    const root = typeof input.root === "string" && path.isAbsolute(input.root) ? path.resolve(input.root) : null;
+    const ws = root && runtimeManager.localGameTarget(root);
+    if (!ws || typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("需要当前本地工作区的有效会话");
+    const session = await fileHostClient.getJson(`/workspace/${encodeURIComponent(ws.id)}/opencode/session/${encodeURIComponent(sessionId)}`);
+    if (session?.id !== sessionId || !session.directory || path.resolve(session.directory) !== root) throw new Error("会话与工作区不匹配");
+    if (input.action === "search-templates") return {templates:await gameStarters.search(query,limit)};
+    if (typeof brief !== 'string' || !brief.trim() || brief.length > 4000) throw Error('请输入游戏需求');
+    const result = await initializeLocalGame({ root, sessionId, brief, templateId, version });
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("jugglegame:initialized", {
+      workspaceId: result.workspaceId, sessionId, gameProjectId: result.id,
+    });
+    return result;
+  }
   const action = observationAction(input?.action);
   const { workspaces } = await workspaceStore.readWorkspaceState();
   const workspaceId = workspaceIdForRoot([...gameWorkspaces.values(), ...workspaces], input?.root);

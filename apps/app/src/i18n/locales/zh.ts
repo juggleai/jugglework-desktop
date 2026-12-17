@@ -1336,6 +1336,7 @@ export default {
   "jugglegame.catalog": "游戏模板库",
   "jugglegame.try_template": "试玩",
   "jugglegame.game_preview": "游戏预览",
+  "jugglegame.starter_title": "初始模板：{{title}}",
   "jugglegame.try_playing": "试玩中",
   "jugglegame.trial_loading": "正在加载试玩…",
   "jugglegame.trial_maximize": "最大化查看器",

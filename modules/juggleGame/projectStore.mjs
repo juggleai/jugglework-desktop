@@ -36,8 +36,6 @@ const maxBatch = 8 * 1024 * 1024;
 // Files above this size are hashed in chunks so a large asset never lands in memory twice.
 const streamThreshold = 2 * 1024 * 1024;
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-// The starter chassis the workshop opens for a written brief.
-const starterTemplate = "arcade-2d";
 const briefLimit = 4000;
 const threeDee = /\b3d\b|三维|立体|第一人称|third[- ]person|three\.js|webgl/i;
 
@@ -122,6 +120,33 @@ function safeRelative(name) {
 
 const licenseFile = name => /^(?:NOTICE\.txt|LICENSE(?:\.txt|\.md)?)$/i.test(name);
 const webAsset = /\.(?:html?|css|js|mjs|json|txt|md|png|jpe?g|gif|webp|svg|avif|ico|wav|ogg|mp3|m4a|aac|flac|webm|mp4|woff2?|ttf|otf|glb|gltf|bin|wasm)$/i;
+
+async function stageBlank(stage, brief) {
+  const text = brief.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  const files = {
+    "game.json": JSON.stringify({ description: brief }),
+    "index.html": `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>等待创作</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main><h1>等待创作</h1><h2>游戏需求</h2><p>${text}</p></main>
+  <script src="client.js"></script>
+</body>
+</html>\n`,
+    "style.css": `body { margin: 0; font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 40rem; margin: 8vh auto; padding: 0 1rem; }
+p { white-space: pre-wrap; overflow-wrap: anywhere; }\n`,
+    "client.js": "// 在这里实现游戏画面、交互和自检。\n",
+    "logic.js": "// 在这里实现游戏规则。\n",
+  };
+  for (const [name, content] of Object.entries(files)) await writeFile(path.join(stage, name), content, { flag: "wx" });
+}
 
 // Main verifies the archive digest. These are unpacked files, not the archive bytes.
 async function stageVerified(stage, templateId, verified) {
@@ -244,21 +269,24 @@ export async function createProjectStore(workspace) {
   }
 
   /** Content digest of the whole project tree; independent of timestamps and order. */
-  async function revisionOf(directory, cache = hashCache) {
+  async function revisionsOf(directory, cache = hashCache) {
     const started = Date.now();
     const names = await walk(directory);
     const hash = createHash("sha256");
+    const source = createHash("sha256");
     let total = 0;
     for (const name of names) {
       const size = (await lstat(path.join(directory, ...name.split("/")))).size;
       total += size;
       if (total > maxTree) throw new Error("工程超过 64 MiB，无法计算修订");
-      hash.update(name + "\0" + size + "\0" + await fingerprint(path.join(directory, ...name.split("/")), cache) + "\n");
+      const line = name + "\0" + size + "\0" + await fingerprint(path.join(directory, ...name.split("/")), cache) + "\n";
+      hash.update(line);
+      if (isPlayable(name)) source.update(line);
     }
     metrics.revisions++;
     metrics.files = names.length;
     metrics.lastMs = Date.now() - started;
-    return hash.digest("hex");
+    return { revision: hash.digest("hex"), sourceRevision: source.digest("hex") };
   }
 
   async function readEvidence(directory) {
@@ -427,8 +455,12 @@ export async function createProjectStore(workspace) {
    * Remembers the revision the service itself produced last. Anything else found on disk is an
    * edit made outside the service (a native file tool, an external editor) and must be confirmed.
    */
-  async function recordWitness(directory, cache = hashCache) {
-    await writeEvidence(directory, { witness: { revision: await revisionOf(directory, cache), at: new Date().toISOString() } });
+  async function recordWitness(directory, cache = hashCache, initial = false) {
+    const { revision, sourceRevision } = await revisionsOf(directory, cache);
+    await writeEvidence(directory, {
+      witness: { revision, at: new Date().toISOString() },
+      ...(initial ? { starterRevision: sourceRevision } : {}),
+    });
   }
 
   async function metadata(id) {
@@ -443,7 +475,7 @@ export async function createProjectStore(workspace) {
     const state = normalizePersistedRemixState(card.remixState);
     const status = states.has(card.status) ? card.status : "draft";
     const evidence = await readEvidence(dir);
-    const revision = await revisionOf(dir);
+    const { revision, sourceRevision } = await revisionsOf(dir);
     // Each conclusion carries the revision it was produced for; a newer validation never
     // refreshes an older playtest result.
     const stale = entry => (entry ? entry.revision !== revision : false);
@@ -503,6 +535,9 @@ export async function createProjectStore(workspace) {
         id, title: card.title, speed: state?.params.speed ?? 1, status,
         revision,
         remixOf: typeof card.remixOf === "string" ? card.remixOf : undefined,
+        ...(typeof card.starterTitle === "string" ? { starterTitle: card.starterTitle } : {}),
+        // Card edits (including session binding) do not change the starter sources.
+        ...(sourceRevision === evidence.starterRevision ? { starterUnchanged: true } : {}),
         sessionId: typeof card.sessionId === "string" && card.sessionId ? card.sessionId : undefined,
         brief: typeof card.brief === "string" && card.brief ? card.brief : undefined,
         // A rules module is the difference between "simulate the rules" and "playtest the page".
@@ -549,37 +584,39 @@ export async function createProjectStore(workspace) {
     const id = templateId === undefined ? "tidebreaker" : templateId;
     const { entry, directory } = await resolveTemplate(templatesRoot, await manifest(), id);
     await checkedDirectory(directory);
-    return { id: entry.id, dir: directory };
+    return { id: entry.id, title: entry.title, dir: directory };
   }
 
   async function instantiate(input, title, brief) {
-    const local = input.verifiedTemplate === undefined
-      ? await templateDirectory(brief ? input.templateId ?? starterTemplate : input.templateId) : null;
+    const remote = input.verifiedTemplate !== undefined;
+    const blank = brief && input.templateId === undefined && !remote;
+    const local = blank || remote ? null : await templateDirectory(input.templateId);
     const id = randomUUID();
     const stage = await mkdtemp(path.join(games, brief ? ".create-" : ".remix-"));
     try {
       let provenance;
-      if (local) await cp(local.dir, stage, { recursive: true });
+      if (blank) await stageBlank(stage, brief);
+      else if (local) await cp(local.dir, stage, { recursive: true });
       else provenance = await stageVerified(stage, input.templateId, input.verifiedTemplate);
       await updateCard(stage, (card, now) => {
         if (!card || typeof card !== "object" || Array.isArray(card)) throw new Error("模板清单中的 game.json 无效");
-        if (!local) {
+        if (remote) {
           delete card.sessionId;
           delete card.sessionIds;
           delete card.brief;
         }
         Object.assign(card, {
           id, title, titleCustomized: true, source: "mine", remixOf: local?.id ?? input.templateId,
+          starterTitle: blank ? "空白工程" : local?.title ?? input.verifiedTemplate?.entry.title,
           ...provenance, status: "draft", ...(brief ? { brief } : {}), createdAt: now, updatedAt: now,
         });
       });
-      if (!local) {
+      if (remote) {
         const card = JSON.parse(await readRegular(path.join(stage, "game.json"), 256 * 1024));
         await playableFiles(stage, normalizePersistedRemixState(card.remixState));
       }
-      if (!local) await recordWitness(stage, new Map());
+      await recordWitness(stage, new Map(), true);
       await rename(stage, path.join(games, id));
-      if (local) await recordWitness(path.join(games, id));
     } finally {
       await rm(stage, { recursive: true, force: true });
     }
@@ -976,7 +1013,8 @@ export async function createProjectStore(workspace) {
       const id = await create(input);
       const validation = await validate({ id });
       const shot = await snapshot(id);
-      return { project: shot.project, files: shot.files, issues: [...starterNotes(input.brief), ...validation.issues], projects: await list() };
+      const notes = shot.project.remixOf ? starterNotes(input.brief) : [];
+      return { project: shot.project, files: shot.files, issues: [...notes, ...validation.issues], projects: await list() };
     }
     if (input.kind === "remix") {
       const { title } = input;

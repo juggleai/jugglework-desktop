@@ -625,6 +625,7 @@ export type JuggleGameChecks = {
   };
   cover?: { orientation: "landscape" | "portrait"; width: number; height: number; file: string; stale: boolean; at?: string };
 };
+export type JuggleGameInitialized = { workspaceId: string; sessionId: string; gameProjectId: string };
 export type JuggleGameProject = {
   gameWorkspaceId?: string;
   workspacePath?: string;
@@ -634,6 +635,9 @@ export type JuggleGameProject = {
   status: JuggleGameStatus;
   revision: string;
   speed: number;
+  /** Present only while the playable files still match the initial template. */
+  starterTitle?: string;
+  starterUnchanged?: boolean;
   remixOf?: string;
   sessionId?: string;
   brief?: string;

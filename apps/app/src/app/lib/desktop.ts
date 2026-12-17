@@ -73,6 +73,7 @@ export type BrowserProxyState = {
 declare global {
   interface Window {
     __JUGGLEWORK_ELECTRON__?: {
+      onGameInitialized?: (callback: (event: import("@jugglework/types/desktop-ipc").JuggleGameInitialized) => void) => () => void;
       cloudDocs?: CloudDocsBridge;
       nativeActions?: import("../../react-app/domains/native-actions/types").NativeActionsBridge;
       desktopNotifications?: {

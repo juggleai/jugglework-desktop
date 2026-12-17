@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePanelRef } from "react-resizable-panels";
 import { ArrowLeft, ArrowRight, Cloud, Columns2, Folders, Globe, Mic2, PanelLeftIcon, Play, Settings2, Terminal, TextSearch, X, Zap } from "lucide-react";
 import { SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
+import { usePendingGameBindings } from "./game-session-bindings";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 
@@ -412,6 +413,11 @@ export function SessionPage(props: SessionPageProps) {
     : undefined;
   const gameKey = gameProjectId && JSON.stringify([props.selectedWorkspaceId, gameProjectId]);
   const [collapsedGame, setCollapsedGame] = useState<string>();
+  const needsGameBinding = usePendingGameBindings(items => items.some(item =>
+    item.workspaceId === props.selectedWorkspaceId && item.gameProjectId === gameProjectId && item.sessionId === props.selectedSessionId));
+  useEffect(() => {
+    if (needsGameBinding) setCollapsedGame(undefined);
+  }, [needsGameBinding, props.selectedSessionId]);
   const surfaceVisible = useSessionSurfaceVisible();
   const gameOpen = surfaceVisible && !!gameKey && collapsedGame !== gameKey;
   const openFileInPanel = useFilesPanelStore((state) => state.openFile);
@@ -1931,6 +1937,7 @@ export function SessionPage(props: SessionPageProps) {
                 <ResizableHandle withHandle />
                 <ResizablePanel id="session-game" defaultSize={sidePanelOpen ? "30%" : "45%"} minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
                   <SessionGamePanel key={gameKey} workspaceId={props.selectedWorkspaceId} projectId={gameProjectId}
+                    sessionBusy={selectedSessionBusy}
                     onClose={() => setCollapsedGame(gameKey)} />
                 </ResizablePanel>
               </>

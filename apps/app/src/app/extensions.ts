@@ -154,7 +154,7 @@ export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifes
     schemaVersion: 1,
     id: "jugglegame",
     name: "JuggleGame",
-    description: "Remix, play and export local HTML5 games in Game Workshop.",
+    description: "Find templates by gameplay, build local HTML5 games from a template or from scratch, play and export them.",
     source: { format: "jugglework-builtin", origin: "builtin", trusted: true },
     resources: [{ type: "local-service", id: "jugglegame", label: "JuggleGame project service", required: true }],
     contributions: [{ type: "native-capability", ref: "jugglework.jugglegame", label: "Game Workshop", location: "native" }],

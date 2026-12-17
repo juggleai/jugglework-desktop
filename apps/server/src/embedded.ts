@@ -259,7 +259,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
 
   return {
     port: server.port,
-    publishGameWorkspace: game => publishGameWorkspaces(config, [game]),
+    publishGameWorkspace: game => publishGameWorkspaces(config, [game], true),
     url: `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`,
     config,
     managedOpencodeExecution: managedOpencode?.execution ?? null,
