@@ -25,7 +25,8 @@ export type WorkspaceWire = {
   /** Internal workspaces are addressable by id but omitted from normal workspace lists. */
   hidden?: boolean | null;
   /** Visible local game project. The project id is distinct from the workspace id. */
-  projectType?: "game";
+  projectType?: "game" | "motion";
+  motionProjectId?: string;
   gameProjectId?: string;
   /** True when this local workspace was allocated internally for an automation run. */
   automationManaged?: boolean;

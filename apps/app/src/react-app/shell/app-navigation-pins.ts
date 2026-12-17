@@ -3,9 +3,9 @@ import { LEGACY_IDENTIFIERS } from "@/app/legacy-names";
 export const APP_NAVIGATION_PINS_STORAGE_KEY = "jugglework.navigation.pinnedItems";
 export const appNavigationPinsChangedEvent = "jugglework-navigation-pins-changed";
 
-export type PinnableAppNavigationItem = "cloud-docs" | "tasks" | "calendar" | "meetings" | "reviews" | "toon-factory" | "jugglegame";
+export type PinnableAppNavigationItem = "cloud-docs" | "tasks" | "calendar" | "meetings" | "reviews" | "toon-factory" | "jugglegame" | "jugglemotion";
 
-const PINNABLE_ITEMS = new Set<PinnableAppNavigationItem>(["cloud-docs", "tasks", "calendar", "meetings", "reviews", "toon-factory", "jugglegame"]);
+const PINNABLE_ITEMS = new Set<PinnableAppNavigationItem>(["cloud-docs", "tasks", "calendar", "meetings", "reviews", "toon-factory", "jugglegame", "jugglemotion"]);
 
 /** Pinned values persisted before the game workshop was renamed. */
 const LEGACY_PINNABLE_ITEMS: Record<string, PinnableAppNavigationItem> = { [LEGACY_IDENTIFIERS.navigationPin]: "jugglegame" };

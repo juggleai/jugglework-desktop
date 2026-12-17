@@ -132,6 +132,11 @@ import { useSessionFindStore } from "@/react-app/domains/session/surface/find-st
 import { useModelPicker } from "@/react-app/domains/session/modals/use-model-picker";
 import { CreateRemoteWorkspaceModal } from "@/react-app/domains/workspace/create-remote-workspace-modal";
 import { CreateWorkspaceModal } from "@/react-app/domains/workspace/create-workspace-modal";
+import { MotionWorkshop } from "./motion-workshop";
+import { MotionWorkshopPage } from "./motion-workshop-page";
+import { createPortal } from "react-dom";
+import { MotionHandoffContext, type MotionHandoff, type MotionSource } from "@/components/chat/motion-handoff";
+import type { LocalWorkspaceCreateInput } from "@/app/lib/local-workspace-create";
 import type {
   CreateWorkspaceOptions,
   CreateWorkspaceScreen,
@@ -259,6 +264,7 @@ function nextEvalUnavailableModel(current: ModelRef | null | undefined) {
 
 
 export type SessionRouteProps = {
+  motionHost?: HTMLDivElement | null;
   routeWorkspaceId?: string;
   routeSessionId?: string | null;
   /** Host-owned frame and selection; suppress automatic browser redirects. */
@@ -597,6 +603,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   // One-way latch for "a refreshRouteState is currently running"; prevents
   // overlapping route refreshes from queueing up when the user clicks fast.
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const [handoff, setHandoff] = useState<(MotionHandoff & MotionSource) | null>(null);
+  const [motionTemplate, setMotionTemplate] = useState<string>();
   const [createWorkspaceInitialScreen, setCreateWorkspaceInitialScreen] =
     useState<CreateWorkspaceScreen>("chooser");
   const [createWorkspaceBusy, setCreateWorkspaceBusy] = useState(false);
@@ -1672,13 +1680,13 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     token,
   ]);
 
-  const openCreateWorkspace = useCallback((screen: CreateWorkspaceScreen) => {
+  const openCreateWorkspace = useCallback((screen: CreateWorkspaceScreen, input?: MotionHandoff & MotionSource) => {
     // Respect the org-level `allowMultipleWorkspaces` restriction (dev
     // #1505). If the checker returns true, the admin has disabled
     // adding further workspaces; surface a friendly notice instead of
     // opening the modal.
     if (
-      workspaces.length > 0 &&
+      screen !== "motion" && workspaces.length > 0 &&
       checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })
     ) {
       restrictionNotice.show({
@@ -1691,8 +1699,24 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     setCreateWorkspaceRemoteError(null);
     setCreateWorkspaceError(null);
     setCreateWorkspaceInitialScreen(screen);
+    setHandoff(input ?? null);
+    setMotionTemplate(undefined);
     setCreateWorkspaceOpen(true);
   }, [checkDesktopRestriction, restrictionNotice, workspaces.length]);
+
+  const motionSource = useMemo(() => {
+    if (!isDesktopRuntime() || props.surfaceVisible === false || !selectedSessionId || !selectedWorkspaceId ||
+        selectedWorkspace?.id !== selectedWorkspaceId || selectedWorkspace.workspaceType !== "local" ||
+        selectedWorkspace.projectType || selectedWorkspace.hidden || selectedWorkspace.fileAssistantManaged) return null;
+    const source = { workspaceId: selectedWorkspaceId, sessionId: selectedSessionId };
+    return { ...source, open: (input: MotionHandoff) => openCreateWorkspace("motion", { ...source, ...input }) };
+  }, [selectedSessionId, selectedWorkspaceId, selectedWorkspace, props.surfaceVisible, openCreateWorkspace]);
+  useEffect(() => {
+    if (handoff && (!createWorkspaceOpen || motionSource?.workspaceId !== handoff.workspaceId || motionSource.sessionId !== handoff.sessionId)) {
+      setCreateWorkspaceOpen(false);
+      setHandoff(null);
+    }
+  }, [createWorkspaceOpen, handoff, motionSource]);
 
   const handleOpenCreateWorkspace = useCallback(
     (screen: CreateWorkspaceScreen = "chooser") => openCreateWorkspace(screen),
@@ -2376,7 +2400,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const handleCreateWorkspace = useCallback(async (
     preset: WorkspacePreset,
     folder: string | null,
-    options?: CreateWorkspaceOptions,
+    options?: CreateWorkspaceOptions & Pick<LocalWorkspaceCreateInput, "motionImport">,
   ) => {
     if (!folder) return;
     const navigationGeneration = ++workspaceNavigationGenerationRef.current;
@@ -2392,6 +2416,9 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         folderPath: folder,
         name: workspaceName,
         preset,
+        motionTemplate: options?.motionTemplate,
+        motionImport: options?.motionImport,
+        motionProjectId: options?.motionProjectId,
       });
       const list = created.list;
       const targetWorkspaceId = created.workspaceId;
@@ -2422,11 +2449,12 @@ export function SessionRoute(props: SessionRouteProps = {}) {
             label: projectLabel,
           });
         }
-        captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
+        if (!options?.motionProjectId) captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
         if (workspaceNavigationGenerationRef.current === navigationGeneration) {
           setLegacySelectedWorkspaceId(targetWorkspaceId);
           writeActiveWorkspaceId(targetWorkspaceId);
-          navigateToWorkspaceSession(targetWorkspaceId, null, { replace: true });
+          const last = targetWorkspace.projectType === 'motion' ? readLastSessionFor(targetWorkspaceId) : null;
+          navigateToWorkspaceSession(targetWorkspaceId, last || null, { replace: true });
         }
       }
     } catch (error) {
@@ -2504,6 +2532,12 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     }
   }, [client, local, refreshRouteState]);
 
+  const videos = useMemo(() => workspaces.flatMap(w =>
+    w.workspaceType === "local" && !w.hidden && w.path && w.projectType === "motion" && w.motionProjectId
+      ? [{ path: w.path, title: w.displayNameResolved || w.name, projectId: w.motionProjectId }] : []), [workspaces]);
+  const openVideo = ({ path, projectId }: typeof videos[number]) =>
+    void handleCreateWorkspace("starter", path, { motionProjectId: projectId });
+
   return (
     <WorkspaceProvider
       client={opencodeClient}
@@ -2538,6 +2572,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         }}
       />
     ) : null}
+    <MotionHandoffContext.Provider value={motionSource}>
     <SessionSurfaceVisibilityProvider surfaceVisible={props.surfaceVisible ?? true}>
     <SessionPage
       embedded={props.embedded}
@@ -2833,7 +2868,37 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       onAccessibleTargetsChange={setPaletteAccessibleTargets}
     />
     </SessionSurfaceVisibilityProvider>
-    <CreateWorkspaceModal
+    </MotionHandoffContext.Provider>
+    {props.motionHost && createPortal(
+      <MotionWorkshopPage
+        videos={videos} busy={createWorkspaceBusy} error={createWorkspaceError}
+        onCreate={template => {
+          openCreateWorkspace("motion");
+          setMotionTemplate(template);
+        }}
+        onOpen={openVideo}
+      />, props.motionHost)}
+    {createWorkspaceInitialScreen === "motion" ? createWorkspaceOpen && (
+      <MotionWorkshop
+        handoff={handoff}
+        initialTemplate={motionTemplate}
+        videos={videos}
+        busy={createWorkspaceBusy} error={createWorkspaceError}
+        onClose={() => setCreateWorkspaceOpen(false)}
+        onPick={() => pickDirectory({ title: "选择视频工程空目录" }) as Promise<string | null>}
+        onCreate={(folder, motionTemplate) => {
+          if (workspaces.length && checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })) {
+            setCreateWorkspaceError("组织管理员已限制添加工作区。");
+            return;
+          }
+          if (handoff && (motionSource?.workspaceId !== handoff.workspaceId || motionSource.sessionId !== handoff.sessionId)) return;
+          void handleCreateWorkspace("starter", folder, { motionTemplate,
+            motionImport: handoff && "jobId" in handoff ? { ...handoff, authorized: true } : undefined,
+          });
+        }}
+        onOpen={openVideo}
+      />
+    ) : <CreateWorkspaceModal
       open={createWorkspaceOpen}
       initialScreen={createWorkspaceInitialScreen}
       onClose={() => {
@@ -2847,7 +2912,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       localError={createWorkspaceError}
       remoteSubmitting={createWorkspaceRemoteBusy}
       remoteError={createWorkspaceRemoteError}
-    />
+    />}
     <CreateRemoteWorkspaceModal
       open={remoteWorkspaceConnectionEditor.workspace !== null}
       onClose={remoteWorkspaceConnectionEditor.close}

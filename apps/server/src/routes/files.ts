@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, realpathSync } from "node:fs";
 import { chmod, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -8,6 +8,10 @@ import { assertLocalTextFileBytes, assertLocalTextFileWritable, readLocalTextFil
 import { recordAudit } from "../audit.js";
 import { ApiError } from "../errors.js";
 import { FileSessionStore } from "../file-sessions.js";
+import { readMotionProject } from "../motion-project.js";
+import { importMotionAsset, listMotionAssets, readMotionAsset } from '../motion-assets.js';
+import { applyMotionEdit } from "../motion-edits.js";
+import { getMotionExport, startMotionExport, cancelMotionExport, listMotionOutputs } from "../motion-export.js";
 import type { ApprovalRequest, ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
 import { ensureDir, exists, shortId } from "../utils.js";
 import { addRoute, type RequestContext, type Route } from "./registry.js";
@@ -647,6 +651,97 @@ export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
     });
 
     return jsonResponse({ ok: true, path: relativePath, bytes: file.size });
+  });
+
+  async function motionWorkspace(ctx: RequestContext) {
+    if (ctx.request.method === 'POST') {
+      ensureWritable(config);
+      requireClientScope(ctx, 'collaborator');
+    }
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    if (workspace.hidden || workspace.workspaceType !== 'local' || workspace.projectType !== 'motion' || !workspace.motionProjectId) {
+      throw new ApiError(404, 'motion_unavailable', '当前工作区不是视频工程');
+    }
+    // macOS aliases /var to /private/var. Resolve the parent only; the project itself must never be a link.
+    const root = join(realpathSync.native(dirname(workspace.path)), basename(workspace.path));
+    return {root, projectId: workspace.motionProjectId};
+  }
+
+  async function motionSnapshot(ctx: RequestContext) {
+    const {root, projectId} = await motionWorkspace(ctx);
+    const project = await readMotionProject(root);
+    if (!project || project.id !== projectId) throw new ApiError(409, 'motion_conflict', '工程文件无效或已替换');
+    return {root, project};
+  }
+
+  addRoute(routes, 'GET', '/workspace/:id/motion', 'client', async ctx => jsonResponse((await motionSnapshot(ctx)).project));
+  addRoute(routes, 'GET', '/workspace/:id/motion/assets', 'client', async ctx => {
+    const {root} = await motionWorkspace(ctx);
+    const path = ctx.url.searchParams.get('path');
+    if (!path) return jsonResponse({paths:await listMotionAssets(root)});
+    const types: Record<string,string> = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4'};
+    try {
+      const bytes = await readMotionAsset(root,path);
+      return new Response(new Uint8Array(bytes), {headers:{'Content-Type':types[path.split('.').pop()!], 'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    } catch { throw new ApiError(404,'motion_asset_missing','素材不存在或格式无效'); }
+  });
+  addRoute(routes, 'POST', '/workspace/:id/motion/assets', 'client', async ctx => {
+    const {root} = await motionSnapshot(ctx);
+    const ext = ctx.url.searchParams.get('ext') || '';
+    const max = 64 * 1024 * 1024;
+    const reader = ctx.request.body?.getReader();
+    if (!reader || !/^(png|jpe?g|mp4|mp3|wav|m4a)$/.test(ext)) throw new ApiError(400,'invalid_asset','不支持的素材类型');
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel();
+        throw new ApiError(413,'asset_too_large','单个素材不能超过 64 MiB');
+      }
+      chunks.push(value);
+    }
+    try {
+      return jsonResponse({path: await importMotionAsset(root,ext,Buffer.concat(chunks,size))});
+    } catch { throw new ApiError(400,'invalid_asset','素材格式无效或无法写入工程'); }
+  });
+  addRoute(routes, 'POST', '/workspace/:id/motion/edit', 'client', async ctx => {
+    const {root, projectId} = await motionWorkspace(ctx);
+    const {projectId: target, ...command} = await readJsonBody(ctx.request);
+    if (target !== projectId) throw new ApiError(409, 'motion_conflict', '工程不匹配');
+    try {
+      return jsonResponse(await applyMotionEdit(root, projectId, command));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MOTION_CONFLICT') throw new ApiError(409, 'motion_conflict', '版本已更新，请刷新后再编辑');
+      if (error instanceof Error && error.message === 'MOTION_NO_UNDO') throw new ApiError(409, 'motion_no_undo', '没有可撤销的修改');
+      throw new ApiError(400, 'motion_edit_failed', '无法保存，请检查镜头、时长和文件权限');
+    }
+  });
+  addRoute(routes, 'GET', '/workspace/:id/motion/export', 'client', async ctx => {
+    const {root} = await motionWorkspace(ctx);
+    const job = getMotionExport(root);
+    return jsonResponse({job, outputs: job?.status === 'running' ? undefined : listMotionOutputs(root)});
+  });
+  addRoute(routes, 'POST', '/workspace/:id/motion/export', 'client', async ctx => {
+    const {projectId, revision, action} = await readJsonBody(ctx.request);
+    if (action === 'cancel') {
+      const workspace = await motionWorkspace(ctx);
+      if (projectId !== workspace.projectId || getMotionExport(workspace.root)?.revision !== revision) {
+        throw new ApiError(409, 'motion_conflict', '导出任务已变更');
+      }
+      return jsonResponse({job: cancelMotionExport(workspace.root)});
+    }
+    const {root, project} = await motionSnapshot(ctx);
+    if (action !== 'start' || projectId !== project.id || revision !== project.revision || getMotionExport(root)?.status === 'running') {
+      throw new ApiError(409, 'motion_conflict', '请刷新工程或等待当前任务完成');
+    }
+    try {
+      return jsonResponse({job: await startMotionExport(root, project)});
+    } catch {
+      throw new ApiError(400, 'motion_export_failed', '请检查工程限制：100 个镜头、每镜 96 字、总计 18000 帧');
+    }
   });
 
   addRoute(routes, "GET", "/workspace/:id/artifacts", "client", async (ctx) => {

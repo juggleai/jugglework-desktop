@@ -19,9 +19,19 @@ import {
   workspaceReviewsRoute,
   workspaceToonFactoryRoute,
   workspaceJuggleGameRoute,
+  workspaceJuggleMotionRoute,
 } from "../src/react-app/shell/workspace-routes";
 
 describe("workspace app path parsing", () => {
+  test("视频工作坊只接受工作区路由并还原转义字符", () => {
+    const path = workspaceJuggleMotionRoute(" 工作区 / a ");
+    expect(path).toBe(`/workspace/${encodeURIComponent("工作区 / a")}/jugglemotion`);
+    expect(parseWorkspaceAppPath(`${path}/`)).toEqual({ view: "jugglemotion", workspaceId: "工作区 / a" });
+    expect(parseWorkspaceAppPath("/workspace/%20/jugglemotion")).toBeNull();
+    expect(parseWorkspaceAppPath("/jugglemotion")).toBeNull();
+    expect(() => workspaceJuggleMotionRoute(" ")).toThrow();
+  });
+
   test("round-trips a local game workshop workspace without accepting a global route", () => {
     expect(parseWorkspaceAppPath(workspaceJuggleGameRoute(" workspace a "))).toEqual({ view: "jugglegame", workspaceId: "workspace a" });
     expect(parseWorkspaceAppPath("/jugglegame")).toBeNull();

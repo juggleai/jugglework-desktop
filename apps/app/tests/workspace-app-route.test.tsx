@@ -60,7 +60,7 @@ mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({
 }));
 mock.module("../src/react-app/shell/app-navigation-rail", () => ({
   APP_NAVIGATION_RAIL_WIDTH: 48,
-  AppNavigationRail: () => null,
+  AppNavigationRail: ({ onOpenHome }: { onOpenHome: () => void }) => <button data-home onClick={onOpenHome} />,
 }));
 mock.module("../src/react-app/domains/reviews/review-page", () => ({ ReviewPage: (props: Record<string, any>) => { latestReviewProps = props; return null; } }));
 mock.module("../src/react-app/shell/workspace-shell-actions", () => ({
@@ -77,6 +77,35 @@ mock.module("../src/react-app/shell/session-memory", () => ({
 }));
 
 const { WorkspaceAppRoute } = await import("../src/react-app/shell/workspace-app-route");
+
+test("视频工作坊挂载到可见区域，主页按钮返回原会话而非最近会话", async () => {
+  let navigate!: ReturnType<typeof useNavigate>;
+  let path = "";
+  function Navigation() {
+    navigate = useNavigate();
+    path = useLocation().pathname;
+    return <WorkspaceAppRoute />;
+  }
+  const original = "/workspace/workspace-1/session/draft-session";
+  const host = {};
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<MemoryRouter initialEntries={[original]}><Navigation /></MemoryRouter>, {
+      createNodeMock: () => host,
+    });
+  });
+  try {
+    const instance = renderer.root.findByProps({ "data-surface-visible": true }).props["data-session-instance"];
+    await act(async () => navigate("/workspace/workspace-1/jugglemotion"));
+    const surface = renderer.root.findByProps({ "data-testid": "jugglemotion-surface" });
+    expect(renderer.root.findByProps({ motionHost: host }).props.surfaceVisible).toBe(false);
+    expect(renderer.root.findByProps({ "data-testid": "retained-session-surface" }).props.className).toBe("hidden");
+    await act(async () => surface.findByProps({ "data-home": true }).props.onClick());
+    expect(path).toBe(original);
+    expect(renderer.root.findAllByProps({ "data-testid": "jugglemotion-surface" })).toHaveLength(0);
+    expect(renderer.root.findByProps({ "data-surface-visible": true }).props["data-session-instance"]).toBe(instance);
+  } finally { await act(async () => renderer.unmount()); }
+});
 
 test("retains the session and draft while only the list is revealed over every dedicated app", async () => {
   mounts = 0;
@@ -107,6 +136,7 @@ test("retains the session and draft while only the list is revealed over every d
       "/workspace/workspace-1/reviews",
       "/workspace/workspace%201/toon-factory",
       "/workspace/workspace%201/jugglegame",
+      "/workspace/workspace%201/jugglemotion",
     ]) {
       await act(async () => { navigate!(path); });
       expect(renderer!.root.findByProps({ "data-workspace-product-name": true })).toBe(productName);

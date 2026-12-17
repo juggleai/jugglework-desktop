@@ -9,6 +9,7 @@ import { requestCalendarReminderNavigation } from "../domains/calendar/calendar-
 import { MeetingPage } from "../domains/meeting/meeting-page";
 import { MeetingRoomHost } from "../domains/meeting/meeting-room";
 import { AppNavigationRail, APP_NAVIGATION_RAIL_WIDTH } from "./app-navigation-rail";
+import { AppInsetSurface } from "./app-inset-surface";
 /** @jsxImportSource react */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -128,6 +129,7 @@ function WorkspaceAppRouteContent() {
   const [automationSession, setAutomationSession] = useState<RetainedSessionTarget | null>(null);
   const [automationSessionHost, setAutomationSessionHost] = useState<HTMLDivElement | null>(null);
   const retainedSessionHost = useRef<HTMLDivElement>(null);
+  const [motionHost, setMotionHost] = useState<HTMLDivElement | null>(null);
   // Keep one session runtime and a stable portal container. Moving the container between
   // hosts preserves its React instance instead of mounting a second set of global controls.
   const [sessionContainer] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
@@ -154,7 +156,8 @@ function WorkspaceAppRouteContent() {
   const reviewsWorkspaceId = appPath?.view === "reviews" ? appPath.workspaceId : null;
   const toonFactoryWorkspaceId = appPath?.view === "toon-factory" ? appPath.workspaceId : null;
   const gameWorkspaceId = appPath?.view === "jugglegame" ? appPath.workspaceId : null;
-  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId;
+  const motionWorkspaceId = appPath?.view === "jugglemotion" ? appPath.workspaceId : null;
+  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId ?? motionWorkspaceId;
 
   useEffect(() => {
     const next = currentSession ?? (
@@ -217,6 +220,7 @@ function WorkspaceAppRouteContent() {
   const toonFactoryVisible = appPath.view === "toon-factory";
   const calendarVisible = appPath.view === "calendar";
   const cloudDocsVisible = appPath.view === "cloud-docs";
+  const dedicatedSurface = appPath.view !== "session";
   const sessionPath = activeSession.workspaceId
     ? workspaceSessionRoute(activeSession.workspaceId, activeSession.sessionId)
     : legacySessionRoute(activeSession.sessionId);
@@ -227,7 +231,8 @@ function WorkspaceAppRouteContent() {
       routeSessionId={displayedSession.sessionId}
       embedded={automationSessionVisible}
       onSessionTargetChange={automationSessionVisible ? openAutomationSession : undefined}
-      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
+      surfaceVisible={automationSessionVisible || !dedicatedSurface}
+      motionHost={motionWorkspaceId ? motionHost : null}
     />
   );
 
@@ -258,12 +263,12 @@ function WorkspaceAppRouteContent() {
       </span>
       <div
         ref={retainedSessionHost}
-        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
+        className={dedicatedSurface
           ? navigationPreview.workspaceTarget
             ? "invisible absolute inset-0 z-50 h-full min-h-0 pointer-events-none [&_[data-session-list-preview=true]]:visible [&_[data-session-list-preview=true]]:pointer-events-auto [&_[data-session-preview-title-hover-guard]]:visible"
             : "hidden"
           : "h-full min-h-0"}
-        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
+        aria-hidden={dedicatedSurface && !navigationPreview.workspaceTarget || undefined}
         data-testid="retained-session-surface"
       >
         {/* surfaceVisible gates behavior, not paint. Only the preview list and
@@ -394,6 +399,24 @@ function WorkspaceAppRouteContent() {
             onOpenReviews={() => navigate(workspaceReviewsRoute(activeSession.workspaceId))}
             onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)}
           />
+        </div>
+      ) : null}
+
+      {motionWorkspaceId ? (
+        <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-dls-sidebar mac:titlebar-drag" data-testid="jugglemotion-surface">
+          <AppNavigationRail workspaceId={motionWorkspaceId}
+            onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
+            onOpenHome={() => navigate(sessionPath)}
+            onOpenApps={() => navigate(workspaceAppsRoute(motionWorkspaceId))}
+            onOpenChat={() => navigate(workspaceChatRoute(motionWorkspaceId))}
+            onOpenReviews={() => navigate(workspaceReviewsRoute(motionWorkspaceId))}
+            onOpenSettings={() => openSurfaceSettings("connect", location.pathname)}
+            onOpenTaskSearch={workspaceShellActions.openTaskSearch}
+            onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace} />
+          <AppInsetSurface>
+            {/* SessionRoute owns the live project list and dialogs; render outside its hidden host. */}
+            <div ref={setMotionHost} className="min-h-0 min-w-0 flex-1" />
+          </AppInsetSurface>
         </div>
       ) : null}
 

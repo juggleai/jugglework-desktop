@@ -1,5 +1,8 @@
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { MediaGenerationRepository } from "../media-generation/repository.js";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { recordAudit } from "../audit.js";
 import { ApiError } from "../errors.js";
 import { inheritWorkspaceOpencodeConnection } from "../opencode-connection.js";
@@ -9,9 +12,146 @@ import { ensureDir, exists, shortId } from "../utils.js";
 import { defaultWorkspaceJuggleWorkConfig, ensureWorkspaceFiles } from "../workspace-init.js";
 import { seedJuggleWorkWorkspaceConfigIfEmpty } from "../jugglework-workspace-config-store.js";
 import { visibleWorkspaces, workspaceIdForPath, workspaceIdForRemote } from "../workspaces.js";
+import { detectMotionProject } from "../motion-project.js";
 import { addRoute, type Route } from "./registry.js";
 
 type JsonResponse = (data: unknown, status?: number) => Response;
+
+const maxMotionVideoBytes = 64 * 1024 * 1024;
+
+// Check the video track as well as the container: audio-only MP4 also has ftyp/moov/mdat.
+function hasVideoTrack(data: Buffer, start: number, end: number, depth = 0): boolean {
+  const expected = ["trak", "mdia", "hdlr"][depth];
+  for (let at = start; at + 8 <= end;) {
+    const size = data.readUInt32BE(at);
+    if (size < 8 || size > end - at) return false;
+    if (data.toString("latin1", at + 4, at + 8) === expected) {
+      if (depth === 2) return size >= 32 && data.toString("latin1", at + 16, at + 20) === "vide";
+      if (hasVideoTrack(data, at + 8, at + size, depth + 1)) return true;
+    }
+    at += size;
+  }
+  return false;
+}
+
+function isMotionVideo(data: Buffer) {
+  let movie = false, media = false;
+  for (let offset = 0; offset < data.length;) {
+    if (data.length - offset < 8) return false;
+    const type = data.toString("latin1", offset + 4, offset + 8);
+    let size = data.readUInt32BE(offset) || data.length - offset;
+    const header = size === 1 ? 16 : 8;
+    if (header === 16) {
+      if (data.length - offset < header) return false;
+      size = Number(data.readBigUInt64BE(offset + 8));
+    }
+    if (size < header || size > data.length - offset) return false;
+    if (!offset && (type !== "ftyp" || size < header + 8 || !/^(iso[2-9m]|mp4[12]|avc1|M4V |MSNV)$/.test(data.toString("latin1", header, header + 4)))) return false;
+    if (type === "moov") movie = hasVideoTrack(data, offset + header, offset + size);
+    if (type === "mdat" && size > header) media = true;
+    offset += size;
+  }
+  return movie && media;
+}
+
+async function readMotionImport(config: ServerConfig, input: unknown) {
+  const denied = new ApiError(403, "invalid_motion_import", "仅可授权导入本会话生成的本地 MP4（最大 64 MiB）");
+  if (!input || typeof input !== "object") throw denied;
+  const { workspaceId, sessionId, jobId, name, bytes, authorized } = input as Record<string, unknown>;
+  if (authorized !== true || typeof workspaceId !== "string" || typeof sessionId !== "string" || !sessionId.trim() ||
+      typeof jobId !== "string" || typeof name !== "string" || !/^[a-z0-9-]{1,96}\.mp4$/.test(name) ||
+      typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > maxMotionVideoBytes ||
+      Object.keys(input).length !== 6) throw denied;
+  const source = config.workspaces.find(w => w.id === workspaceId);
+  if (!source || source.workspaceType !== "local" || source.hidden || source.projectType || source.fileAssistantManaged ||
+      !isAbsolute(source.path) || !config.authorizedRoots.some(root => resolve(root) === source.path)) throw denied;
+  const repo = await MediaGenerationRepository.open(config);
+  try {
+    const job = repo.get(jobId);
+    if (!job || job.workspaceId !== source.id || job.sessionId !== sessionId || job.status !== "completed" ||
+        job.artifact?.mimeType !== "video/mp4" || job.artifact.path !== `artifacts/${name}` || job.artifact.bytes !== bytes) throw denied;
+  } finally {
+    repo.close();
+  }
+  const path = join(source.path, "artifacts", name);
+  try {
+    if (await realpath(source.path) !== source.path || await realpath(dirname(path)) !== dirname(path)) throw denied;
+    const before = await lstat(path);
+    if (!before.isFile() || before.nlink !== 1 || before.size !== bytes) throw denied;
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const verify = async () => {
+        const info = await file.stat();
+        if (!info.isFile() || info.nlink !== 1 || info.dev !== before.dev || info.ino !== before.ino ||
+            info.size !== bytes || info.ctimeMs !== before.ctimeMs || await realpath(path) !== path) throw denied;
+      };
+      await verify();
+      const data = Buffer.alloc(bytes);
+      let offset = 0;
+      while (offset < bytes) {
+        const { bytesRead } = await file.read(data, offset, bytes - offset, offset);
+        if (!bytesRead) throw denied;
+        offset += bytesRead;
+      }
+      await verify();
+      if (!isMotionVideo(data)) throw denied;
+      return { data, asset: { path: "assets/video.mp4", name, bytes, mimeType: "video/mp4" } };
+    } finally { await file.close(); }
+  } catch { throw denied; }
+}
+
+async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown) {
+  const lines = typeof template === "string" ? template.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+  if (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line))) {
+    throw new ApiError(400, "invalid_payload", "请输入 1 至 100 行有效分镜，每行最多 96 字");
+  }
+  const conflict = new ApiError(409, "workspace_conflict", "请选择未登记、非链接的空目录");
+  const info = await lstat(root).catch(() => null);
+  if (!info?.isDirectory() || await realpath(root) !== root) throw conflict;
+  // Also reject aliases of registered roots on case-insensitive volumes.
+  for (const workspace of config.workspaces) {
+    if (workspace.workspaceType === "remote" || !workspace.path) continue;
+    const other = await stat(workspace.path).catch(() => null);
+    if (other && other.dev === info.dev && other.ino === info.ino) throw conflict;
+  }
+  if ((await readdir(root)).length) throw conflict;
+  const video = motionImport === undefined ? null : await readMotionImport(config, motionImport);
+  const verifyRoot = async () => {
+    const current = await lstat(root);
+    if (!current.isDirectory() || current.dev !== info.dev || current.ino !== info.ino || await realpath(root) !== root) throw conflict;
+  };
+  const id = randomUUID();
+  const scenes = lines.map((title, index) => ({ id: `scene-${index + 1}`, title, frames: 120,
+    ...(video && index === 0 ? {media:video.asset.path} : {}) }));
+  try {
+    if (video) {
+      await verifyRoot();
+      if ((await readdir(root)).length) throw conflict;
+    }
+    const manifest = await open(join(root, "motion.json"), "wx");
+    try {
+      if (video) {
+        const assets = join(root, "assets");
+        await verifyRoot();
+        await mkdir(assets, { mode: 0o700 });
+        const target = join(root, video.asset.path);
+        if (await realpath(assets) !== assets) throw conflict;
+        const output = await open(target, "wx", 0o600);
+        try {
+          await verifyRoot();
+          if (await realpath(target) !== target || (await output.stat()).nlink !== 1) throw conflict;
+          await output.writeFile(video.data);
+        } finally { await output.close(); }
+      }
+      await manifest.writeFile(JSON.stringify({ id, revision: 1, fps: 30, scenes, ...(video ? { assets: [video.asset] } : {}) }, null, 2));
+    } finally { await manifest.close(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw conflict;
+    throw error;
+  }
+  if (await detectMotionProject(root) !== id) throw conflict;
+  return id;
+}
 type ReadJsonBody = (request: Request) => Promise<Record<string, unknown>>;
 type ParseOptionalBoolean = (value: string | null, name: string) => boolean | undefined;
 
@@ -196,6 +336,8 @@ function serializeWorkspaceConfigEntry(workspace: WorkspaceInfo): Record<string,
     workspaceType: workspace.workspaceType,
     ...(workspace.hidden ? { hidden: true } : {}),
     ...(workspace.projectType === "game" ? { projectType: "game", gameProjectId: workspace.gameProjectId } : {}),
+    ...(isLocalWorkspace && !workspace.hidden && workspace.projectType === "motion"
+      ? { projectType: "motion", motionProjectId: workspace.motionProjectId } : {}),
     ...(workspace.fileAssistantManaged ? { fileAssistantManaged: true } : {}),
     ...(workspace.remoteType ? { remoteType: workspace.remoteType } : {}),
     ...(!isLocalWorkspace && workspace.baseUrl ? { baseUrl: workspace.baseUrl } : {}),
@@ -316,7 +458,19 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
     const creatingGame = body.purpose === "jugglegame-project";
     const gameWorkspace = creatingGame || body.purpose === "jugglegame";
     const existing = config.workspaces.find(entry => entry.id === workspaceId ||
-      (entry.projectType === "game" && entry.path === workspacePath));
+      (entry.workspaceType !== "remote" && entry.path === workspacePath));
+    const creatingMotion = body.motionTemplate !== undefined;
+    if (!creatingMotion && body.motionImport !== undefined) throw new ApiError(400, "invalid_payload", "视频素材仅可导入新工程");
+    if (creatingMotion && (existing || gameWorkspace || body.gameProjectId !== undefined ||
+        body.motionProjectId !== undefined || !isAbsolute(folderPath) || folderPath !== body.folderPath)) {
+      throw new ApiError(409, "workspace_conflict", "请选择未登记的本地空目录");
+    }
+    if (body.motionProjectId !== undefined && (gameWorkspace || existing?.projectType !== "motion")) {
+      throw new ApiError(409, "workspace_conflict", "Motion project is no longer registered");
+    }
+    if (existing && (existing.workspaceType === "remote" || existing.path !== workspacePath)) {
+      throw new ApiError(409, "workspace_conflict", "Workspace identity mismatch");
+    }
     if (creatingGame && existing) throw new ApiError(409, "workspace_conflict", "Workspace already registered");
     if (existing?.projectType === "game" && existing.path === workspacePath) {
       if (gameWorkspace) {
@@ -332,6 +486,21 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       }
       if (existing) return jsonResponse({ workspaceId: existing.id });
     }
+    const motionProjectId = creatingMotion ? await createMotionManifest(workspacePath, body.motionTemplate, config, body.motionImport)
+      : gameWorkspace || existing?.fileAssistantManaged ? undefined : await detectMotionProject(workspacePath);
+    if ((existing?.projectType === "motion" && (!motionProjectId || existing.motionProjectId !== motionProjectId)) ||
+        (body.motionProjectId !== undefined && body.motionProjectId !== motionProjectId)) {
+      throw new ApiError(409, "workspace_conflict", "Motion project mismatch");
+    }
+    if (existing && motionProjectId) {
+      if (existing.projectType !== "motion") {
+        config.workspaces = config.workspaces.map(entry => entry === existing
+          ? { ...entry, projectType: "motion", motionProjectId } : entry);
+        await persistServerWorkspaceState(config);
+        onWorkspacesChanged();
+      }
+      return jsonResponse({ activeId: existing.id, workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace), persisted: !!config.configPath });
+    }
     await ensureDir(workspacePath);
     await ensureWorkspaceFiles(workspacePath, preset);
     // Seed the per-workspace jugglework config in the runtime DB (replaces the
@@ -346,6 +515,7 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       id: workspaceId,
       name: gameWorkspace ? basename(workspacePath) : name,
       ...(gameWorkspace ? { hidden: true } : {}),
+      ...(motionProjectId ? { projectType: "motion", motionProjectId } : {}),
       path: workspacePath,
       preset,
       workspaceType: "local",

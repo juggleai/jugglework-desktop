@@ -11,6 +11,18 @@ const workspace = {
 };
 
 describe("createLocalWorkspaceForRuntime", () => {
+  test("preserves the motion registration when synchronizing Desktop", async () => {
+    const motion = { ...workspace, projectType: 'motion' as const, motionProjectId: 'release' };
+    const list = { activeId: motion.id, workspaces: [motion] };
+    await createLocalWorkspaceForRuntime({createLocalWorkspace: async () => list},
+      {folderPath: motion.path, name: motion.name, preset: motion.preset}, {
+        isDesktopRuntime: () => true,
+        workspaceCreate: async input => {
+          expect(input).toMatchObject({ workspaceId: motion.id, projectType: 'motion', motionProjectId: 'release' });
+          return list;
+        },
+      });
+  });
   test("creates on the server before mirroring the server-owned ID to Desktop", async () => {
     const calls: string[] = [];
     const client = {

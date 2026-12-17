@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePanelRef } from "react-resizable-panels";
 import { ArrowLeft, ArrowRight, Cloud, Columns2, Folders, Globe, Mic2, PanelLeftIcon, Play, Settings2, Terminal, TextSearch, X, Zap } from "lucide-react";
 import { SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
+import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 
@@ -414,6 +415,13 @@ export function SessionPage(props: SessionPageProps) {
   const [collapsedGame, setCollapsedGame] = useState<string>();
   const surfaceVisible = useSessionSurfaceVisible();
   const gameOpen = surfaceVisible && !!gameKey && collapsedGame !== gameKey;
+  const motionId = !props.embedded && isLocalWorkspace && isElectronRuntime()
+    ? sessionMotionProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
+        ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
+    : undefined;
+  const motionKey = motionId && JSON.stringify([props.selectedWorkspaceId, motionId]);
+  const [collapsedMotion, setCollapsedMotion] = useState<string>();
+  const motionOpen = surfaceVisible && !!motionKey && collapsedMotion !== motionKey;
   const openFileInPanel = useFilesPanelStore((state) => state.openFile);
   const setFilesPanelFullscreen = useFilesPanelStore((state) => state.setFullscreen);
   const filesPanelFullscreen = useFilesPanelStore((state) => (
@@ -646,7 +654,7 @@ export function SessionPage(props: SessionPageProps) {
     if (/^wss?:\/\//i.test(target.value)) return target.value.replace(/^ws:/i, "http:").replace(/^wss:/i, "https:");
     return target.value;
   }, []);
-  const downloadOpenTarget = useCallback(async (target: OpenTarget) => {
+  const downloadOpenTarget = useCallback(async (target: Pick<OpenTarget, 'kind' | 'value' | 'name'>) => {
     if (target.kind !== "file" || !props.juggleworkServerClient || !props.runtimeWorkspaceId) {
       return;
     }
@@ -1258,6 +1266,10 @@ export function SessionPage(props: SessionPageProps) {
             showBadge={false}
           />
         ) : null}
+        {motionKey && (
+          <Button variant="ghost" size="icon-sm" className="mac:titlebar-no-drag" aria-label="视频预览" aria-pressed={motionOpen}
+            onClick={() => setCollapsedMotion(motionOpen ? motionKey : undefined)}><Play size={17} aria-hidden /></Button>
+        )}
         {gameKey && (
           <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl aria-pressed:bg-primary/10 aria-pressed:text-primary mac:titlebar-no-drag"
             title={t("jugglegame.game_preview")} aria-label={t("jugglegame.game_preview")} aria-pressed={gameOpen}
@@ -1539,7 +1551,7 @@ export function SessionPage(props: SessionPageProps) {
             onLayoutChanged={sidePanelOpen ? commitBrowserPanelWidth : undefined}
             className="min-h-0 flex-1"
           >
-            <ResizablePanel minSize={gameOpen ? "30%" : "360px"} className="min-w-0">
+            <ResizablePanel minSize={gameOpen || motionOpen ? "30%" : "360px"} className="min-w-0">
               <main className="flex h-full min-w-0 flex-col overflow-hidden">
           <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1 overflow-hidden">
             <ResizablePanel minSize="180px" className="min-h-0">
@@ -1926,6 +1938,18 @@ export function SessionPage(props: SessionPageProps) {
 
               </main>
             </ResizablePanel>
+            {motionOpen && motionId ? (
+              <>
+                <ResizableHandle withHandle />
+                <ResizablePanel id="session-motion" defaultSize={sidePanelOpen ? "30%" : "45%"} minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
+                  <WorkspaceMotionPanel key={JSON.stringify([motionKey, props.runtimeWorkspaceId, props.selectedSessionId])}
+                    sessionBusy={selectedSessionBusy}
+                    client={props.juggleworkServerClient} workspaceId={props.runtimeWorkspaceId} projectId={motionId}
+                    download={path => downloadOpenTarget({kind: 'file', value: path, name: path.split('/').pop()!})}
+                    onClose={() => setCollapsedMotion(motionKey)} />
+                </ResizablePanel>
+              </>
+            ) : null}
             {gameOpen && gameProjectId ? (
               <>
                 <ResizableHandle withHandle />

@@ -95,6 +95,10 @@ describe("app navigation pins", () => {
     expect(events.at(-1)).toEqual({ type: appNavigationPinsChangedEvent, detail: ["tasks", "reviews"] });
 
     expect(setAppNavigationItemPinned("jugglegame", true)).toEqual(["tasks", "reviews", "jugglegame"]);
+    setAppNavigationItemPinned("jugglemotion", true);
+    expect(readPinnedAppNavigationItems()).toEqual(["tasks", "reviews", "jugglegame", "jugglemotion"]);
+    expect(events.at(-1)?.detail).toEqual(["tasks", "reviews", "jugglegame", "jugglemotion"]);
+    expect(setAppNavigationItemPinned("jugglemotion", false)).toEqual(["tasks", "reviews", "jugglegame"]);
     expect(setAppNavigationItemPinned("jugglegame", false)).toEqual(["tasks", "reviews"]);
     expect(setAppNavigationItemPinned("toon-factory", true)).toEqual(["tasks", "reviews", "toon-factory"]);
     expect(setAppNavigationItemPinned("toon-factory", false)).toEqual(["tasks", "reviews"]);

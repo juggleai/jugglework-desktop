@@ -193,6 +193,53 @@ describe("embedded server lifecycle", () => {
       await fixture.restore();
     }
   });
+  test.serial("普通目录登记 Motion，重开和重启复用登记，禁止替换工程身份", async () => {
+    const fixture = await createFixture();
+    try {
+      const options = { ...managedOptions(fixture, "motion"), workspaces: [], manageOpencode: false };
+      const folderPath = join(fixture.root, "clip");
+      const manifest = join(folderPath, "motion.json");
+      const save = (id: string) => writeFile(manifest, JSON.stringify({ id, revision: 1, fps: 30,
+        scenes: [{ id: "intro", title: "开场", frames: 90 }] }));
+      await mkdir(folderPath);
+      await save("one");
+      const server = await startEmbeddedServer(options);
+      fixture.handles.push(server);
+      const headers = { Authorization: "Bearer server-token", "X-JuggleWork-Host-Token": "host-token", "Content-Type": "application/json" };
+      const register = (extra = {}) => fetch(`${server.url}/workspaces/local`, {
+        method: "POST", headers, body: JSON.stringify({ folderPath, ...extra }),
+      });
+      const created = await register();
+      expect(created.status).toBe(201);
+      const { activeId, workspaces } = await created.json() as { activeId: string; workspaces: ServerConfig["workspaces"] };
+      const binding = { id: activeId, projectType: "motion", motionProjectId: "one" };
+      expect(workspaces[0]).toMatchObject(binding);
+      const endpoint = `${server.url}/workspace/${activeId}/motion`;
+      const auth = { Authorization: headers.Authorization, 'Content-Type': 'application/json' };
+      const post = (path: string, body: object) => fetch(endpoint + path, {method: 'POST', headers: auth, body: JSON.stringify(body)});
+      expect((await fetch(endpoint, {headers:auth})).status).toBe(200);
+      const edit = {projectId:'one', revision:1, sceneId:'intro', title:'调整开场'};
+      expect(await (await post('/edit', edit)).json()).toMatchObject({revision:2, scenes:[{title:edit.title}]});
+      expect((await post('/edit', edit)).status).toBe(409);
+      expect(await (await post('/edit', {projectId:'one', revision:2, undo:true})).json()).toMatchObject({revision:3, scenes:[{title:'开场'}]});
+      expect((await post('/export', {projectId:'one', revision:2, action:'start'})).status).toBe(409);
+      expect(await (await fetch(endpoint+'/export', {headers:auth})).json()).toEqual({job:null, outputs:[]});
+      expect((await register()).status).toBe(200);
+      expect((await register({ purpose: "jugglegame-project" })).status).toBe(409);
+      expect((await register({ motionProjectId: "other" })).status).toBe(409);
+      await save("other");
+      expect((await register()).status).toBe(409);
+      await server.stop();
+      const restored = await startEmbeddedServer(options);
+      fixture.handles.push(restored);
+      const response = await fetch(`${restored.url}/workspaces`, { headers });
+      const { items } = await response.json() as { items: ServerConfig["workspaces"] };
+      expect(items.filter(item => item.path === folderPath)).toHaveLength(1);
+      expect(items.find(item => item.id === activeId)).toMatchObject(binding);
+    } finally {
+      await fixture.restore();
+    }
+  });
   test.serial("零用户工作区使用文件助手默认目录启动受管引擎", async () => {
     const fixture = await createFixture();
     try {

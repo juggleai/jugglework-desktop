@@ -11,6 +11,9 @@ export type LocalWorkspaceCreateInput = {
   folderPath: string;
   name: string;
   preset: string;
+  motionTemplate?: string;
+  motionImport?: { authorized: true; workspaceId: string; sessionId: string; jobId: string; name: string; bytes: number };
+  motionProjectId?: string;
 };
 
 export type LocalWorkspaceCreateResult = {
@@ -52,12 +55,20 @@ export async function createLocalWorkspaceForRuntime(
     throw new Error("JuggleWork server did not return the created workspace.");
   }
 
+  if ((input.motionTemplate !== undefined || input.motionProjectId !== undefined) &&
+      (workspace.projectType !== "motion" || !workspace.motionProjectId ||
+        (input.motionProjectId && input.motionProjectId !== workspace.motionProjectId))) {
+    throw new Error("视频工程登记不匹配，请检查工程目录。");
+  }
   if (dependencies.isDesktopRuntime()) {
     // TIPS: Server-first 可确保 Electron 使用完全相同的 ID；桌面同步失败时
     // 不发布选择状态，重试会通过两侧现有的 path/ID upsert 安全收敛。
     const desktopList = await dependencies.workspaceCreate({
-      ...input,
+      folderPath: input.folderPath,
+      name: input.name,
+      preset: input.preset,
       workspaceId,
+      ...(workspace.projectType === 'motion' ? { projectType: workspace.projectType, motionProjectId: workspace.motionProjectId } : {}),
     });
     if (!desktopList.workspaces.some((candidate) => candidate.id === workspaceId)) {
       throw new Error("Desktop workspace registration did not preserve the server workspace ID.");

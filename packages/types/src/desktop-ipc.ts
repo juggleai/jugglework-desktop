@@ -445,6 +445,8 @@ export type DesktopFetchResult = {
 };
 
 export type WorkspaceCreateInput = {
+  projectType?: "motion";
+  motionProjectId?: string;
   folderPath: string;
   name?: string | null;
   preset?: string | null;

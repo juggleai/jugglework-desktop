@@ -578,6 +578,20 @@ export type JuggleWorkSkillDetail = JuggleWorkSkillContent & {
   files: Array<{ relPath: string; size: number }>;
 };
 
+export type MotionExportJob = { revision: number; status: 'running' | 'completed' | 'failed' | 'cancelled'; progress: number; path?: string; error?: string };
+export type MotionFont = 'sans' | 'serif' | 'mono';
+export type MotionLayer = {id:string; text:string; x:number; y:number; font:MotionFont; size:number; color:string};
+export type MotionImageLayer = {id:string; path:string; kind:'image'|'logo'|'watermark'; x:number; y:number; width:number; opacity:number; aboveText:boolean};
+export type MotionCommand = { revision: number; projectId: string } & ({ undo: true } | {
+  sceneId:string; operation:'insert'|'duplicate'|'delete'|'split'; atFrame?:number;
+} | {
+  titleFont?:MotionFont; titleSize?:number; titleColor?:string; layers?:MotionLayer[];
+  images?:MotionImageLayer[];
+  sceneId: string; title?: string; frames?: number; media?: string | null; audio?: string | null;
+  moveTo?: number; titleX?: number; titleY?: number;
+  aspectRatio?: '16:9' | '9:16' | '1:1'; resolution?: 720 | 1080;
+  animation?: 'none' | 'fade' | 'rise'; transition?: 'cut' | 'fade'; volume?: number;
+});
 export type JuggleWorkWorkspaceFileContent = {
   path: string;
   content: string;
@@ -2243,7 +2257,7 @@ async function requestAgentContextDiagnosticsJson(
 async function requestMultipartRaw(
   baseUrl: string,
   path: string,
-  options: { method?: string; token?: string; hostToken?: string; body?: FormData; timeoutMs?: number } = {},
+  options: { method?: string; token?: string; hostToken?: string; body?: FormData | Blob; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; status: number; text: string }>{
   const url = `${baseUrl}${path}`;
   const fetchImpl = resolveFetch(url);
@@ -2717,7 +2731,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       requestJson<{ ok: true }>(baseUrl, "/automation-sync/fail", {
         token, hostToken, method: "POST", body: input, timeoutMs: timeouts.config,
       }),
-    createLocalWorkspace: (payload: { folderPath: string; name: string; preset: string }) =>
+    createLocalWorkspace: (payload: import("./local-workspace-create").LocalWorkspaceCreateInput) =>
       requestJson<WorkspaceList>(baseUrl, "/workspaces/local", {
         token,
         hostToken,
@@ -3531,6 +3545,24 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         { token, hostToken, timeoutMs: timeouts.binary },
       ),
 
+    motionAssets: (id: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets`, {token,hostToken}),
+    motionBlob: async (id:string, path:string) => {
+      const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}`, {token,hostToken,timeoutMs:60000});
+      return new Blob([response.data], {type:response.contentType || 'application/octet-stream'});
+    },
+    motionImport: async (id:string, file:File):Promise<string> => {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      if (file.size > 64*1024*1024) throw Error('单个素材不能超过 64 MiB');
+      const result = await requestMultipartRaw(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?ext=${encodeURIComponent(ext)}`, {token,hostToken,body:file,timeoutMs:90000});
+      if (!result.ok) throw Error('导入失败，请检查素材格式与工程权限');
+      return JSON.parse(result.text).path;
+    },
+    motionProject: (id: string, command?: MotionCommand) => requestJson<unknown>(baseUrl,
+      `/workspace/${encodeURIComponent(id)}/motion${command ? '/edit' : ''}`,
+      { token, hostToken, ...(command ? { method: 'POST' as const, body: command } : {}) }),
+    motionExport: (id: string, command?: { action: 'start' | 'cancel'; revision: number; projectId: string }) =>
+      requestJson<{ job: MotionExportJob | null; outputs?: {path:string; revision:number; bytes:number}[] }>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/export`,
+        { token, hostToken, ...(command ? {method: 'POST' as const, body: command} : {}) }),
     readWorkspaceFile: (workspaceId: string, path: string) =>
       requestJson<JuggleWorkWorkspaceFileContent>(
         baseUrl,

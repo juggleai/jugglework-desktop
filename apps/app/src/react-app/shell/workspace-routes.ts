@@ -4,6 +4,7 @@ import { LEGACY_IDENTIFIERS } from "../../app/legacy-names";
 export type WorkspaceAppPath =
   | { view: "cloud-docs"; workspaceId: null; tenantId: string }
   | { view: "jugglegame"; workspaceId: string }
+  | { view: "jugglemotion"; workspaceId: string }
   | { view: "toon-factory"; workspaceId: string }
   | { view: "session"; workspaceId: string; sessionId: string | null }
   | { view: "settings"; workspaceId: string | null }
@@ -29,6 +30,11 @@ export function parseWorkspaceAppPath(pathname: string): WorkspaceAppPath {
   if (/^\/meetings\/?$/.test(pathname)) return { view: "meetings", workspaceId: null };
   const docs = pathname.match(/^\/cloud-docs\/([^/]+)\/?$/);
   if (docs) return { view: "cloud-docs", workspaceId: null, tenantId: decodeRoutePart(docs[1]) };
+  const motion = pathname.match(/^\/workspace\/([^/]+)\/jugglemotion\/?$/);
+  if (motion) {
+    const workspaceId = decodeRoutePart(motion[1]);
+    return workspaceId ? { view: "jugglemotion", workspaceId } : null;
+  }
   const game = pathname.match(/^\/workspace\/([^/]+)\/jugglegame\/?$/);
   if (game) {
     const workspaceId = decodeRoutePart(game[1]);
@@ -142,6 +148,11 @@ export function workspaceReviewsRoute(workspaceId: string, reviewId?: string | n
   return review
     ? `/workspace/${workspace}/reviews/${encodeURIComponent(review)}`
     : `/workspace/${workspace}/reviews`;
+}
+
+export function workspaceJuggleMotionRoute(workspaceId: string) {
+  if (!workspaceId.trim()) throw new Error("workspaceId is required for JuggleMotion");
+  return `/workspace/${encodeURIComponent(workspaceId.trim())}/jugglemotion`;
 }
 
 export function workspaceJuggleGameRoute(workspaceId: string) {
