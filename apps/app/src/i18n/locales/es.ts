@@ -1524,6 +1524,7 @@ export default {
   "jugglegame.brief": "¿Cómo debería ser el juego?",
   "jugglegame.brief_hint": "p. ej. un juego de esquivar obstáculos de 30 segundos, vertical, toca para empezar",
   "jugglegame.start": "Empezar a crear",
+  "jugglegame.remix_template": "Crear una versión",
   "jugglegame.remix": "Mejor copiar una plantilla",
   "jugglegame.brief_label": "Idea",
   "jugglegame.kind_template": "Plantilla",

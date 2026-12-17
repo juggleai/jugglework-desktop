@@ -88,6 +88,31 @@ async function fixture(t) {
   return state;
 }
 
+test('restore signed catalog and cached cover without network on restart', async t => {
+  const s = await fixture(t);
+  assert.deepEqual(await s.cache.catalog(true), []);
+  assert.deepEqual(s.requests, []);
+  await s.cache.catalog();
+  const cover = await s.cache.cover('demo', '1');
+  const restarted = s.open();
+  assert.deepEqual(await restarted.catalog(true), [s.entry]);
+  assert.equal(await restarted.cover('demo', '1'), cover);
+  assert.equal(s.requests.length, 2);
+  await restarted.catalog();
+  assert.equal(s.requests.length, 3);
+});
+
+test('a new pack revision needs a download even when the old version is cached', async t => {
+  const s = await fixture(t);
+  await s.cache.resolve('demo', '1');
+  assert.equal((await s.cache.catalog())[0].cached, true);
+  s.catalog.revision++;
+  const next = { ...s.entry, version: '2', sha256: 'a'.repeat(64) };
+  s.catalog.templates = [next];
+  assert.deepEqual(await s.cache.catalog(), [next]);
+  assert.equal(s.requests.filter(url => url.includes('/packs/')).length, 1);
+});
+
 test("lazy signed catalog, exact version, isolated results, coalescing and offline restart", async t => {
   const s = await fixture(t);
   const { cache, entry } = s;
@@ -108,10 +133,11 @@ test("lazy signed catalog, exact version, isolated results, coalescing and offli
   assert.equal(s.requests.length, 3);
   await s.stop();
   const offline = s.open(publicKey.export({ type: "spki", format: "pem" }));
-  assert.deepEqual(await offline.catalog(), [entry]);
+  assert.deepEqual(await offline.catalog(), [{ ...entry, cached: true }]);
   assert.deepEqual(await offline.resolve("demo", "1"), b);
   assert.equal(await offline.cover("demo", "1"), url);
-  await writeFile(path.join(s.cacheDir, entry.sha256 + ".zip"), "bad");
+  await writeFile(path.join(s.cacheDir, entry.sha256 + ".zip"), Buffer.alloc(entry.bytes));
+  assert.deepEqual(await offline.catalog(), [entry]);
   await assert.rejects(offline.resolve("demo", "1"));
   await assert.rejects(s.open(generateKeyPairSync("ed25519").publicKey).catalog(), /signature/);
 });

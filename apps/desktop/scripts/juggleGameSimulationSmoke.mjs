@@ -7,6 +7,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, webContents } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -33,7 +34,7 @@ async function run() {
   const lease = randomUUID();
   try {
     await runtime.open("local", lease);
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Rules tilt-temple", templateId: "tilt-temple" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
 
     // Illegal plans never reach a renderer.
     const before = webContents.getAllWebContents().length;
@@ -130,7 +131,7 @@ async function run() {
     assert.equal(recovered.tick, 3);
 
     // 8.2: a project without logic.js is refused with a pointer to playtest, not an empty result.
-    const { project: plain } = await runtime.act(lease, { kind: "remix", title: "No rules tidebreaker", templateId: "tidebreaker" });
+    const { project: plain } = await runtime.act(lease, await legacyProject(dir, "tidebreaker"));
     assert.equal(plain.logic, false, "the fixture must genuinely lack logic.js");
     await runtime.act(lease, { kind: "open", id: plain.id });
     const beforeRefusal = webContents.getAllWebContents().length;
@@ -141,7 +142,7 @@ async function run() {
     assert.equal(webContents.getAllWebContents().length, beforeRefusal, "a refusal must not open a renderer");
 
     // The starter kit does ship rules, so the same call on it must actually run.
-    const { project: starter } = await runtime.act(lease, { kind: "create", brief: "做一个只有画面的小游戏" });
+    const { project: starter } = await runtime.act(lease, await legacyProject(dir, "arcade-2d"));
     assert.equal(starter.logic, true, "arcade-2d ships logic.js");
     await runtime.act(lease, { kind: "open", id: starter.id });
     const starterRun = await runtime.simulate(lease, { scripts: "idle", maxTicks: 300 });

@@ -90,7 +90,6 @@ mock.module("../src/app/lib/desktop", () => ({
 }));
 mock.module("../src/app/lib/runtime-env", () => ({ isDesktopRuntime: () => true }));
 mock.module("../src/react-app/shell/useJuggleGameEnabled", () => ({ useJuggleGameEnabled: () => workshopEnabled }));
-mock.module("../src/react-app/shell/jugglegameCover", () => ({ juggleGameCover: () => undefined }));
 mock.module("../src/react-app/shell/jugglegameCodeView", () => ({
   JuggleGameCodeView: (props: { filename: string; value: string }) =>
     <div data-testid="stub-code" data-filename={props.filename}>{props.value}</div>,

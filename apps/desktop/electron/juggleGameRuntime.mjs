@@ -59,11 +59,11 @@ const harnessRules = readFileSync(path.join(path.dirname(fileURLToPath(import.me
 
 // The package ships with the app, so it is read only when its shape is one this
 // build knows and every file still hashes to what the packager recorded.
-const supportedPackageVersions = new Set([1, 2]);
-
 async function verifyResources(root) {
   const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
-  if (!supportedPackageVersions.has(manifest.version) || !manifest.files?.["service.mjs"] || !manifest.files["templates/tidebreaker/index.html"]) {
+  if (manifest.version !== 3 || !Array.isArray(manifest.templates) || manifest.templates.length ||
+      !["service.mjs", "LICENSE", "NOTICE.txt"].every(name => manifest.files?.[name]) ||
+      Object.keys(manifest.files).length !== 3) {
     throw new Error("游戏工坊资源清单无效");
   }
   for (const [name, expected] of Object.entries(manifest.files)) {
@@ -71,7 +71,6 @@ async function verifyResources(root) {
     const hash = createHash("sha256").update(await readFile(path.join(root, name))).digest("hex");
     if (hash !== expected) throw new Error("游戏工坊资源校验失败：" + name);
   }
-  return manifest;
 }
 
 export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot }) {
@@ -213,7 +212,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     try {
       const root = await resolveWorkspace(workspaceId);
       ctx.root = root;
-      ctx.resources = await verifyResources(moduleRoot);
+      await verifyResources(moduleRoot);
       if (current !== ctx) throw unavailable();
       const child = utilityProcess.fork(path.join(moduleRoot, "service.mjs"), [root], {
         serviceName: "JuggleWork JuggleGame", env: {}, stdio: "ignore",
@@ -754,27 +753,13 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       if (input.kind === "try-template") {
         const id = input.templateId;
         if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id)) throw new Error("无效模板标识");
-        const prefix = `templates/${id}/`;
         const files = new Map();
-        let total = 0;
-        // Only the router can supply a signature-verified snapshot. Never mix it with bundled files.
-        if (input.verifiedTemplate) {
-          const { entry, files: snapshot } = input.verifiedTemplate;
-          if (entry.id !== id || entry.version !== input.version) throw new Error("模板版本不匹配");
-          for (const { name, data } of snapshot) {
-            if (name === "game.json" || name.startsWith("design/") || /\.(md|txt)$/i.test(name)) continue;
-            files.set("/" + name, data);
-          }
-        } else for (const [name, expected] of Object.entries(ctx.resources.files)) {
-          if (!name.startsWith(prefix)) continue;
-          const relative = name.slice(prefix.length);
-          if (relative === "game.json" || relative.startsWith("design/") || relative.endsWith(".md") || relative.split("/").some(part => part.startsWith("."))) continue;
-          const bytes = await readFile(path.join(moduleRoot, name));
-          total += bytes.length;
-          if (total > 32 * 1024 * 1024 || createHash("sha256").update(bytes).digest("hex") !== expected) {
-            throw new Error("模板试玩资源校验失败");
-          }
-          files.set("/" + relative, bytes);
+        if (!input.verifiedTemplate) throw new Error("模板不存在");
+        const { entry, files: snapshot } = input.verifiedTemplate;
+        if (entry.id !== id || entry.version !== input.version) throw new Error("模板版本不匹配");
+        for (const { name, data } of snapshot) {
+          if (name === "game.json" || name.startsWith("design/") || /\.(md|txt)$/i.test(name)) continue;
+          files.set("/" + name, data);
         }
         if (!files.has("/index.html")) throw new Error("模板缺少试玩入口");
         if (current !== ctx) throw unavailable();

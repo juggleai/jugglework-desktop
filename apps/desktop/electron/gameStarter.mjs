@@ -1,6 +1,3 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-
 // Match a mechanic, not a genre. The order within a family is the preferred
 // starter order; the signed catalog remains authoritative for availability.
 const mechanics = [
@@ -45,15 +42,13 @@ export function rankStarters(query, entries) {
   return ranked.sort((a,b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
 }
 
-export function createStarterPicker(moduleRoot, templateCache) {
+export function createStarterPicker(templateCache) {
   async function catalog() {
-    const manifest = JSON.parse(await readFile(path.join(moduleRoot,'templates','manifest.json'),'utf8'));
-    const local = manifest.templates.map(({id,title,orientation,description})=>({id,title,orientation,description,genre:'arcade'}));
     try {
       const cache = templateCache();
       const cloud = await cache?.catalog() ?? [];
-      return {cache,entries:[...local,...cloud.filter(t=>!local.some(l=>l.id===t.id))]};
-    } catch { return {entries:local, unavailable:true}; }
+      return {cache,entries:cloud.filter(t=>t.version)};
+    } catch { return {entries:[], unavailable:true}; }
   }
   return {
     async search(query,limit=5) {
@@ -72,7 +67,6 @@ export function createStarterPicker(moduleRoot, templateCache) {
         if (templateId && !unavailable) throw Error('模板或版本不匹配，请重新搜索');
         return {fallbackReason:unavailable?'catalog-unavailable':'no-close-match'};
       }
-      if (!entry.version) return {templateId:entry.id};
       try {
         const verified=await cache.resolve(entry.id,entry.version);
         if (verified.entry.sha256!==entry.sha256) throw Error('模板摘要变更');

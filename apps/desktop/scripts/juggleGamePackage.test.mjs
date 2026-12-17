@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { readTemplateManifest } from "../../../modules/juggleGame/templateLibrary.mjs";
 import {
   JUGGLEGAME_PACKAGE_VERSION,
   juggleGameSkillPath,
@@ -27,22 +26,24 @@ after(() => {
 });
 
 describe("juggleGame resource package", () => {
-  it("ships the service, every template, the scaffold card and the licences", async () => {
+  it("replaces a stale package with only the service and licences", async () => {
     const output = path.join(temporary("build"), "juggleGame");
+    mkdirSync(path.join(output, "templates"), { recursive: true });
+    writeFileSync(path.join(output, "templates/manifest.json"), "{}");
     const built = await packageJuggleGame({ source, output });
-    assert.ok(built.files > 20, "a real package has the templates in it");
+    assert.equal(built.files, 3);
+    assert.equal(existsSync(path.join(output, "templates")), false);
 
-    const templates = await readTemplateManifest(path.join(source, "templates"));
-    const problems = await verifyJuggleGamePackage(output, { templates, skill: juggleGameSkillPath(desktop) });
+    const problems = await verifyJuggleGamePackage(output, { skill: juggleGameSkillPath(desktop) });
     assert.deepEqual(problems, []);
 
     const manifest = JSON.parse(readFileSync(path.join(output, "manifest.json"), "utf8"));
     assert.equal(manifest.version, JUGGLEGAME_PACKAGE_VERSION);
     assert.equal(manifest.name, "juggleGame");
     assert.equal(manifest.entry, "service.mjs");
-    assert.deepEqual(manifest.templates, templates.templates.map(entry => entry.id));
+    assert.deepEqual(manifest.templates, []);
     assert.deepEqual(manifest.licences, ["LICENSE", "NOTICE.txt"]);
-    for (const name of ["service.mjs", "LICENSE", "NOTICE.txt", "templates/arcade-2d/game.json"]) {
+    for (const name of ["service.mjs", "LICENSE", "NOTICE.txt"]) {
       assert.ok(name in manifest.files, name + " is listed");
     }
     assert.ok(!Object.keys(manifest.files).some(name => /\.map$|node_modules\/|\.test\./.test(name)), "no build residue");
@@ -55,11 +56,14 @@ describe("juggleGame resource package", () => {
     const output = path.join(temporary("broken"), "juggleGame");
     await packageJuggleGame({ source, output });
 
-    writeFileSync(path.join(output, "templates/arcade-2d/game.json"), "{}");
-    writeFileSync(path.join(output, "templates/arcade-2d/client.js.map"), "{}");
+    writeFileSync(path.join(output, "service.mjs"), "{}");
+    writeFileSync(path.join(output, "client.js.map"), "{}");
+    mkdirSync(path.join(output, "templates"));
+    writeFileSync(path.join(output, "templates/manifest.json"), "{}");
     const problems = await verifyJuggleGamePackage(output, { skill: path.join(output, "missing/SKILL.md") });
-    assert.ok(problems.some(problem => problem.includes("文件内容与清单不一致：templates/arcade-2d/game.json")));
-    assert.ok(problems.some(problem => problem.includes("未记录在清单里的文件：templates/arcade-2d/client.js.map")));
+    assert.ok(problems.some(problem => problem.includes("文件内容与清单不一致：service.mjs")));
+    assert.ok(problems.some(problem => problem.includes("未记录在清单里的文件：client.js.map")));
+    assert.ok(problems.some(problem => problem.includes("预装模板不得打包")));
     assert.ok(problems.some(problem => problem.includes("source maps must not ship")));
     assert.ok(problems.some(problem => problem.includes("jugglegame-authoring")));
   });
@@ -79,13 +83,11 @@ describe("juggleGame resource package", () => {
     assert.ok(problems.some(problem => problem.includes("包内缺少 LICENSE")));
   });
 
-  it("refuses to build when a template no longer matches its recorded hashes", async () => {
-    const root = temporary("tampered");
-    cpSync(source, path.join(root, "juggleGame"), { recursive: true });
-    writeFileSync(path.join(root, "juggleGame/templates/tidebreaker/logic.js"), "// edited by hand\n");
+  it("does not publish a failed bundle", async () => {
+    const root = temporary("failed");
     await assert.rejects(
-      packageJuggleGame({ source: path.join(root, "juggleGame"), output: path.join(root, "out/juggleGame") }),
-      /tidebreaker/,
+      packageJuggleGame({ source, output: path.join(root, "out/juggleGame"), esbuild: async () => { throw Error("bundle failed"); } }),
+      /bundle failed/,
     );
     assert.equal(existsSync(path.join(root, "out/juggleGame")), false, "a failed build leaves no package behind");
   });

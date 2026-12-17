@@ -1,16 +1,14 @@
 import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from "./game-remix-inject.ts";
 import { LEGACY_MARKER, LEGACY_ROOT_DIRECTORY } from "./legacy-names.mjs";
-import { publicTemplate, readTemplateManifest, resolveTemplate, verifyTemplates } from "./templateLibrary.mjs";
 import { exportArtifacts, exportFormats, exportIssues, inlinePlayable, projectHas } from "./exportPlan.mjs";
 import { zip } from "./zip.mjs";
 
 const moduleRoot = path.dirname(fileURLToPath(import.meta.url));
-const templatesRoot = path.join(moduleRoot, "templates");
 const rootName = "JuggleGame";
 /**
  * The shape of a project card on disk. A card written without a version is the
@@ -229,12 +227,8 @@ export async function createProjectStore(workspace) {
   await checkedDirectory(games);
 
   const hashCache = new Map();
-  let manifestPromise;
   // Observable counters for the revision budget (task 3.2); read via handle.metrics().
   const metrics = { revisions: 0, files: 0, hashed: 0, cached: 0, lastMs: 0 };
-  // Verified once per process: a tampered template must never reach a copy.
-  const manifest = () => (manifestPromise ??= readTemplateManifest(templatesRoot)
-    .then(async loaded => { await verifyTemplates(templatesRoot, loaded); return loaded; }));
 
   /** Chunked digest for large files; rejects links and any size change during the read. */
   async function digestStreaming(file, size) {
@@ -580,24 +574,15 @@ export async function createProjectStore(workspace) {
     return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   }
 
-  async function templateDirectory(templateId) {
-    const id = templateId === undefined ? "tidebreaker" : templateId;
-    const { entry, directory } = await resolveTemplate(templatesRoot, await manifest(), id);
-    await checkedDirectory(directory);
-    return { id: entry.id, title: entry.title, dir: directory };
-  }
-
   async function instantiate(input, title, brief) {
     const remote = input.verifiedTemplate !== undefined;
-    const blank = brief && input.templateId === undefined && !remote;
-    const local = blank || remote ? null : await templateDirectory(input.templateId);
+    if (!remote && input.templateId !== undefined && input.templateId !== "blank") throw new Error("模板不存在");
     const id = randomUUID();
     const stage = await mkdtemp(path.join(games, brief ? ".create-" : ".remix-"));
     try {
       let provenance;
-      if (blank) await stageBlank(stage, brief);
-      else if (local) await cp(local.dir, stage, { recursive: true });
-      else provenance = await stageVerified(stage, input.templateId, input.verifiedTemplate);
+      if (remote) provenance = await stageVerified(stage, input.templateId, input.verifiedTemplate);
+      else await stageBlank(stage, brief || title);
       await updateCard(stage, (card, now) => {
         if (!card || typeof card !== "object" || Array.isArray(card)) throw new Error("模板清单中的 game.json 无效");
         if (remote) {
@@ -606,8 +591,8 @@ export async function createProjectStore(workspace) {
           delete card.brief;
         }
         Object.assign(card, {
-          id, title, titleCustomized: true, source: "mine", remixOf: local?.id ?? input.templateId,
-          starterTitle: blank ? "空白工程" : local?.title ?? input.verifiedTemplate?.entry.title,
+          id, title, titleCustomized: true, source: "mine", remixOf: remote ? input.templateId : undefined,
+          starterTitle: remote ? input.verifiedTemplate.entry.title : "空白工程",
           ...provenance, status: "draft", ...(brief ? { brief } : {}), createdAt: now, updatedAt: now,
         });
       });
@@ -995,7 +980,7 @@ export async function createProjectStore(workspace) {
     await checkedDirectory(games);
     if (input.kind === "list") return { projects: await list(), legacyDirectory: legacyIgnored };
     if (input.kind === "templates") {
-      return { templates: (await manifest()).templates.map(publicTemplate), projects: await list() };
+      return { templates: [], projects: await list() };
     }
     if (!["create", "remix", "open", "tune", "write", "status", "validate", "export", "bind", "meta", "file", "files", "bound", "playtest", "cover", "simulate"].includes(input.kind)) {
       throw new Error("未知游戏操作");

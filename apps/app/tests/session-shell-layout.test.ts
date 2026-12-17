@@ -223,7 +223,7 @@ describe("desktop session shell layout", () => {
     const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
     const rightPadding = Number(header.match(/windows:pr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
-    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(6);
+    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(7);
     expect(header).toContain("px-4 md:px-6");
     expect(header).toContain("windows:pr-0");
     expect(rightPadding).toBe(138);
@@ -233,16 +233,17 @@ describe("desktop session shell layout", () => {
     expect(header).toContain('useWorkspaceToolbar ? "windows:pr-[138px]" : "windows:pr-0"');
     expect(sessionPage).toContain('{!useWorkspaceToolbar && sessionActions}');
     const surface = sessionPage.slice(sessionPage.indexOf("data-session-work-surface"));
-    expect(surface.indexOf('orientation="horizontal"')).toBeLessThan(surface.indexOf("{useWorkspaceToolbar && sessionActions}"));
-    expect(surface).toMatch(/<main [^>]+>\s*\{useWorkspaceToolbar && sessionActions\}\s*<ResizablePanelGroup orientation="vertical"/);
-    expect(sessionPage).toContain('useWorkspaceToolbar ? "h-12 justify-end overflow-x-auto px-4 bg-dls-surface"');
+    expect(surface.indexOf('orientation="horizontal"')).toBeLessThan(surface.indexOf("{workspaceActions}"));
+    expect(surface).toMatch(/<main [^>]+>\s*\{workspaceActions\}\s*<ResizablePanelGroup orientation="vertical"/);
+    expect(sessionPage).toContain('const workspaceActions = useWorkspaceToolbar &&');
+    expect(sessionPage).toContain('flex h-12 shrink-0 items-center justify-end');
     expect(surface).toContain('useWorkspaceToolbar && "[--session-message-top:0px]"');
 
     for (const width of [480, 640, 767]) {
       for (const sidebarOpen of [false, true]) {
         for (const signIn of [false, true]) {
           // Below md the same flow toggle serves both persisted desktop states.
-          const count = 6 + Number(signIn);
+          const count = 3; // Optional sign-in is inside More on Windows.
           const actionsWidth = count * buttonWidth + (count - 1) * actionGap;
           const actionsStart = width - 6 - 16 - actionsWidth;
           const context = JSON.stringify({ width, sidebarOpen, signIn });
@@ -251,6 +252,35 @@ describe("desktop session shell layout", () => {
         }
       }
     }
+  });
+
+  test("keeps the title menu in the title bar and scopes actions to its session", () => {
+    const title = sessionPage.slice(sessionPage.indexOf('data-session-topbar-title'), sessionPage.indexOf('const workspaceTools'));
+    expect(title).toMatch(/<SessionReadiness [^>]+>[\s\S]*<DropdownMenuTrigger[\s\S]*windows:titlebar-no-drag[\s\S]*<SessionWorkspaceLabel/);
+    expect(title).toContain('openRenameModal(titleSession.id)');
+    expect(title).toContain('openDeleteModal(titleSession.id)');
+    expect(title).toContain('onArchiveSession?.(titleSession.id, !archived)');
+    expect(title).toContain('openFind({ sessionId: titleSession.id })');
+  });
+
+  test("puts Find first in regular Windows sessions and Play first in game sessions", () => {
+    const actions = sessionPage.slice(sessionPage.indexOf('const workspaceTools'), sessionPage.indexOf('const sessionActions'));
+    const primary = actions.slice(0, actions.indexOf('const moreTools'));
+    expect(primary).toContain('gameKey ?');
+    expect(primary).not.toContain('terminalTool');
+    expect(primary).toMatch(/icon: Play[\s\S]*: findTools\)[\s\S]*icon: Folders/);
+    expect(actions).toContain('...(gameKey ? findTools : [])');
+    expect(primary).not.toMatch(/icon: (Globe|Mic2|TextSearch|Settings2)/);
+    expect(actions).toContain('...(actionSessionId ? [terminalTool] : [])');
+    expect(actions).toContain('moreTools.some(tool => tool.pressed)');
+    expect(actions).toContain('tool.pressed && <Check');
+    expect(actions).toContain('DropdownMenuContent side="bottom" align="end"');
+    expect(actions).toContain('TooltipTrigger delay={350}');
+    expect(actions).toContain('icon: Play, run: toggleGame, pressed: gameOpen');
+    expect(sessionPage).toContain('surfaceVisible && !!gameKey && expandedGame === gameKey');
+    expect(sessionPage).toContain('setExpandedGame(undefined); }, [gameKey, surfaceVisible]');
+    expect(actions).toContain('<TooltipContent side="bottom" sideOffset={8}>');
+    expect(actions.match(/onClick=\{tool.run\}/g)).toHaveLength(2);
   });
 
   test("uses a full-height content divider and an inset top-chrome divider", () => {

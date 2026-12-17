@@ -49,7 +49,7 @@ mock.module("../src/app/lib/desktop", () => ({
   async juggleGameClose(lease: string) { calls.push(["close", lease]); },
 }));
 afterAll(() => { mock.module("../src/app/lib/desktop", () => desktop); });
-const { SessionGamePanel, sessionGameProjectId } = await import("../src/react-app/domains/session/chat/session-game-panel");
+const { PendingGameBinding, SessionGamePanel, sessionGameProjectId } = await import("../src/react-app/domains/session/chat/session-game-panel");
 const { t, setLocale } = await import("../src/i18n");
 const { listenForGameInitialization, queueGameBinding, usePendingGameBindings } = await import("../src/react-app/domains/session/chat/game-session-bindings");
 beforeEach(() => {
@@ -77,6 +77,16 @@ test("only local game metadata with a project id enables the panel", () => {
   expect(sessionGameProjectId({ ...game, workspaceType: "remote" })).toBeUndefined();
   expect(sessionGameProjectId({ ...game, projectType: undefined })).toBeUndefined();
   expect(sessionGameProjectId({ ...game, gameProjectId: " " })).toBeUndefined();
+});
+
+test("a new game session binds without opening a playable preview", async () => {
+  queueGameBinding({ id: "workspace-alpha", workspaceType: "local", projectType: "game", gameProjectId: "alpha" }, "ses_new");
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(<PendingGameBinding workspaceId="workspace-alpha" projectId="alpha" />); });
+  expect(calls.map(([kind]) => kind)).toEqual(["workspace", "files", "bind", "close"]);
+  expect(boundSessions).toEqual(["ses_new"]);
+  expect(usePendingGameBindings.getState()).toEqual([]);
+  await act(async () => tree.unmount());
 });
 
 test("initialization updates the matching workspace and opens preview without rebinding the initiating session", async () => {

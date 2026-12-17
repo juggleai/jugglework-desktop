@@ -1507,6 +1507,7 @@ export default {
   "jugglegame.brief": "どんなゲームにしますか？",
   "jugglegame.brief_hint": "例：30 秒で障害物をよける縦向きゲーム、タップで開始",
   "jugglegame.start": "作り始める",
+  "jugglegame.remix_template": "リミックス",
   "jugglegame.remix": "テンプレートをそのまま複製",
   "jugglegame.brief_label": "アイデア",
   "jugglegame.kind_template": "テンプレート",

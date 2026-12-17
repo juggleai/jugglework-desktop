@@ -1,22 +1,8 @@
 import type { JuggleGameAction, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
-import manifest from "../../../../../modules/juggleGame/templates/manifest.json";
 import { t, type Language } from "../../i18n";
 
-// Browsing bundled metadata does not require a writable workspace lease.
-export const bundledTemplates: JuggleGameTemplate[] = manifest.templates.map(item => ({
-  id: item.id, title: item.title, description: item.description, license: item.license,
-  orientation: item.orientation === "landscape" ? "landscape" : "portrait",
-  kind: item.kind === "kit" ? "kit" : "template", logic: item.logic === true,
-}));
-
-// A duplicate must not turn an offline starter into a download or change an open draft.
-export function mergeTemplates(local: JuggleGameTemplate[], remote: JuggleGameTemplate[]) {
-  const byId = new Map(bundledTemplates.map(item => [item.id, item]));
-  for (const item of local) byId.set(item.id, item);
-  for (const item of remote) {
-    if (item.version && !byId.has(item.id)) byId.set(item.id, item);
-  }
-  return [...byId.values()];
+export function markCached(items: JuggleGameTemplate[], id: string | undefined, version: string) {
+  return items.map(item => item.id === id && item.version === version && !item.cached ? { ...item, cached: true } : item);
 }
 
 type CreateWorkspace = Extract<JuggleGameAction, { kind: "create-workspace" }>;

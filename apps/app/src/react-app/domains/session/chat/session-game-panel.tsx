@@ -64,6 +64,43 @@ function GameStage({ lease, device }: { lease: string; device: Device }) {
 const button = "inline-flex items-center justify-center rounded-md px-2 py-1 text-xs hover:bg-dls-hover aria-pressed:bg-dls-active disabled:opacity-50";
 type Props = { workspaceId: string; projectId: string; sessionBusy?: boolean; onClose: () => void };
 
+// Explicitly created sessions still need a card binding when no preview is mounted.
+export function PendingGameBinding({ workspaceId, projectId }: Pick<Props, "workspaceId" | "projectId">) {
+  const binding = usePendingGameBindings(items => items.find(item =>
+    item.workspaceId === workspaceId && item.gameProjectId === projectId));
+  useEffect(() => {
+    if (!binding) return;
+    const lease = crypto.randomUUID();
+    let active = true;
+    const release = () => {
+      if (!active) return;
+      active = false;
+      void juggleGameClose(lease).catch(() => {});
+    };
+    const revoke = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
+      if (isDenCredentialAuthorityChange(event.detail)) release();
+    };
+    window.addEventListener(denSessionUpdatedEvent, revoke);
+    void (async () => {
+      await juggleGameOpen(workspaceId, lease);
+      if (!active) return;
+      const { project } = await juggleGameAction(lease, { kind: "files", id: projectId });
+      if (!active || !usePendingGameBindings.getState().includes(binding) || project?.id !== projectId || !project.revision) return;
+      const { sessionId } = binding;
+      if (project.sessionId !== sessionId && !project.sessionIds?.includes(sessionId)) {
+        const result = await juggleGameAction(lease, { kind: "bind", id: projectId, revision: project.revision, sessionId });
+        if (!active || result.project?.id !== projectId) return;
+      }
+      finishGameBinding(binding);
+    })().catch(() => { /* Keep the binding queued for the next explicit preview. */ }).finally(release);
+    return () => {
+      window.removeEventListener(denSessionUpdatedEvent, revoke);
+      release();
+    };
+  }, [binding, workspaceId, projectId]);
+  return null;
+}
+
 export function SessionGamePanel({ workspaceId, projectId, sessionBusy = false, onClose }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [device, setDevice] = useState<Device>("fit");

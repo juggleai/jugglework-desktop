@@ -1717,7 +1717,7 @@ function assertJuggleGameHost(event) {
  * path rather than id: the plugin already knows the workspace it is bound to, and an id it
  * guessed could belong to a workspace the person never opened.
  */
-const gameStarters = createStarterPicker(app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"), templateCache);
+const gameStarters = createStarterPicker(templateCache);
 const initializeLocalGame = createGameInitializer({
   pickStarter: gameStarters.pick,
   userDataDir: app.getPath("userData"),

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FileCode2 } from "lucide-react";
 import type { JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
-import { juggleGameCover } from "./jugglegameCover";
 import type { remoteCovers } from "./jugglegameRemote";
 
 export function TemplateCover({ template, observe, thumbnail }: {
@@ -10,11 +9,11 @@ export function TemplateCover({ template, observe, thumbnail }: {
   thumbnail?: boolean;
 }) {
   const frame = useRef<HTMLSpanElement>(null);
-  const [url, setUrl] = useState(() => juggleGameCover(template.id));
+  const [url, setUrl] = useState("");
   useEffect(() => {
-    setUrl(juggleGameCover(template.id));
+    setUrl("");
     if (frame.current) return observe(frame.current, template, setUrl);
-  }, [observe, template]);
+  }, [observe, template.id, template.version, template.coverSha256]);
   return (
     <span ref={frame} aria-hidden className={thumbnail ? "h-12 w-20 shrink-0 overflow-hidden rounded-md border border-dls-border" : "absolute inset-0"}>
       {url ? <img src={url} alt="" loading="lazy" onError={() => setUrl("")}

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /** Unzips with the tar that ships with Windows and macOS, so no extra dependency is installed. */
@@ -153,10 +154,8 @@ async function run() {
       await runtime.open("local", lease);
       runtime.layout(lease, { x: 0, y: 0, width: 1000, height: 700 });
 
-      // 1. Create from a template, the way the panel does it.
-      const created = await runtime.act(lease, {
-        kind: "remix", title: "E2E " + fixture.templateId, templateId: fixture.templateId,
-      });
+      // 1. Open a project saved before the bundled starters were retired.
+      const created = await runtime.act(lease, await legacyProject(dir, fixture.templateId));
       const project = created.project;
       assert.equal(project.remixOf, fixture.templateId);
       step(tag + "创建工程且卡片带创意", Boolean(project.id) && project.title.includes(fixture.templateId), project.id.slice(0, 8));

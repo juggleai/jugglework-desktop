@@ -1524,6 +1524,7 @@ export default {
   "jugglegame.brief": "Com ha de ser el joc?",
   "jugglegame.brief_hint": "p. ex. un joc d'esquivar obstacles de 30 segons, vertical, toca per començar",
   "jugglegame.start": "Comença a crear",
+  "jugglegame.remix_template": "Fes-ne una versió",
   "jugglegame.remix": "Millor copia una plantilla",
   "jugglegame.brief_label": "Idea",
   "jugglegame.kind_template": "Plantilla",

@@ -2,11 +2,29 @@ import type { JuggleGameAction, JuggleGameResult, JuggleGameTemplate } from "@ju
 
 type Dispatch = (lease: string, action: JuggleGameAction) => Promise<JuggleGameResult>;
 
+// Only the sidebar count is needed before the desktop verifies the signed catalog.
+const countKey = "jugglegame.catalog.count.v1";
+export function readCatalogCount(): number | undefined {
+  try {
+    const value = localStorage.getItem(countKey);
+    if (value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
+  } catch { /* Storage may be unavailable. */ }
+  return undefined;
+}
+
+export function saveCatalogCount(count: number) {
+  try { localStorage.setItem(countKey, String(count)); } catch { /* Keep the live count in memory. */ }
+}
+
 export function requestCatalog(lease: string, dispatch: Dispatch, publish: (templates: JuggleGameTemplate[]) => void, onError?: () => void) {
   let active = true;
-  void dispatch(lease, { kind: "remote-catalog" }).then(result => {
-    if (active) publish(result.templates ?? []);
-  }).catch(() => { if (active) onError?.(); });
+  void (async () => {
+    const cached = await dispatch(lease, { kind: "remote-catalog", cacheOnly: true }).catch(() => undefined);
+    if (!active) return;
+    if (cached?.templates?.length) publish(cached.templates);
+    const result = await dispatch(lease, { kind: "remote-catalog" });
+    if (active && result.templates) publish(result.templates);
+  })().catch(() => { if (active) onError?.(); });
   return () => { active = false; };
 }
 

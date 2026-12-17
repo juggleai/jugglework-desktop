@@ -48,6 +48,38 @@ test('工坊创建后直接打开原工程，共用会话历史，保留模板�
   assert.deepEqual((await workshop.open('source', 'home', 'again')).projects[0].sessionIds, ['one', 'two', 'three']);
 });
 
+test('二次创作仅在确认后创建，拒绝未选、被占用或重复使用的目录', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'game-remix-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let picks = 0, creates = 0;
+  const workshop = createGameWorkspaceRouter({
+    indexRoot: () => path.join(root, 'index'),
+    chooseDirectory: async () => ++picks === 1 ? null : root,
+    ensure: async () => 'game',
+    runtime: {
+      open: async () => ({ projects: [] }),
+      act: async (_, action) => { creates++; return { project: { id: 'demo', title: action.title } }; },
+    },
+  });
+  await workshop.open('source', 'home', 'lease');
+  const pick = () => workshop.act('lease', { kind: 'pick-workspace-folder', templateId: 'demo' });
+  const confirm = (selectedFolder = root) => workshop.act('lease', { kind: 'create-workspace', selectedFolder,
+    draft: { kind: 'remix', templateId: 'demo', title: '示例' } });
+  assert.deepEqual(await pick(), { canceled: true });
+  await assert.rejects(confirm(), /重新选择/);
+  assert.deepEqual(await pick(), { workspaceRoot: root });
+  await assert.rejects(confirm(path.dirname(root)), /重新选择/);
+  const occupied = path.join(root, 'JuggleGame');
+  await mkdir(occupied);
+  await assert.rejects(confirm(), /新的游戏工作区/);
+  assert.equal(creates, 0);
+  await rm(occupied, { recursive: true });
+  assert.equal((await confirm()).project.title, '示例');
+  await assert.rejects(confirm(), /重新选择/);
+  assert.equal(creates, 1);
+  assert.equal(picks, 2);
+});
+
 test('桌面工作区同步幂等，保留选中项和其他隐藏登记', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'game-store-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

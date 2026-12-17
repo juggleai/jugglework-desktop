@@ -1625,6 +1625,7 @@ export default {
   "jugglegame.brief": "Какой должна быть игра?",
   "jugglegame.brief_hint": "например: игра на 30 секунд с уклонением от препятствий, портретная, касание для старта",
   "jugglegame.start": "Начать создание",
+  "jugglegame.remix_template": "Создать ремикс",
   "jugglegame.remix": "Лучше скопировать шаблон",
   "jugglegame.brief_label": "Идея",
   "jugglegame.kind_template": "Шаблон",

@@ -56,7 +56,7 @@ test("the stdio transport answers one line per request and reports codes", async
     assert.equal(listed.result.legacyDirectory, false);
 
     const templates = await client.send("two", { kind: "templates" });
-    assert.equal(templates.result.templates.length, 4);
+    assert.deepEqual(templates.result.templates, []);
 
     const created = await client.send("three", { kind: "create", brief: "做一个接苹果的小游戏" });
     assert.equal(created.result.project.status, "draft");

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -36,7 +37,7 @@ async function run() {
   try {
     const lease = randomUUID();
     await runtime.open("local", lease);
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Bridge tilt-temple", templateId: "tilt-temple" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
 
     // A request for the already-open workspace reuses its lease: the person keeps their preview.
     const same = await runtime.runIn("local", "simulate", { projectId: project.id, scripts: "reference" });
@@ -78,7 +79,7 @@ async function run() {
     // Now the person is working in a second workspace; an agent call for the first must not steal it.
     const otherLease = randomUUID();
     await runtime.open("other", otherLease);
-    const { project: otherProject } = await runtime.act(otherLease, { kind: "remix", title: "Other tidebreaker", templateId: "tidebreaker" });
+    const { project: otherProject } = await runtime.act(otherLease, await legacyProject(other, "tidebreaker"));
     const covered = await runtime.runIn("local", "cover", { projectId: project.id });
     assert.equal(covered.ok, true);
     assert.deepEqual(covered.size, { width: 1280, height: 720 });

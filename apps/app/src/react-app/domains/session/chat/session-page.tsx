@@ -2,11 +2,12 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
-import { ArrowLeft, ArrowRight, Cloud, Columns2, Folders, Globe, Mic2, PanelLeftIcon, Play, Settings2, Terminal, TextSearch, X, Zap } from "lucide-react";
-import { SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
-import { usePendingGameBindings } from "./game-session-bindings";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Folders, Globe, Mic2, PanelLeftIcon, Pencil, Play, Settings2, Terminal, TextSearch, Trash2, X, Zap } from "lucide-react";
+import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { isSessionArchived } from "../sidebar/utils";
 
 import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
 import { t } from "../../../../i18n";
@@ -412,15 +413,12 @@ export function SessionPage(props: SessionPageProps) {
     ? sessionGameProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
     : undefined;
-  const gameKey = gameProjectId && JSON.stringify([props.selectedWorkspaceId, gameProjectId]);
-  const [collapsedGame, setCollapsedGame] = useState<string>();
-  const needsGameBinding = usePendingGameBindings(items => items.some(item =>
-    item.workspaceId === props.selectedWorkspaceId && item.gameProjectId === gameProjectId && item.sessionId === props.selectedSessionId));
-  useEffect(() => {
-    if (needsGameBinding) setCollapsedGame(undefined);
-  }, [needsGameBinding, props.selectedSessionId]);
   const surfaceVisible = useSessionSurfaceVisible();
-  const gameOpen = surfaceVisible && !!gameKey && collapsedGame !== gameKey;
+  const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
+  const [expandedGame, setExpandedGame] = useState<string>();
+  useEffect(() => { setExpandedGame(undefined); }, [gameKey, surfaceVisible]);
+  const gameOpen = surfaceVisible && !!gameKey && expandedGame === gameKey;
+  const toggleGame = () => setExpandedGame(gameOpen ? undefined : gameKey || undefined);
   const openFileInPanel = useFilesPanelStore((state) => state.openFile);
   const setFilesPanelFullscreen = useFilesPanelStore((state) => state.setFullscreen);
   const filesPanelFullscreen = useFilesPanelStore((state) => (
@@ -1199,6 +1197,19 @@ export function SessionPage(props: SessionPageProps) {
   };
 
   const useWorkspaceToolbar = !props.embedded && isElectronRuntime() && desktopHostPlatform() === "windows";
+  const titleSession = useMemo(() => {
+    if (!useWorkspaceToolbar || showWorkspaceSetupEmptyState || !props.selectedSessionId) return;
+    for (const group of props.sidebar.workspaceSessionGroups) {
+      const session = group.sessions.find(s => s.id === props.selectedSessionId);
+      if (session) return session;
+    }
+  }, [useWorkspaceToolbar, showWorkspaceSetupEmptyState, props.selectedSessionId, props.sidebar.workspaceSessionGroups]);
+  const archived = titleSession ? isSessionArchived(titleSession) : false;
+  const openDeleteModal = (id: string) => {
+    setSessionActionId(id);
+    setDeleteOpen(true);
+  };
+  const heading = showWorkspaceSetupEmptyState ? t("session.create_or_connect_workspace") : selectedSessionTitle || t("session.default_title");
   const sessionTitle = (
     <>
         {!props.embedded && shellConfig.sidebar && !sidebarOpen ? (
@@ -1245,9 +1256,26 @@ export function SessionPage(props: SessionPageProps) {
         ) : null}
         <SessionReadiness task={taskTone} connect={connectTone} connectLabel={connectStatusLabel} />
         <h1 className="truncate text-[15px] font-semibold text-dls-text">
-          {showWorkspaceSetupEmptyState
-            ? t("session.create_or_connect_workspace")
-            : selectedSessionTitle || t("session.default_title")}
+          {titleSession ? (
+            <DropdownMenu key={titleSession.id}>
+              <DropdownMenuTrigger className="flex max-w-full items-center gap-1 rounded-lg py-1 text-left hover:bg-dls-hover aria-expanded:bg-dls-hover windows:titlebar-no-drag">
+                <span className="truncate">{heading}</span>
+                <ChevronDown size={14} className="shrink-0 text-dls-secondary transition-transform in-aria-expanded:rotate-180" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-56" sideOffset={6}>
+                {props.onRenameSession && <DropdownMenuItem onClick={() => openRenameModal(titleSession.id)}><Pencil />{t("session.rename_title")}</DropdownMenuItem>}
+                <DropdownMenuItem onClick={() => useSessionFindStore.getState().openFind({ sessionId: titleSession.id })}>
+                  <TextSearch />{t("session.find_in_conversation")}<kbd className="ml-auto text-xs opacity-70">Ctrl+F</kbd>
+                </DropdownMenuItem>
+                {(props.onArchiveSession || props.onDeleteSession) && <DropdownMenuSeparator />}
+                {props.onArchiveSession && <DropdownMenuItem onClick={() => void props.onArchiveSession?.(titleSession.id, !archived)}>
+                  {archived ? <ArchiveRestore /> : <Archive />}
+                  {archived ? t("session_management.unarchive_session") : t("session_management.archive_session")}
+                </DropdownMenuItem>}
+                {props.onDeleteSession && <DropdownMenuItem variant="destructive" onClick={() => openDeleteModal(titleSession.id)}><Trash2 />{t("session.delete")}</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : heading}
         </h1>
         {props.embedded && props.juggleworkServerClient && props.runtimeWorkspaceId && props.selectedSessionId ? (
           <AutomationSessionStatus
@@ -1257,13 +1285,6 @@ export function SessionPage(props: SessionPageProps) {
             showBadge={false}
           />
         ) : null}
-        {gameKey && (
-          <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl aria-pressed:bg-primary/10 aria-pressed:text-primary mac:titlebar-no-drag"
-            title={t("jugglegame.game_preview")} aria-label={t("jugglegame.game_preview")} aria-pressed={gameOpen}
-            onClick={() => setCollapsedGame(gameOpen ? gameKey : undefined)}>
-            <Play size={17} aria-hidden />
-          </Button>
-        )}
         <SessionWorkspaceLabel name={props.embedded ? undefined : workspaceName} root={props.selectedWorkspaceDisplay.workspaceType === "remote" ? undefined : props.selectedWorkspaceRoot} />
         {props.busyHint ? (
           <span className="hidden text-[12px] text-dls-secondary lg:inline">
@@ -1275,15 +1296,75 @@ export function SessionPage(props: SessionPageProps) {
     </>
   );
 
+  const findActive = useSessionFindStore(state => useWorkspaceToolbar && state.open && state.sessionId === findButtonSessionId);
+  const terminalTool = { label: t("terminal.title"), icon: Terminal, run: () => props.onTerminalOpenChange?.(!props.terminalOpen), pressed: Boolean(props.terminalOpen) };
+  const findTools = findButtonSessionId ? [{ label: t("session.find_in_conversation"), icon: TextSearch, run: () => useSessionFindStore.getState().openFind({ sessionId: findButtonSessionId }), shortcut: "Ctrl+F", pressed: findActive }] : [];
+  const workspaceTools = [
+    ...(gameKey ? [{ label: t("jugglegame.try_template"), icon: Play, run: toggleGame, pressed: gameOpen }] : findTools),
+    ...(isLocalWorkspace && actionSessionId ? [{ label: t("session_files.entry"), icon: Folders, run: openFilesRailPane, pressed: filesRailActive }] : []),
+  ];
+  const moreTools = [
+    ...(gameKey ? findTools : []),
+    ...(actionSessionId ? [terminalTool] : []),
+    ...(actionSessionId ? [{ label: t("session.browser_tool"), icon: Globe, run: openBrowserRailPane, pressed: panelRailActive }] : []),
+    { label: t("extensions.title"), icon: Settings2, run: props.settingsSlot && actionSessionId ? openExtensionsRailPane : props.onOpenSettings, pressed: extensionsRailActive },
+    ...(voiceExtensionEnabled ? [{ label: t("session.voice_tool"), icon: Mic2, run: openVoiceRailPane, pressed: voiceRailActive }] : []),
+    ...(showCloudSignIn ? [{ label: t("den.signin_title"), icon: Cloud, run: openCloudSignIn, pressed: false }] : []),
+  ];
+  const toolButtonClass = "rounded-xl hover:bg-muted hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary";
+  const workspaceActions = useWorkspaceToolbar && (
+    <div className="flex h-12 shrink-0 items-center justify-end gap-1 bg-dls-surface px-4 text-gray-10" data-workspace-tools>
+      {workspaceTools.map((tool) => (
+        <Tooltip key={tool.label}>
+          <TooltipTrigger delay={350} render={
+            <Button variant="ghost" size="icon-sm" aria-label={tool.label} onClick={tool.run}
+              aria-pressed={tool.pressed} className={toolButtonClass}>
+              <tool.icon size={17} aria-hidden />
+            </Button>
+          } />
+          <TooltipContent side="bottom" sideOffset={8}>{tool.label}{"shortcut" in tool && ` (${tool.shortcut})`}</TooltipContent>
+        </Tooltip>
+      ))}
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger delay={350} render={
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}
+              aria-label={t("navigation.more")} className={cn(toolButtonClass, "aria-expanded:bg-muted", moreTools.some(tool => tool.pressed) && "bg-primary/10 text-primary")}>
+              <Ellipsis size={17} aria-hidden />
+            </DropdownMenuTrigger>
+          } />
+          <TooltipContent side="bottom" sideOffset={8}>{t("navigation.more")}</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent side="bottom" align="end" sideOffset={8} className="w-56">
+          {moreTools.map(tool => (
+            <DropdownMenuItem key={tool.label} onClick={tool.run} className={cn(tool.pressed && "bg-primary/10 text-primary")}>
+              <tool.icon aria-hidden />{tool.label}
+              <span className="ml-auto flex items-center gap-2">
+                {"shortcut" in tool && typeof tool.shortcut === "string" && <kbd className="text-xs opacity-70">{tool.shortcut}</kbd>}
+                {tool.pressed && <Check size={15} aria-hidden />}
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+
   const sessionActions = (
       <div
         className={cn(
           "flex shrink-0 items-center gap-1.5 text-gray-10 windows:max-md:gap-0 mac:titlebar-no-drag",
-          useWorkspaceToolbar ? "h-12 justify-end overflow-x-auto px-4 bg-dls-surface" : "windows:mr-[138px]",
+          "windows:mr-[138px]",
         )}
         style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         data-session-topbar-actions
       >
+        {gameKey && (
+          <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl aria-pressed:bg-primary/10 aria-pressed:text-primary mac:titlebar-no-drag"
+            title={t("jugglegame.try_template")} aria-label={t("jugglegame.try_template")} aria-pressed={gameOpen} onClick={toggleGame}>
+            <Play size={17} aria-hidden />
+          </Button>
+        )}
         {findButtonSessionId ? (
           <Tooltip>
             <TooltipTrigger
@@ -1446,10 +1527,7 @@ export function SessionPage(props: SessionPageProps) {
           onPrefetchSession={props.sidebar.onPrefetchSession}
           onCreateTaskInWorkspace={props.sidebar.onCreateTaskInWorkspace}
           onOpenRenameSession={props.onRenameSession ? openRenameModal : undefined}
-          onOpenDeleteSession={props.onDeleteSession ? (sessionId) => {
-            setSessionActionId(sessionId);
-            setDeleteOpen(true);
-          } : undefined}
+          onOpenDeleteSession={props.onDeleteSession ? openDeleteModal : undefined}
           onArchiveSession={props.onArchiveSession ? (sessionId, archived) => {
             void props.onArchiveSession?.(sessionId, archived);
           } : undefined}
@@ -1560,7 +1638,7 @@ export function SessionPage(props: SessionPageProps) {
           >
             <ResizablePanel minSize={gameOpen ? "30%" : "360px"} className="min-w-0">
               <main className={cn("flex h-full min-w-0 flex-col overflow-hidden", useWorkspaceToolbar && "[--session-message-top:0px]")}>
-                {useWorkspaceToolbar && sessionActions}
+                {workspaceActions}
           <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1 overflow-hidden">
             <ResizablePanel minSize="180px" className="min-h-0">
             <div className="relative h-full min-w-0 overflow-hidden bg-dls-surface mac:bg-dls-surface/85 mac:backdrop-blur-2xl mac:backdrop-saturate-150">
@@ -1952,7 +2030,7 @@ export function SessionPage(props: SessionPageProps) {
                 <ResizablePanel id="session-game" defaultSize={sidePanelOpen ? "30%" : "45%"} minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
                   <SessionGamePanel key={gameKey} workspaceId={props.selectedWorkspaceId} projectId={gameProjectId}
                     sessionBusy={selectedSessionBusy}
-                    onClose={() => setCollapsedGame(gameKey)} />
+                    onClose={() => setExpandedGame(undefined)} />
                 </ResizablePanel>
               </>
             ) : null}
@@ -2036,6 +2114,7 @@ export function SessionPage(props: SessionPageProps) {
       </SidebarProvider>
 
       {props.providerAuthModal ? <ProviderAuthModal {...props.providerAuthModal} /> : null}
+      {surfaceVisible && gameProjectId && !gameOpen && <PendingGameBinding workspaceId={props.selectedWorkspaceId} projectId={gameProjectId} />}
 
       {props.onRenameSession ? (
         <RenameSessionModal

@@ -1,8 +1,28 @@
 import { expect, test } from "bun:test";
-import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, mergeTemplates } from "../src/react-app/shell/jugglegameCatalog";
-import { remoteCovers, requestCatalog } from "../src/react-app/shell/jugglegameRemote";
+import { createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, markCached } from "../src/react-app/shell/jugglegameCatalog";
+import { readCatalogCount, remoteCovers, requestCatalog, saveCatalogCount } from "../src/react-app/shell/jugglegameRemote";
 
-const cloud = { ...bundledTemplates[0], id: "cloud", genre: "tower-defense", version: "v2", coverSha256: "hash" };
+test("sidebar count survives reopening and rejects corrupt storage", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let value: string | null = null;
+  try {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: () => value, setItem: (_: string, next: string) => { value = next; },
+    } });
+    expect(readCatalogCount()).toBeUndefined();
+    saveCatalogCount(421);
+    expect(readCatalogCount()).toBe(421);
+    saveCatalogCount(422);
+    expect(readCatalogCount()).toBe(422);
+    value = "-1";
+    expect(readCatalogCount()).toBeUndefined();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+const cloud = { title: "Cloud", description: "", kind: "template", orientation: "portrait", logic: false, license: "MIT", id: "cloud", genre: "tower-defense", version: "v2", coverSha256: "hash" } as const;
 
 test("a failed or disposed request cannot replace the current lease's catalog", async () => {
   const results: unknown[] = [], calls: unknown[] = [];
@@ -15,16 +35,30 @@ test("a failed or disposed request cannot replace the current lease's catalog", 
     return { templates: [] };
   }, publish);
   await Bun.sleep(0);
-  expect(calls).toEqual([["current", { kind: "remote-catalog" }]]);
+  expect(calls).toEqual([["current", { kind: "remote-catalog", cacheOnly: true }], ["current", { kind: "remote-catalog" }]]);
   expect(results).toEqual([[]]);
 });
 
-test("empty catalogs and colliding remote ids preserve offline starters", () => {
-  expect(mergeTemplates([], [])).toEqual(bundledTemplates);
-  const local = { ...bundledTemplates[0], title: "Local" };
-  const library = mergeTemplates([local], [{ ...cloud, id: local.id }, cloud, cloud]);
-  expect(library).toEqual([local, ...bundledTemplates.slice(1), cloud]);
-  expect(createFromTemplate(library, { kind: "remix", templateId: local.id, title: "Copy" }).version).toBeUndefined();
+test("show cached cards before refresh and retain them on network failure", async () => {
+  for (const offline of [false, true]) {
+    const updates: unknown[] = [];
+    const fresh = { ...cloud, version: "v3" };
+    requestCatalog("active", async (_, action) => {
+      if (action.kind === "remote-catalog" && action.cacheOnly) return { templates: [cloud] };
+      updates.push("refresh");
+      if (offline) throw Error("offline");
+      return { templates: [fresh] };
+    }, items => updates.push(items));
+    await Bun.sleep(0);
+    expect(updates).toEqual(offline ? [[cloud], "refresh"] : [[cloud], "refresh", [fresh]]);
+  }
+});
+
+test("a completed download only marks the exact template version", () => {
+  const next = { ...cloud, version: "v3" };
+  const library = markCached([cloud, next], cloud.id, cloud.version);
+  expect(library).toEqual([{ ...cloud, cached: true }, next]);
+  expect(createFromTemplate(library, { kind: "remix", templateId: cloud.id, title: "Copy" }).version).toBe("v2");
 });
 
 test("new genres become filters and counts follow search without losing empty tabs", () => {

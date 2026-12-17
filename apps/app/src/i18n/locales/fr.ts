@@ -1524,6 +1524,7 @@ export default {
   "jugglegame.brief": "À quoi doit ressembler le jeu ?",
   "jugglegame.brief_hint": "par ex. un jeu d'esquive de 30 secondes, portrait, toucher pour démarrer",
   "jugglegame.start": "Commencer à créer",
+  "jugglegame.remix_template": "Remixer",
   "jugglegame.remix": "Plutôt copier un modèle",
   "jugglegame.brief_label": "Idée",
   "jugglegame.kind_template": "Modèle",

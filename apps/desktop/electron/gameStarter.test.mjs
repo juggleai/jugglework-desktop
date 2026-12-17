@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fileURLToPath} from 'node:url';
 import {createStarterPicker} from './gameStarter.mjs';
 
-const root=fileURLToPath(new URL('../../../modules/juggleGame/',import.meta.url));
 const entries=['block-gem-clear','star-pop-together','candy-blocks','classic-sudoku-pro'].map(id=>({id,title:id,version:'1',sha256:id}));
-const picker=createStarterPicker(root,()=>({catalog:async()=>entries,resolve:async id=>({entry:entries.find(t=>t.id===id),files:new Map()})}));
+const picker=createStarterPicker(()=>({catalog:async()=>entries,resolve:async id=>({entry:entries.find(t=>t.id===id),files:new Map()})}));
 
 test('distinguishes group tapping and placement; honors explicit choices',async()=>{
   const brief='方块消除：点击相邻同色方块组，重力下落、列合并';
@@ -19,9 +17,10 @@ test('distinguishes group tapping and placement; honors explicit choices',async(
 
 test('no unrelated starter for weak matches or unavailable packs',async()=>{
   assert.equal((await picker.pick({brief:'创作一个独特的休闲游戏'})).templateId,undefined);
-  const offline=createStarterPicker(root,()=>({catalog:async()=>{throw Error('offline')}}));
+  const offline=createStarterPicker(()=>({catalog:async()=>{throw Error('offline')}}));
   assert.equal((await offline.pick({brief:'方块消除'})).fallbackReason,'catalog-unavailable');
-  assert.equal((await offline.pick({brief:'打砖块'})).templateId,'arkanoid-blocks');
-  const broken=createStarterPicker(root,()=>({catalog:async()=>entries,resolve:async()=>{throw Error('invalid')}}));
+  assert.deepEqual(await offline.search('打砖块'),[]);
+  assert.deepEqual(await offline.pick({brief:'打砖块'}),{fallbackReason:'catalog-unavailable'});
+  const broken=createStarterPicker(()=>({catalog:async()=>entries,resolve:async()=>{throw Error('invalid')}}));
   assert.equal((await broken.pick({brief:'数独'})).fallbackReason,'verified-pack-unavailable');
 });

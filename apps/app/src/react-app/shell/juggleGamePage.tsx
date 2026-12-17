@@ -10,7 +10,7 @@ import { getDisplaySessionTitle } from "@/app/lib/session-title";
 import { createSidebarSectionsStore } from "../domains/session/sidebar/sidebar-sections-store";
 import type { JuggleGameAction, JuggleGameIssue, JuggleGameProject, JuggleGameResult, JuggleGameTemplate } from "@jugglework/types/desktop-ipc";
 import { ChevronLeft, ChevronRight, Download, FileCode2, Maximize, MessageSquare, Minimize, RotateCw, X, Sparkles, Play } from "lucide-react";
-import { bundledTemplates, createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, mergeTemplates, type CatalogCategory } from "./jugglegameCatalog";
+import { createFromTemplate, gameCatalog, gameGenre, gameGenreLabel, markCached, type CatalogCategory } from "./jugglegameCatalog";
 import { useAppNavigationSidebarPreview } from "./app-navigation-sidebar-preview";
 import { juggleGameOpen, juggleGameClose, juggleGameAction, juggleGameLayout } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/lib/runtime-env";
@@ -22,6 +22,7 @@ import { AppNavigationRail, APP_NAVIGATION_RAIL_WIDTH } from "./app-navigation-r
 import { APP_INSET_SIDEBAR_OFFSET } from "./workspace-shell-layout";
 import { SessionWorkspaceLabel } from "../domains/session/chat/session-heading";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { CreateWorkspaceModal } from "../domains/workspace/create-workspace-modal";
 import { AppInsetSurface } from "./app-inset-surface";
 import { AppSecondarySidebarResizeHandle } from "./app-secondary-sidebar-resize-handle";
 import { AppSecondarySidebarTopControls } from "./app-secondary-sidebar-top-controls";
@@ -39,7 +40,7 @@ import { JuggleGameFilePanel } from "./jugglegameFilesPanel";
 import { JuggleGameCheckPanel, JuggleGameCreatePanel } from "./jugglegamePanel";
 import { JuggleGameSidebar } from "./jugglegameSidebar";
 import { JuggleGameIntro } from "./juggleGameIntro";
-import { remoteCovers, requestCatalog } from "./jugglegameRemote";
+import { readCatalogCount, remoteCovers, requestCatalog, saveCatalogCount } from "./jugglegameRemote";
 import { TemplateCover } from "./jugglegameTemplateCover";
 import { juggleGameBytes, juggleGamePlaytestBadge } from "./juggleGameHandoff";
 
@@ -136,10 +137,13 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   }), listPrefs.order, p => p.id), [allProjects, listPrefs]);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [selected, setSelected] = useState<JuggleGameProject>();
-  const [local, setLocal] = useState(bundledTemplates);
   const [remote, setRemote] = useState<{ lease: string; templates: JuggleGameTemplate[] }>();
+  const [templateCount, setTemplateCount] = useState(readCatalogCount);
   const [catalogFailedLease, setCatalogFailedLease] = useState("");
-  const templates = useMemo(() => mergeTemplates(local, remote?.templates ?? []), [local, remote]);
+  const templates = useMemo(() => remote?.templates ?? [], [remote]);
+  const rememberPack = useCallback((lease: string, id: string | undefined, version: string) => {
+    setRemote(current => current?.lease === lease ? { lease, templates: markCached(current.templates, id, version) } : current);
+  }, []);
   const [downloading, setDownloading] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CatalogCategory>("all");
@@ -151,6 +155,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const creating = draft.open;
   const [busy, setBusy] = useState(true);
   const [trial, setTrial] = useState<JuggleGameTemplate>();
+  const [remix, setRemix] = useState<JuggleGameTemplate>();
   const [trialMaximized, setTrialMaximized] = useState(false);
   const [editor, setEditor] = useState<{ id: string; root: string }>();
   const [conversationKey, setConversationKey] = useState(0);
@@ -175,8 +180,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const [device, setDevice] = useState<"fit" | JuggleGameDeviceId>("fit");
   const [stage, setStage] = useState({ width: 0, height: 0, scale: 0 });
   const lease = useRef("");
-  const observeCover = useMemo(() => remoteCovers(remote?.lease ?? "", juggleGameAction), [remote]);
-  const browsing = creating || (catalogOpen && !selected);
+  const observeCover = useMemo(() => remoteCovers(remote?.lease ?? "", juggleGameAction), [remote?.lease]);
   const viewport = useRef<HTMLDivElement>(null);
   const stageArea = useRef<HTMLDivElement>(null);
   const filesTrigger = useRef<HTMLButtonElement>(null);
@@ -185,8 +189,9 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
 
   useEffect(() => {
     setEditor(undefined); setPreviewOpen(false);
-    setLocal(bundledTemplates); setRemote(undefined); setCategory("all"); setDownloading(false);
+    setRemote(undefined); setCategory("all"); setDownloading(false);
     setGameId(""); setWorkspaceRoot(""); setTrial(undefined); setTrialReady(false); setTrialMaximized(false);
+    setRemix(undefined);
     if (!enabled) { setError(""); setSelected(undefined); setProjects([]); setBusy(false); return; }
     const id = crypto.randomUUID();
     lease.current = id;
@@ -204,13 +209,12 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
         if (lease.current === id) setGames(shell.gameWorkspaces?.() ?? []);
       });
       if (root) setWorkspaceRoot(root);
-      const library = await juggleGameAction(id, { kind: "templates" }).then(result => result.templates).catch(() => undefined);
-      if (lease.current === id && library?.length) setLocal(library);
     }).catch(e => { if (lease.current === id) setError(String(e.message ?? e)); })
       .finally(() => { if (lease.current === id) setBusy(false); });
     const revoke = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
       if (isDenCredentialAuthorityChange(event.detail)) {
         setRemote(undefined); setCategory("all"); setDownloading(false); setDraft(cancelDraft());
+        setRemix(undefined);
         lease.current = ""; setGameId(""); setWorkspaceRoot(""); setTrial(undefined); setTrialReady(false); setTrialMaximized(false); setSelected(undefined); setProjects([]); setBusy(false); setError(t("jugglegame.account_changed"));
         void juggleGameClose(id).catch(() => {});
       }
@@ -224,11 +228,14 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
 
   useEffect(() => {
     const id = lease.current;
-    if (!browsing || !gameId || !id || remote || catalogFailedLease === id) return;
+    if (!gameId || !id || catalogFailedLease === id) return;
     return requestCatalog(id, juggleGameAction, templates => {
-      if (lease.current === id) setRemote({ lease: id, templates });
+      if (lease.current !== id) return;
+      setRemote({ lease: id, templates });
+      setTemplateCount(templates.length);
+      saveCatalogCount(templates.length);
     }, () => { if (lease.current === id) setCatalogFailedLease(id); });
-  }, [browsing, gameId, remote, catalogFailedLease]);
+  }, [gameId, catalogFailedLease, props.workspaceId, attempt]);
 
   useEffect(() => {
     if (selected?.id && gameId) rememberLastProject(gameId, selected.id);
@@ -300,7 +307,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   }, [selected, creating, compact, panelOpen, device, filesOpen, trialReady, viewerOnly, previewOpen]);
 
   useEffect(() => {
-    if (!compact || (!panelOpen && !filesOpen)) return;
+    if (remix || !compact || (!panelOpen && !filesOpen)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // An unstarted draft is cancellable from the keyboard too: closing the panel is cancelling.
@@ -310,7 +317,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [compact, panelOpen, filesOpen, creating]);
+  }, [compact, panelOpen, filesOpen, creating, remix]);
 
   async function bindSession(target: JuggleGameProject, sessionId: string) {
     const bound = await run({ kind: "bind", id: target.id, revision: target.revision, sessionId });
@@ -325,11 +332,12 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     const id = lease.current;
     if (busy || !id || !gameId) return;
     setBusy(true); setError(""); setNotice(""); setExported(null);
-    setDownloading(action.kind === "create-workspace" && !!action.version);
+    setDownloading(action.kind === "create-workspace" && !!action.version && !templates.some(item => item.id === action.draft.templateId && item.version === action.version && item.cached));
     try {
       const result = await juggleGameAction(id, action);
       if (lease.current !== id) return;
       if (result.canceled && action.kind === "create-workspace") return;
+      if (action.kind === "create-workspace" && action.version && result.project) rememberPack(id, action.draft.templateId, action.version);
       if (result.project && result.gameWorkspaceId && result.workspaceRoot &&
           (action.kind === "create-workspace" || action.kind === "open") && shell.openGameSession) {
         const target = result.gameWorkspaceId;
@@ -392,7 +400,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     } catch (e) {
       if (lease.current === id) setError(e instanceof Error ? e.message : String(e));
     } finally { if (lease.current === id) { setBusy(false); setDownloading(false); } }
-  }, [busy, gameId, selected?.id, shell, server]);
+  }, [busy, gameId, selected?.id, shell, server, templates, rememberPack]);
 
   const stopTrial = useCallback(() => {
     if (!trial) return;
@@ -410,7 +418,13 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
     setBusy(true); setTrial(template); setTrialReady(false); setTrialError("");
     try {
       await juggleGameAction(id, { kind: "try-template", templateId: template.id, version: template.version });
-      if (lease.current === id) setTrialReady(true);
+      if (lease.current === id) {
+        if (template.version && !template.cached) {
+          rememberPack(id, template.id, template.version);
+          setTrial(current => current === template ? { ...template, cached: true } : current);
+        }
+        setTrialReady(true);
+      }
     } catch {
       if (lease.current === id) setTrialError(t("jugglegame.trial_failed"));
     } finally {
@@ -515,7 +529,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       if (chat && opened?.id === id && !opened.workspacePath) setPanelOpen(true);
     },
     catalogActive: catalogOpen && !selected && !creating,
-    templateCount: templates.length,
+    templateCount,
     busy,
     onOpenCatalog: () => {
       setSelected(undefined);
@@ -529,7 +543,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       setExported(null);
     },
     onNew: () => startCreate(),
-  }), [projects, games, shell, history, gameId, sectionStore, management, listPrefs, updateList, server, workspaceRoot, sessionUpdated, moveSession, run, catalogOpen, selected, templates.length, busy, creating, startCreate]);
+  }), [projects, games, shell, history, gameId, sectionStore, management, listPrefs, updateList, server, workspaceRoot, sessionUpdated, moveSession, run, catalogOpen, selected, templateCount, busy, creating, startCreate]);
   useEffect(() => {
     if (sidebarOpen) return;
     publishGameSidebar({ ...sidebarProps, onNavigate: closePreview });
@@ -539,6 +553,31 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   return (
     <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-dls-sidebar mac:titlebar-drag" style={pageStyle} data-testid="jugglegame-surface">
       <AppNavigationRail {...props} />
+      {remix && (
+        <CreateWorkspaceModal open initialScreen="local" submitting={busy} localError={error}
+          onClose={() => { if (!busy) { setRemix(undefined); setError(""); } }}
+          onPickFolder={async () => {
+            const id = lease.current;
+            if (!id || busy) return null;
+            setError("");
+            try {
+              const result = await juggleGameAction(id, { kind: "pick-workspace-folder", templateId: remix.id });
+              return lease.current === id ? result.workspaceRoot ?? null : null;
+            } catch (reason) {
+              if (lease.current === id) setError(reason instanceof Error ? reason.message : String(reason));
+              return null;
+            }
+          }}
+          onConfirm={async (_, folder) => {
+            if (!folder || busy || !gameId) return;
+            const project = await run({
+              ...createFromTemplate(templates, { kind: "remix", title: remix.title, templateId: remix.id }),
+              selectedFolder: folder,
+            });
+            if (project) setRemix(undefined);
+          }}
+        />
+      )}
       <AppSecondarySidebarTopControls sidebarOpen={sidebarOpen} onToggleSidebar={toggleSidebar} />
       {editing && selected && editor && (
         <div data-session-shell-topbar className="absolute top-0 right-4 z-40 flex h-11 min-w-0 items-center justify-between gap-3 windows:right-[138px]"
@@ -724,27 +763,31 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                     const active = creating && candidate.id === draft.templateId;
                     return (
                       <li key={candidate.id} className="group/card relative mb-4 break-inside-avoid">
-                        <button type="button" aria-pressed={active} data-testid={`jugglegame-card-${candidate.id}`}
+                        <button type="button" aria-pressed={creating ? active : trial?.id === candidate.id} data-testid={`jugglegame-card-${candidate.id}`}
+                          aria-label={creating ? candidate.title : `${t("jugglegame.try_template")}：${candidate.title}`}
                           title={candidate.description}
                           className={`group relative block w-full overflow-hidden rounded-2xl bg-dls-surface-muted text-left ${candidate.orientation === "portrait" ? "aspect-[3/4]" : "aspect-video"} ${active || trial?.id === candidate.id ? "ring-2 ring-inset ring-primary" : ""}`}
                           disabled={busy || !gameId}
-                          onClick={() => creating ? startCreate(candidate) : void run(createFromTemplate(templates, { kind: "remix", title: candidate.title, templateId: candidate.id }))}>
+                          onClick={() => creating ? startCreate(candidate) : void playTemplate(candidate)}>
                           <TemplateCover template={candidate} observe={observeCover} />
-                          {candidate.version && candidate.bytes && <span className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-background px-2 py-1 text-xs"><Download size={12} />{juggleGameBytes(candidate.bytes)}</span>}
-                          <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-background px-3 py-2 text-xs font-medium opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                            <Sparkles size={14} />{t("jugglegame.start")}
-                          </span>
+                          {!candidate.cached && candidate.version && candidate.bytes && <span className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-background px-2 py-1 text-xs">
+                            {trial?.id === candidate.id && !trialReady && !trialError ? <RotateCw className="animate-spin" size={12} /> : <Download size={12} />}
+                            {juggleGameBytes(candidate.bytes)}
+                          </span>}
                           <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent pl-4 pr-24 pb-4 pt-12 text-white">
                             <span className="block truncate text-base font-semibold">{candidate.title}</span>
                             <span className="mt-1 block truncate text-xs opacity-80">{gameGenreLabel(gameGenre(candidate), locale)} · {t(candidate.orientation === "landscape" ? "jugglegame.landscape" : "jugglegame.portrait", locale)}</span>
                           </span>
+                          {!creating && <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-background px-3 py-2 text-xs font-semibold text-foreground opacity-0 shadow-sm transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100 group-aria-pressed:opacity-100 pointer-coarse:opacity-100">
+                            <Play size={13} fill="currentColor" aria-hidden />{t(trial?.id === candidate.id && trialReady ? "jugglegame.try_playing" : "jugglegame.try_template")}
+                          </span>}
                         </button>
-                        <button type="button" data-testid={`jugglegame-try-${candidate.id}`} aria-pressed={trial?.id === candidate.id}
-                          aria-label={`${t("jugglegame.try_template")}：${candidate.title}`} disabled={busy || !gameId || creating}
-                          onClick={() => void playTemplate(candidate)}
-                          className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-background px-3 py-2 text-xs font-semibold text-foreground opacity-0 shadow-sm transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100 aria-pressed:opacity-100 disabled:!opacity-0 pointer-coarse:opacity-100">
-                          <Play size={13} fill="currentColor" aria-hidden />{t(trial?.id === candidate.id && trialReady ? "jugglegame.try_playing" : "jugglegame.try_template")}
-                        </button>
+                        {!creating && <button type="button" data-testid={`jugglegame-remix-${candidate.id}`}
+                          aria-label={`${t("jugglegame.remix_template")}：${candidate.title}`} disabled={busy || !gameId}
+                          onClick={() => { setError(""); setRemix(candidate); }}
+                          className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-background px-3 py-2 text-xs font-medium shadow-sm transition-opacity opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 pointer-coarse:opacity-100">
+                          <Sparkles size={14} aria-hidden />{t("jugglegame.remix_template")}
+                        </button>}
                       </li>
                     );
                   })}
@@ -770,7 +813,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
                 {editing || trialReady ? (
                   <div ref={viewport} className="aspect-[var(--trial-aspect)] max-h-full rounded-xl bg-background"
                     style={{ "--trial-aspect": (trial ?? templates.find(item => item.id === selected?.remixOf))?.orientation === "portrait" ? 9 / 16 : 16 / 9, width: "min(100cqw, calc(100cqh * var(--trial-aspect)))" } as CSSProperties} />
-                ) : <p role={trialError ? "alert" : "status"} className="px-3 text-center text-sm text-foreground">{trialError || t(trial?.version ? "jugglegame.downloading" : "jugglegame.trial_loading")}</p>}
+                ) : <p role={trialError ? "alert" : "status"} className="px-3 text-center text-sm text-foreground">{trialError || t(trial?.version && !trial.cached ? "jugglegame.downloading" : "jugglegame.trial_loading")}</p>}
                 </div>
               </div>
             </aside>
