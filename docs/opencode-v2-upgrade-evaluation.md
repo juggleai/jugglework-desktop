@@ -169,6 +169,10 @@ env -u ELECTRON_FORCE_IS_PACKAGED node apps/desktop/scripts/accept-packaged-v2.m
 
 ### JuggleWork Cloud 测试环境模型
 
+**普通主窗口开发入口（新增）：** 在 macOS arm64 仓库根目录运行 `pnpm dev:v2`。它从原 Electron 主窗口进入 AppRoot 与登录页，不使用单轮验收页面。使用国内测试环境 `https://t-work.jugglework.cn` 的浏览器登录码完成本次登录，确认组织，选择模型后激活 V2 工作区。若本地临时缓存被清理，用 `JUGGLEWORK_DEV_V2_BINARY` 指定官方 v2.5.0 可执行文件绝对路径，仍校验 SHA-256。每次启动均创建独立临时目录，退出时清理；不要用于需要保留的对话。未切换 `pnpm dev` 或发布版本。
+
+本轮通过 AppRoot 启动分支、登录路由、组织切换、选模和会话组件定向测试。新主窗口 IPC 联调用模拟 Electron 事件和模拟 Cloud HTTP，运行真实 macOS arm64 v2.5.0，两轮收发、撤销及退出检查通过。尚未启动真实桌面验证测试组织登录、网关匹配和窗口行为。仅支持文本，仍需可写重开、精确停止、插件和其他依赖旧运行时的页面适配。
+
 - 宿主适配器仅向 `https://t-work.jugglework.cn/jwork/api` 请求指定测试组织的 provider 连接。它要求独立测试 profile 的会话授权、精确的组织 ID、provider 行 ID 和模型 ID，且返回的网关 URL 必须与宿主预先确认的完整测试网关地址一致。不读旧 profile、凭据镜像或钥匙串，不跟随重定向，不记录会话或网关令牌。实际测试部署的网关地址仍需在联调时核实，不能从任意响应自动信任。
 - 官方固定版 v2.5.0 只连接指定回环端口和 `cloud-test/text`，使用经私有管道交接的一次性本机令牌。Cloud 网关凭据留在宿主转发器；转发器只接受纯文本流式请求，不透传任意模型、工具或请求头。测试 Cloud 槽不能通过合成模型模式可写重开；通过校验且无积压工作的槽可单独只读观察。
 - 本地整链测试使用真实 v2.5.0 和注入的 Cloud HTTP 响应，确认一次连接授权、一次模型调用、回复写回会话历史。未访问真实测试网关，未在普通 Electron 窗口联调。worker、转发整链和 Server 回归分开执行均通过；放在同一 Bun 进程时旧 worker 测试出现 EOF/退出超时，未把合跑标为通过。默认开发入口和发布 pin 均未切换。

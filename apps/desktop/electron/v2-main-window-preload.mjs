@@ -1,18 +1,25 @@
 import { v2MainWindowBind, v2MainWindowRevoked, v2MainWindowSession } from "./v2-main-window-channels.mjs";
 
-export function exposeV2MainWindowBridge({ ipcRenderer, contextBridge }) {
+export function exposeV2MainWindowBridge({ ipcRenderer, contextBridge, development = false }) {
   if (ipcRenderer.sendSync(v2MainWindowBind) !== true) return;
 
   let revoked = false;
   const listeners = new Set();
   const notify = (callback) => { try { callback(); } catch { /* A consumer cannot block revocation. */ } };
-  ipcRenderer.once(v2MainWindowRevoked, () => {
-    revoked = true;
+  ipcRenderer.on(v2MainWindowRevoked, () => {
+    revoked = !development;
     const pending = [...listeners];
     listeners.clear();
     for (const callback of pending) notify(callback);
   });
   contextBridge.exposeInMainWorld("__JUGGLEWORK_V2_MAIN_WINDOW__", {
+    ...(development ? {
+      fence: () => ipcRenderer.invoke(v2MainWindowSession, "fence", []),
+      signOut: () => ipcRenderer.invoke(v2MainWindowSession, "signOut", []),
+      async activate(target) {
+      if (revoked) throw new Error("v2 main-window IPC lease revoked");
+      await ipcRenderer.invoke(v2MainWindowSession, "activate", [target]);
+    } } : {}),
     async invoke(operation, args) {
       if (revoked) throw new Error("v2 main-window IPC lease revoked");
       const result = await ipcRenderer.invoke(v2MainWindowSession, operation, args);

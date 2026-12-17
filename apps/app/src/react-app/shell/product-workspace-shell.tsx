@@ -21,17 +21,21 @@ function Unavailable() {
 
 export function ProductWorkspaceShell({ bridge }: { bridge: MainWindowSessionIpc }) {
   const connection = useMainWindowSessionConnection(bridge);
-  return connection ? <Workspace connection={connection} /> : <Unavailable />;
+  return connection ? <ProductSessionWorkspace connection={connection} /> : <Unavailable />;
 }
 
 type Connection = NonNullable<ReturnType<typeof useMainWindowSessionConnection>>;
 
-function Workspace({ connection }: { connection: Connection }) {
+export function ProductSessionWorkspace({ connection, target }: {
+  connection: Connection;
+  /** The signed-in shell owns navigation, including retained/hidden routes. */
+  target?: { sessionId: string | null };
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const path = parseWorkspaceAppPath(location.pathname);
   const inWorkspace = path?.view === "session" && path.workspaceId === workspaceId;
-  const requestedId = inWorkspace ? path.sessionId : null;
+  const requestedId = target ? target.sessionId : inWorkspace ? path.sessionId : null;
   const [sessions, setSessions] = useState<ProductSessionListItem[] | null>(null);
   const [reading, setReading] = useState(true);
   const [listFailed, setListFailed] = useState(false);
@@ -44,8 +48,8 @@ function Workspace({ connection }: { connection: Connection }) {
 
   useLayoutEffect(() => { routeKey.current = location.key; }, [location.key]);
   useEffect(() => {
-    if (!inWorkspace) navigate(workspaceSessionRoute(workspaceId), { replace: true });
-  }, [inWorkspace, navigate]);
+    if (!target && !inWorkspace) navigate(workspaceSessionRoute(workspaceId), { replace: true });
+  }, [target, inWorkspace, navigate]);
 
   async function refresh() {
     if (listFlight.current || createFlight.current || hostSignal.aborted) return;

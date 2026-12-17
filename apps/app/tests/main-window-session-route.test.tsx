@@ -101,6 +101,22 @@ async function unmount() {
 
 const advance = (ms = 0) => act(async () => { jest.advanceTimersByTime(ms); });
 
+test("dual preload keeps ordinary sessions but never renders legacy for the reserved workspace", async () => {
+  Object.assign(fakeWindow, { __JUGGLEWORK_ELECTRON__: { invokeDesktop() {} } });
+  fakePreload(async () => { throw new Error("Activation required"); });
+  await render({ routeWorkspaceId: "ordinary", routeSessionId: first });
+  expect(legacyRenders).toBeGreaterThan(0);
+  legacyRenders = 0;
+  await render({ routeWorkspaceId: workspaceId, routeSessionId: first });
+  expect(legacyRenders).toBe(0);
+  await unmount();
+  Reflect.set(fakeWindow, "__JUGGLEWORK_V2_MAIN_WINDOW__", undefined);
+  await render({ routeWorkspaceId: workspaceId, routeSessionId: first });
+  expect(legacyRenders).toBe(0);
+  await render({ routeWorkspaceId: "ordinary" });
+  expect(legacyRenders).toBeGreaterThan(0);
+});
+
 test("only absence of preload and candidate host selects legacy; an incomplete preload stays blocked", async () => {
   await render({ routeWorkspaceId: workspaceId, routeSessionId: first });
   expect(legacyRenders).toBeGreaterThan(0);

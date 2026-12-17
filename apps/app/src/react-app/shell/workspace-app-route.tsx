@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { t } from "@/i18n";
 import { openCloudDocTab } from "@/app/lib/cloud-doc-tabs";
 import { readDenSettings } from "@/app/lib/den";
+import { dualMainWindowBridge } from "@/app/lib/main-window-bridge";
 import { denSessionUpdatedEvent, type DenSessionUpdatedDetail } from "@/app/lib/den-session-events";
 import { MeetingReminderHost } from "../domains/meeting/meeting-reminders";
 import { CalendarReminderHost } from "../domains/calendar/calendar-reminder-host";
@@ -21,6 +22,8 @@ import { CloudDocsPage } from "../domains/cloud-docs/cloud-docs-page";
 import { useCloudDocsWarmup } from "../domains/cloud-docs/use-cloud-docs-warmup";
 import { ChatPage } from "./chat-page";
 import { SessionRoute } from "./session-route";
+import { SignedInSessionWorkspace } from "./signed-in-session-workspace";
+import { MAIN_WINDOW_SESSION_WORKSPACE_ID } from "../domains/session/sync/product-session-ipc";
 import { SettingsRoute } from "./settings-route";
 import { AutomationPage } from "../domains/automations/automation-page";
 import { TaskPage } from "../domains/tasks/task-page";
@@ -58,6 +61,9 @@ function initialSessionTarget(pathname: string, navigationState: unknown): Retai
   const appPath = parseWorkspaceAppPath(pathname);
   if (appPath?.view === "session") {
     return { workspaceId: appPath.workspaceId, sessionId: appPath.sessionId };
+  }
+  if (dualMainWindowBridge() && !appPath?.workspaceId) {
+    return { workspaceId: MAIN_WINDOW_SESSION_WORKSPACE_ID, sessionId: null };
   }
 
   const navigationWorkspaceId = readNavigationValue(navigationState, "workspaceId");
@@ -106,6 +112,8 @@ function WorkspaceAppRouteContent() {
     };
   });
   const [appsMounted, setAppsMounted] = useState(() => appPath?.view === "apps");
+  // The settings surface normally bootstraps the legacy workspace as soon as it mounts.
+  const [settingsMounted, setSettingsMounted] = useState(() => !dualMainWindowBridge());
   const [reviewsMounted, setReviewsMounted] = useState(() => appPath?.view === "reviews");
   const [retainedDocs, setRetainedDocs] = useState<{ tenantId: string; search: string } | null>(() => appPath?.view === "cloud-docs" ? { tenantId: appPath.tenantId, search: location.search } : null);
   useEffect(() => {
@@ -185,6 +193,7 @@ function WorkspaceAppRouteContent() {
 
   useEffect(() => {
     if (appPath?.view !== "settings") return;
+    setSettingsMounted(true);
     setRetainedSettings((current) => (
       current.workspaceId === appPath.workspaceId && current.routePath === location.pathname
         ? current
@@ -215,7 +224,21 @@ function WorkspaceAppRouteContent() {
     ? workspaceSessionRoute(activeSession.workspaceId, activeSession.sessionId)
     : legacySessionRoute(activeSession.sessionId);
   const displayedSession = automationSessionVisible ? automationSession! : activeSession;
-  const sessionSurface = (
+  const sessionSurface = displayedSession.workspaceId === MAIN_WINDOW_SESSION_WORKSPACE_ID ? (
+    <div className="flex h-full min-h-0">
+      {!automationSessionVisible && <AppNavigationRail
+        workspaceId={displayedSession.workspaceId}
+        onOpenHome={() => navigate(sessionPath)}
+        onOpenAccount={() => openSurfaceSettings("cloud-account", sessionPath)}
+        onOpenSettings={() => openSurfaceSettings("preferences", sessionPath)}
+        onOpenApps={() => navigate(workspaceAppsRoute(displayedSession.workspaceId))}
+        onOpenReviews={() => navigate(workspaceReviewsRoute(displayedSession.workspaceId))}
+        onOpenChat={() => navigate(workspaceChatRoute(displayedSession.workspaceId))}
+      />}
+      {/* Contain the fixed session sidebar so it cannot cover the account rail. */}
+      <div className="min-w-0 flex-1 [contain:paint]"><SignedInSessionWorkspace target={displayedSession} /></div>
+    </div>
+  ) : (
     <SessionRoute
       routeWorkspaceId={displayedSession.workspaceId}
       routeSessionId={displayedSession.sessionId}
@@ -271,11 +294,11 @@ function WorkspaceAppRouteContent() {
         aria-hidden={!settingsVisible || undefined}
         data-testid="workspace-settings-surface"
       >
-        <SettingsRoute
+        {(settingsMounted || settingsVisible) && <SettingsRoute
           active={settingsVisible}
           workspaceId={(settingsVisible ? appPath.workspaceId : retainedSettings.workspaceId) ?? undefined}
           routePath={settingsVisible ? location.pathname : retainedSettings.routePath}
-        />
+        />}
       </div>
 
       <MeetingRoomHost />
@@ -367,7 +390,7 @@ function WorkspaceAppRouteContent() {
             active={cloudDocsVisible}
             workspaceId={activeSession.workspaceId}
             onAiReference={reference => {
-              const sessionId = activeSession.sessionId;
+              const sessionId = activeSession.workspaceId === MAIN_WINDOW_SESSION_WORKSPACE_ID ? null : activeSession.sessionId;
               if (!sessionId) { toast.info(t("cloud_docs.select_session")); navigate(sessionPath); return; }
               // TIPS：会话面板保持挂载，先向指定会话插入引用，再显示该会话，不能扩大其他会话的范围。
               window.dispatchEvent(new CustomEvent("jugglework:cloud-doc-reference", { detail: { sessionId, reference } }));

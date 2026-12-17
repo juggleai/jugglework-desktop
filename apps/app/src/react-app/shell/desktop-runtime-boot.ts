@@ -25,6 +25,7 @@ import {
 import { isDesktopRuntime, isElectronRuntime, safeStringify } from "../../app/utils";
 import { useServer } from "../kernel/server-provider";
 import { useBootState } from "./boot-state";
+import { dualMainWindowBridge } from "@/app/lib/main-window-bridge";
 
 // Module-scoped latch so React Strict-Mode's "mount-unmount-remount" cycle in
 // dev only triggers the boot sequence once per app launch, and the async work
@@ -62,8 +63,8 @@ export function useDesktopRuntimeBoot() {
   const { setActive } = useServer();
 
   useEffect(() => {
-    if (!isDesktopRuntime()) {
-      // Web/headless: nothing to spawn, we're instantly "ready".
+    if (!isDesktopRuntime() || dualMainWindowBridge()) {
+      // V2 starts only after Den verification and model selection. Route readiness is separate.
       markReady();
       return;
     }

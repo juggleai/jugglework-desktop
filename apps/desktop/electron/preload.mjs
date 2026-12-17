@@ -7,6 +7,9 @@ import { exposeV2MainWindowBridge } from "./v2-main-window-preload.mjs";
 
 const candidatePreload = process.argv?.includes(v2MainWindowArg);
 if (candidatePreload && process.isMainFrame) exposeV2MainWindowBridge({ ipcRenderer, contextBridge });
+if (!candidatePreload && process.isMainFrame && process.argv?.includes("--jw-dev-v2")) {
+  exposeV2MainWindowBridge({ ipcRenderer, contextBridge, development: true });
+}
 
 if (!candidatePreload && process.platform === "darwin" && process.isMainFrame) {
   installCalendarWindowGestures((action, position) => ipcRenderer.send(CALENDAR_WINDOW_GESTURE, action, position));

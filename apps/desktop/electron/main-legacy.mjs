@@ -1,3 +1,4 @@
+export const DEV_OPENCODE_V2_READY = true;
 import { createMeetingScreenPicker } from "./meeting-screen-picker.mjs";
 import { CALENDAR_WINDOW_GESTURE, applyCalendarWindowGesture } from "./calendar-window-gestures.mjs";
 import { createMeetingAnnotation } from "./meeting-annotation.mjs";
@@ -173,6 +174,10 @@ const {
 const pty = require(["node", "pty"].join("-"));
 const WebSocketClient = require("ws");
 const nodeFetch = globalThis.fetch.bind(globalThis);
+const devV2Profile = process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1"
+  ? (await import("./dev-v2-profile.mjs")).getDevV2Profile() : null;
+if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1" && !devV2Profile) throw new Error("Missing private V2 profile");
+let devV2Window;
 const mainProcessFetch = createMainProcessFetch({
   nodeFetch,
   electronFetch: (input, init) => electronNet.fetch(input, init),
@@ -885,7 +890,7 @@ const explicitCdpPort = Number.parseInt(
   process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? "",
   10,
 );
-const remoteDebugPort = Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
+const remoteDebugPort = devV2Profile ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
   ? explicitCdpPort
   : await findFreeCdpPort([9223, 9224, 9225, 9226, 9227]);
 if (remoteDebugPort > 0) {
@@ -1155,7 +1160,7 @@ const browserPanel = createBrowserPanel({
 
 const workspaceStore = createWorkspaceStore({
   app,
-  defaultDenBaseUrl: DEFAULT_DEN_BASE_URL,
+  defaultDenBaseUrl: devV2Profile ? "https://t-work.jugglework.cn" : DEFAULT_DEN_BASE_URL,
   defaultRequireSignin: DEFAULT_DESKTOP_REQUIRE_SIGNIN,
   forceRequireSignin: FORCE_DESKTOP_REQUIRE_SIGNIN,
 });
@@ -1991,6 +1996,7 @@ function assertJuggleWorkServerReady(info) {
 }
 
 async function bootRuntimeForSelectedWorkspace() {
+  if (devV2Profile) return { ok: true, skipped: true, reason: "awaiting-v2-cloud-activation" };
   const list = await workspaceStore.readWorkspaceState();
   const requestedId = list.selectedId || list.activeId || "";
   const requestedWorkspace = requestedId
@@ -3445,11 +3451,15 @@ const desktopCommandHandlers = {
         );
       }
       const timeoutMs = Number(init.timeoutMs);
+      const observe = devV2Window?.observe(event, url, requestInit.method);
       const response = await fetchImpl(url, {
         ...requestInit,
+        ...(observe ? { redirect: "error" } : {}),
         signal: Number.isFinite(timeoutMs) && timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
       });
-      return mainProcessFetchResponse(response);
+      const result = await mainProcessFetchResponse(response);
+      observe?.(response, result.body);
+      return result;
   },
   "__homeDir": async (event, ...args) => {
       return os.homedir();
@@ -3608,7 +3618,14 @@ async function createMainWindow() {
     title: currentDisplayAppName,
     appearance: windowAppearanceOptions,
     icon: windowIconImage,
+    ...(devV2Profile ? { webPreferences: { additionalArguments: ["--jw-dev-v2"] } } : {}),
   });
+  if (devV2Profile) {
+    await devV2Window?.close();
+    const { bindDevV2Window } = await import("./dev-v2-window.mjs");
+    devV2Window = bindDevV2Window({ profile: devV2Profile, ipcMain, webContents: mainWindow.webContents,
+      rendererUrl: process.env.JUGGLEWORK_ELECTRON_START_URL });
+  }
   mainWindow.webContents.on("render-process-gone", () => openGameRuntime.close());
   mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) openGameRuntime.close(); });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
@@ -3927,6 +3944,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
       runtimeLifecycleFeedController?.abort("app_quit");
       showShutdownScreen();
       void waitForQuitCleanup([
+        devV2Window?.close(),
         remoteSessionEventBridge?.stop(),
         remoteControlAgent?.stop(),
         remoteEventDiagnostics.flush(),
@@ -4027,7 +4045,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
     await installBundledSkills().catch((error) => {
       console.warn("[bundled-skills] install failed", error);
     });
-    await runtimeManager.prepareFreshRuntime().catch(() => undefined);
+    if (!devV2Profile) await runtimeManager.prepareFreshRuntime().catch(() => undefined);
     // The new managed server remains fenced until a fresh organization policy
     // context is synchronized by the renderer.
 

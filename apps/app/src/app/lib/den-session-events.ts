@@ -1,4 +1,5 @@
 import type { DenSettings, DenUser } from "./den-types";
+import { dualMainWindowBridge } from "./main-window-bridge";
 
 export const denSessionUpdatedEvent = "jugglework-den-session-updated";
 export const denSettingsChangedEvent = "jugglework-den-settings-changed";
@@ -17,6 +18,12 @@ export const currentDenSessionClearGeneration = () => denSessionClearGeneration;
 /** Synchronous capture only. Listeners must not delay or prevent local sign-out. */
 export function dispatchDenSessionClearing(scope: Omit<DenSessionClearingDetail, "generation">) {
   if (typeof window === "undefined") return;
+  // Capture the old login synchronously. A later identity fence must never sign out its replacement.
+  try {
+    void dualMainWindowBridge()?.signOut?.().catch(() => undefined);
+  } catch {
+    // A disconnected preload cannot prevent local credential removal.
+  }
   window.dispatchEvent(new CustomEvent<DenSessionClearingDetail>(denSessionClearingEvent, {
     detail: { ...scope, generation: ++denSessionClearGeneration },
   }));

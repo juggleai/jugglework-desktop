@@ -10,8 +10,9 @@ test("the main-window session bridge checks frame, document, operation and lease
   const frame = { url: rendererUrl + "#/session", send: channel => events.push(channel) };
   const webContents = Object.assign(new EventEmitter(), { mainFrame: frame, isDestroyed: () => false });
   const controller = new AbortController();
-  const response = Promise.withResolvers();
+  const response = /** @type {PromiseConstructor & {withResolvers(): {promise: Promise<unknown>, resolve(value: unknown): void}}} */ (Promise).withResolvers();
   const calls = [];
+  /** @type {((event: object, operation: string, args: unknown[]) => Promise<unknown>) | undefined} */
   let invoke;
   let removed = false;
   const ipcMain = Object.assign(new EventEmitter(), {
@@ -21,10 +22,11 @@ test("the main-window session bridge checks frame, document, operation and lease
   const binding = registerV2MainWindowSessionIpc({ rendererUrl, webContents, runtime: {
     workspaceId: "v2-main-window", version: "2.5.0", signal: controller.signal,
     getSessionSnapshot: id => { calls.push(id); return response.promise; },
-  }, ipcMain });
+  }, ipcMain, activate: undefined });
+  assert.ok(invoke);
   const event = { sender: webContents, senderFrame: frame };
   await assert.rejects(invoke(event, "getSessionSnapshot", ["ses_fixture"]), /denied/);
-  const other = { ...event, senderFrame: { url: frame.url } };
+  const other = { ...event, senderFrame: { url: frame.url }, returnValue: undefined };
   ipcMain.emit(v2MainWindowBind, other);
   assert.equal(other.returnValue, false);
   ipcMain.emit(v2MainWindowBind, event);

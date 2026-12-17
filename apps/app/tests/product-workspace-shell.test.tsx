@@ -13,6 +13,10 @@ import { MAIN_WINDOW_SESSION_WORKSPACE_ID as workspaceId } from "@/react-app/dom
 import { getReactQueryClient } from "@/react-app/infra/query-client";
 import { ProductWorkspaceShell } from "@/react-app/shell/product-workspace-shell";
 import { selectOriginalWindowShell } from "@/react-app/shell/original-window-shell";
+import { BootStateProvider } from "@/react-app/shell/boot-state";
+import { SignedInSessionWorkspace } from "@/react-app/shell/signed-in-session-workspace";
+import * as den from "@/app/lib/den";
+import * as auth from "@/react-app/domains/cloud/den-auth-provider";
 import { workspaceSessionRoute as sessionPath } from "@/react-app/shell/workspace-routes";
 
 const first = { id: "ses_shell_first", title: "Existing session" };
@@ -124,6 +128,48 @@ test("original window chooses before loading the legacy shell; an invalid marker
   delete candidateWindow.__JUGGLEWORK_V2_MAIN_WINDOW__;
   expect(await selectOriginalWindowShell({ initialize, loadLegacy, loadProduct })).toBe("legacy");
   expect(initialize).toHaveBeenLastCalledWith(false);
+});
+
+test("ordinary Electron keeps AppRoot and requires a signed-in explicit catalog choice before IPC", async () => {
+  Reflect.set(candidateWindow, "__JUGGLEWORK_ELECTRON__", { invokeDesktop: legacyCall });
+  const ipc = preload(async () => ok({ items: [first] }));
+  const initialize = jest.fn();
+  expect(await selectOriginalWindowShell({ initialize, loadLegacy: async () => ({ createLegacyWindowShell: async () => "AppRoot" }), loadProduct: legacyCall })).toBe("AppRoot");
+  expect(initialize).toHaveBeenCalledWith(false);
+  const activate = jest.fn(async () => {});
+  ipc.bridge.activate = activate;
+  const list = jest.fn(async () => [{ id: "row", providerId: "alias", name: "Provider", models: [{ id: "model", name: "Model" }] }]);
+  const settings = spyOn(den, "readDenSettings").mockReturnValue({ activeOrgId: "org", baseUrl: "https://fixture.invalid", authToken: "fixture-token" } as den.DenSettings);
+  const client = spyOn(den, "createDenClient").mockReturnValue({ listOrgLlmProviders: list } as unknown as ReturnType<typeof den.createDenClient>);
+  const identity = spyOn(auth, "useDenAuth").mockReturnValue({ status: "signed_out" } as auth.DenAuthStore);
+  const tree = () => <BootStateProvider><TooltipProvider><MemoryRouter initialEntries={[sessionPath(workspaceId)]}>
+    <Observer /><SignedInSessionWorkspace target={{ sessionId: null }} />
+  </MemoryRouter></TooltipProvider></BootStateProvider>;
+  try {
+    await act(async () => { view = create(tree()); });
+    expect(list).not.toHaveBeenCalled();
+    identity.mockReturnValue({ status: "signed_in", activeOrganization: { id: "org" } } as auth.DenAuthStore);
+    await act(async () => view!.update(tree()));
+    expect(list).toHaveBeenCalledWith("org");
+    const submit = () => view!.root.findAllByType(Button).at(-1)!.props;
+    expect(submit().disabled).toBe(true);
+    await act(async () => view!.root.findByType("select").props.onChange({ target: { value: "0" } }));
+    expect(activate).not.toHaveBeenCalled();
+    expect(ipc.calls).toEqual([]);
+    activate.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => submit().onClick());
+    expect(activate.mock.calls).toEqual([[{ organizationId: "org", providerRowId: "row", modelId: "model" }]]);
+    expect(ipc.calls).toEqual([]);
+    expect(view!.root.findByProps({ role: "alert" })).toBeDefined();
+    await act(async () => submit().onClick());
+    expect(ipc.calls).toEqual([["listSessions", []]]);
+    await act(async () => navigate("/settings/preferences"));
+    expect(pathname).toBe("/settings/preferences");
+    await act(async () => ipc.revoke());
+    expect(view!.root.findAllByType(SidebarMenuButton)).toHaveLength(0);
+  } finally {
+    identity.mockRestore(); client.mockRestore(); settings.mockRestore();
+  }
 });
 
 test("original workspace lists, opens history, creates and sends through one IPC binding", async () => {

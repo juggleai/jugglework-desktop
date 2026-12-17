@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { dualMainWindowBridge } from "@/app/lib/main-window-bridge";
 import {
   createContext,
   useCallback,
@@ -312,7 +313,7 @@ export function DenAuthProvider({ children }: DenAuthProviderProps) {
       const live = readDenSettings();
       if (generation !== accountRefreshGenerationRef.current || live.authToken !== token || live.baseUrl !== settings.baseUrl || live.activeOrgId !== settings.activeOrgId) return;
       const serverActive = response.orgs.find((organization) => organization.id === response.activeOrgId);
-      const active = resolveDenDefaultOrganization(response.orgs, {
+      const active = dualMainWindowBridge() ? serverActive ?? null : resolveDenDefaultOrganization(response.orgs, {
         rememberedOrgId: readDenLastOrganization(readDenUserId()),
         currentOrgId: settings.activeOrgId,
         currentOrgSlug: settings.activeOrgSlug,
@@ -594,6 +595,11 @@ export function DenAuthProvider({ children }: DenAuthProviderProps) {
 
     const handleSessionUpdated = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
       if (event.detail?.status === "success") {
+        // A fresh handoff must not reuse the last login's cached organization or in-flight lookup.
+        if (dualMainWindowBridge()) {
+          clearAccountState();
+          updateStatus("checking");
+        }
         // TIPS: 新登录会话一旦到达就使旧账号的组织切换失效，不能等待异步身份查询后再设防。
         organizationSwitchGenerationRef.current += 1;
         pendingSessionAuthorityRef.current = event.detail;
@@ -605,7 +611,7 @@ export function DenAuthProvider({ children }: DenAuthProviderProps) {
     return () => {
       window.removeEventListener(denSessionUpdatedEvent, handleSessionUpdated);
     };
-  }, [refresh]);
+  }, [refresh, clearAccountState, updateStatus]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;

@@ -20,6 +20,7 @@ import {
 } from "../../app/lib/den-session-events";
 import { evalRelaunchDesktopApp, openGameClose } from "../../app/lib/desktop";
 import { isDesktopRuntime } from "../../app/lib/runtime-env";
+import { dualMainWindowBridge } from "../../app/lib/main-window-bridge";
 import { closeToonFactoryForDenSession, isDenCredentialAuthorityChange } from "../../app/lib/toon-factory-auth-lifecycle";
 import { Button } from "../../components/ui/button";
 import { t } from "../../i18n";
@@ -91,7 +92,9 @@ function DenSigninGate({ children }: DenSigninGateProps) {
     readDenBootstrapSnapshot,
     readDenBootstrapSnapshot,
   );
+  const dualWindow = Boolean(dualMainWindowBridge());
   const decision = resolveSigninGateDecision({
+    dualWindow,
     status: denAuth.status,
     isSignedIn: denAuth.isSignedIn,
     path: location.pathname,
@@ -108,6 +111,7 @@ function DenSigninGate({ children }: DenSigninGateProps) {
   // Poll for activeOrgId (set asynchronously by refreshOrgs) rather
   // than using a fixed delay — handles both fast and slow org lookups.
   useEffect(() => {
+    if (dualWindow) return;
     const handler = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
       if (event.detail?.status !== "success") return;
       let attempts = 0;
@@ -126,7 +130,7 @@ function DenSigninGate({ children }: DenSigninGateProps) {
     };
     window.addEventListener(denSessionUpdatedEvent, handler);
     return () => window.removeEventListener(denSessionUpdatedEvent, handler);
-  }, [navigate]);
+  }, [navigate, dualWindow]);
 
   // Keep the boot overlay up until the first session check settles.
   if (decision.render === "pending") return null;

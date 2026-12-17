@@ -9,7 +9,8 @@ export async function selectOriginalWindowShell({ initialize, loadLegacy, loadPr
   loadProduct: () => Promise<{ createProductWorkspaceShell: (bridge: MainWindowSessionIpc | null) => ReactNode }>;
 }) {
   const selection = readMainWindowSessionIpc();
-  initialize(selection.kind !== "legacy");
-  if (selection.kind === "legacy") return (await loadLegacy()).createLegacyWindowShell();
+  const appRoot = selection.kind !== "product" && selection.kind !== "blocked";
+  initialize(!appRoot);
+  if (appRoot) return (await loadLegacy()).createLegacyWindowShell();
   return (await loadProduct()).createProductWorkspaceShell(selection.kind === "product" ? selection.bridge : null);
 }

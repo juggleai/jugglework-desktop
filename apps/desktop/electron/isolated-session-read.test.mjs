@@ -13,12 +13,14 @@ test("lost prompt acknowledgement cannot be replayed by duplicate clicks or anot
   const server = createServer(async (req) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    observed.push([req.method, req.url, req.headers.authorization, JSON.parse(Buffer.concat(chunks))]);
+    observed.push([req.method, req.url, req.headers.authorization, JSON.parse(Buffer.concat(chunks).toString("utf8"))]);
     req.socket.destroy(); // applied but no receipt
   });
   try {
-    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-    const target = { configPath: path.join(root, "server.json"), port: server.address().port,
+    await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const target = { configPath: path.join(root, "server.json"), port: address.port,
       workspaceId: "fixture", sessionId: "ses_one", collaboratorToken: "synthetic" };
     const signal = AbortSignal.timeout(5000), send = singlePrompt(target, signal);
     await Promise.all([assert.rejects(send("first")), assert.rejects(send("second"))]);

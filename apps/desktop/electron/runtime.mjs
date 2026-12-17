@@ -1407,6 +1407,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
   }
 
   async function engineStart(projectDir, options = {}) {
+    if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1") throw new Error("Use the signed-in V2 workspace");
     const safeProjectDir = String(projectDir ?? "").trim();
     if (!safeProjectDir) {
       throw new Error("projectDir is required");
@@ -1524,6 +1525,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
 
   /** 文件入口没有已选工作区时启动同一本机运行时，不使用文档父目录作为工作区。 */
   async function ensureFileRuntime() {
+    if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1") throw new Error("V1 file runtime disabled in V2 development");
     if (managedServerAccess()) return snapshotJuggleWorkServerState(juggleworkServerState);
     lifecycleState = "starting";
     try {
@@ -1541,6 +1543,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
   }
 
   async function juggleworkServerRestart(options = {}) {
+    if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1") throw new Error("V1 server disabled in V2 development");
     const workspacePaths = prioritizeWorkspacePaths(engineState.projectDir, await listLocalWorkspacePaths());
     const shouldManageOpencode = Boolean(
       juggleworkServerState.managedOpencodeBinPath || engineState.opencodeBinPath || !engineState.baseUrl,

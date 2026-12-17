@@ -3,8 +3,15 @@ import net from "node:net";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { windowsAnnotationDevDir, windowsAnnotationDevEnabled } from '../electron/meeting-window-windows-dev.mjs';
 
+// Branch before even resolving the v1 data directory, preparing sidecars or
+// probing a possibly authenticated Vite instance. Never fall through on error.
+if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1") {
+  const { launchDevV2 } = await import("./electron-dev-v2.mjs");
+  process.exit(await launchDevV2());
+}
+
+const { windowsAnnotationDevDir, windowsAnnotationDevEnabled } = await import('../electron/meeting-window-windows-dev.mjs');
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(__dirname, "..");
 const repoRoot = resolve(desktopRoot, "../..");

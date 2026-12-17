@@ -1,30 +1,9 @@
-import { bindProductSessionIpc, type ProductSessionIpcInvoke } from "./product-session-ipc";
+import { bindProductSessionIpc } from "./product-session-ipc";
+import { dualMainWindowBridge, type MainWindowSessionIpc } from "@/app/lib/main-window-bridge";
+export { readMainWindowSessionIpc, type MainWindowSessionIpc } from "@/app/lib/main-window-bridge";
 
-export type MainWindowSessionIpc = {
-  invoke: ProductSessionIpcInvoke;
-  onRevoked(listener: () => void): () => void;
-};
-
-declare global {
-  interface Window {
-    __JUGGLEWORK_V2_MAIN_WINDOW__?: MainWindowSessionIpc;
-  }
-}
-
-type Selection = { kind: "legacy" | "blocked" } | { kind: "product"; bridge: MainWindowSessionIpc };
-
-export function readMainWindowSessionIpc(): Selection {
-  if (typeof window === "undefined" || !("__JUGGLEWORK_V2_MAIN_WINDOW__" in window)) return { kind: "legacy" };
-  try {
-    const bridge = window.__JUGGLEWORK_V2_MAIN_WINDOW__;
-    if (typeof bridge?.invoke === "function" && typeof bridge.onRevoked === "function") return { kind: "product", bridge };
-  } catch {
-    // A present but unusable preload is still a candidate window.
-  }
-  return { kind: "blocked" };
-}
-
-// A revocation observed for this preload stays final even if the route remounts.
+// Standalone revocation is terminal. A dual preload can be explicitly activated
+// again after Den revalidation; the old binding still aborts permanently.
 const revokedBridges = new WeakSet<MainWindowSessionIpc>();
 
 export function connectMainWindowSessionIpc(bridge: MainWindowSessionIpc) {
@@ -34,7 +13,7 @@ export function connectMainWindowSessionIpc(bridge: MainWindowSessionIpc) {
   else {
     try {
       unsubscribe = bridge.onRevoked(() => {
-        revokedBridges.add(bridge);
+        if (dualMainWindowBridge() !== bridge) revokedBridges.add(bridge);
         controller.abort();
       });
       if (typeof unsubscribe !== "function") controller.abort();

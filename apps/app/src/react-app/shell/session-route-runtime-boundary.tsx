@@ -27,7 +27,8 @@ export function SessionRouteRuntimeBoundary({ routeWorkspaceId, routeSessionId, 
   // Preload capabilities are fixed for this document. Never reselect transport
   // after a failed call, a revocation, or a route change.
   const [selection] = useState(readMainWindowSessionIpc);
-  if (selection.kind === "legacy" && !productSession) return renderLegacy();
+  if (!productSession && (selection.kind === "legacy" ||
+    ((selection.kind === "dual" || selection.kind === "dual-blocked") && routeWorkspaceId !== MAIN_WINDOW_SESSION_WORKSPACE_ID))) return renderLegacy();
   if (selection.kind !== "product" || !productSession) return null;
 
   const { activeWorkspace, renderSession } = productSession;

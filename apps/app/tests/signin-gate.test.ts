@@ -14,6 +14,17 @@ const signedIn = {
   hasPreparedBootstrap: false,
 };
 
+test("dual login gates deep links, then goes directly to V2 without mounting the legacy home", () => {
+  const destination = "/workspace/v2-main-window/session";
+  for (const path of ["/", "/signin", "/session", "/onboarding"]) {
+    expect(resolveSigninGateDecision({ ...signedIn, dualWindow: true, path })).toEqual({ redirectTo: destination, render: "pending" });
+  }
+  expect(resolveSigninGateDecision({ ...signedOut, dualWindow: true, path: destination })).toEqual({ redirectTo: "/signin", render: "signin" });
+  for (const path of [destination, `${destination}/ses_test`, "/settings/preferences", "/calendar"]) {
+    expect(resolveSigninGateDecision({ ...signedIn, dualWindow: true, path })).toEqual({ redirectTo: null, render: "children" });
+  }
+});
+
 describe("signed-out users", () => {
   test("are held at the sign-in page from any app route", () => {
     for (const path of ["/", "/session", "/session/abc", "/workspace/w1/settings/cloud", "/welcome"]) {

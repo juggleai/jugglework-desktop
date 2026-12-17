@@ -4,6 +4,7 @@ import { resolveJuggleWorkConnection } from "../../react-app/shell/jugglework-co
 import { createDenClient, DenApiError, readDenSettings, readDenUserId } from "./den";
 import { isDesktopRuntime } from "./runtime-env";
 import { desktopBridge } from "./desktop";
+import { dualMainWindowBridge } from "./main-window-bridge";
 
 // A renderer cache epoch is only a UI fence. The host token and the host's
 // compare-and-set revision protect the actual authority and dispatch decisions.
@@ -49,6 +50,12 @@ export async function managedProviderHost() {
 
 export async function fenceManagedProviderHost() {
   invalidateManagedProviderScope();
+  const bridge = dualMainWindowBridge();
+  if (bridge) {
+    if (!bridge.fence) throw new Error("V2 model authority is unavailable.");
+    await bridge.fence();
+    return;
+  }
   const host = await managedProviderHost();
   if (!host && isDesktopRuntime()) throw new Error("Local model authority is unavailable.");
   await host?.fenceManagedProviderAuthority();

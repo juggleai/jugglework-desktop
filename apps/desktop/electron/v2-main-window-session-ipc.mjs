@@ -24,7 +24,7 @@ export function assertV2MainWindowRuntime(runtime) {
   }
 }
 
-export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererUrl, runtime }) {
+export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererUrl, runtime, activate = undefined, fence = undefined, signOut = undefined }) {
   if (runtime.workspaceId !== "v2-main-window" || runtime.version !== "2.5.0" || runtime.signal.aborted) {
     throw new Error("v2 main-window lease unavailable");
   }
@@ -42,12 +42,20 @@ export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererU
     } catch { return false; }
   };
   const bind = event => {
-    event.returnValue = !boundFrame && authorized(event);
-    if (event.returnValue) boundFrame = event.senderFrame;
+    const accepted = !boundFrame && authorized(event);
+    if (accepted) boundFrame = event.senderFrame;
+    event.returnValue = accepted;
   };
   ipcMain.handle(v2MainWindowSession, async (event, operation, args, ...extra) => {
     const denied = () => new Error("v2 main-window IPC request denied");
     if (!authorized(event) || event.senderFrame !== boundFrame || !Array.isArray(args) || extra.length) throw denied();
+    if (operation === "fence" && fence && !args.length) return fence();
+    if (operation === "signOut" && signOut && !args.length) return signOut();
+    if (activate && operation === "activate" && args.length === 1) {
+      await activate(args[0]);
+      if (!authorized(event)) throw denied();
+      return;
+    }
     const parsed = operation === "getSessionMessages" ? messagesArgs(args) :
       arity.has(operation) && args.length === arity.get(operation) && [...args].every(arg => typeof arg === "string") ? args : null;
     if (!parsed || typeof runtime[operation] !== "function") throw denied();
@@ -75,5 +83,7 @@ export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererU
   };
   runtime.signal.addEventListener("abort", dispose, { once: true });
   webContents.once("destroyed", dispose);
-  return { dispose, isBound: () => !!boundFrame && !disposed };
+  return { dispose, isBound: () => !!boundFrame && !disposed,
+    owns: event => authorized(event) && boundFrame === event.senderFrame,
+    invalidate: () => { if (boundFrame && !disposed && !webContents.isDestroyed()) boundFrame.send(v2MainWindowRevoked); } };
 }

@@ -7,11 +7,12 @@ export type SigninGateInput = {
   path: string;
   /** True when an agent-first install prepared this desktop. */
   hasPreparedBootstrap: boolean;
+  dualWindow?: boolean;
 };
 
 export type SigninGateDecision = {
   /** Route to replace-navigate to, or null to stay where we are. */
-  redirectTo: "/signin" | "/onboarding" | null;
+  redirectTo: "/signin" | "/onboarding" | "/workspace/v2-main-window/session" | null;
   /**
    * - `pending`: first session check still in flight; render nothing so the
    *   boot overlay stays up instead of flashing the sign-in page.
@@ -48,6 +49,11 @@ export function resolveSigninGateDecision(input: SigninGateInput): SigninGateDec
       // transcript is one frame too many.
       render: onSigninSurface ? "children" : "signin",
     };
+  }
+
+  // Don't mount a legacy session even for a single commit on initial navigation.
+  if (input.dualWindow && (onSignin || onOnboarding || ["/", "/session", "/session/"].includes(path))) {
+    return { redirectTo: "/workspace/v2-main-window/session", render: "pending" };
   }
 
   // Signed in — route off the sign-in page to onboarding so the user sees

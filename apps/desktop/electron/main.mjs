@@ -2,7 +2,15 @@
 // both imports lazy: even evaluating the ordinary host starts legacy services.
 const handoff = process.env.JUGGLEWORK_ISOLATED_SESSION_READ_HANDOFF;
 const input = process.env.JUGGLEWORK_ISOLATED_SESSION_INPUT_HANDOFF;
-if (process.env.JUGGLEWORK_V2_MAIN_WINDOW_PROFILE !== undefined) {
+if (process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1") {
+  try {
+    const { startDevV2 } = await import("./dev-v2-profile.mjs");
+    await startDevV2();
+  } catch {
+    console.error("[dev-v2] Isolated development host unavailable");
+    process.exit(1);
+  }
+} else if (process.env.JUGGLEWORK_V2_MAIN_WINDOW_PROFILE !== undefined) {
   try {
     if (handoff !== undefined || input !== undefined) throw new Error();
     // An env marker is not an authority. Only a trusted main-process launcher

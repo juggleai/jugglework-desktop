@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { constants, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -98,7 +98,10 @@ export function configureV2MainWindowProfile(app, root) {
   if (!canaryInfo.isFile() || canaryInfo.nlink !== 1 || canaryInfo.uid !== process.getuid()) throw denied();
   // Sanity-check the inherited OS policy; the trusted launcher owns the full
   // canary/legacy exclusion policy. POSIX permissions alone are not accepted.
-  expectSandboxDenial(() => readFileSync(readCanary, { flag: constants.O_RDONLY | constants.O_NOFOLLOW }));
+  expectSandboxDenial(() => {
+    const fd = openSync(readCanary, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try { readFileSync(fd); } finally { closeSync(fd); }
+  });
   expectSandboxDenial(() => {
     writeFileSync(writeCanary, "", { flag: "wx", mode: 0o600 });
     unlinkSync(writeCanary);

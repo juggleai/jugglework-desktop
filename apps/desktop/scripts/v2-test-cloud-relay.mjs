@@ -37,7 +37,9 @@ async function readBody(request) {
 }
 
 /** Starts a host-only relay from a previously authorized Cloud connection.
- * The engine receives only the port and per-launch relay token. */
+ * The engine receives only the port and per-launch relay token.
+ * @param {{connection?: {baseUrl: string, apiKey: string, modelId: string}, fetchImpl?: typeof fetch, signal?: AbortSignal}} [options]
+ */
 export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis.fetch, signal } = {}) {
   const { baseUrl, apiKey, modelId } = connection ?? {};
   const url = typeof baseUrl === "string" && URL.parse(baseUrl);
@@ -109,5 +111,6 @@ export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis
   });
   signal?.addEventListener("abort", stop, { once: true });
   if (signal?.aborted) { await close(); signal.throwIfAborted(); }
-  return Object.freeze({ port: server.address().port, token, close });
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  return Object.freeze({ port, token, close });
 }

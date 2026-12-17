@@ -21,7 +21,9 @@ export function mainWindowIndexPath(app, resourcesPath = process.resourcesPath) 
 
 // Both hosts use the original window, including its regular ESM preload. The
 // acceptance host narrows its web preferences and never installs legacy owners.
-export function createMainBrowserWindow(BrowserWindow, { title, appearance, icon, webPreferences }) {
+export function createMainBrowserWindow(BrowserWindow,
+  /** @type {{title: string, appearance: object, icon?: Electron.NativeImage, webPreferences?: Electron.WebPreferences}} */
+  { title, appearance, icon, webPreferences }) {
   return new BrowserWindow({
     width: 1180,
     height: 820,

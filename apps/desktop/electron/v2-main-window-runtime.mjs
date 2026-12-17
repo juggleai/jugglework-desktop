@@ -78,14 +78,15 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
   signal?.throwIfAborted();
   const child = spawn(bun, ["--no-env-file", "--config=/dev/null", "--no-install", worker, hostStateDir, bin, String(localModelPort),
     ...(relayToken ? ["--test-cloud"] : action === "reopen" ? ["--reopen"] : [])], {
-    cwd: hostStateDir, stdio: ["pipe", "pipe", "ignore", ...(relayToken ? ["pipe"] : [])],
+    cwd: hostStateDir, stdio: relayToken ? ["pipe", "pipe", "ignore", "pipe"] : ["pipe", "pipe", "ignore"],
     env: { PATH: "/usr/bin:/bin", HOME: hostStateDir, TMPDIR: hostStateDir, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
   });
   const lifetime = new AbortController();
   let closing;
   let record;
   let received = "";
-  const ready = Promise.withResolvers();
+  /** @typedef {ReturnType<typeof parseReady>} ReadyRecord */
+  const ready = /** @type {PromiseConstructor & {withResolvers(): {promise: Promise<ReadyRecord>, resolve(value: ReadyRecord): void, reject(error: Error): void}}} */ (Promise).withResolvers();
   const exit = new Promise(resolveExit => {
     child.once("error", () => resolveExit({ code: null }));
     child.once("close", code => resolveExit({ code }));
@@ -96,8 +97,9 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
   child.stdin.on("error", finish);
   child.stdout.on("error", finish);
   if (relayToken) {
-    child.stdio[3].on("error", finish);
-    child.stdio[3].end(relayToken);
+    const pipe = /** @type {import("node:stream").Writable} */ (child.stdio[3]);
+    pipe.on("error", finish);
+    pipe.end(relayToken);
   }
   child.stdout.setEncoding("utf8").on("data", chunk => {
     if (lifetime.signal.aborted) return;
@@ -149,6 +151,10 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
         return call(sessions, { title }, requestSignal);
       },
       getSessionSnapshot: (sessionId, requestSignal) => call(`${pathFor(sessionId)}/snapshot?limit=100`, undefined, requestSignal),
+      /**
+       * @param {string} sessionId
+       * @param {{limit?: number, before?: string, signal?: AbortSignal}} [options]
+       */
       getSessionMessages(sessionId, { limit = 100, before, signal: requestSignal } = {}) {
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
             (before !== undefined && (typeof before !== "string" || !before.length || before.length > 2048))) throw new Error("Invalid v2 message page");
