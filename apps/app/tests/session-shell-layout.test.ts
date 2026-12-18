@@ -283,6 +283,13 @@ describe("desktop session shell layout", () => {
     expect(actions.match(/onClick=\{tool.run\}/g)).toHaveLength(2);
   });
 
+  test("shows Windows overflow tools inline only while the right side panel is open", () => {
+    const actions = sessionPage.slice(sessionPage.indexOf("const workspaceActions"), sessionPage.indexOf("const sessionActions"));
+    expect(actions).toContain("sidePanelOpen ? [...workspaceTools, ...moreTools] : workspaceTools");
+    expect(actions).toContain("!sidePanelOpen && <DropdownMenu>");
+    expect(actions).toContain("flex-wrap");
+  });
+
   test("uses a full-height content divider and an inset top-chrome divider", () => {
     expect(appSidebar).not.toContain('insetDivider');
     expect(appSidebar).toContain('border-e-0!');

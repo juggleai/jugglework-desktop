@@ -1313,19 +1313,19 @@ export function SessionPage(props: SessionPageProps) {
   ];
   const toolButtonClass = "rounded-xl hover:bg-muted hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary";
   const workspaceActions = useWorkspaceToolbar && (
-    <div className="flex h-12 shrink-0 items-center justify-end gap-1 bg-dls-surface px-4 text-gray-10" data-workspace-tools>
-      {workspaceTools.map((tool) => (
+    <div className={cn("flex h-12 shrink-0 items-center justify-end gap-1 bg-dls-surface px-4 text-gray-10", sidePanelOpen && "h-auto min-h-12 flex-wrap py-2")} data-workspace-tools>
+      {(sidePanelOpen ? [...workspaceTools, ...moreTools] : workspaceTools).map((tool) => (
         <Tooltip key={tool.label}>
           <TooltipTrigger delay={350} render={
             <Button variant="ghost" size="icon-sm" aria-label={tool.label} onClick={tool.run}
-              aria-pressed={tool.pressed} className={toolButtonClass}>
+              aria-pressed={tool.pressed} className={cn(toolButtonClass, "shrink-0")}>
               <tool.icon size={17} aria-hidden />
             </Button>
           } />
-          <TooltipContent side="bottom" sideOffset={8}>{tool.label}{"shortcut" in tool && ` (${tool.shortcut})`}</TooltipContent>
+          <TooltipContent side="bottom" sideOffset={8}>{tool.label}{"shortcut" in tool && typeof tool.shortcut === "string" && ` (${tool.shortcut})`}</TooltipContent>
         </Tooltip>
       ))}
-      <DropdownMenu>
+      {!sidePanelOpen && <DropdownMenu>
         <Tooltip>
           <TooltipTrigger delay={350} render={
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}
@@ -1346,7 +1346,7 @@ export function SessionPage(props: SessionPageProps) {
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </div>
   );
 
