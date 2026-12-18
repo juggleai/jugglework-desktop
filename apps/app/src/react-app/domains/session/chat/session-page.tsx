@@ -1396,7 +1396,7 @@ export function SessionPage(props: SessionPageProps) {
             <span className="windows:max-md:hidden">{t("den.signin_button")}</span>
           </Button>
         ) : null}
-        <div className="mx-0.5 hidden h-4 w-px bg-border sm:block windows:max-md:hidden" aria-hidden="true" />
+        <div className="mx-0.5 hidden h-4 w-px bg-border sm:block mac:hidden windows:max-md:hidden" aria-hidden="true" />
         {isElectronRuntime() && actionSessionId ? (
           <Button
             variant="ghost"
