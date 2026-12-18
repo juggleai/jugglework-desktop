@@ -79,7 +79,7 @@ import { SidePanel } from "../panel/side-panel";
 import { FilesPanel } from "../files/files-panel";
 import { useFilesPanelStore } from "../files/files-panel-store";
 import { TerminalDock } from "../terminal/terminal-dock";
-import { useActivePanelTab, usePanelTabStore, useSessionPanelState } from "../panel/panel-tab-store";
+import { useActivePanelTab, usePanelTabStore } from "../panel/panel-tab-store";
 import { useWorkspaceShellLayout } from "../../../shell/workspace-shell-layout";
 import { useControlAction, type JuggleWorkControlAction } from "../../../shell/control/control-provider";
 import { getExtensionId, isJuggleWorkExtensionEnabled, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "../../settings/extension-state";
@@ -388,7 +388,8 @@ export function SessionPage(props: SessionPageProps) {
   const transcriptTargets = usePanelTabStore((state) => (
     actionSessionId ? state.transcriptArtifactTargets[actionSessionId] ?? EMPTY_TRANSCRIPT_TARGETS : EMPTY_TRANSCRIPT_TARGETS
   ));
-  const sessionPanelState = useSessionPanelState(actionSessionId ?? "");
+  const browserOpenRevision = useRef(0);
+  useEffect(() => () => { browserOpenRevision.current++; }, [actionSessionId]);
   const activePanelTab = useActivePanelTab(actionSessionId ?? "");
   const [hiddenTargetRevision, setHiddenTargetRevision] = useState(0);
   const [, setExtensionStateVersion] = useState(0);
@@ -425,11 +426,17 @@ export function SessionPage(props: SessionPageProps) {
     actionSessionId ? state.sessions[actionSessionId]?.fullscreen ?? false : false
   ));
   const filesPanelExpanded = filesRailActive && filesPanelFullscreen && Boolean(actionSessionId);
+  const [expandedBrowserSession, setExpandedBrowserSession] = useState<string>();
+  const browserPanelExpanded = panelRailActive && activePanelTab?.type === "browser"
+    && !!actionSessionId && expandedBrowserSession === actionSessionId;
+  useEffect(() => {
+    if (!browserPanelExpanded) setExpandedBrowserSession(undefined);
+  }, [browserPanelExpanded, actionSessionId]);
   const selectedSessionBusy = actionSessionId
     ? ACTIVE_SESSION_STATUSES.has(props.sidebar.sessionStatusById[actionSessionId] ?? "")
     : false;
   // 全屏时面板改为覆盖层渲染，右侧分栏不再占位
-  const sidePanelOpen = activeSidePanel !== null && !filesPanelExpanded;
+  const sidePanelOpen = activeSidePanel !== null && !filesPanelExpanded && !browserPanelExpanded;
   const voiceExtension = useMemo(
     () => JUGGLEWORK_EXTENSION_CATALOG.find((entry) => getExtensionId(entry) === "jugglework-voice") ?? null,
     [],
@@ -545,9 +552,17 @@ export function SessionPage(props: SessionPageProps) {
       }
       setCurrentSidePanel("panel");
     });
-    const unsubClose = browser.onPanelClosed?.(() => setCurrentSidePanel(null));
+    const unsubClose = browser.onPanelClosed?.(() => {
+      browserOpenRevision.current++;
+      if (!actionSessionId) return;
+      const store = usePanelTabStore.getState();
+      store.syncBrowserTabs(actionSessionId, [], null);
+      if (panelRailActive && !usePanelTabStore.getState().sessions[actionSessionId]?.tabs.length) {
+        setCurrentSidePanel(null);
+      }
+    });
     return () => { unsubOpen?.(); unsubClose?.(); };
-  }, [setCurrentSidePanel]);
+  }, [actionSessionId, panelRailActive, setCurrentSidePanel]);
   const {
     leftSidebarResizing,
     leftSidebarWidth,
@@ -744,18 +759,27 @@ export function SessionPage(props: SessionPageProps) {
   }, [setCurrentSidePanel]);
   const openBrowserRailPane = useCallback(() => {
     if (!actionSessionId) return;
-    // Opening the browser pane should land on a usable page, not an empty
-    // panel that forces the user to click "+". If no browser tab exists yet,
-    // create one (defaults to the new-tab URL in the main process).
-    const opening = !panelRailActive;
-    if (opening && isElectronRuntime()) {
-      const hasBrowserTab = sessionPanelState.tabs.some((tab) => tab.type === "browser");
-      if (!hasBrowserTab) {
-        void window.__JUGGLEWORK_ELECTRON__?.browser?.createTab?.();
-      }
+    const revision = ++browserOpenRevision.current;
+    const browser = window.__JUGGLEWORK_ELECTRON__?.browser;
+    if (panelRailActive && activePanelTab?.type === "browser") {
+      setCurrentSidePanel(null);
+      return;
     }
-    toggleCurrentSidePanel("panel");
-  }, [actionSessionId, panelRailActive, sessionPanelState.tabs, toggleCurrentSidePanel]);
+    if (!browser?.ensureTab) {
+      void browser?.getState?.().then(state => {
+        if (revision === browserOpenRevision.current && !state?.tabs?.length) void browser.createTab?.();
+      });
+      setCurrentSidePanel("panel");
+      return;
+    }
+    void browser.ensureTab().then(({ tabs, activeTabId }) => {
+      if (revision !== browserOpenRevision.current || !tabs?.length) return;
+      const store = usePanelTabStore.getState();
+      store.syncBrowserTabs(actionSessionId, tabs, activeTabId ?? tabs[0].id);
+      store.selectTab(actionSessionId, activeTabId ?? tabs[0].id);
+      setCurrentSidePanel("panel");
+    }).catch(() => toast.error(t("common.error")));
+  }, [actionSessionId, activePanelTab?.type, panelRailActive, setCurrentSidePanel]);
   const openBrowserUrlControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "browser.open_url",
     label: "Open URL in built-in browser",
@@ -801,9 +825,10 @@ export function SessionPage(props: SessionPageProps) {
   const openFilesRailPane = useCallback(() => {
     toggleCurrentSidePanel("files");
   }, [toggleCurrentSidePanel]);
+  const toggleBrowserFullscreen = () => setExpandedBrowserSession(browserPanelExpanded ? undefined : actionSessionId ?? undefined);
   // TIPS: 全屏是覆盖层，没有系统级 Esc 行为可用；输入控件内的 Esc 留给编辑器自己处理。
   useEffect(() => {
-    if (!filesPanelExpanded || !actionSessionId) return;
+    if ((!filesPanelExpanded && !browserPanelExpanded) || !actionSessionId) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -814,13 +839,14 @@ export function SessionPage(props: SessionPageProps) {
       if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
 
       event.preventDefault();
-      setFilesPanelFullscreen(actionSessionId, false);
+      if (browserPanelExpanded) setExpandedBrowserSession(undefined);
+      else setFilesPanelFullscreen(actionSessionId, false);
     };
 
     window.addEventListener("keydown", handleKeyDown);
 
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [actionSessionId, filesPanelExpanded, setFilesPanelFullscreen]);
+  }, [actionSessionId, browserPanelExpanded, filesPanelExpanded, setFilesPanelFullscreen]);
   const openExtensionsRailPane = useCallback(() => {
     toggleCurrentSidePanel("extensions");
   }, [toggleCurrentSidePanel]);
@@ -1349,6 +1375,19 @@ export function SessionPage(props: SessionPageProps) {
       </DropdownMenu>}
     </div>
   );
+
+  const browserSidePanel = actionSessionId ? (
+    <SidePanel
+      sessionId={actionSessionId}
+      client={props.juggleworkServerClient}
+      workspaceId={props.runtimeWorkspaceId}
+      workspaceRoot={props.selectedWorkspaceRoot}
+      isRemoteWorkspace={props.surface?.isRemoteWorkspace ?? false}
+      onClose={closeRightPane}
+      fullscreen={browserPanelExpanded}
+      onToggleFullscreen={toggleBrowserFullscreen}
+    />
+  ) : null;
 
   const sessionActions = (
       <div
@@ -2066,39 +2105,34 @@ export function SessionPage(props: SessionPageProps) {
                       busy={selectedSessionBusy}
                       isRemoteWorkspace={props.selectedWorkspaceDisplay.workspaceType === "remote"}
                     />
-                  ) : activeSidePanel === "panel" && actionSessionId ? (
-                    <SidePanel
-                      sessionId={actionSessionId}
-                      client={props.juggleworkServerClient}
-                      workspaceId={props.runtimeWorkspaceId}
-                      workspaceRoot={props.selectedWorkspaceRoot}
-                      isRemoteWorkspace={props.surface?.isRemoteWorkspace ?? false}
-                      onClose={closeRightPane}
-                    />
-                  ) : null}
+                   ) : activeSidePanel === "panel" ? browserSidePanel : null}
                 </ResizablePanel>
               </>
             ) : null}
           </ResizablePanelGroup>
           </div>
         </SidebarInset>
-        {filesPanelExpanded && actionSessionId ? (
+        {(filesPanelExpanded || browserPanelExpanded) && actionSessionId ? (
           // TIPS: 全屏是圆角工作区内的覆盖层而不是真窗口全屏。侧栏展开时，
           // 覆盖层从完整的本地工作区侧栏右边开始；侧栏收起时才从应用导航栏
           // 右边开始，避免展开文件时遮住用户当前可见的工作区和会话列表。
           // macOS 顶部是 hiddenInset 系统标题栏：面板头部本身就是拖拽区，
           // 头部里的按钮单独标 titlebar-no-drag，仍可正常点击。
           <div
-            className="absolute bottom-1.5 right-1.5 top-11 z-40 flex flex-col overflow-hidden rounded-[18px] border border-dls-border bg-background shadow-[0_1px_2px_rgba(0,0,0,0.04)] mac:titlebar-no-drag"
+            className={cn(
+              "absolute bottom-1.5 right-1.5 top-11 z-40 flex flex-col overflow-hidden rounded-[18px] border border-dls-border bg-background shadow-[0_1px_2px_rgba(0,0,0,0.04)] mac:titlebar-no-drag",
+              browserPanelExpanded && "rounded-tl-none",
+            )}
             style={props.embedded
               ? { left: 0 }
               : shellConfig.sidebar && sidebarOpen
                 ? { left: "var(--sidebar-width)" }
                 : { left: `${APP_NAVIGATION_RAIL_WIDTH + 4}px` }}
-            data-files-fullscreen-surface
+            data-files-fullscreen-surface={filesPanelExpanded ? "" : undefined}
+            data-browser-fullscreen-surface={browserPanelExpanded ? "" : undefined}
           >
             <div className="flex min-h-0 flex-1 flex-col">
-            <FilesPanel
+            {browserPanelExpanded ? browserSidePanel : <FilesPanel
               sessionId={actionSessionId}
               client={props.juggleworkServerClient}
               workspaceId={props.runtimeWorkspaceId}
@@ -2107,7 +2141,7 @@ export function SessionPage(props: SessionPageProps) {
               opencodeToken={reactSessionToken}
               busy={selectedSessionBusy}
               isRemoteWorkspace={props.selectedWorkspaceDisplay.workspaceType === "remote"}
-            />
+            />}
             </div>
           </div>
         ) : null}

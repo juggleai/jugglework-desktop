@@ -33,7 +33,7 @@ function GameStage({ lease, device }: { lease: string; device: Device }) {
       const x = area.left + (area.width - width) / 2;
       const y = area.top + (area.height - height) / 2;
       const rect = new DOMRect(x, y, width, height);
-      const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast], [data-files-fullscreen-surface], [role=tooltip]"),
+      const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast], [data-files-fullscreen-surface], [data-browser-fullscreen-surface], [role=tooltip]"),
         node => node.getBoundingClientRect());
       const covered = document.hidden || !width || !height || hasCloudDocsOccluder(rect) || juggleGameOccluded(rect, overlays);
       const bounds = covered ? null : { x, y, width, height };

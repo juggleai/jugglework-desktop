@@ -25,15 +25,19 @@ export function useSidePanelTabs(sessionId: string) {
       return;
     }
 
-    const unsub = browser.onStateChange?.(applyBrowserState);
+    let acceptInitial = true;
+    const unsub = browser.onStateChange?.(state => {
+      acceptInitial = false;
+      applyBrowserState(state);
+    });
 
     void browser.getState?.().then((browserState) => {
-      if (browserState) {
+      if (acceptInitial && browserState) {
         applyBrowserState(browserState);
       }
     });
 
-    return unsub;
+    return () => { acceptInitial = false; unsub?.(); };
   }, [applyBrowserState]);
 
   const createTab = useCreateTab();
@@ -54,7 +58,7 @@ export function useSidePanelTabs(sessionId: string) {
 
 export function useCreateTab() {
   return React.useCallback((url?: string) => {
-    void getElectronBrowser()?.createTab?.(url);
+    return getElectronBrowser()?.createTab?.(url);
   }, []);
 }
 

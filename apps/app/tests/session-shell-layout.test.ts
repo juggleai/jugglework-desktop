@@ -417,4 +417,17 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('left: `${APP_NAVIGATION_RAIL_WIDTH + 4}px`');
     expect(sessionPage).not.toContain('absolute bottom-0 right-0 top-0 z-40');
   });
+
+  test("keeps new tab in the scrolling strip and expands the browser in the Files overlay", () => {
+    const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
+    const tabs = panel.slice(panel.indexOf("<PanelTabList"), panel.indexOf("</PanelTabList>"));
+    expect(tabs).toMatch(/<SidePanelTab[\s\S]*aria-label="New tab"/);
+    const trailing = panel.slice(panel.indexOf("</PanelTabList>"));
+    expect(trailing).toContain('activeTab?.type === "browser"');
+    expect(trailing).toMatch(/onClick=\{onToggleFullscreen\}[\s\S]*fullscreen \? <Minimize2[\s\S]*: <Maximize2/);
+    expect(sessionPage).toContain('!filesPanelExpanded && !browserPanelExpanded');
+    expect(sessionPage).toContain('browserPanelExpanded && "rounded-tl-none"');
+    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*browserPanelExpanded \? browserSidePanel : <FilesPanel/);
+    expect(sessionPage).toContain('if (browserPanelExpanded) setExpandedBrowserSession(undefined)');
+  });
 });

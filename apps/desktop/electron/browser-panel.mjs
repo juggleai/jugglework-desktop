@@ -802,6 +802,11 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       }
     });
     ipcMain.handle("jugglework:browser:state", () => browserStatePayload());
+    ipcMain.handle("jugglework:browser:ensureTab", () => {
+      // Check and create in the same main-process turn, even on rapid reopen.
+      if (!getBrowserTab()) createBrowserTab(BROWSER_NEW_TAB_URL, { select: true });
+      return browserStatePayload();
+    });
     ipcMain.handle("jugglework:browser:createTab", (_event, url) => {
       const target = typeof url === "string" && url.trim() ? url : BROWSER_NEW_TAB_URL;
       const tab = createBrowserTab(target, { select: true });
