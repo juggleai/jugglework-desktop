@@ -1,5 +1,6 @@
 // Match a mechanic, not a genre. The order within a family is the preferred
 // starter order; the signed catalog remains authoritative for availability.
+/** @type {[RegExp, string[]][]} */
 const mechanics = [
   [/拼块|摆放方块|放置方块|整[行列]消除|消行|polyomino|block placement/i, ['block-gem-clear','block-blast-master']],
   [/三消|交换.{0,6}消除|match[ -]?(?:3|three)/i, ['cute-critter-match3','gem-voyage-match3']],
@@ -57,7 +58,7 @@ export function createStarterPicker(templateCache) {
       return rankStarters(query,entries).slice(0,limit).map(({entry:{id,title,description,genre,orientation,version}})=>
         ({id,title,description,genre,orientation,version}));
     },
-    async pick({brief,templateId,version}) {
+    async pick({brief,templateId = undefined,version = undefined}) {
       if (version!==undefined && (!templateId || templateId==='blank')) throw Error('模板版本无效');
       if (templateId==='blank' || (!templateId && blankRequest.test(brief))) return {};
       const {cache,entries,unavailable}=await catalog();

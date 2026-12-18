@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFi
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { LEGACY_ROOT_DIRECTORY } from './jugglegame-legacy-names.mjs';
 
 const run = promisify(execFile);
 
@@ -57,7 +58,7 @@ async function inspect(root) {
   const entries = await readdir(root, { withFileTypes: true });
   if (entries.some(e => e.isSymbolicLink())) throw new Error('工作区包含符号链接');
   // Opening the store can delete a marked legacy tree. Never open one here.
-  if (await statIfPresent(path.join(root, 'OpenGame'))) throw new Error('旧版游戏目录冲突');
+  if (await statIfPresent(path.join(root, LEGACY_ROOT_DIRECTORY))) throw new Error('旧版游戏目录冲突');
   const game = path.join(root, 'JuggleGame');
   if (!await statIfPresent(game)) {
     return { nonempty: entries.some(e => !['.git', '.opencode'].includes(e.name)) };
@@ -106,7 +107,7 @@ async function loadIndex(dir, root, workspaceId, id) {
   return match ?? target;
 }
 
-async function saveIndex({ file, records, entry, original }, root, workspaceId, project, sessions) {
+async function saveIndex({ file, records, entry = undefined, original = undefined }, root, workspaceId, project, sessions) {
   const old = entry?.project;
   const sessionIds = [...new Set([...(old?.sessionIds ?? []), old?.sessionId, ...sessions, project.sessionId].filter(Boolean))];
   const record = { root, workspaceId, project: { ...project, sessionIds, workspacePath: root, gameWorkspaceId: workspaceId } };
@@ -137,7 +138,7 @@ export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, c
     return ws;
   }
 
-  return async ({ root, sessionId, brief, templateId, version }) => {
+  return async ({ root, sessionId, brief, templateId = undefined, version = undefined }) => {
     if (typeof sessionId !== 'string' || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error('无效的会话标识');
     if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('需要本地绝对路径');
     root = path.resolve(root);

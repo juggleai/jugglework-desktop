@@ -1963,7 +1963,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const openTaskSearch = useCallback(() => setSessionSearchOpen(true), [setSessionSearchOpen]);
   const workspaceShellActions = useMemo(() => ({
     refreshGames: async () => { await refreshRouteState(); },
-    openGameSession: openSessionForNavigation,
+    navigateToGameSession: openSessionForNavigation,
     selectGameWorkspace: (id: string) => {
       navigateToWorkspaceSession(id);
       void activateWorkspaceForNavigation(id);

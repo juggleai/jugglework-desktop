@@ -52,6 +52,7 @@ async function checkedDirectory(directory) {
  * Stable codes for callers that must branch on the failure instead of matching prose.
  * The message stays human readable; the code is what tests and the tool bridge assert on.
  */
+/** @type {[RegExp, string][]} */
 const codeRules = [
   [/^工程在服务之外被修改过/, "GAME_EXTERNAL_EDIT"],
   [/^工程已被修改|^工程在导出过程中被修改|^项目已修改/, "GAME_REVISION_CONFLICT"],
@@ -108,7 +109,7 @@ function starterTitle(brief) {
 function safeRelative(name) {
   if (typeof name !== "string" || !name.trim()) throw new Error("无效的文件名");
   const normalized = name.split("\\").join("/");
-  if (normalized.startsWith("/") || path.isAbsolute(normalized)) throw new Error("无效的文件名：" + name);
+  if (path.posix.isAbsolute(normalized) || /^[a-z]:/i.test(normalized)) throw new Error("无效的文件名：" + name);
   const parts = normalized.split("/");
   if (parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
     throw new Error("无效的文件名：" + name);
@@ -464,7 +465,7 @@ export async function createProjectStore(workspace) {
     if (!await lstat(dir).catch(() => null)) throw new Error("无效的游戏项目");
     await checkedDirectory(dir);
     const bytes = await readRegular(path.join(dir, "game.json"), 256 * 1024);
-    const card = JSON.parse(bytes);
+    const card = JSON.parse(bytes.toString("utf8"));
     if (card.id !== id || typeof card.title !== "string") throw new Error("游戏卡片与项目目录不一致");
     const state = normalizePersistedRemixState(card.remixState);
     const status = states.has(card.status) ? card.status : "draft";
@@ -548,7 +549,7 @@ export async function createProjectStore(workspace) {
 
   async function updateCard(dir, mutate) {
     const file = path.join(dir, "game.json");
-    const card = JSON.parse(await readRegular(file, 256 * 1024));
+    const card = JSON.parse((await readRegular(file, 256 * 1024)).toString("utf8"));
     // Every write goes through here, so a newer format is refused once, not in five places.
     if (cardFormat(card) > projectFormatVersion) {
       throw new Error("工程由更高版本写入（格式 v" + cardFormat(card) + "），当前应用只能读取，不能覆盖");
@@ -597,7 +598,7 @@ export async function createProjectStore(workspace) {
         });
       });
       if (remote) {
-        const card = JSON.parse(await readRegular(path.join(stage, "game.json"), 256 * 1024));
+        const card = JSON.parse((await readRegular(path.join(stage, "game.json"), 256 * 1024)).toString("utf8"));
         await playableFiles(stage, normalizePersistedRemixState(card.remixState));
       }
       await recordWitness(stage, new Map(), true);
@@ -697,7 +698,7 @@ export async function createProjectStore(workspace) {
     for (const entry of await readdir(games, { withFileTypes: true })) {
       if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
       try {
-        const card = JSON.parse(await readRegular(path.join(games, entry.name, "game.json"), 256 * 1024));
+        const card = JSON.parse((await readRegular(path.join(games, entry.name, "game.json"), 256 * 1024)).toString("utf8"));
         if (card.id === entry.name && (card.sessionId === sessionId || (Array.isArray(card.sessionIds) && card.sessionIds.includes(sessionId)))) return { projectId: entry.name };
       } catch { /* an unreadable card never masks the rest */ }
     }
@@ -882,8 +883,7 @@ export async function createProjectStore(workspace) {
     // A backup exists to rescue exactly the project whose contents the service did not author.
     if (artifact === "runtime" && project.externalEdit && input.confirmExternal !== true) {
       const error = new Error("工程在服务之外被修改过，请确认内容后再导出");
-      error.code = "GAME_EXTERNAL_EDIT";
-      throw error;
+      throw Object.assign(error, { code: "GAME_EXTERNAL_EDIT" });
     }
 
     const all = await walk(dir);
@@ -970,9 +970,7 @@ export async function createProjectStore(workspace) {
 
   function exportBlocked(blocking, issues) {
     const error = new Error("导出前校验失败：" + blocking.map(issue => issue.message + "（" + (issue.file ?? issue.code) + "）").join("；"));
-    error.issues = issues;
-    error.code = "GAME_EXPORT_BLOCKED";
-    return error;
+    return Object.assign(error, { issues, code: "GAME_EXPORT_BLOCKED" });
   }
 
   const handle = async function handle(input) {

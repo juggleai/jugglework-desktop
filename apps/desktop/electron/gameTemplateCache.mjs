@@ -151,6 +151,7 @@ function unpack(zip) {
 async function statFile(file) {
   const stat = await lstat(file).catch(error => {
     if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
   check(!stat || (stat.isFile() && stat.nlink === 1), "Unsafe template cache file");
   return stat;

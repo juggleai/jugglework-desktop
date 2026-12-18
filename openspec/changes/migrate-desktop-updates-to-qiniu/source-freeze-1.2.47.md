@@ -5,3 +5,9 @@
 - Synchronize the App, Desktop and embedded Server package versions to `1.2.47`. Build from the resulting commit in an isolated worktree.
 - The standing Stable macOS arm64 policy covers only real upgrade canaries and mutable Qiniu manifest Cache-Control mutation/required-value validation. No version-specific trust exception is assumed.
 - Build evidence must record the candidate commit, signed/notarized packages and both final blockmaps. Distribution and scheduler gates are audited separately. This source record does not claim any verification, publication, or Den changes.
+
+## Source-only follow-up
+
+- The continuation preflight test now exercises verification-only and write modes separately, including refusal to promote `1.2.47`. The workflow and its exact `1.2.46` write restriction are unchanged.
+- Repair baseline source checks and JuggleGame tests without changing distribution scope. Reject drive-qualified project paths on every host and preserve the initializer's non-destructive legacy-directory check.
+- Existing signed artifacts belong to the earlier source commit. Rebuild and rerun the package trust and acceptance gates from the follow-up commit before using any candidate artifacts.

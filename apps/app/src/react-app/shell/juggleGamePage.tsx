@@ -339,7 +339,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
       if (result.canceled && action.kind === "create-workspace") return;
       if (action.kind === "create-workspace" && action.version && result.project) rememberPack(id, action.draft.templateId, action.version);
       if (result.project && result.gameWorkspaceId && result.workspaceRoot &&
-          (action.kind === "create-workspace" || action.kind === "open") && shell.openGameSession) {
+          (action.kind === "create-workspace" || action.kind === "open") && shell.navigateToGameSession) {
         const target = result.gameWorkspaceId;
         const project = result.project;
         const directory = result.workspaceRoot;
@@ -365,7 +365,7 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
         }
         if (lease.current !== id) return;
         rememberLastProject(gameId, project.id);
-        shell.openGameSession(target, sessionId);
+        shell.navigateToGameSession(target, sessionId);
         return project;
       }
       if (result.project && result.gameWorkspaceId) {
@@ -482,10 +482,10 @@ export function JuggleGamePage(props: ComponentProps<typeof AppNavigationRail>) 
   const playtestBadge = juggleGamePlaytestBadge(selected?.checks?.playtest);
   const sidebarProps = useMemo(() => ({
     projects: projects.filter(p => !p.workspacePath), games, history, sectionStore, management, selectedId: creating ? undefined : selected?.id, selectedSession: creating ? undefined : selected?.sessionId, connected: !!gameId,
-    onOpenGame: (target: string) => {
+    onNavigateToGame: (target: string) => {
       const known = projects.find(p => p.gameWorkspaceId === target);
       const last = readLastSessionFor(target) || known?.sessionId;
-      if (last) shell.openGameSession?.(target, last);
+      if (last) shell.navigateToGameSession?.(target, last);
       else if (known) void run({kind:"open",id:known.id});
       else shell.selectGameWorkspace?.(target);
     },

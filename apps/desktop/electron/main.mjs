@@ -496,6 +496,14 @@ async function registerWindowsBrandShortcut(appId, appIconPath) {
   return shortcutPath;
 }
 
+async function removeWindowsBrandShortcut() {
+  // Match registration: a development profile must not touch the installed shortcut.
+  if (!shouldRegisterWindowsShortcut(process.platform, app.isPackaged, isDevMode)) return;
+  const shortcutPath = await readWindowsBrandShortcutMarker();
+  if (shortcutPath) await rm(shortcutPath, { force: true });
+  await rm(windowsBrandShortcutMarkerPath(), { force: true });
+}
+
 function resolveBrandIconImage() {
   try {
     const cachePath = brandIconCachePath();
@@ -1744,7 +1752,9 @@ async function juggleGameHostRequest(input) {
     const ws = root && runtimeManager.localGameTarget(root);
     if (!ws || typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("需要当前本地工作区的有效会话");
     const session = await fileHostClient.getJson(`/workspace/${encodeURIComponent(ws.id)}/opencode/session/${encodeURIComponent(sessionId)}`);
-    if (session?.id !== sessionId || !session.directory || path.resolve(session.directory) !== root) throw new Error("会话与工作区不匹配");
+    if (!session || typeof session !== "object" || !("id" in session) || session.id !== sessionId ||
+        !("directory" in session) || typeof session.directory !== "string" || !session.directory ||
+        path.resolve(session.directory) !== root) throw new Error("会话与工作区不匹配");
     if (input.action === "search-templates") return {templates:await gameStarters.search(query,limit)};
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 4000) throw Error('请输入游戏需求');
     const result = await initializeLocalGame({ root, sessionId, brief, templateId, version });

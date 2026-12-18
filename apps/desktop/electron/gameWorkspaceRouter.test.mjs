@@ -83,7 +83,7 @@ test('二次创作仅在确认后创建，拒绝未选、被占用或重复使�
 test('桌面工作区同步幂等，保留选中项和其他隐藏登记', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'game-store-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const store = createWorkspaceStore({ app: { getPath: () => dir } });
+  const store = createWorkspaceStore({ app: { getPath: () => dir }, defaultDenBaseUrl: '', defaultRequireSignin: false, forceRequireSignin: false });
   const workspaces = ['source', 'game', 'hidden'].map(id => ({ id, workspaceType: 'local', path: path.join(dir, id), hidden: id !== 'source' }));
   await store.writeWorkspaceState({ selectedId: 'source', watchedId: 'source', workspaces });
   const games = ['game', 'new'].map(id => ({ id, path: path.join(dir, id), workspaceType: 'local', projectType: 'game', gameProjectId: `card-${id}` }));

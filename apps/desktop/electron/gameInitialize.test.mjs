@@ -39,7 +39,9 @@ test('自动初始化，跨实例并发只创建一次，返回绑定后的修�
   assert.equal(b.workspaceId, ws.id);
   assert.deepEqual(published[0], { workspaceId: ws.id, root, gameProjectId: a.id });
   const store = await createProjectStore(root);
-  const { projects } = await store({ kind: 'list' });
+  const listed = await store({ kind: 'list' });
+  assert.ok('projects' in listed);
+  const { projects } = listed;
   assert.equal(projects.length, 1);
   assert.equal(projects[0].revision, b.revision);
   assert.equal(projects[0].sessionId, second.sessionId);
@@ -109,11 +111,15 @@ test('拒绝目录链接及工程内隐藏链接', async t => {
 test('拒绝多个工程、损坏卡片及冲突绑定', async t => {
   const { root, input, init, games, ws, published } = await fixture(t);
   const store = await createProjectStore(root);
-  const { project } = await store({ kind: 'create', brief: input.brief });
+  const first = await store({ kind: 'create', brief: input.brief });
+  assert.ok('project' in first);
+  const { project } = first;
   ws.gameProjectId = 'wrong';
   await assert.rejects(init()(input), /冲突/);
   ws.gameProjectId = project.id;
-  const { project: other } = await store({ kind: 'create', brief: '第二个' });
+  const second = await store({ kind: 'create', brief: '第二个' });
+  assert.ok('project' in second);
+  const { project: other } = second;
   await assert.rejects(init()(input), /唯一/);
   await rm(path.join(games, other.id), { recursive: true });
   const file = path.join(games, project.id, 'game.json');

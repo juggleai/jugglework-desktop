@@ -446,7 +446,7 @@ describe("observation tools", () => {
         { directory: root, worktree: "/", sessionId: SESSION },
       ));
       expect(seen[0].auth).toBe("Bearer secret-token");
-      expect(seen[0].body).toMatchObject({ root: resolve(root), action: "playtest", input: { projectId: project.id } });
+      expect(seen[0].body).toMatchObject({ root: await realpath(root), action: "playtest", input: { projectId: project.id } });
       expect(seen[0].body.input.actions).toEqual([{ type: "wait", ms: 100 }]);
       // Pixels stay in the workshop: a tool result carries labels and paths only.
       expect(played.screenshots).toEqual([{ label: "start", size: { width: 1280, height: 720 } }]);

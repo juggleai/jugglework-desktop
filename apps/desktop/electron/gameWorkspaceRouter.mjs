@@ -23,14 +23,14 @@ export async function indexedGames(userData) {
 
 // The renderer can choose a project ID, never a workspace path. Keep the directory
 // index outside the game trees so editing a game cannot grant access to another root.
-export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot, chooseDirectory, templateCache = () => null }) {
+export function createGameWorkspaceRouter({ runtime, ensure, publish = undefined, indexRoot, chooseDirectory, templateCache = () => null }) {
   let current;
   function check(ctx) {
     if (!ctx || ctx !== current) throw new Error('游戏工坊已切换');
   }
   async function open(source, home, lease, direct) {
     const file = direct?.file ?? path.join(indexRoot(), createHash('sha256').update(source).digest('hex') + '.json');
-    const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [] };
+    const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [], direct: undefined };
     if (direct) {
       if (await realpath(direct.path) !== direct.path) throw new Error('游戏目录已变更');
       check(ctx);
