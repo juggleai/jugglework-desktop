@@ -181,7 +181,7 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]"');
     expect(sessionPage).toContain('<SessionReadiness ');
     expect(sessionHeading).toContain('inline-flex size-2.5 shrink-0 rounded-full windows:max-md:hidden');
-    expect(sessionPage).toContain('sm:block windows:max-md:hidden" aria-hidden="true"');
+    expect(sessionPage).toContain('sm:block mac:hidden windows:max-md:hidden" aria-hidden="true"');
     expect(sessionPage).toContain('className="windows:max-md:size-8 windows:max-md:px-0 mac:titlebar-no-drag"');
     expect(sessionPage).toContain('<span className="windows:max-md:hidden">{t("den.signin_button")}</span>');
     expect(sessionPage).toContain('aria-label={t("den.signin_title")}');
@@ -207,6 +207,11 @@ describe("desktop session shell layout", () => {
       expect(rule).toContain("@media (width < 48rem)");
       expect(rule).toContain(declarations[candidate.slice("windows:max-md:".length)]!);
     }
+  });
+
+  test("hides the session toolbar divider on macOS", async () => {
+    const css = await compilePlatformClasses(["mac:hidden"]);
+    expect(css).toMatch(/\.mac\\:hidden\s*\{\s*html\.jugglework-electron\.jugglework-platform-mac &\s*\{\s*display: none;/);
   });
 
   test("keeps Windows workspace actions below the caption, outside the scrolling panels", () => {
