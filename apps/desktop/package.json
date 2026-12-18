@@ -1,7 +1,7 @@
 {
   "name": "@jugglework/desktop",
   "private": true,
-  "version": "1.2.46",
+  "version": "1.2.47",
   "description": "JuggleWork desktop shell",
   "author": {
     "name": "JuggleWork",
