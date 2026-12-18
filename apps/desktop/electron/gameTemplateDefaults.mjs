@@ -21,6 +21,8 @@ export function configuredTemplates(root, env = process.env) {
   if (url === '' || raw === '' || Boolean(url) !== Boolean(raw)) return null
   const sources = url ? [[url, 'MCowBQYDK2VwAyEA' + raw]] : defaultSources
   const libraryUrl = url ? null : new URL(env.JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL || defaultLibraryUrl)
+  // Filter only the built-in library after signature verification; keep signed bytes intact.
+  const excludedTemplateId = !url && libraryUrl.href === defaultLibraryUrl ? 'arkanoid-blocks' : undefined
   const loopback = ['localhost','127.0.0.1','[::1]'].includes(libraryUrl?.hostname)
   if (!url && (libraryUrl.username || libraryUrl.password || libraryUrl.hash ||
     !(libraryUrl.protocol === 'https:' || (loopback && libraryUrl.protocol === 'http:')))) throw Error('Invalid game library URL')
@@ -47,7 +49,7 @@ export function configuredTemplates(root, env = process.env) {
       if (!envelope && i === 6 && libraryUrl.href === defaultLibraryUrl) return downloadTemplateData(new URL(`${baseUrl}/catalog`), 8 * 1024 ** 2)
       return envelope
     }
-    return createGameTemplateCache({baseUrl,publicKey,loadCatalog,coverPins:url ? undefined : coverPins,cacheDir:path.join(root,'game-template-cache',scope), maxCacheBytes: Math.floor(512 * 1024 ** 2 / sources.length)})
+    return createGameTemplateCache({baseUrl,publicKey,loadCatalog,excludedTemplateId,coverPins:url ? undefined : coverPins,cacheDir:path.join(root,'game-template-cache',scope), maxCacheBytes: Math.floor(512 * 1024 ** 2 / sources.length)})
   })
   if (caches.length === 1) return caches[0]
   let routes = new Map()

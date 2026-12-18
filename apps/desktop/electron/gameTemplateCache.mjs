@@ -159,8 +159,8 @@ async function statFile(file) {
 
 // The main process owns one instance per private cache directory. Serialize
 // reservations and atomic replacements, not network transfers.
-/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>}} options */
-export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog }) {
+/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>, excludedTemplateId?: string}} options */
+export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog, excludedTemplateId }) {
   function readCatalog(raw) {
     const catalog = signedCatalog(raw, key);
     for (const entry of catalog.entries.values()) {
@@ -319,6 +319,7 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
 
   async function get(id, version, cover) {
     check(text(id) && text(version), "Expected template id and version");
+    check(id !== excludedTemplateId, "Unknown template version");
     if (!current || (refreshing && !cover)) await update();
     const entry = lookup(id, version, cover);
     const hash = cover ? entry.coverSha256 : entry.sha256;
@@ -343,7 +344,7 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
       else await update();
       if (!current) return [];
       const { entries, revoked } = current;
-      const list = [...entries.values()].filter(entry => !revoked.has(entry.sha256)).map(entry => ({ ...entry }));
+      const list = [...entries.values()].filter(entry => entry.id !== excludedTemplateId && !revoked.has(entry.sha256)).map(entry => ({ ...entry }));
       // Only inspect cached packs, without downloading or touching their LRU timestamps.
       const names = new Set(await readdir(root));
       for (const entry of list) {

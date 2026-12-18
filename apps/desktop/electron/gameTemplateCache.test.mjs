@@ -1,18 +1,81 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { crc32 } from "node:zlib";
 import { createGameTemplateCache } from "./gameTemplateCache.mjs";
+import { configuredTemplates, defaultLibraryUrl, defaultSources } from "./gameTemplateDefaults.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const hash = data => createHash("sha256").update(data).digest("hex");
 /** @type {[string, string, number?][]} */
 const baseFiles = [["game.json", '{"entry":"index.html"}'], ["index.html", "hello"]];
+
+test("built-in library excludes one ID across signed aggregate, CDN fallback and offline restore", async t => {
+  const s = await fixture(t);
+  const der = publicKey.export({ type: "spki", format: "der" });
+  const keys = defaultSources.map(source => source[1]);
+  defaultSources.forEach(source => { source[1] = der.toString("base64"); });
+  t.after(() => defaultSources.forEach((source, i) => { source[1] = keys[i]; }));
+  const blocked = { ...s.entry, id: "arkanoid-blocks" };
+  const retained = defaultSources.map((_, i) => ({ ...s.entry, id: `retained-${i + 1}` }));
+  const catalogs = retained.map(entry => {
+    const payload = Buffer.from(JSON.stringify({ ...s.catalog, templates: [entry, blocked] }));
+    return { payload: payload.toString("base64"), signature: sign(null, payload, privateKey).toString("base64") };
+  });
+  const customLibrary = "https://custom.example/library";
+  const customSource = "https://custom.example/source";
+  const fallback = `${defaultSources[6][0]}/catalog`;
+  const requests = [];
+  let offline = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    const address = String(url);
+    requests.push(address);
+    if (offline) throw new TypeError("offline");
+    if (address === defaultLibraryUrl || address === customLibrary) {
+      const batches = address === defaultLibraryUrl ? catalogs.slice(0, 6) : catalogs;
+      return Response.json({ schemaVersion: 1, sources: batches.map((catalog, i) => ({ id: `batch${i + 1}`, catalog })) });
+    }
+    if (address === fallback) return Response.json(catalogs[6]);
+    if (address === `${customSource}/catalog`) return Response.json(catalogs[0]);
+    if (address.endsWith(`/packs/${s.entry.sha256}.zip`)) return new Response(s.pack);
+    if (address.endsWith(`/covers/${s.entry.coverSha256}.webp`)) return new Response(s.cover);
+    throw new Error(`Unexpected request: ${address}`);
+  });
+  const cache = configuredTemplates(s.cacheDir, {});
+  assert.throws(() => cache.resolve(blocked.id, "1"), /未找到/);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await cache.catalog(), retained);
+  assert.deepEqual(requests, [defaultLibraryUrl, fallback]);
+  assert.throws(() => cache.resolve(blocked.id, "1"), /未找到/);
+  assert.throws(() => cache.cover(blocked.id, "1"), /未找到/);
+  assert.deepEqual(requests, [defaultLibraryUrl, fallback]);
+  assert.equal((await cache.resolve(retained[6].id, "1")).entry.id, retained[6].id);
+  assert.match(await cache.cover(retained[0].id, "1"), /^data:image\/webp;base64,/);
+  const scope = hash(Buffer.concat([Buffer.from(defaultSources[6][0]), der.subarray(-32)]));
+  assert.deepEqual(JSON.parse(await readFile(path.join(s.cacheDir, "game-template-cache", scope, "catalog.json"), "utf8")), catalogs[6]);
+
+  offline = true;
+  const restored = configuredTemplates(s.cacheDir, {});
+  const before = requests.length;
+  assert.deepEqual((await restored.catalog(true)).map(entry => entry.id), retained.map(entry => entry.id));
+  assert.throws(() => restored.resolve(blocked.id, "1"), /未找到/);
+  assert.throws(() => restored.cover(blocked.id, "1"), /未找到/);
+  assert.equal(requests.length, before);
+  assert.deepEqual((await restored.catalog()).map(entry => entry.id), retained.map(entry => entry.id));
+
+  offline = false;
+  const customAggregate = configuredTemplates(s.cacheDir, { JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL: customLibrary });
+  assert.ok((await customAggregate.catalog()).some(entry => entry.id === blocked.id));
+  const customDirect = configuredTemplates(s.cacheDir, {
+    JUGGLEWORK_GAME_TEMPLATE_URL: customSource, JUGGLEWORK_GAME_TEMPLATE_PUBLIC_KEY: der.subarray(-32).toString("base64"),
+  });
+  assert.equal((await customDirect.resolve(blocked.id, "1")).entry.id, blocked.id);
+});
 
 /** @param {[string, string, number?][]} [files] */
 function zip(files = [...baseFiles, ["assets/", ""], ["assets/球.js", "ok"]]) {

@@ -11,3 +11,7 @@
 - The continuation preflight test now exercises verification-only and write modes separately, including refusal to promote `1.2.47`. The workflow and its exact `1.2.46` write restriction are unchanged.
 - Repair baseline source checks and JuggleGame tests without changing distribution scope. Reject drive-qualified project paths on every host and preserve the initializer's non-destructive legacy-directory check.
 - Existing signed artifacts belong to the earlier source commit. Rebuild and rerun the package trust and acceptance gates from the follow-up commit before using any candidate artifacts.
+
+## Default game template scope
+
+- Exclude only `arkanoid-blocks` from the built-in cloud library, including aggregate results, its pinned CDN fallback, restored catalogs, and direct pack and cover resolution. Keep the remaining templates, original signed envelopes, custom endpoints and existing projects unchanged. The desktop resource bundle still includes no preinstalled templates.
