@@ -77,6 +77,65 @@ mock.module("../src/react-app/shell/session-memory", () => ({
 }));
 
 const { WorkspaceAppRoute } = await import("../src/react-app/shell/workspace-app-route");
+const { useDesktopPluginCatalog } = await import("../src/react-app/shell/desktop-plugin-catalog");
+
+for (const [id, path, surface] of [
+  ["code-review", "reviews/review-1", { "data-testid": "workspace-reviews-surface" }],
+  ["toon-factory", "toon-factory", { "data-toon-factory-workspace-id": "workspace-1" }],
+  ["jugglegame", "jugglegame", { "data-game-workspace-id": "workspace-1" }],
+] as const) {
+  test(`development ${id} deep link waits for the catalog and closes after uninstall`, async () => {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    let installedVersion: string | null = "1.0.0";
+    const initialRead = Promise.withResolvers<void>();
+    const bridge = {
+      desktopPluginDevelopment: true as const,
+      desktopPluginCatalog: async () => {
+        await initialRead.promise;
+        return { configured: true, entries: [{ id, name: id, version: "2.0.0", installedVersion }] };
+      },
+    };
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { __JUGGLEWORK_ELECTRON__: bridge }) });
+    const target = `/workspace/workspace-1/${path}`;
+    let pathname = "";
+    let refresh: (() => Promise<void>) | undefined;
+    let navigate: ReturnType<typeof useNavigate>;
+    function Navigation() {
+      pathname = useLocation().pathname;
+      navigate = useNavigate();
+      refresh = useDesktopPluginCatalog(bridge).refresh;
+      return <WorkspaceAppRoute />;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    try {
+      await act(async () => { renderer = TestRenderer.create(<MemoryRouter initialEntries={[target]}><Navigation /></MemoryRouter>); });
+      expect(pathname).toBe(target);
+      expect(renderer.root.findAllByProps(surface)).toHaveLength(0);
+      const session = renderer.root.findByType("input");
+      await act(async () => { initialRead.resolve(); });
+      expect(pathname).toBe(target);
+      expect(renderer.root.findAllByProps(surface)).toHaveLength(1);
+      if (id === "code-review") {
+        expect(latestReviewProps).toBeNull();
+        expect(renderer.root.findAllByProps({ "data-testid": "downloaded-review-workbench" })).toHaveLength(1);
+        expect(renderer.root.findByProps({ role: "alert" }).props.children).toContain("does not support the downloaded Code Review");
+      }
+      installedVersion = null;
+      await act(async () => { await refresh!(); });
+      expect(pathname).toBe("/workspace/workspace-1/session/session-1");
+      expect(renderer.root.findAllByProps(surface)).toHaveLength(0);
+      expect(renderer.root.findByType("input")).toBe(session);
+      await act(async () => { navigate!(target); });
+      expect(pathname).toBe("/workspace/workspace-1/session/session-1");
+      expect(renderer.root.findAllByProps(surface)).toHaveLength(0);
+    } finally {
+      if (renderer) await act(async () => { renderer.unmount(); });
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
+  });
+}
 
 test("retains the session and draft while only the list is revealed over every dedicated app", async () => {
   mounts = 0;

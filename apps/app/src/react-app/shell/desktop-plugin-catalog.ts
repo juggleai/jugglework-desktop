@@ -1,0 +1,93 @@
+import { useEffect, useSyncExternalStore } from "react";
+
+import type { DesktopPluginCatalog } from "@/app/lib/desktop";
+
+const pluginIds = {
+  reviews: "code-review",
+  "toon-factory": "toon-factory",
+  jugglegame: "jugglegame",
+} as const;
+
+export type DesktopPluginView = keyof typeof pluginIds;
+
+export function isDesktopPluginView(view: string): view is DesktopPluginView {
+  return Object.hasOwn(pluginIds, view);
+}
+
+type CatalogSnapshot = { catalog: DesktopPluginCatalog | null; status: "initial" | "ready" | "failed" };
+type CatalogBridge = { desktopPluginCatalog(): Promise<DesktopPluginCatalog> };
+const initial: CatalogSnapshot = { catalog: null, status: "initial" };
+const readInitial = () => initial;
+const noopSubscribe = () => () => {};
+
+export function readDesktopPluginBridge() {
+  return typeof window === "undefined" ? undefined : window.__JUGGLEWORK_ELECTRON__;
+}
+
+function createCatalogStore(bridge: CatalogBridge) {
+  let snapshot = initial;
+  let pending: Promise<void> | undefined;
+  const listeners = new Set<() => void>();
+  const publish = (next: CatalogSnapshot) => {
+    snapshot = next;
+    listeners.forEach(listener => listener());
+  };
+
+  function refresh() {
+    // A post-mutation refresh supersedes any read that started before the mutation.
+    const request = Promise.resolve().then(() => bridge.desktopPluginCatalog()).then(catalog => {
+      if (pending === request) publish({ catalog, status: "ready" });
+    }, () => {
+      if (pending === request) publish({ ...snapshot, status: "failed" });
+    }).finally(() => {
+      if (pending === request) pending = undefined;
+    });
+    pending = request;
+    return request;
+  }
+
+  return {
+    refresh,
+    ensureLoaded: () => {
+      if (snapshot.status !== "ready" && !snapshot.catalog && !pending) void refresh();
+    },
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+const stores = new WeakMap<CatalogBridge, ReturnType<typeof createCatalogStore>>();
+
+function getStore(bridge: CatalogBridge) {
+  let store = stores.get(bridge);
+  if (!store) {
+    store = createCatalogStore(bridge);
+    stores.set(bridge, store);
+  }
+  return store;
+}
+
+export function useDesktopPluginCatalog(bridge: ReturnType<typeof readDesktopPluginBridge>) {
+  const store = typeof bridge?.desktopPluginCatalog === "function" ? getStore(bridge as CatalogBridge) : undefined;
+  const snapshot = useSyncExternalStore(store?.subscribe ?? noopSubscribe, store?.getSnapshot ?? readInitial, readInitial);
+  useEffect(() => { store?.ensureLoaded(); }, [store]);
+  return { ...snapshot, refresh: store?.refresh };
+}
+
+export function useDesktopPluginAvailability() {
+  const bridge = readDesktopPluginBridge();
+  const development = bridge?.desktopPluginDevelopment === true;
+  const { catalog, status, refresh } = useDesktopPluginCatalog(development ? bridge : undefined);
+  return {
+    development,
+    reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
+    pending: development && refresh !== undefined && status === "initial",
+    allows: (view: DesktopPluginView) => !development || (
+      status === "ready" && catalog?.configured === true && catalog.entries.some(entry =>
+        entry.id === pluginIds[view] && Boolean(entry.installedVersion))
+    ),
+  };
+}

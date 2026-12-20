@@ -1,0 +1,65 @@
+/** @jsxImportSource react */
+import { useRef, useState } from "react";
+
+import type { DesktopPluginCatalog } from "@/app/lib/desktop";
+import { Button } from "@/components/ui/button";
+import { t } from "@/i18n";
+import { readDesktopPluginBridge, useDesktopPluginCatalog } from "@/react-app/shell/desktop-plugin-catalog";
+
+export type CatalogEntry = DesktopPluginCatalog["entries"][number];
+
+export function useDesktopPluginPackages(managementDisabled: boolean | undefined) {
+  const bridge = readDesktopPluginBridge();
+  const development = bridge?.desktopPluginDevelopment === true;
+  const canManage = managementDisabled !== undefined && typeof bridge?.desktopPluginInstall === "function" && typeof bridge?.desktopPluginUninstall === "function";
+  const { catalog, status, refresh } = useDesktopPluginCatalog(canManage ? bridge : undefined);
+  const [actionError, setError] = useState<"install_failed" | "uninstall_failed" | null>(null);
+  const [operation, setOperation] = useState<{ action: "refresh" | "install" | "uninstall"; id?: string } | null>(null);
+  const inFlight = useRef(false);
+  const error = status === "failed" ? "catalog_failed" : actionError;
+
+  const run = async (action: "refresh" | "install" | "uninstall", entry?: CatalogEntry) => {
+    if (!bridge?.desktopPluginInstall || !bridge.desktopPluginUninstall || !refresh || inFlight.current) return;
+    if (action !== "refresh" && (!catalog?.configured || !entry || managementDisabled || status === "failed")) return;
+    inFlight.current = true;
+    setOperation({ action, id: entry?.id });
+    setError(null);
+    try {
+      if (entry && action === "install") await bridge.desktopPluginInstall(entry.id, entry.version);
+      if (entry && action === "uninstall") await bridge.desktopPluginUninstall(entry.id);
+      await refresh();
+    } catch {
+      setError(action === "install" ? "install_failed" : "uninstall_failed");
+      // A failed IPC can still have changed installation state before returning.
+      if (development) await refresh();
+    } finally {
+      inFlight.current = false;
+      setOperation(null);
+    }
+  };
+
+  return {
+    development, entries: catalog?.configured ? catalog.entries : [],
+    visible: Boolean(refresh && (development || catalog?.configured)),
+    error: error ? t(`desktop_plugins.${error}`) : null,
+    operation, disabled: Boolean(managementDisabled || operation || status === "failed"), run,
+  };
+}
+
+export function DesktopPluginPackageNotice({ packages, managementDisabled }: {
+  packages: ReturnType<typeof useDesktopPluginPackages>;
+  managementDisabled?: boolean;
+}) {
+  if (!packages.visible || (!packages.error && !managementDisabled)) return null;
+  return (
+    <div className="space-y-2 text-xs text-dls-secondary">
+      {managementDisabled ? <p>{t("desktop_plugins.management_disabled")}</p> : null}
+      {packages.error ? <div className="flex items-center gap-2">
+        <p role="alert" className="text-destructive">{packages.error}</p>
+        <Button size="sm" variant="outline" disabled={Boolean(packages.operation)} onClick={() => void packages.run("refresh")}>
+          {t("common.refresh")}
+        </Button>
+      </div> : null}
+    </div>
+  );
+}

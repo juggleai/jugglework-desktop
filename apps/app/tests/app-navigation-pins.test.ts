@@ -4,8 +4,10 @@ import {
   APP_NAVIGATION_PINS_STORAGE_KEY,
   appNavigationPinsChangedEvent,
   parsePinnedAppNavigationItems,
+  readDesktopPluginNavigationUnpins,
   readPinnedAppNavigationItems,
   setAppNavigationItemPinned,
+  setDesktopPluginNavigationPinned,
 } from "../src/react-app/shell/app-navigation-pins";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -102,5 +104,27 @@ describe("app navigation pins", () => {
     expect(setAppNavigationItemPinned("tasks", false)).toEqual([]);
     expect(readPinnedAppNavigationItems()).toEqual([]);
     expect(events.at(-1)).toEqual({ type: appNavigationPinsChangedEvent, detail: [] });
+  });
+
+  test("remembers explicit dev unpins separately from packaged navigation preferences", () => {
+    const host = Object.assign(new EventTarget(), {
+      __JUGGLEWORK_ELECTRON__: { desktopPluginDevelopment: true },
+      localStorage: memoryStorage(),
+    });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+    let updates = 0;
+    host.addEventListener(appNavigationPinsChangedEvent, () => { updates++; });
+
+    setAppNavigationItemPinned("reviews", true);
+    setDesktopPluginNavigationPinned("reviews", false);
+    expect(readDesktopPluginNavigationUnpins()).toEqual(["reviews"]);
+    expect(readPinnedAppNavigationItems()).toEqual(["reviews"]);
+    host.__JUGGLEWORK_ELECTRON__.desktopPluginDevelopment = false;
+    expect(readDesktopPluginNavigationUnpins()).toEqual([]);
+    host.__JUGGLEWORK_ELECTRON__.desktopPluginDevelopment = true;
+    expect(readDesktopPluginNavigationUnpins()).toEqual(["reviews"]);
+    setDesktopPluginNavigationPinned("reviews", true);
+    expect(readDesktopPluginNavigationUnpins()).toEqual([]);
+    expect(updates).toBe(3);
   });
 });

@@ -1,0 +1,122 @@
+/** @jsxImportSource react */
+import { afterEach, expect, mock, test } from "bun:test";
+import TestRenderer, { act } from "react-test-renderer";
+
+import { setLocale } from "../src/i18n";
+import { DesktopPluginPackageNotice, useDesktopPluginPackages } from "../src/react-app/domains/settings/pages/desktop-plugin-packages-section";
+import { useDesktopPluginAvailability } from "../src/react-app/shell/desktop-plugin-catalog";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+let view: TestRenderer.ReactTestRenderer | undefined;
+
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+});
+
+function AvailabilityProbe() {
+  const plugins = useDesktopPluginAvailability();
+  return <output data-reviews={plugins.allows("reviews")} data-toon={plugins.allows("toon-factory")} data-game={plugins.allows("jugglegame")} />;
+}
+
+async function renderSection(bridge: unknown, managementDisabled = false, probe = false) {
+  setLocale("en");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { __JUGGLEWORK_ELECTRON__: bridge } });
+  await act(async () => {
+    view = TestRenderer.create(<><PackageActionsProbe managementDisabled={managementDisabled} />{probe ? <AvailabilityProbe /> : null}</>);
+  });
+  return view!;
+}
+
+function PackageActionsProbe({ managementDisabled }: { managementDisabled: boolean }) {
+  const packages = useDesktopPluginPackages(managementDisabled);
+  if (!packages.visible) return null;
+  return <>
+    <DesktopPluginPackageNotice packages={packages} managementDisabled={managementDisabled} />
+    {packages.entries.map(entry => <button key={entry.id} disabled={packages.disabled}
+      onClick={() => packages.run(entry.installedVersion ? "uninstall" : "install", entry)}>
+      {entry.installedVersion ? "Remove" : "Add"}
+    </button>)}
+  </>;
+}
+
+function button(label: string) {
+  return view!.root.findAllByType("button").find((node) => node.props.children === label);
+}
+
+function fixture(configured = true, id = "example") {
+  let installedVersion: string | null = null;
+  return {
+    desktopPluginCatalog: mock(async () => ({
+      configured,
+      entries: [{ id, name: "Example", version: "2.0.0", installedVersion }],
+    })),
+    desktopPluginInstall: mock(async (_id: string, version: string) => { installedVersion = version; }),
+    desktopPluginUninstall: mock(async (_id: string) => { installedVersion = null; }),
+  };
+}
+
+test("older preload and unconfigured catalog both leave the section hidden", async () => {
+  expect((await renderSection({})).toJSON()).toBeNull();
+  await act(async () => view!.unmount());
+  expect((await renderSection(fixture(false))).toJSON()).toBeNull();
+});
+
+test("read-only policy shows the catalog but blocks a preview install", async () => {
+  const bridge = fixture();
+  await renderSection(bridge, true);
+  expect(button("Add")!.props.disabled).toBe(true);
+  await act(async () => button("Add")!.props.onClick());
+  expect(bridge.desktopPluginInstall).not.toHaveBeenCalled();
+});
+
+test("installs and uninstalls the preview by catalog identity and refreshes after each change", async () => {
+  const bridge = fixture();
+  await renderSection(bridge);
+  await act(async () => button("Add")!.props.onClick());
+  expect(bridge.desktopPluginInstall).toHaveBeenCalledWith("example", "2.0.0");
+  expect(button("Add")).toBeUndefined();
+  await act(async () => button("Remove")!.props.onClick());
+  expect(bridge.desktopPluginUninstall).toHaveBeenCalledWith("example");
+  expect(button("Remove")).toBeUndefined();
+  expect(button("Add")).toBeDefined();
+  expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(3);
+});
+
+test("development management shares its catalog with entrypoints", async () => {
+  const bridge = { ...fixture(true, "code-review"), desktopPluginDevelopment: true };
+  await renderSection(bridge, false, true);
+  const availability = () => view!.root.findByType("output").props;
+  expect(availability()).toEqual({ "data-reviews": false, "data-toon": false, "data-game": false });
+  expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(1);
+  await act(async () => button("Add")!.props.onClick());
+  expect(availability()).toEqual({ "data-reviews": true, "data-toon": false, "data-game": false });
+  await act(async () => button("Remove")!.props.onClick());
+  expect(availability()["data-reviews"]).toBe(false);
+  expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(3);
+});
+
+test("without the dev preload flag, preview catalog state does not gate entrypoints", async () => {
+  await renderSection(fixture(true, "code-review"), false, true);
+  expect(view!.root.findByType("output").props).toEqual({ "data-reviews": true, "data-toon": true, "data-game": true });
+  expect(button("Add")).toBeDefined();
+});
+
+test("a failed development catalog read keeps entrypoints hidden and can be retried from the catalog", async () => {
+  const bridge = { ...fixture(), desktopPluginDevelopment: true };
+  bridge.desktopPluginCatalog.mockImplementationOnce(async () => { throw new Error("Unavailable"); });
+  bridge.desktopPluginCatalog.mockImplementationOnce(async () => ({
+    configured: true,
+    entries: [{ id: "toon-factory", name: "Toon Factory", version: "2.0.0", installedVersion: "1.0.0" }],
+  }));
+  await renderSection(bridge, false, true);
+  expect(view!.root.findByType("output").props["data-toon"]).toBe(false);
+  expect(view!.root.findByProps({ role: "alert" }).props.children).toContain("Could not refresh");
+  await act(async () => button("Refresh")!.props.onClick());
+  expect(view!.root.findByType("output").props["data-toon"]).toBe(true);
+  expect(view!.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+});

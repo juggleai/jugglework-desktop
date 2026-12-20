@@ -115,7 +115,7 @@ export async function installBundledSkillCollection(sourceCollectionDir, globalS
   const unchanged = [];
   const conflicts = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || options.exclude?.includes(entry.name)) continue;
     const source = path.join(sourceCollectionDir, entry.name);
     try {
       await stat(path.join(source, "SKILL.md"));

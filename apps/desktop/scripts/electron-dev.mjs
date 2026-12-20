@@ -200,7 +200,6 @@ async function stopAll(exitCode = 0) {
 process.once("SIGINT", () => void stopAll(0));
 process.once("SIGTERM", () => void stopAll(143));
 
-runSync(nodeCmd, [resolve(__dirname, "buildJuggleGame.mjs")], { cwd: desktopRoot });
 
 if (process.env.JUGGLEWORK_ELECTRON_SKIP_SHARED_PREPARE !== "1") {
   runSync(nodeCmd, [resolve(__dirname, "prepare-sidecar.mjs"), "--force", "--outdir", electronSidecarDir], { cwd: desktopRoot });
@@ -259,6 +258,7 @@ if (!viteReady) {
     env: {
       ...process.env,
       PORT: String(devPort),
+      VITE_DEN_BASE_URL: process.env.VITE_DEN_BASE_URL ?? "https://work.jugglework.cn",
       JUGGLEWORK_DEV_MODE: process.env.JUGGLEWORK_DEV_MODE ?? "1",
       JUGGLEWORK_DATA_DIR: process.env.JUGGLEWORK_DATA_DIR ?? defaultDevDataDir,
     },

@@ -10,12 +10,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import electron from "electron";
 import { createToonFactoryRuntime } from "../electron/toonFactoryRuntime.mjs";
+import { createToonFactoryPluginFixture } from "./toonFactoryPluginFixture.mjs";
 
 const { app, BrowserWindow } = electron;
 // Keep default shutdown from skipping async cleanup and masking failures as exit 0.
 app.on("window-all-closed", () => {});
 const execute = promisify(execFile);
-const smokeTimeoutMs = 120_000;
+const pluginLifecycle = process.argv.includes("--plugin-lifecycle");
+const smokeTimeoutMs = pluginLifecycle ? 220_000 : 120_000;
 
 async function withTimeout(promise, label, timeoutMs = 20_000) {
   let timer;
@@ -61,9 +63,7 @@ async function pageJson(view, source) {
 
 async function run() {
   const temporary = await mkdtemp(path.join(tmpdir(), "toonflow-electron-"));
-  const moduleRoot = fileURLToPath(new URL("../resources/toonFactoryV2", import.meta.url));
-  const sidecarEntry = path.join(moduleRoot, "server", "jugglework.js");
-  const originalSidecars = new Set(await sidecarPids(sidecarEntry));
+  const bundledRoot = fileURLToPath(new URL("../resources/toonFactoryV2", import.meta.url));
   let host;
   let window;
   let runtime;
@@ -79,6 +79,11 @@ async function run() {
 
   try {
     app.setPath("userData", temporary);
+    const plugin = pluginLifecycle ? await createToonFactoryPluginFixture(temporary, bundledRoot) : null;
+    await plugin?.publish("1.0.0");
+    const moduleRoot = plugin ? await plugin.install("1.0.0") : bundledRoot;
+    const sidecarEntry = path.join(moduleRoot, "server", "jugglework.js");
+    const originalSidecars = new Set(await sidecarPids(sidecarEntry));
     const selectedDirectory = path.join(temporary, "selected-project");
     const secondDirectory = path.join(temporary, "second-project");
     await mkdir(selectedDirectory);
@@ -100,13 +105,14 @@ async function run() {
     host.listen(0, "127.0.0.1");
     await withTimeout(once(host, "listening"), "fake managed server startup");
     window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    runtime = createToonFactoryRuntime({
+    const createRuntime = moduleRoot => createToonFactoryRuntime({
       app,
       getWindow: () => window,
       getAccess: () => ({ baseUrl: `http://127.0.0.1:${host.address().port}`, clientToken: "smoke-only-host-token" }),
       moduleRoot,
       dependencies: { dialog: { showOpenDialog: async () => { directoryPickerCalls += 1; return { filePaths: [directorySelections.shift()] }; } } },
     });
+    runtime = createRuntime(moduleRoot);
 
     assert.deepEqual(runtime.state(), { running: false, workspaceId: null, error: null });
     const [first, second] = await withTimeout(Promise.all([runtime.open("workspace-a"), runtime.open("workspace-a")]), "workspace A startup", 60_000);
@@ -318,6 +324,29 @@ async function run() {
     assert.equal(window.contentView.children.length, 0);
     await assert.rejects(fetch(`${finalOrigin}/health`));
     await waitFor(async () => (await sidecarPids(sidecarEntry)).every((pid) => originalSidecars.has(pid)), "all smoke Bun sidecars to exit");
+
+    if (plugin) {
+      const originalCanvas = await readFile(path.join(selectedDirectory, "画布1.json"));
+      await plugin.publish("1.1.0", { invalidSignature: true });
+      await assert.rejects(plugin.install("1.1.0"), /signature/);
+      assert.equal((await plugin.resolve()).directory, moduleRoot);
+      await plugin.publish("1.1.0");
+      const updated = await plugin.install("1.1.0");
+      assert.notEqual(updated, moduleRoot);
+      await assert.rejects(readFile(sidecarEntry), { code: "ENOENT" });
+      runtime = createRuntime(updated);
+      assert.equal((await withTimeout(runtime.open("workspace-a"), "upgraded plugin startup", 60_000)).running, true);
+      assert.equal((await runtime.openProject(await realpath(selectedDirectory))).currentDirectory, await realpath(selectedDirectory));
+      const updatedView = window.contentView.children[0].children[0];
+      await waitFor(() => pageJson(updatedView, `document.querySelector('.canvasTrigger span')?.textContent === '画布1'`), "upgraded plugin project render");
+      await withTimeout(runtime.dispose(), "upgraded plugin disposal");
+      const updatedEntry = path.join(updated, "server", "jugglework.js");
+      await waitFor(async () => (await sidecarPids(updatedEntry)).length === 0, "upgraded Bun sidecar exit");
+      await plugin.uninstall();
+      await assert.rejects(readFile(updatedEntry), { code: "ENOENT" });
+      assert.deepEqual(await readFile(path.join(selectedDirectory, "画布1.json")), originalCanvas);
+      console.log("PASS: signed local Toon Factory plugin install, launch, failed update preservation, upgrade, and uninstall");
+    }
 
     console.log("PASS: real Electron/WebContentsView and Bun sidecar, directory grants, FFmpeg denial, managed home, secret-free catalog, workspace isolation, clean child shutdown");
   } catch (error) {

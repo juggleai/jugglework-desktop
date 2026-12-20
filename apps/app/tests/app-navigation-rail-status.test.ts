@@ -45,7 +45,7 @@ describe("Code Review navigation", () => {
     expect(source).toContain('data-testid="app-rail-more"');
     expect(source).toContain('data-testid="app-navigation-more-reviews"');
     expect(source).toContain('data-testid="app-navigation-pin-reviews"');
-    expect(source).toContain("setAppNavigationItemPinned(\"reviews\", !reviewsPinned)");
+    expect(source).toContain('togglePluginPin("reviews", reviewsPinned)');
     expect(source).toContain("props.onOpenReviews()");
   });
 
@@ -172,7 +172,7 @@ describe("Toon Factory navigation", () => {
     expect(railSource).toContain('data-testid="app-navigation-pin-toon-factory"');
     expect(railSource).toContain('testId="app-rail-pinned-toon-factory"');
     expect(railSource).toContain('appPreviewTarget={toonFactoryActive ? "toon-factory" : undefined}');
-    expect(railSource).toContain('setAppNavigationItemPinned("toon-factory", !toonFactoryPinned)');
+    expect(railSource).toContain('togglePluginPin("toon-factory", toonFactoryPinned)');
   });
 
   test("opens and activates only the current encoded workspace route", () => {

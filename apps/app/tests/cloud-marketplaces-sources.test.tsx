@@ -128,6 +128,56 @@ async function render(next: Partial<CloudMarketplacesViewProps> = {}) {
   });
 }
 const text = () => JSON.stringify(renderer!.toJSON());
+
+test("only the development catalog manages Game Workshop in desktop development mode", async () => {
+  const builtInEntries = [...props.builtInEntries!, { id: "jugglegame", name: "JuggleGame", oauth: false }];
+  await render({ builtInEntries, desktopPluginManagementDisabled: false });
+  expect(text()).toContain('"JuggleGame"');
+
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: true,
+    desktopPluginInstall: async () => {},
+    desktopPluginUninstall: async () => {},
+    desktopPluginCatalog: async () => ({ configured: true, entries: [
+      { id: "jugglegame", name: "游戏工坊 / Game Workshop", version: "0.0.0-dev", installedVersion: null },
+    ] }),
+  } });
+  await render();
+  expect(text()).toContain(t("navigation.jugglegame"));
+  expect(text()).not.toContain('"JuggleGame"');
+  expect(text()).toContain("Public built-in");
+});
+
+test("downloadable desktop plugins share the Computer Use cards and detail workflow", async () => {
+  const entries = ["code-review", "toon-factory", "jugglegame"].map(id => ({
+    id, name: id, version: "1.0.0", installedVersion: null as string | null,
+  }));
+  const install = mock(async (id: string, version: string) => { entries.find(entry => entry.id === id)!.installedVersion = version; });
+  const uninstall = mock(async (id: string) => { entries.find(entry => entry.id === id)!.installedVersion = null; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: true,
+    desktopPluginCatalog: async () => ({ configured: true, entries: entries.map(entry => ({ ...entry })) }),
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
+  } });
+  await render({ desktopPluginManagementDisabled: false, plainCards: true, uniformCardHeight: true,
+    builtInEntries: [{ id: "computer-use", name: "Computer Use", description: "Computer Use", oauth: false }] });
+  const cards = () => renderer!.root.findAllByType(ExtensionCard);
+  const actions = (label: string) => renderer!.root.findAllByType("button").filter(button => button.props["aria-label"] === label || button.children.includes(label));
+  expect(cards().map(card => card.props.name)).toEqual(["Computer Use", t("desktop_plugins.code_review"), t("desktop_plugins.toon_factory"), t("navigation.jugglegame")]);
+  expect(cards().every(card => card.props.plain && card.props.statusBadge === "icon-only")).toBe(true);
+  expect(actions(t("marketplace.install_plugin"))).toHaveLength(3);
+  await act(async () => actions(t("marketplace.install_plugin"))[0].props.onClick());
+  expect(install).toHaveBeenCalledWith("code-review", "1.0.0");
+  expect(cards()[1].props.connected).toBe(true);
+  await act(async () => cards()[1].props.onClick());
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.presentation).toBe("page");
+  expect(text()).toContain(t("desktop_plugins.dev_description"));
+  await act(async () => actions(t("marketplace.uninstall_plugin"))[0].props.onClick());
+  expect(uninstall).toHaveBeenCalledWith("code-review");
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
+  expect(actions(t("marketplace.install_plugin"))).toHaveLength(1);
+});
+
 const header = () => renderer!.root.findByType(CatalogHeader);
 function deferred() {
   let resolve!: () => void;

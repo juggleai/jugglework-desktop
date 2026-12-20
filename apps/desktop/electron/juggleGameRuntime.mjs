@@ -13,6 +13,7 @@ import { composeSheet, decodePng } from "./juggleGameSheet.mjs";
 import { normalizeSimulation } from "./juggleGameSimulation.mjs";
 import { normalizeCover, coverCrop } from "./juggleGameCover.mjs";
 import { observationAction, observationProjectId } from "./juggleGameHost.mjs";
+import { requireInstalledJuggleGameService } from "./juggleGamePlugin.mjs";
 
 const simulationTimeoutMs = 15_000;
 
@@ -73,8 +74,24 @@ async function verifyResources(root) {
   }
 }
 
-export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot }) {
+export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot, resolveInstalledService, downloadedOnly = false }) {
   let current;
+  let generation = 0;
+  const children = new Set();
+  const useDownloaded = downloadedOnly || (!app.isPackaged && process.env.JUGGLEWORK_DEV_MODE === "1");
+
+  async function resolveService() {
+    if (useDownloaded) return await requireInstalledJuggleGameService(resolveInstalledService);
+    await verifyResources(moduleRoot);
+    return path.join(moduleRoot, "service.mjs");
+  }
+
+  // A local package lifecycle caller must wait for the service to release its installed files.
+  async function drain() {
+    generation++;
+    close();
+    await Promise.all(children);
+  }
 
   function close(lease) {
     const ctx = current;
@@ -210,14 +227,16 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     const ctx = { workspaceId, lease, root: "", requests: new Map(), files: new Map(), bounds: null };
     current = ctx;
     try {
-      const root = await resolveWorkspace(workspaceId);
+      const [root, servicePath] = await Promise.all([resolveWorkspace(workspaceId), resolveService()]);
       ctx.root = root;
-      await verifyResources(moduleRoot);
       if (current !== ctx) throw unavailable();
-      const child = utilityProcess.fork(path.join(moduleRoot, "service.mjs"), [root], {
+      const child = utilityProcess.fork(servicePath, [root], {
         serviceName: "JuggleWork JuggleGame", env: {}, stdio: "ignore",
       });
       ctx.child = child;
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      children.add(exited);
+      void exited.then(() => children.delete(exited));
       // Identity, not lease: a reopened workspace reuses its lease, and a dying child from the
       // previous open must not close the context that replaced it.
       child.on("exit", () => { if (current === ctx) close(ctx.lease); });
@@ -237,7 +256,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
         } else pending.resolve(result);
       });
       return { ...(await request(ctx, { kind: "list" })), workspaceRoot: root };
-    } catch (error) { close(lease); throw error; }
+    } catch (error) { if (current === ctx) close(lease); throw error; }
   }
 
   /** Two animation frames on a fresh document: long enough for a first paint, short enough to keep. */
@@ -722,6 +741,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     const already = current && current.workspaceId === workspaceId ? current : null;
     if (already) return await observe(already.lease);
     const previous = current ? { workspaceId: current.workspaceId, lease: current.lease } : null;
+    const startedIn = generation;
     const lease = randomUUID();
     try {
       // Opening this workspace closes whatever was open, so the restore below is not optional.
@@ -730,7 +750,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
     } finally {
       if (current?.lease === lease) close();
       // A failed observation must not leave someone else's preview torn down.
-      if (previous && current?.lease !== previous.lease) {
+      if (previous && !current && generation === startedIn) {
         await open(previous.workspaceId, previous.lease).catch(() => {});
       }
     }
@@ -850,5 +870,5 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
       return { projects, project, legacyDirectory, issues, templates };
     } finally { ctx.busy = false; }
   }
-  return { open, act, close, layout, playtest, simulate, cover, runIn, forget: id => { if (current?.workspaceId === id) close(); } };
+  return { open, act, close, drain, resolveService, layout, playtest, simulate, cover, runIn, forget: id => { if (current?.workspaceId === id) close(); } };
 }

@@ -13,7 +13,7 @@ mock.module("../src/components/ui/dialog", () => ({
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
   DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
 }));
-mock.module("../src/react-app/domains/settings/cloud/cloud-session-provider", () => ({ useCloudSession: () => ({ baseUrl: "https://work.test", user: { id: "user" }, activeOrganization: { id: "org" } }) }));
+mock.module("../src/react-app/domains/settings/cloud/cloud-session-provider", () => ({ useOptionalCloudSession: () => ({ baseUrl: "https://work.test", user: { id: "user" }, activeOrganization: { id: "org" } }) }));
 mock.module("../src/react-app/kernel/model-config", () => ({ readStoredDefaultModel: () => ({ providerID: "openai", modelID: "gpt-6.1-sol" }) }));
 const { ReviewWorkflowControls } = await import("../src/react-app/domains/reviews/review-workflow-controls");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,8 +29,8 @@ let client: QueryClient;
 let view: TestRenderer.ReactTestRenderer;
 const review = { ...REVIEW_PREVIEWS[0]!, headRevision: head };
 const button = (label: string) => view.root.findAllByType("button").find((item) => item.children.includes(label))!;
-async function render(writable = true, revision = head, relationship = review.relationship, isOwnPullRequest?: boolean, usePanel = false) {
-  await act(async () => { view = TestRenderer.create(<QueryClientProvider client={client}><ReviewWorkflowControls endpoint={endpoint} review={{ ...review, headRevision: revision, relationship }} isOwnPullRequest={isOwnPullRequest} active operations={{ comment: writable, submitReview: writable }} onOpenSession={openSession} onOpenReviewPanel={usePanel ? openReviewPanel : undefined} /></QueryClientProvider>); });
+async function render(writable = true, revision = head, relationship = review.relationship, isOwnPullRequest?: boolean, usePanel = false, embeddedWorkbench = false) {
+  await act(async () => { view = TestRenderer.create(<QueryClientProvider client={client}><ReviewWorkflowControls endpoint={endpoint} review={{ ...review, headRevision: revision, relationship }} isOwnPullRequest={isOwnPullRequest} active embeddedWorkbench={embeddedWorkbench} operations={{ comment: writable, submitReview: writable }} onOpenSession={openSession} onOpenReviewPanel={usePanel ? openReviewPanel : undefined} /></QueryClientProvider>); });
   await act(async () => { await Bun.sleep(5); });
 }
 beforeEach(() => { run = null; publish.mockClear(); start.mockClear(); fix.mockClear(); openSession.mockClear(); openReviewPanel.mockClear(); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); });
@@ -64,6 +64,17 @@ test("the review panel opens and owns starting its PR-bound session", async () =
   expect(openReviewPanel).toHaveBeenCalledTimes(1);
   expect(start).not.toHaveBeenCalled();
   expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+});
+
+test("downloaded review can prepare a PR-bound conversation and open it in the host", async () => {
+  await render(true, head, review.relationship, undefined, false, true);
+  await act(async () => { button("Review with JuggleWork").props.onClick(); });
+  expect(start).not.toHaveBeenCalled();
+  const openConversation = button("Open review conversation");
+  run = { id: crypto.randomUUID(), reviewId: review.id, headRevision: head, status: "completed", createdAt: new Date().toISOString(), partial: false, workspaceId: "review-workspace", sessionId: "review-session" };
+  await act(async () => { openConversation.props.onClick(); await Bun.sleep(5); });
+  expect(start).toHaveBeenCalledWith("ws", review.id, { expectedHeadRevision: head, mode: "conversation" });
+  expect(openSession).toHaveBeenCalledWith("review-session");
 });
 
 test("authored pull requests hide every submit-review entry point", async () => {

@@ -29,7 +29,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import net from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   cp,
   mkdir,
@@ -45,7 +45,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { unzipSync } from "fflate";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { cacheSkillHubEntry, readSkillHubEntry } from "./skillhub-catalog.mjs";
 import { configureFakeMediaForTests, createMeetingPermissionRequester, installMediaPermissionHandlers } from "./media-permissions.mjs";
@@ -249,6 +249,16 @@ function defaultTerminalShell() {
 }
 
 import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
+import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
+import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
+import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
+import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
+import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
+import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
+import { codeReviewPluginId, prepareCodeReviewInstallation, prepareCompatibleCodeReviewInstallation, registerCodeReviewPlugin } from "./codeReviewPlugin.mjs";
+import { createCodeReviewWorkbenchHost } from "./codeReviewWorkbenchHost.mjs";
+import { registerCodeReviewWorkbenchIPC } from "./codeReviewWorkbenchIPC.mjs";
+import { DOMESTIC_DESKTOP_PLUGIN_CATALOG, withCodeReviewAcceptanceRelease } from "./codeReviewAcceptanceCatalog.mjs";
 import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 
 // Production and development builds use separate JuggleWork identifiers so
@@ -1132,6 +1142,7 @@ async function installBundledSkills() {
     for (const collection of ["jugglechat-skills", "public-skills"]) {
       const result = await installBundledSkillCollection(bundledSkillsPath(collection), destination, {
         ownershipMode: collection === "public-skills" ? "managed" : "force",
+        ...(isDevMode && !app.isPackaged ? { exclude: ["jugglegame-authoring"] } : {}),
       });
       results.push({ collection, destination, ...result });
       if (!result.skipped) {
@@ -1627,9 +1638,19 @@ const runtimeManager = createRuntimeManager({
       throw new Error("已取消运行时重启，文件修改保持打开");
   },
 });
+const downloadedPlugins = isDevMode && !app.isPackaged;
+let pluginMutation = false;
+function installedPluginOptions() {
+  if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
+  return { registry: desktopPluginRegistry, target: desktopPluginTarget, trustedPublicKey: getDesktopPluginTrustKey() };
+}
+const resolveInstalledService = () => resolveInstalledJuggleGame(installedPluginOptions());
 const toonFactoryRuntime = createToonFactoryRuntime({
   app, getWindow: () => mainWindow, getAccess: () => runtimeManager.managedServerAccess(),
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2"),
+  ...(downloadedPlugins ? {
+    resolveInstalledBundle: () => resolveInstalledToonFactory(installedPluginOptions()),
+    mediaToolsRoot: path.resolve(__dirname, "../resources/mediaTools"),
+  } : { moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2") }),
   packaged: app.isPackaged,
 });
 const gameWorkspaces = new Map();
@@ -1683,7 +1704,7 @@ function templateCache() {
 }
 const juggleGameRuntime = createJuggleGameRuntime({
   getWindow: () => mainWindow,
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"),
+  ...(downloadedPlugins ? { resolveInstalledService } : { moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame") }),
   async resolveWorkspace(id) {
     const game = runtimeManager.gameWorkspace(id);
     if (game) return game.path;
@@ -1729,7 +1750,7 @@ const gameStarters = createStarterPicker(templateCache);
 const initializeLocalGame = createGameInitializer({
   pickStarter: gameStarters.pick,
   userDataDir: app.getPath("userData"),
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame"),
+  ...(downloadedPlugins ? { resolveInstalledService } : { moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "juggleGame") : path.resolve(__dirname, "../resources/juggleGame") }),
   resolveLocal: root => runtimeManager.localGameTarget(root),
   confirm: async ({ root }) => {
     if (!mainWindow || mainWindow.isDestroyed()) return false;
@@ -1745,7 +1766,23 @@ const initializeLocalGame = createGameInitializer({
   publish: game => runtimeManager.publishGameWorkspace(game),
 });
 
+const gameToolRequests = createJuggleGameToolRequest({ resolveInstalledService, async resolveWorkspace(root) {
+  if (typeof root !== "string" || !path.isAbsolute(root)) return null;
+  const canonical = await realpath(root);
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const registered = [...gameWorkspaces.values(), ...workspaces].filter(w => w.workspaceType === "local" && !w.fileAssistantManaged);
+  for (const workspace of registered) {
+    if (await realpath(workspace.path).catch(() => null) === canonical) return canonical;
+  }
+  return runtimeManager.localGameTarget(canonical)?.path ?? null;
+} });
+
 async function juggleGameHostRequest(input) {
+  if (downloadedPlugins) {
+    await requireDownloadedPlugin("jugglegame");
+    if (input?.action === "service") return gameToolRequests.request(input);
+    if (input?.action === "search-templates") await juggleGameRuntime.resolveService();
+  }
   if (input?.action === "initialize" || input?.action === "search-templates") {
     const { sessionId, brief, templateId, version, query, limit } = input.input ?? {};
     const root = typeof input.root === "string" && path.isAbsolute(input.root) ? path.resolve(input.root) : null;
@@ -2975,7 +3012,7 @@ const desktopCommandHandlers = {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
         throw new Error("仅主窗口可同步文件模式配置");
       fileContextBootstrap.invalidate();
-      await fileWindowDesktopContext.sync(input);
+      await changeCodeReviewContext(() => fileWindowDesktopContext.sync(input));
   },
   "invalidateFileWindowProviderCatalog": async (event) => {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
@@ -3014,7 +3051,7 @@ const desktopCommandHandlers = {
       return workspaceStore.readWorkspaceState();
   },
   "workspaceSetSelected": async (event, ...args) => {
-      return workspaceStore.setSelectedWorkspace(typeof args[0] === "string" ? args[0] : "");
+      return changeCodeReviewContext(() => workspaceStore.setSelectedWorkspace(typeof args[0] === "string" ? args[0] : ""));
   },
   "workspaceSetRuntimeActive": async (event, ...args) => {
       return workspaceStore.setRuntimeActiveWorkspace(typeof args[0] === "string" && args[0].trim() ? args[0] : null);
@@ -3032,6 +3069,8 @@ const desktopCommandHandlers = {
       return workspaceStore.updateWorkspaceDisplayName(args[0] ?? {});
   },
   "workspaceForget": async (event, ...args) => {
+      codeReviewPlugin.invalidate();
+      codeReviewWorkbenchIPC?.invalidate();
       const workspaceId = String(args[0] ?? "").trim();
       juggleGameRuntime.forget(workspaceId);
       for (const [id, game] of gameWorkspaces) {
@@ -3039,7 +3078,7 @@ const desktopCommandHandlers = {
       }
       if (toonFactoryRuntime.state().workspaceId === workspaceId) await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearProjectGrants(workspaceId);
-      return workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId));
+      return changeCodeReviewContext(() => workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId)));
   },
   "workspaceAddAuthorizedRoot": async (event, ...args) => {
       return workspaceStore.addAuthorizedRoot(args[0] ?? {});
@@ -3760,6 +3799,12 @@ async function handleDesktopInvoke(event, command, ...args) {
     throw new Error(`Electron desktop bridge method is not implemented yet: ${command}`);
   }
   try {
+    const devPlugin = command.startsWith("toonFactory") && !["toonFactoryClose", "toonFactoryHide"].includes(command) ? "toon-factory"
+      : command.startsWith("juggleGame") && command !== "juggleGameClose" ? "jugglegame" : null;
+    if (downloadedPlugins && devPlugin) {
+      assertTerminalSender(event, mainWindow);
+      await requireDownloadedPlugin(devPlugin);
+    }
     return await handler(event, ...args);
   } catch (error) {
     throw new Error(desktopErrorMessageWithCauses(error), { cause: error });
@@ -3821,6 +3866,7 @@ async function createMainWindow() {
       backgroundThrottling: false,
       autoplayPolicy: "no-user-gesture-required",
       preload: preloadPath,
+      ...(downloadedPlugins ? { additionalArguments: ["--jugglework-desktop-plugin-development"] } : {}),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -4038,6 +4084,115 @@ ipcMain.on("jugglework:desktop-notification-actions-not-ready", (event) => {
   desktopNotificationActionRelay.reset(event.sender.id);
 });
 ipcMain.handle("jugglework:desktop", handleDesktopInvoke);
+
+let desktopPluginPreview;
+const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath("userData"), "desktop-plugins", downloadedPlugins ? "downloaded-dev-v1" : "preview-v1"), {
+  prepareInstallation: (directory, input) => downloadedPlugins && input.expected.id === "jugglegame"
+    ? prepareJuggleGameInstallation(directory, input) : downloadedPlugins && input.expected.id === "toon-factory"
+      ? prepareToonFactoryInstallation(directory, input) : (downloadedPlugins ? prepareCompatibleCodeReviewInstallation : prepareCodeReviewInstallation)(directory, input),
+});
+const desktopPluginTarget = `${process.platform}-${process.arch}`;
+function getDesktopPluginTrustKey() {
+  if (!app.isPackaged && !downloadedPlugins) return process.env.JUGGLEWORK_OFFICIAL_PLUGIN_PUBLIC_KEY;
+  try {
+    return readFileSync(path.join(__dirname, "desktop-plugin-release-public.pem"), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+function isTrustedCodeReviewAppUrl(value) {
+    const url = new URL(value);
+    const start = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+    const expected = start ? new URL(start) : pathToFileURL(app.isPackaged
+      ? path.join(process.resourcesPath, "app-dist/index.html") : path.resolve(__dirname, "../../app/dist/index.html"));
+    url.hash = expected.hash = "";
+    return url.href === expected.href;
+}
+const codeReviewPlugin = registerCodeReviewPlugin({
+  ipcMain, getOwner: () => mainWindow, registry: desktopPluginRegistry, host: createDesktopPluginHost(),
+  getTrustKey: getDesktopPluginTrustKey, target: desktopPluginTarget,
+  readWorkspaceState: () => workspaceStore.readWorkspaceState(),
+  readPolicy: window => fileWindowDesktopContext.read(window),
+  isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+});
+let codeReviewContextWrites = 0;
+const codeReviewWorkbenchIPC = downloadedPlugins ? registerCodeReviewWorkbenchIPC({
+  ipcMain, getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+  readWorkspaceState: () => workspaceStore.readWorkspaceState(),
+  readPolicy: window => fileWindowDesktopContext.read(window),
+  isBlocked: () => pluginMutation || codeReviewContextWrites > 0,
+  workbench: createCodeReviewWorkbenchHost({ host: createDesktopPluginHost(), registry: desktopPluginRegistry,
+    getTrustKey: getDesktopPluginTrustKey, target: desktopPluginTarget }),
+}) : null;
+async function changeCodeReviewContext(update) {
+  codeReviewContextWrites++;
+  codeReviewWorkbenchIPC?.invalidate();
+  try { return await codeReviewPlugin.changeContext(update); } finally { codeReviewContextWrites--; }
+}
+function getDesktopPluginPreview() {
+  const previewUrl = !app.isPackaged && !downloadedPlugins && process.env.JUGGLEWORK_OFFICIAL_PLUGIN_CATALOG_URL?.trim();
+  return desktopPluginPreview ??= createDesktopPluginCatalog({
+    catalogUrl: downloadedPlugins ? DOMESTIC_DESKTOP_PLUGIN_CATALOG : previewUrl || OFFICIAL_DESKTOP_PLUGIN_CATALOG,
+    mapEntries: downloadedPlugins && desktopPluginTarget === "darwin-arm64" && process.env.JUGGLEWORK_CODE_REVIEW_ACCEPTANCE === "1"
+      ? withCodeReviewAcceptanceRelease : undefined,
+    downloadOrigin: previewUrl ? undefined : OFFICIAL_DESKTOP_PLUGIN_CDN,
+    trustedPublicKey: getDesktopPluginTrustKey(),
+    registry: desktopPluginRegistry,
+    target: desktopPluginTarget,
+    requiresRuntimeProof: id => downloadedPlugins || id === codeReviewPluginId,
+    onChanged: id => { if (id === codeReviewPluginId) codeReviewPlugin.invalidate(); },
+  });
+}
+
+async function requireDownloadedPlugin(id) {
+  const policy = await fileWindowDesktopContext.read(mainWindow);
+  if (!policy || policy.allowBuiltInExtensions === false) throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
+  const installed = await desktopPluginRegistry.resolve("jugglework", id);
+  if (pluginMutation || !installed?.runtimeReady) throw new Error("DESKTOP_PLUGIN_NOT_INSTALLED");
+}
+
+async function mutateDownloadedPlugin(id, operation) {
+  if (!downloadedPlugins) return operation();
+  if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
+  pluginMutation = true;
+  try {
+    if (id === "toon-factory") await toonFactoryRuntime.close();
+    if (id === "jugglegame") {
+      pendingGameLease = null;
+      await Promise.all([juggleGameRuntime.drain(), initializeLocalGame.drain(), gameToolRequests.drain()]);
+    }
+    if (id === codeReviewPluginId) {
+      codeReviewPlugin.invalidate();
+      codeReviewWorkbenchIPC?.invalidate();
+    }
+    return await operation();
+  } finally { pluginMutation = false; }
+}
+
+async function authorizeDesktopPluginPreview(event, mutate) {
+  assertTerminalSender(event, mainWindow);
+  const config = await fileWindowDesktopContext.read(mainWindow);
+  assertTerminalSender(event, mainWindow);
+  if (!config || config.allowBuiltInExtensions === false || (mutate && config.allowManageExtensions === false)) {
+    throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
+  }
+}
+
+ipcMain.handle("jugglework:desktop-plugin:catalog", async event => {
+  await authorizeDesktopPluginPreview(event, false);
+  return getDesktopPluginPreview().list();
+});
+ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) => {
+  const authorize = () => authorizeDesktopPluginPreview(event, true);
+  await authorize();
+  await mutateDownloadedPlugin(id, () => getDesktopPluginPreview().install(id, version, authorize));
+});
+ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
+  const authorize = () => authorizeDesktopPluginPreview(event, true);
+  await authorize();
+  await mutateDownloadedPlugin(id, () => getDesktopPluginPreview().uninstall(id, authorize));
+});
 ipcMain.handle("jugglework:shell:openExternal", async (_event, url) => {
   if (typeof url !== "string" || url.trim().length === 0) {
     return { ok: false, error: "empty url" };

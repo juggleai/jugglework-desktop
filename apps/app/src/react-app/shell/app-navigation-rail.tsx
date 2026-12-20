@@ -56,12 +56,16 @@ import type { WorkspaceSessionIndicator } from "@/react-app/domains/session/side
 import type { OpenCreateWorkspace } from "@/react-app/domains/workspace/types";
 import { APP_PRIMARY_RAIL_ORDER } from "./app-navigation-order";
 import {
+  APP_NAVIGATION_DEV_UNPINS_STORAGE_KEY,
   APP_NAVIGATION_PINS_STORAGE_KEY,
   appNavigationPinsChangedEvent,
+  readDesktopPluginNavigationUnpins,
   readPinnedAppNavigationItems,
   setAppNavigationItemPinned,
+  setDesktopPluginNavigationPinned,
   type PinnableAppNavigationItem,
 } from "./app-navigation-pins";
+import { useDesktopPluginAvailability, type DesktopPluginView } from "./desktop-plugin-catalog";
 import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automation-feature-flags";
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
@@ -426,20 +430,23 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const [pinnedNavigationItems, setPinnedNavigationItems] = useState<PinnableAppNavigationItem[]>(
     readPinnedAppNavigationItems,
   );
+  const [desktopPluginUnpins, setDesktopPluginUnpins] = useState(readDesktopPluginNavigationUnpins);
+  const desktopPlugins = useDesktopPluginAvailability();
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const syncPinnedItems = (event: Event) => {
       if (event.type === "storage") {
         const storageEvent = event as StorageEvent;
-        if (storageEvent.key !== APP_NAVIGATION_PINS_STORAGE_KEY) return;
-        setPinnedNavigationItems(readPinnedAppNavigationItems());
+        if (storageEvent.key === APP_NAVIGATION_PINS_STORAGE_KEY) setPinnedNavigationItems(readPinnedAppNavigationItems());
+        if (storageEvent.key === APP_NAVIGATION_DEV_UNPINS_STORAGE_KEY) setDesktopPluginUnpins(readDesktopPluginNavigationUnpins());
         return;
       }
       const detail = event instanceof CustomEvent
         ? event.detail as PinnableAppNavigationItem[] | undefined
         : undefined;
       setPinnedNavigationItems(detail ?? readPinnedAppNavigationItems());
+      setDesktopPluginUnpins(readDesktopPluginNavigationUnpins());
     };
     window.addEventListener("storage", syncPinnedItems);
     window.addEventListener(appNavigationPinsChangedEvent, syncPinnedItems);
@@ -479,23 +486,31 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const toggleCloudDocsPinned = () => {
     setPinnedNavigationItems(setAppNavigationItemPinned("cloud-docs", !cloudDocsPinned));
   };
+  const pluginPinned = (view: DesktopPluginView) => desktopPlugins.development
+    ? !desktopPluginUnpins.includes(view)
+    : pinnedNavigationItems.includes(view);
+  const togglePluginPin = (view: DesktopPluginView, pinned: boolean) => {
+    if (desktopPlugins.development) setDesktopPluginNavigationPinned(view, !pinned);
+    else setPinnedNavigationItems(setAppNavigationItemPinned(view, !pinned));
+  };
   const juggleGameEnabled = useJuggleGameEnabled();
-  const juggleGameActive = appPath?.view === "jugglegame" && appPath.workspaceId === workspaceId;
-  const juggleGamePinned = juggleGameEnabled && pinnedNavigationItems.includes("jugglegame");
+  const juggleGameActive = (!desktopPlugins.development || juggleGameEnabled) && appPath?.view === "jugglegame" && appPath.workspaceId === workspaceId;
+  const juggleGamePinned = juggleGameEnabled && pluginPinned("jugglegame");
   const juggleGame = () => {
     if (!workspaceId) return;
     setNavigationMenuOpen(false);
     navigate(workspaceJuggleGameRoute(workspaceId));
   };
-  const toggleJuggleGamePinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("jugglegame", !juggleGamePinned));
-  const toonFactoryActive = appPath?.view === "toon-factory" && appPath.workspaceId === workspaceId;
-  const toonFactoryPinned = pinnedNavigationItems.includes("toon-factory");
+  const toggleJuggleGamePinned = () => togglePluginPin("jugglegame", juggleGamePinned);
+  const toonFactoryEnabled = desktopPlugins.allows("toon-factory");
+  const toonFactoryActive = toonFactoryEnabled && appPath?.view === "toon-factory" && appPath.workspaceId === workspaceId;
+  const toonFactoryPinned = toonFactoryEnabled && pluginPinned("toon-factory");
   const openToonFactory = () => {
     if (!workspaceId) return;
     setNavigationMenuOpen(false);
     navigate(workspaceToonFactoryRoute(workspaceId));
   };
-  const toggleToonFactoryPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("toon-factory", !toonFactoryPinned));
+  const toggleToonFactoryPinned = () => togglePluginPin("toon-factory", toonFactoryPinned);
   const tasksPinned = pinnedNavigationItems.includes("tasks");
   const openTasks = () => {
     setNavigationMenuOpen(false);
@@ -514,13 +529,14 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     navigate("/meetings");
   };
   const toggleMeetingsPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("meetings", !meetingsPinned));
-  const reviewsPinned = pinnedNavigationItems.includes("reviews");
+  const reviewsEnabled = desktopPlugins.allows("reviews");
+  const reviewsPinned = reviewsEnabled && pluginPinned("reviews");
   const openReviews = () => {
     setNavigationMenuOpen(false);
     props.onOpenReviews();
   };
   const toggleReviewsPinned = () => {
-    setPinnedNavigationItems(setAppNavigationItemPinned("reviews", !reviewsPinned));
+    togglePluginPin("reviews", reviewsPinned);
   };
   const identity = accountDisplayName(profileUser);
   const initial = identity.slice(0, 1).toLocaleUpperCase();
@@ -853,7 +869,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 </button>
               </div>
             ) : null}
-            <div
+            {reviewsEnabled ? <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
               data-testid="app-navigation-more-reviews-row"
             >
@@ -889,8 +905,8 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               >
                 <Pin className={cn("size-4", reviewsPinned && "fill-current")} />
               </button>
-            </div>
-            <div
+            </div> : null}
+            {toonFactoryEnabled ? <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
               data-testid="app-navigation-more-toon-factory-row"
             >
@@ -927,7 +943,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               >
                 <Pin className={cn("size-4", toonFactoryPinned && "fill-current")} />
               </button>
-            </div>
+            </div> : null}
             {juggleGameEnabled && (
             <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"

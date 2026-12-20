@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { tmpdir } from "node:os";
@@ -21,7 +21,8 @@ async function run() {
   // Never let a stuck renderer hang CI: fail loudly after the budget instead.
   const watchdog = setTimeout(() => { console.error("FAIL smoke timed out"); app.exit(1); }, 180_000);
   watchdog.unref();
-  const dir = mkdtempSync(path.join(tmpdir(), "jw-jugglegame-smoke-"));
+  // Match the native picker's canonical path (macOS /var is a symlink).
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), "jw-jugglegame-smoke-"));
   mkdirSync(path.join(dir, "profile", "Shared Dictionary", "cache"), { recursive: true });
   app.setPath("userData", path.join(dir, "profile"));
   await app.whenReady();

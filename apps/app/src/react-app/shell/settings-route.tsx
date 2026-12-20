@@ -3180,6 +3180,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
               builtInEntries={extensionItems.builtInItems.flatMap((item) => item.builtInEntry ? [item.builtInEntry] : [])}
               enablementContext={enablementContext}
               builtInExtensionsDisabled={builtInExtensionsDisabled}
+              desktopPluginManagementDisabled={checkDesktopRestriction({ restriction: "allowManageExtensions" })}
               builtInConnectingName={connectionsSnapshot.mcpConnectingName}
               configSlotForBuiltIn={extensionController.configSlotForEntry}
               isBuiltInConnected={extensionController.isConnected}

@@ -27,6 +27,7 @@ mock.module("../src/components/ui/tooltip", () => {
 });
 
 const { ReactSessionComposer } = await import("../src/react-app/domains/session/surface/composer/composer");
+const { useDesktopPluginCatalog } = await import("../src/react-app/shell/desktop-plugin-catalog");
 type Props = ComponentProps<typeof ReactSessionComposer>;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
@@ -130,6 +131,37 @@ test("restricted host keeps @ text without querying or accepting file and agent 
   expect(props.onInsertMention).not.toHaveBeenCalled();
 });
 const row = (name: string) => rows().find((item) => item.findAllByType("span").some((span) => span.children.includes(name)))!;
+
+test("the open composer plugin menu follows Game Workshop installation and removal", async () => {
+  let installedVersion: string | null = null;
+  const bridge = {
+    desktopPluginDevelopment: true,
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ id: "jugglegame", name: "JuggleGame", version: "1.0.0", installedVersion }] }),
+  };
+  let refresh: (() => Promise<void>) | undefined;
+  function CatalogRefreshProbe() {
+    refresh = useDesktopPluginCatalog(window.__JUGGLEWORK_ELECTRON__).refresh;
+    return null;
+  }
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: bridge });
+  let probe: TestRenderer.ReactTestRenderer | undefined;
+  try {
+    await render();
+    await act(async () => { probe = TestRenderer.create(<CatalogRefreshProbe />); });
+    expect(row("JuggleGame")).toBeUndefined();
+    expect(row(t("navigation.jugglegame"))).toBeUndefined();
+    installedVersion = "1.0.0";
+    await act(async () => refresh!());
+    expect(row(t("navigation.jugglegame"))).toBeDefined();
+    expect(row("JuggleGame")).toBeUndefined();
+    installedVersion = null;
+    await act(async () => refresh!());
+    expect(row(t("navigation.jugglegame"))).toBeUndefined();
+  } finally {
+    await act(async () => probe?.unmount());
+    Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
+  }
+});
 async function key(key: string) {
   await act(async () => {
     renderer.root.findAllByType("div").find((node) => node.props.onKeyDownCapture)!.props.onKeyDownCapture({

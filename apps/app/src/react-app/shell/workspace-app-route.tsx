@@ -26,8 +26,10 @@ import { AutomationPage } from "../domains/automations/automation-page";
 import { TaskPage } from "../domains/tasks/task-page";
 import { CalendarPage } from "../domains/calendar/calendar-page";
 import { ReviewPage } from "../domains/reviews/review-page";
+import { DownloadedReviewWorkbench } from "../domains/reviews/downloaded-review-workbench";
 import { AppNavigationSidebarPreviewProvider } from "./app-navigation-sidebar-preview";
 import { useAppNavigationSidebarPreview } from "./app-navigation-sidebar-preview";
+import { isDesktopPluginView, useDesktopPluginAvailability } from "./desktop-plugin-catalog";
 import { readActiveWorkspaceId, readLastSessionFor } from "./session-memory";
 import {
   WorkspaceShellActionsProvider,
@@ -84,10 +86,20 @@ function WorkspaceAppRouteContent() {
   const navigate = useNavigate();
   const workspaceShellActions = useWorkspaceShellActions();
   const navigationPreview = useAppNavigationSidebarPreview();
-  const appPath = useMemo(
+  const requestedPath = useMemo(
     () => parseWorkspaceAppPath(location.pathname),
     [location.pathname],
   );
+  const desktopPlugins = useDesktopPluginAvailability();
+  const reviewsEnabled = desktopPlugins.allows("reviews");
+  const blockedWorkspaceId = requestedPath && isDesktopPluginView(requestedPath.view) && !desktopPlugins.allows(requestedPath.view)
+    ? requestedPath.workspaceId ?? ""
+    : null;
+  const blockedSessionId = blockedWorkspaceId ? readLastSessionFor(blockedWorkspaceId) : null;
+  // Keep the session mounted while waiting for the catalog, or when an active module is uninstalled.
+  const appPath = blockedWorkspaceId === null ? requestedPath : {
+    view: "session" as const, workspaceId: blockedWorkspaceId, sessionId: blockedSessionId,
+  };
   useCloudDocsWarmup(Boolean(appPath));
   const [retainedSession, setRetainedSession] = useState<RetainedSessionTarget>(() => (
     initialSessionTarget(location.pathname, location.state)
@@ -108,7 +120,7 @@ function WorkspaceAppRouteContent() {
     };
   });
   const [appsMounted, setAppsMounted] = useState(() => appPath?.view === "apps");
-  const [reviewsMounted, setReviewsMounted] = useState(() => appPath?.view === "reviews");
+  const [reviewsMounted, setReviewsMounted] = useState(() => appPath?.view === "reviews" && reviewsEnabled);
   const [retainedDocs, setRetainedDocs] = useState<{ tenantId: string; search: string } | null>(() => appPath?.view === "cloud-docs" ? { tenantId: appPath.tenantId, search: location.search } : null);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -178,8 +190,9 @@ function WorkspaceAppRouteContent() {
   }, [appPath?.view]);
 
   useEffect(() => {
-    if (appPath?.view === "reviews") setReviewsMounted(true);
-  }, [appPath?.view]);
+    if (!reviewsEnabled) setReviewsMounted(false);
+    else if (appPath?.view === "reviews") setReviewsMounted(true);
+  }, [appPath?.view, reviewsEnabled]);
 
   useEffect(() => {
     if (appPath?.view === "cloud-docs") setRetainedDocs({ tenantId: appPath.tenantId, search: location.search });
@@ -249,6 +262,9 @@ function WorkspaceAppRouteContent() {
 
   return (
     <div className="relative h-dvh min-h-screen w-full overflow-hidden windows:[--workspace-brand-end:120px]">
+      {blockedWorkspaceId !== null && !desktopPlugins.pending ? (
+        <Navigate to={blockedWorkspaceId ? workspaceSessionRoute(blockedWorkspaceId, blockedSessionId) : "/session"} replace />
+      ) : null}
       {/* Reserve the wordmark width plus a gap before collapsed title-bar controls. */}
       <span
         className="absolute left-4 top-3 z-[55] hidden w-max whitespace-nowrap text-[15px] leading-5 font-semibold tracking-tight text-black windows:block windows:titlebar-drag dark:text-white"
@@ -345,7 +361,33 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
-      {reviewsMounted || reviewsVisible ? (
+      {desktopPlugins.development && reviewsEnabled && reviewsVisible ? (
+        <div className="absolute inset-0 flex bg-dls-sidebar mac:titlebar-drag" data-testid="workspace-reviews-surface">
+          <AppNavigationRail
+            workspaceId={appPath.workspaceId}
+            reviewsActive
+            onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
+            onOpenHome={() => navigate(sessionPath)}
+            onOpenApps={() => navigate(workspaceAppsRoute(appPath.workspaceId))}
+            onOpenChat={() => navigate(workspaceChatRoute(appPath.workspaceId))}
+            onOpenReviews={() => undefined}
+            onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)}
+            onOpenTaskSearch={workspaceShellActions.openTaskSearch}
+            onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace}
+          />
+          {!navigationPreview.workspaceTarget && <DownloadedReviewWorkbench
+            key={JSON.stringify([appPath.workspaceId, appPath.reviewId, desktopPlugins.reviewVersion])}
+            workspaceId={appPath.workspaceId}
+            reviewId={appPath.reviewId}
+            onOpenConnection={() => navigate(workspaceSettingsRoute(appPath.workspaceId, "connect"), {
+              state: { workspaceId: appPath.workspaceId, sessionId: readLastSessionFor(appPath.workspaceId), returnPath: location.pathname },
+            })}
+            onOpenReviewSession={(sessionId, workspaceId) => navigate(workspaceSessionRoute(workspaceId, sessionId) + (workspaceId === appPath.workspaceId ? "" : "?exact=1"))}
+          />}
+        </div>
+      ) : null}
+
+      {!desktopPlugins.development && reviewsEnabled && (reviewsMounted || reviewsVisible) ? (
         <div
           className={reviewsVisible ? "absolute inset-0" : "hidden"}
           aria-hidden={!reviewsVisible || undefined}

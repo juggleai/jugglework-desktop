@@ -833,6 +833,22 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     return env;
   }
 
+  function gameRuntimeEnv() {
+    const downloadedOnly = !app.isPackaged && process.env.JUGGLEWORK_DEV_MODE === "1";
+    return {
+      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      JUGGLEWORK_GAME_RUNTIME: downloadedOnly ? "downloaded" : "bundled",
+      // A long-lived engine discovers the current installation on each call. Never
+      // put a bundled (or a stale installed) service path in its dev environment.
+      JUGGLEWORK_JUGGLEGAME_SERVICE: downloadedOnly ? "" : app.isPackaged
+        ? path.join(process.resourcesPath, "juggleGame", "service.mjs")
+        : path.resolve(__runtimeDir, "..", "resources", "juggleGame", "service.mjs"),
+      ...(downloadedOnly ? {
+        JUGGLEWORK_UI_CONTROL_DISCOVERY: path.join(userDataDir, "jugglework-ui-control.json"),
+      } : {}),
+    };
+  }
+
   function resolveBinaryInfo(baseName, extraPaths = []) {
     for (const directory of [...sidecarDirs, ...extraPaths]) {
       for (const fileName of binaryFileNames(baseName)) {
@@ -1140,16 +1156,9 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
       : path.resolve(__runtimeDir, "..", "resources", "skills", "public-skills", "presentation-generator", "generate-presentation.mjs");
-    // The agent tool bridge spawns this exact bundle; agents never choose a path.
-    const trustedJuggleGameService = app.isPackaged
-      ? path.join(process.resourcesPath, "juggleGame", "service.mjs")
-      : path.resolve(__runtimeDir, "..", "resources", "juggleGame", "service.mjs");
     const serverEnv = await buildChildEnv({
-      // The OpenCode plugin accepts only a fixed alias and resolves it through
-      // these host-owned absolute paths. User PATH contents are never required.
-      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      ...gameRuntimeEnv(),
       JUGGLEWORK_PRESENTATION_GENERATOR: trustedPresentationGenerator,
-      JUGGLEWORK_JUGGLEGAME_SERVICE: trustedJuggleGameService,
     });
     Object.assign(process.env, serverEnv);
 
@@ -1288,6 +1297,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const port = await findFreePort("127.0.0.1");
     const [username, password] = generateManagedCredentials();
     const env = await buildChildEnv({
+      ...gameRuntimeEnv(),
       OPENCODE_SERVER_USERNAME: username,
       OPENCODE_SERVER_PASSWORD: password,
     });

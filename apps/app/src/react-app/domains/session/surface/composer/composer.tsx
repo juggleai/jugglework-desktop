@@ -21,6 +21,7 @@ import { composerMcpStatus } from "@/react-app/domains/connections/workspace-mcp
 import { connectorReadiness } from "@/react-app/domains/connections/connector-readiness";
 import { t } from "@/i18n";
 import { isJuggleWorkExtensionEnabled, isJuggleWorkExtensionHidden, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "@/react-app/domains/settings/extension-state";
+import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
 import { JuggleGameRailIcon } from "@/react-app/design-system/navigation-rail-icons";
@@ -429,6 +430,7 @@ function pluginSlashCommandName(file: CloudImportedPluginFile) {
 
 export function ReactSessionComposer(props: ComposerProps) {
   const builtInExtensionsDisabled = useDesktopRestriction("allowBuiltInExtensions");
+  const desktopPlugins = useDesktopPluginAvailability();
   let fileInput: HTMLInputElement | undefined;
   const [agents, setAgents] = useState<Agent[]>([]);
   const [commands, setCommands] = useState<SlashCommandOption[]>([]);
@@ -678,10 +680,13 @@ export function ReactSessionComposer(props: ComposerProps) {
       };
     }), [plusMenuAgents]);
 
-  const composerExtensions = JUGGLEWORK_EXTENSION_CATALOG.filter((entry) =>
-    !props.restrictedHost && !builtInExtensionsDisabled &&
-    !isJuggleWorkExtensionHidden(entry) && isComposerExtensionAvailable(entry)
-  );
+  const composerExtensions = JUGGLEWORK_EXTENSION_CATALOG.filter((entry) => {
+    if (props.restrictedHost || builtInExtensionsDisabled) return false;
+    if (desktopPlugins.development && entry.id === "jugglegame") {
+      return !props.isRemoteWorkspace && !props.isSandboxWorkspace && desktopPlugins.allows("jugglegame");
+    }
+    return !isJuggleWorkExtensionHidden(entry) && isComposerExtensionAvailable(entry);
+  });
   const activeMcpItems = mcpServers.map((entry) => ({
     entry,
     status: composerMcpStatus(entry, mcpStatuses),
@@ -714,7 +719,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     ...composerExtensions.map((extension) => ({
       kind: "extension" as const,
       id: `extension:${extension.id ?? extension.serverName ?? extension.name}`,
-      label: extension.name,
+      label: desktopPlugins.development && extension.id === "jugglegame" ? t("navigation.jugglegame") : extension.name,
       description: extension.description,
       extension,
     })),

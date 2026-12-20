@@ -1,12 +1,11 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import { LEGACY_ROOT_DIRECTORY } from './jugglegame-legacy-names.mjs';
-
-const run = promisify(execFile);
+import { requireInstalledJuggleGameService } from './juggleGamePlugin.mjs';
+import { requestJuggleGameService } from './juggleGameService.mjs';
 
 // Desktop resources bundle projectStore into the JSON-lines service. Both
 // entry points come exclusively from the host's moduleRoot, never the project.
@@ -18,19 +17,11 @@ async function storeFactory(moduleRoot) {
   if (createHash('sha256').update(await readFile(service)).digest('hex') !== manifest.files?.['service.mjs']) {
     throw new Error('游戏工坊资源校验失败');
   }
-  return root => async input => {
-    const task = run(process.execPath, [service, root], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024,
-    });
-    task.child.stdin.on('error', () => {}); // Early service exit is reported by execFile.
-    const verified = input.verifiedTemplate;
-    const wire = verified ? { ...input, verifiedTemplate: { entry: verified.entry,
-      files: verified.files.map(({name,data})=>({name,base64:Buffer.from(data).toString('base64')})) } } : input;
-    task.child.stdin.end(JSON.stringify({ id: 1, input: wire }) + '\n');
-    const reply = JSON.parse((await task).stdout);
-    if (reply.error) throw Object.assign(new Error(reply.error), { code: reply.code });
-    return reply.result;
-  };
+  return serviceStore(() => service);
+}
+
+function serviceStore(resolveService) {
+  return root => async input => requestJuggleGameService(await resolveService(), root, input);
 }
 
 // Initializers in the main process can share both a workspace and a router index.
@@ -127,8 +118,13 @@ async function saveIndex({ file, records, entry = undefined, original = undefine
   } finally { await rm(temp, { force: true }); }
 }
 
-export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, confirm, publish, pickStarter }) {
+export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, confirm, publish, pickStarter,
+  resolveInstalledService, downloadedOnly = false }) {
   const indexDir = path.resolve(userDataDir, 'game-workspace-index');
+  const useDownloaded = downloadedOnly || (process.versions.electron && process.env.JUGGLEWORK_DEV_MODE === '1' &&
+    createRequire(import.meta.url)('electron').app?.isPackaged === false);
+  let generation = 0;
+  const children = new Set();
 
   async function local(root) {
     const ws = await resolveLocal(root);
@@ -138,7 +134,8 @@ export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, c
     return ws;
   }
 
-  return async ({ root, sessionId, brief, templateId = undefined, version = undefined }) => {
+  async function initialize({ root, sessionId, brief, templateId = undefined, version = undefined }) {
+    const startedIn = generation;
     if (typeof sessionId !== 'string' || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error('无效的会话标识');
     if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('需要本地绝对路径');
     root = path.resolve(root);
@@ -146,10 +143,21 @@ export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, c
       throw new Error('请选择工坊管理目录以外的工作区');
     }
     return serialize('root:' + root, async () => {
+      const resolveService = () => requireInstalledJuggleGameService(resolveInstalledService);
+      // Reject before prompting or staging, and check again at each service launch after awaits.
+      const installedService = useDownloaded ? await resolveService() : null;
       const { id: workspaceId } = await local(root);
       const initial = await inspect(root);
       if (initial.nonempty && await confirm({ root, sessionId }) !== true) throw new Error('已取消游戏初始化');
-      const createProjectStore = await storeFactory(moduleRoot);
+      const createProjectStore = useDownloaded ? workRoot => async input => {
+        if (await resolveService() !== installedService || startedIn !== generation) {
+          throw Object.assign(new Error('The Game Workshop package changed; retry initialization.'), { code: 'GAME_PLUGIN_CHANGED' });
+        }
+        const child = requestJuggleGameService(installedService, workRoot, input);
+        children.add(child);
+        try { return await child; }
+        finally { children.delete(child); }
+      } : await storeFactory(moduleRoot);
       const starter = !initial.id && pickStarter ? await pickStarter({ brief, templateId, version }) : {};
       return serialize('index:' + indexDir, async () => {
         const ws = await local(root);
@@ -194,5 +202,10 @@ export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, c
           ...(starter.fallbackReason && {fallbackReason:starter.fallbackReason}) };
       });
     });
+  }
+  initialize.drain = async () => {
+    generation++;
+    await Promise.allSettled(children);
   };
+  return initialize;
 }

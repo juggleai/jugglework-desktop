@@ -119,6 +119,22 @@ try {
 }
 
 contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
+  ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
+  desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
+  desktopPluginInstall: (id, version) => ipcRenderer.invoke("jugglework:desktop-plugin:install", id, version),
+  desktopPluginUninstall: id => ipcRenderer.invoke("jugglework:desktop-plugin:uninstall", id),
+  codeReviewPluginAvailable: workspaceId => ipcRenderer.invoke("jugglework:code-review-plugin:available", workspaceId),
+  codeReviewPluginOpen: (workspaceId, snapshot) => ipcRenderer.invoke("jugglework:code-review-plugin:open", workspaceId, snapshot),
+  codeReviewWorkbenchMount: input => ipcRenderer.invoke("jugglework:code-review-workbench-host:mount", input),
+  codeReviewWorkbenchBounds: (mountId, bounds) => ipcRenderer.invoke("jugglework:code-review-workbench-host:bounds", mountId, bounds),
+  codeReviewWorkbenchClose: mountId => ipcRenderer.invoke("jugglework:code-review-workbench-host:close", mountId),
+  codeReviewWorkbenchReply: reply => ipcRenderer.invoke("jugglework:code-review-workbench-host:reply", reply),
+  codeReviewWorkbenchOnRequest: listener => {
+    const channel = "jugglework:code-review-workbench-host:request";
+    const handler = (_event, request) => listener(request);
+    ipcRenderer.on(channel, handler);
+    return () => ipcRenderer.removeListener(channel, handler);
+  },
   onGameInitialized(callback) {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on("jugglegame:initialized", handler);

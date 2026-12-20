@@ -60,6 +60,46 @@ async function seeded(root: string, sessionId = SESSION): Promise<Project> {
 }
 
 describe("JuggleWork JuggleGame plugin", () => {
+  test("development tool calls follow installation changes without reloading the plugin", async () => {
+    const root = await workspace();
+    const previous = process.env.JUGGLEWORK_GAME_RUNTIME;
+    const oldDiscovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+    const discovery = join(root, "discovery.json");
+    let installed = false;
+    const calls: any[] = [];
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      if (request.headers.get("authorization") !== "Bearer fixture" || new URL(request.url).pathname !== "/jugglegame/request") {
+        return new Response(null, { status: 401 });
+      }
+      calls.push(await request.json());
+      return Response.json(installed ? { ok: true, result: { projects: [{ id: "downloaded" }] } }
+        : { ok: false, code: "GAME_PLUGIN_NOT_INSTALLED" });
+    } });
+    try {
+      await seeded(root);
+      process.env.JUGGLEWORK_GAME_RUNTIME = "downloaded";
+      process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+      const game = await tools({ directory: root, sessionId: SESSION }); // Also sets a valid bundled path.
+      const list = game.jugglegame_list_games;
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_BRIDGE_UNAVAILABLE");
+      await writeFile(discovery, JSON.stringify({ baseUrl: server.url.origin, token: "fixture" }));
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_PLUGIN_NOT_INSTALLED");
+      installed = true;
+      expect(JSON.parse(await list.execute({})).games[0].id).toBe("downloaded");
+      await game.jugglegame_get_game.execute({ id: "arcade-2d" });
+      expect(calls.at(-1)).toEqual({ root: await realpath(root), action: "service",
+        input: { operation: { kind: "open", id: "arcade-2d" }, sessionId: SESSION } });
+      installed = false;
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_PLUGIN_NOT_INSTALLED");
+    } finally {
+      await server.stop(true);
+      if (previous === undefined) delete process.env.JUGGLEWORK_GAME_RUNTIME;
+      else process.env.JUGGLEWORK_GAME_RUNTIME = previous;
+      if (oldDiscovery === undefined) delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      else process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = oldDiscovery;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   test("exposes exactly the authoring tools and nothing that ships or publishes", async () => {
     const exposed = Object.keys(await tools()).sort();
     expect(exposed).toEqual([

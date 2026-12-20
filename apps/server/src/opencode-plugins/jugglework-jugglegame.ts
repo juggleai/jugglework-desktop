@@ -2,9 +2,9 @@
  * JuggleWork JuggleGame Tool Bridge
  *
  * The workshop service runs inside the desktop app, but an agent runs inside the
- * OpenCode engine. This plugin is the only path between them: it speaks JSON
- * lines over stdio to the same service module the UI uses, so both sides share
- * one revision model, one witness record and one write queue.
+ * OpenCode engine. Desktop dev sends operations to the authenticated loopback
+ * host, which verifies and launches the installed service. Release tools keep
+ * the bundled JSON-lines service path.
  *
  * Everything the bridge exposes is authoring work. Publishing, uploading,
  * community and audit capabilities are deliberately absent: a tool that cannot
@@ -221,7 +221,7 @@ function touch(bridge: Bridge) {
   bridge.idle.unref?.();
 }
 
-function request(root: string, input: Record<string, unknown>): Promise<unknown> {
+function requestBundled(root: string, input: Record<string, unknown>): Promise<unknown> {
   const bridge = bridgeFor(root);
   touch(bridge);
   const id = ++sequence;
@@ -236,7 +236,8 @@ function request(root: string, input: Record<string, unknown>): Promise<unknown>
   });
 }
 
-type DesktopObservation = "initialize" | "search-templates" | "playtest" | "simulate" | "cover" | "export";
+type DesktopAction = "initialize" | "search-templates" | "playtest" | "simulate" | "cover" | "export" | "service";
+type ServiceRequest = (root: string, input: Record<string, unknown>) => Promise<unknown>;
 
 const DESKTOP_TIMEOUT_MS = 120_000;
 
@@ -245,26 +246,33 @@ const DESKTOP_TIMEOUT_MS = 120_000;
  * cover all need the sandboxed renderer. The call travels over the loopback control channel the
  * app already exposes, keyed by the workspace path this session is bound to.
  */
-async function observe(root: string, action: DesktopObservation, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function observe(root: string, action: DesktopAction, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const discovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY?.trim();
   if (!discovery) {
     throw Object.assign(new Error("当前会话未连接桌面端控制通道，请从 JuggleWork 桌面端发起游戏观测"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
   let bridge: { baseUrl?: unknown; token?: unknown };
+  let endpoint: URL;
   try {
     bridge = JSON.parse(await readFile(discovery, "utf8"));
+    if (typeof bridge?.baseUrl !== "string" || typeof bridge.token !== "string" || !bridge.token) throw new Error();
+    const base = new URL(bridge.baseUrl);
+    if (base.protocol !== "http:" || base.hostname !== "127.0.0.1" || base.username || base.password) throw new Error();
+    endpoint = new URL("/jugglegame/request", base);
   } catch {
     throw Object.assign(new Error("桌面端控制通道的发现文件不可读"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
-  if (typeof bridge?.baseUrl !== "string" || typeof bridge?.token !== "string") {
-    throw Object.assign(new Error("桌面端控制通道不可用"), { code: "GAME_BRIDGE_UNAVAILABLE" });
-  }
   let response: Response;
+  const message = JSON.stringify({ root, action, input });
+  if (action === "service" && message.length > 128_000) {
+    throw Object.assign(new Error("The desktop bridge request is too large. Send fewer or smaller files."), { code: "GAME_REQUEST_TOO_LARGE" });
+  }
   try {
-    response = await fetch(`${bridge.baseUrl}/jugglegame/request`, {
+    response = await fetch(endpoint, {
       method: "POST",
+      redirect: "error",
       headers: { Authorization: `Bearer ${bridge.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ root, action, input }),
+      body: message,
       signal: AbortSignal.timeout(DESKTOP_TIMEOUT_MS),
     });
   } catch {
@@ -345,8 +353,7 @@ function requireSession(context: OpenCodeContext): string {
  * runs before any project file is opened, so a guessed id from another conversation or another
  * workspace gets a refusal instead of a read.
  */
-async function assertBound(root: string, context: OpenCodeContext, id: string): Promise<void> {
-  const sessionId = requireSession(context);
+async function assertBound(request: ServiceRequest, root: string, sessionId: string, id: string): Promise<void> {
   const binding = await request(root, { kind: "bound", sessionId }) as { projectId?: unknown };
   const boundId = typeof binding.projectId === "string" ? binding.projectId : undefined;
   if (!boundId) {
@@ -372,6 +379,11 @@ const summarize = (project: unknown) => {
 };
 
 export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
+  const mode = process.env.JUGGLEWORK_GAME_RUNTIME;
+  const downloadedOnly = mode === "downloaded" || (mode !== "bundled" && process.env.JUGGLEWORK_DEV_MODE === "1");
+  const serviceRequest = (sessionId?: string): ServiceRequest => downloadedOnly
+    ? (root, operation) => observe(root, "service", { operation, sessionId })
+    : requestBundled;
   const factoryContext = contextFrom(factoryInput);
   const callContext = (input: unknown): OpenCodeContext => {
     const call = contextFrom(input);
@@ -382,22 +394,24 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
     };
   };
 
-  const run = async <T>(executeContext: unknown, work: (root: string) => Promise<T>) => {
+  const run = async <T>(executeContext: unknown, work: (root: string, request: ServiceRequest) => Promise<T>) => {
     try {
       const root = await workspaceRoot(callContext(executeContext));
-      return await work(root);
+      return await work(root, serviceRequest());
     } catch (error) {
       return report(error);
     }
   };
 
   /** Same as run, but the call is bound to this conversation's project before anything is read. */
-  const runBound = async <T>(executeContext: unknown, id: string, work: (root: string) => Promise<T>) => {
+  const runBound = async <T>(executeContext: unknown, id: string, work: (root: string, request: ServiceRequest) => Promise<T>, desktopAction = false) => {
     const context = callContext(executeContext);
     try {
       const root = await workspaceRoot(context);
-      await assertBound(root, context, id);
-      return await work(root);
+      const sessionId = requireSession(context);
+      const request = serviceRequest(sessionId);
+      if (!downloadedOnly || desktopAction) await assertBound(request, root, sessionId, id);
+      return await work(root, request);
     } catch (error) {
       return report(error);
     }
@@ -452,7 +466,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         description: "List the games in this workspace's game workshop, newest metadata first by title. Use it to find the id to work on; it never reads game sources.",
         args: z.object({}).shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
-          return run(executeContext, async (root) => {
+          return run(executeContext, async (root, request) => {
             const result = await request(root, { kind: "list" }) as { projects?: unknown[] };
             return JSON.stringify({ ok: true, games: (result.projects ?? []).map(summarize) }, null, 2);
           });
@@ -464,7 +478,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "open", id: args.id }) as { project?: unknown; issues?: unknown };
             return payload(result, { game: summarize(result.project), issues: result.issues ?? [] });
           });
@@ -476,7 +490,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: readFileArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = readFileArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "file", id: args.id, path: args.path }) as Record<string, unknown>;
             if (result.binary === true) {
               const base64 = String(result.base64 ?? "");
@@ -502,7 +516,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: writeFilesArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = writeFilesArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, {
               kind: "write", id: args.id, revision: args.expectedRevision,
               files: args.files, deletePaths: args.deletePaths, replaceAll: args.replaceAll === true,
@@ -517,7 +531,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: updateMetaArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = updateMetaArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, {
               kind: "meta", id: args.id, revision: args.expectedRevision, title: args.title, brief: args.brief,
             }) as { project?: unknown };
@@ -531,7 +545,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "validate", id: args.id }) as { ok?: unknown; issues?: unknown; revision?: unknown };
             return JSON.stringify({ ok: result.ok === true, revision: result.revision, issues: result.issues ?? [] }, null, 2);
           });
@@ -551,7 +565,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.waitForReadyMs !== undefined ? { waitForReadyMs: args.waitForReadyMs } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -568,7 +582,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.maxTicks !== undefined ? { maxTicks: args.maxTicks } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -585,7 +599,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.height !== undefined ? { height: args.height } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -612,7 +626,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               revisionChanged: result.revisionChanged === true,
               issues: Array.isArray(result.issues) ? result.issues : [],
             }, null, 2);
-          });
+          }, true);
         },
       },
 
@@ -621,7 +635,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: setStatusArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = setStatusArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "status", id: args.id, status: args.status }) as { project?: unknown };
             return payload(result, { game: summarize(result.project) });
           });

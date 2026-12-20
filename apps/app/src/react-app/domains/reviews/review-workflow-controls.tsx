@@ -8,7 +8,7 @@ import { currentLocale } from "@/i18n";
 import type { ResolvedWorkspaceEndpoint } from "@/app/lib/workspace-endpoint";
 import type { ReviewConnectionStatus, ReviewMutationInput, ReviewRun } from "@jugglework/types/reviews";
 import type { ReviewPreview } from "./review-types";
-import { useCloudSession } from "../settings/cloud/cloud-session-provider";
+import { useOptionalCloudSession } from "../settings/cloud/cloud-session-provider";
 import { readStoredDefaultModel } from "@/react-app/kernel/model-config";
 import { managedProviderEpoch, managedProviderSwitchPending, useManagedProviderCatalogRevision, useManagedProviderEpoch } from "@/app/lib/managed-provider-scope";
 import { isManagedProvider } from "@jugglework/types/provider-credentials";
@@ -25,13 +25,14 @@ export function ReviewWorkflowControls(props: {
   review: ReviewPreview;
   isOwnPullRequest?: boolean;
   active: boolean;
+  embeddedWorkbench?: boolean;
   operations?: ReviewConnectionStatus["operations"];
   onOpenSession: (sessionId: string) => void;
   onOpenReviewPanel?: () => void;
 }) {
   const { endpoint, review } = props;
-  const cloud = useCloudSession();
-  const scope = `${cloud.baseUrl}:${cloud.user?.id ?? ""}:${cloud.activeOrganization?.id ?? ""}`;
+  const cloud = useOptionalCloudSession();
+  const scope = `${cloud?.baseUrl ?? ""}:${cloud?.user?.id ?? ""}:${cloud?.activeOrganization?.id ?? ""}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const mountedRef = useRef(true);
@@ -82,7 +83,7 @@ export function ReviewWorkflowControls(props: {
     mutationFn: () => {
       if (modelScopeEpoch !== managedProviderEpoch()) throw new Error(text("The model scope changed. Choose a model again.", "模型所属身份已变化，请重新选择模型。"));
       const chosen = dependencies.data?.models.find((item) => `${item.providerId}/${item.modelId}` === model);
-      const selectedModel = chosen ? { providerID: chosen.providerId, modelID: chosen.modelId } : readStoredDefaultModel();
+      const selectedModel = chosen ? { providerID: chosen.providerId, modelID: chosen.modelId } : props.embeddedWorkbench ? null : readStoredDefaultModel();
       if (selectedModel && isManagedProvider(selectedModel.providerID) && (managedProviderSwitchPending() || !dependencies.data?.models.some((item) => item.providerId === selectedModel.providerID && item.modelId === selectedModel.modelID))) {
         throw new Error(text("The selected managed model is not available.", "所选托管模型当前不可用。"));
       }
@@ -95,6 +96,16 @@ export function ReviewWorkflowControls(props: {
     },
   });
   const cancel = useMutation({ retry: false, onMutate: () => ({ scope }), mutationFn: () => endpoint.client.cancelReviewRun(endpoint.workspaceId, review.id), onSuccess: (data, _variables, context) => { if (currentScope(context?.scope)) client.setQueryData(key, data); } });
+  const conversation = useMutation({
+    retry: false,
+    onMutate: () => ({ scope }),
+    mutationFn: () => endpoint.client.startReviewRun(endpoint.workspaceId, review.id, { expectedHeadRevision: review.headRevision, mode: "conversation" }),
+    onSuccess: ({ run }, _variables, context) => {
+      if (!currentScope(context?.scope)) return;
+      void runs.refetch();
+      if (run?.sessionId) props.onOpenSession(run.sessionId);
+    },
+  });
   const publish = useMutation({
     retry: false,
     onMutate: () => ({ scope }),
@@ -113,7 +124,7 @@ export function ReviewWorkflowControls(props: {
     onSuccess: (data, _variables, context) => { if (currentScope(context?.scope)) { void runs.refetch(); props.onOpenSession(data.sessionId); } },
   });
   const canPublish = !isOwnPullRequest && (decision === "discussion" ? props.operations?.comment : props.operations?.submitReview);
-  const error = dialog === "ai" ? start.error ?? cancel.error ?? fix.error ?? runs.error : publish.error;
+  const error = dialog === "ai" ? start.error ?? cancel.error ?? fix.error ?? conversation.error ?? runs.error : publish.error;
   const selectBody = (value: string) => { setBody(value); setRequestId(crypto.randomUUID()); };
   const openPublish = () => { publish.reset(); setNotice(null); if (publishRevision !== review.headRevision) { setBody(""); setRequestId(crypto.randomUUID()); } setPublishRevision(review.headRevision); if (!props.operations?.submitReview && props.operations?.comment) setDecision("discussion"); setDialog("publish"); };
   return <>
@@ -147,6 +158,7 @@ export function ReviewWorkflowControls(props: {
               <Button onClick={() => start.mutate()} disabled={start.isPending || !revisionKnown}>{start.isPending ? <LoaderCircle className="animate-spin" /> : <Bot />}{run ? text("Review again", "重新审查") : text("Start review", "开始审查")}</Button>
             </div> : <div className="flex items-center gap-3 rounded-xl bg-dls-hover p-4"><LoaderCircle className="size-4 animate-spin" /><span className="flex-1 text-sm">{text("Reviewing this revision…", "正在审查当前版本…")}</span><Button variant="outline" onClick={() => cancel.mutate()} disabled={cancel.isPending}>{text("Cancel", "取消审查")}</Button></div>}
             {dependencies.error ? <p className="text-sm text-amber-11">{text("Could not load models. The workspace default is still available.", "模型列表加载失败，仍可使用工作区默认模型。")}</p> : null}
+            {props.embeddedWorkbench && !run?.sessionId ? <Button variant="outline" disabled={!revisionKnown || conversation.isPending} onClick={() => conversation.mutate()}>{text("Open review conversation", "打开审查会话")}</Button> : null}
             {run?.status === "failed" || run?.status === "cancelled" ? <p role="status" className="text-sm text-dls-secondary">{run.error}</p> : null}
             {run?.analysis ? <>
               <p className="whitespace-pre-wrap text-sm leading-6">{run.analysis.summary}</p>
