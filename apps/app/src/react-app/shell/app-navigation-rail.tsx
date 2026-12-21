@@ -893,7 +893,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-toon-factory"
               >
-                 {desktopPluginLogo("toon-factory", "size-4")}
+                {desktopPluginLogo("toon-factory", "size-4 [&>img]:grayscale dark:[&>img]:invert")}
                 <span className="truncate">{t("navigation.toon_factory")}</span>
               </DropdownMenuItem>
               <button
@@ -1048,7 +1048,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               appPreviewTarget={toonFactoryActive ? "toon-factory" : undefined}
               onAppPreviewChange={appSidebarPreview.onTriggerChange}
             >
-               {desktopPluginLogo("toon-factory", "size-5")}
+              {desktopPluginLogo("toon-factory", "size-5 [&>img]:grayscale dark:[&>img]:invert")}
             </RailButton>
             ) : null}
           </div>

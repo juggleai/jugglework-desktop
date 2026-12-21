@@ -344,9 +344,12 @@ describe("navigation rail visual proportions", () => {
 
   test("reuses the plugin logos in More Apps and pinned navigation", () => {
     const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
-    for (const id of ["code-review", "toon-factory", "jugglegame"]) {
+    for (const id of ["code-review", "jugglegame"]) {
       expect(source).toContain(`desktopPluginLogo("${id}", "size-4")`);
       expect(source).toContain(`desktopPluginLogo("${id}", "size-5"`);
+    }
+    for (const size of ["size-4", "size-5"]) {
+      expect(source).toContain(`desktopPluginLogo("toon-factory", "${size} [&>img]:grayscale dark:[&>img]:invert")`);
     }
   });
 
