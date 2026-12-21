@@ -30,4 +30,5 @@
 - [x] Verify stale workspace selection denial and recovery for the isolated Code Review preview in Electron.
 - [x] Keep the existing GitHub connection setup and full review page behind the Code Review installation gate in development, without a read-only launcher.
 - [ ] Verify the complete `pnpm dev` desktop UI with a fresh profile: download and install all three packages from **插件** in the left navigation rail, launch them from their new navigation entries, then uninstall and confirm the entries disappear and direct routes are blocked.
-- [ ] Run packaged install, update, uninstall, old-session and data-preservation tests on supported targets before removing built-in fallbacks.
+- [x] Remove the built-in workbench fallbacks from desktop routes and packaging after macOS and Windows plugin installation and use were confirmed by the user.
+- [ ] Verify the next fallback-free packaged macOS and Windows candidates: install, update, uninstall, old-session behavior and data preservation.

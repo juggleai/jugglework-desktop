@@ -286,7 +286,7 @@ export async function terminateSidecarProcess(child, {
  * @param {() => ({ contentView: { addChildView(view: any): void, removeChildView(view: any): void }, getContentSize(): number[], webContents: { getZoomFactor(): number } } | null)} options.getWindow
  * @param {() => ({ baseUrl: string, clientToken: string } | null | Promise<{ baseUrl: string, clientToken: string } | null>)} options.getAccess
  * @param {string} [options.moduleRoot] Host-owned bundled root.
- * @param {() => Promise<{root: string, executablePath: string}>} [options.resolveInstalledBundle] Resolves and verifies the installed release on each unpackaged launch.
+ * @param {() => Promise<{root: string, executablePath: string}>} [options.resolveInstalledBundle] Resolves and verifies the installed release on each launch.
  * @param {string} [options.mediaToolsRoot] Host-owned media tools root, independent of the installed package.
  * @param {boolean} [options.packaged]
  * @param {Record<string, any>} [options.dependencies]
@@ -579,7 +579,7 @@ export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot
     mediaProjectDirectory = null;
     bridgeToken = randomBytes(32).toString("hex"); pageToken = randomBytes(32).toString("hex");
     let bundleRoot, bundledBun;
-    if (!packaged && resolveInstalledBundle) {
+    if (resolveInstalledBundle) {
       const installed = await abortable(Promise.resolve().then(resolveInstalledBundle), signal);
       const bunName = platform === "win32" ? "bun.exe" : "bun";
       if (typeof installed?.root !== "string" || !path.isAbsolute(installed.root) ||

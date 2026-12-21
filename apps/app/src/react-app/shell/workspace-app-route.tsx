@@ -25,7 +25,6 @@ import { SettingsRoute } from "./settings-route";
 import { AutomationPage } from "../domains/automations/automation-page";
 import { TaskPage } from "../domains/tasks/task-page";
 import { CalendarPage } from "../domains/calendar/calendar-page";
-import { ReviewPage } from "../domains/reviews/review-page";
 import { DownloadedReviewWorkbench } from "../domains/reviews/downloaded-review-workbench";
 import { AppNavigationSidebarPreviewProvider } from "./app-navigation-sidebar-preview";
 import { useAppNavigationSidebarPreview } from "./app-navigation-sidebar-preview";
@@ -120,7 +119,6 @@ function WorkspaceAppRouteContent() {
     };
   });
   const [appsMounted, setAppsMounted] = useState(() => appPath?.view === "apps");
-  const [reviewsMounted, setReviewsMounted] = useState(() => appPath?.view === "reviews" && reviewsEnabled);
   const [retainedDocs, setRetainedDocs] = useState<{ tenantId: string; search: string } | null>(() => appPath?.view === "cloud-docs" ? { tenantId: appPath.tenantId, search: location.search } : null);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -188,11 +186,6 @@ function WorkspaceAppRouteContent() {
   useEffect(() => {
     if (appPath?.view === "apps") setAppsMounted(true);
   }, [appPath?.view]);
-
-  useEffect(() => {
-    if (!reviewsEnabled) setReviewsMounted(false);
-    else if (appPath?.view === "reviews") setReviewsMounted(true);
-  }, [appPath?.view, reviewsEnabled]);
 
   useEffect(() => {
     if (appPath?.view === "cloud-docs") setRetainedDocs({ tenantId: appPath.tenantId, search: location.search });
@@ -361,7 +354,7 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
-      {desktopPlugins.development && reviewsEnabled && reviewsVisible ? (
+      {reviewsEnabled && reviewsVisible ? (
         <div className="absolute inset-0 flex bg-dls-sidebar mac:titlebar-drag" data-testid="workspace-reviews-surface">
           <AppNavigationRail
             workspaceId={appPath.workspaceId}
@@ -384,33 +377,6 @@ function WorkspaceAppRouteContent() {
             })}
             onOpenReviewSession={(sessionId, workspaceId) => navigate(workspaceSessionRoute(workspaceId, sessionId) + (workspaceId === appPath.workspaceId ? "" : "?exact=1"))}
           />}
-        </div>
-      ) : null}
-
-      {!desktopPlugins.development && reviewsEnabled && (reviewsMounted || reviewsVisible) ? (
-        <div
-          className={reviewsVisible ? "absolute inset-0" : "hidden"}
-          aria-hidden={!reviewsVisible || undefined}
-          data-testid="workspace-reviews-surface"
-        >
-          <ReviewPage
-            active={reviewsVisible}
-            workspaceId={reviewsVisible ? appPath.workspaceId : activeSession.workspaceId}
-            reviewId={reviewsVisible ? appPath.reviewId : null}
-            onSelectReview={(reviewId) => navigate(workspaceReviewsRoute(
-              reviewsVisible ? appPath.workspaceId : activeSession.workspaceId,
-              reviewId,
-            ))}
-            onOpenReviewSession={(sessionId) => navigate(workspaceSessionRoute(reviewsVisible ? appPath.workspaceId : activeSession.workspaceId, sessionId))}
-            onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
-            onOpenHome={() => navigate(sessionPath)}
-            onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))}
-            onOpenChat={() => navigate(workspaceChatRoute(activeSession.workspaceId))}
-            onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)}
-            onOpenConnect={() => openSurfaceSettings("connect", location.pathname)}
-            onOpenTaskSearch={workspaceShellActions.openTaskSearch}
-            onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace}
-          />
         </div>
       ) : null}
 

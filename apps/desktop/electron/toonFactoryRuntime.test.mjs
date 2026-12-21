@@ -646,10 +646,11 @@ describe("toon factory workspace isolation", () => {
     }
   });
 
-  it("resolves each downloaded launch and never falls back after verification fails", async () => {
+  it("uses the installed path in a packaged app and never falls back after verification fails", async () => {
     let installedRoot;
     let resolveCalls = 0;
     const h = await createHarness(undefined, false, process.platform, undefined, {
+      packaged: true,
       async resolveInstalledBundle() {
         if (++resolveCalls > 1) throw new Error("installed release failed verification");
         return { root: installedRoot, executablePath: path.join(installedRoot, process.platform === "win32" ? "bun.exe" : "bun") };

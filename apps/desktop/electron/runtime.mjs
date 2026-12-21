@@ -834,18 +834,13 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
   }
 
   function gameRuntimeEnv() {
-    const downloadedOnly = !app.isPackaged && process.env.JUGGLEWORK_DEV_MODE === "1";
     return {
       JUGGLEWORK_NODE_RUNTIME: process.execPath,
-      JUGGLEWORK_GAME_RUNTIME: downloadedOnly ? "downloaded" : "bundled",
+      JUGGLEWORK_GAME_RUNTIME: "downloaded",
       // A long-lived engine discovers the current installation on each call. Never
-      // put a bundled (or a stale installed) service path in its dev environment.
-      JUGGLEWORK_JUGGLEGAME_SERVICE: downloadedOnly ? "" : app.isPackaged
-        ? path.join(process.resourcesPath, "juggleGame", "service.mjs")
-        : path.resolve(__runtimeDir, "..", "resources", "juggleGame", "service.mjs"),
-      ...(downloadedOnly ? {
-        JUGGLEWORK_UI_CONTROL_DISCOVERY: path.join(userDataDir, "jugglework-ui-control.json"),
-      } : {}),
+      // put a bundled (or a stale installed) service path in its environment.
+      JUGGLEWORK_JUGGLEGAME_SERVICE: "",
+      JUGGLEWORK_UI_CONTROL_DISCOVERY: path.join(userDataDir, "jugglework-ui-control.json"),
     };
   }
 

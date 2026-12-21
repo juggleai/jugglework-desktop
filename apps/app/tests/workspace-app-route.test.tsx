@@ -13,7 +13,6 @@ mock.module("../src/react-app/domains/meeting/meeting-room", () => ({ MeetingRoo
 
 let workspaceTarget: "local" | "remote" | null = null;
 let mounts = 0;
-let latestReviewProps: Record<string, any> | null = null;
 let latestCloudDocsProps: Record<string, any> | null = null;
 const openedDocs: unknown[] = [];
 mock.module("../src/app/lib/cloud-doc-tabs", () => ({ openCloudDocTab: (...args: unknown[]) => openedDocs.push(args) }));
@@ -62,7 +61,6 @@ mock.module("../src/react-app/shell/app-navigation-rail", () => ({
   APP_NAVIGATION_RAIL_WIDTH: 48,
   AppNavigationRail: () => null,
 }));
-mock.module("../src/react-app/domains/reviews/review-page", () => ({ ReviewPage: (props: Record<string, any>) => { latestReviewProps = props; return null; } }));
 mock.module("../src/react-app/shell/workspace-shell-actions", () => ({
   WorkspaceShellActionsProvider: ({ children }: { children: React.ReactNode }) => children,
   useWorkspaceShellActions: () => ({}),
@@ -84,12 +82,11 @@ for (const [id, path, surface] of [
   ["toon-factory", "toon-factory", { "data-toon-factory-workspace-id": "workspace-1" }],
   ["jugglegame", "jugglegame", { "data-game-workspace-id": "workspace-1" }],
 ] as const) {
-  test(`development ${id} deep link waits for the catalog and closes after uninstall`, async () => {
+  test(`packaged ${id} deep link waits for the catalog and closes after uninstall`, async () => {
     const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
     let installedVersion: string | null = "1.0.0";
     const initialRead = Promise.withResolvers<void>();
     const bridge = {
-      desktopPluginDevelopment: true as const,
       desktopPluginCatalog: async () => {
         await initialRead.promise;
         return { configured: true, entries: [{ id, name: id, version: "2.0.0", installedVersion }] };
@@ -117,7 +114,6 @@ for (const [id, path, surface] of [
       expect(pathname).toBe(target);
       expect(renderer.root.findAllByProps(surface)).toHaveLength(1);
       if (id === "code-review") {
-        expect(latestReviewProps).toBeNull();
         expect(renderer.root.findAllByProps({ "data-testid": "downloaded-review-workbench" })).toHaveLength(1);
         expect(renderer.root.findByProps({ role: "alert" }).props.children).toContain("does not support the downloaded Code Review");
       }
@@ -138,6 +134,7 @@ for (const [id, path, surface] of [
 }
 
 test("retains the session and draft while only the list is revealed over every dedicated app", async () => {
+  const restoreWindow = installCatalogFixture();
   mounts = 0;
   let navigate: ReturnType<typeof useNavigate>;
   function Navigation() {
@@ -200,10 +197,22 @@ test("retains the session and draft while only the list is revealed over every d
   } finally {
     workspaceTarget = null;
     await act(async () => { renderer!.unmount(); });
+    restoreWindow();
   }
 });
 
+function installCatalogFixture() {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
+    __JUGGLEWORK_ELECTRON__: { desktopPluginCatalog: async () => ({ configured: true,
+      entries: ["code-review", "toon-factory", "jugglegame"].map(id => ({ id, name: id, version: "1.0.0", installedVersion: "1.0.0" })),
+    }) },
+  }) });
+  return () => original ? Object.defineProperty(globalThis, "window", original) : Reflect.deleteProperty(globalThis, "window");
+}
+
 test("hands GitHub setup to organization Connect settings", async () => {
+  const restoreWindow = installCatalogFixture();
   let renderer: TestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = TestRenderer.create(
@@ -213,12 +222,12 @@ test("hands GitHub setup to organization Connect settings", async () => {
     );
   });
   try {
-    expect(latestReviewProps?.onOpenConnect).toBeFunction();
-    await act(async () => { latestReviewProps?.onOpenConnect(); });
+    const workbench = renderer!.root.findAll(node => typeof node.props.onOpenConnection === "function")[0]!;
+    await act(async () => { workbench.props.onOpenConnection(); });
     expect(renderer!.root.findByProps({ "data-testid": "workspace-settings-surface" }).props.className).toContain("absolute inset-0");
   } finally {
     await act(async () => { renderer!.unmount(); });
-    latestReviewProps = null;
+    restoreWindow();
   }
 });
 

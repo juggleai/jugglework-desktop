@@ -384,8 +384,9 @@ describe("Electron workflow coverage", () => {
     }
   });
 
-  it("runs Toonflow through Electron build and pins Bun in release build jobs", () => {
-    assert.match(electronBuildSource, /buildToonFactory\.mjs/);
+  it("builds only host media tools for Electron and pins Bun in release build jobs", () => {
+    assert.match(electronBuildSource, /buildMediaTools\.mjs/);
+    assert.doesNotMatch(electronBuildSource, /build(?:ToonFactory|JuggleGame)\.mjs/);
     for (const relative of ["release-macos-aarch64.yml", "qiniu-desktop-release.yml"]) {
       const workflow = parse(readFileSync(new URL(`../../../.github/workflows/${relative}`, import.meta.url), "utf8"));
       for (const job of Object.values(workflow.jobs)) {

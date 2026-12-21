@@ -25,7 +25,8 @@ export default defineConfig({
     target: "esnext",
     outDir: fileURLToPath(new URL("../../plugins/code-review/dist-workbench", import.meta.url)),
     emptyOutDir: true,
-    assetsInlineLimit: 0,
+    // The shared navigation imports this logo; the signed workbench permits no standalone image assets.
+    assetsInlineLimit: (filePath) => filePath.replaceAll("\\", "/").endsWith("/assets/toon.png"),
     rollupOptions: { input: fileURLToPath(new URL("./code-review-workbench/index.html", import.meta.url)) },
   },
 });

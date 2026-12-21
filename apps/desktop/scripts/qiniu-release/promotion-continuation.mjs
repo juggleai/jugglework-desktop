@@ -346,7 +346,10 @@ export async function verifyRestoredPackages(plan, { parent, platform = process.
     zip: "75f4eabbea7cb30ce57bea3f65bf662bff74fc63e545c53474e9d0cc1876283a",
     dmg: "3b10dfb931750a7ea2bc989d2f602f8d03d95223923d6d6284194a4744d7c7fd",
   };
-  let verifyToonFactory = checks.verifyMacToonFactoryBundle;
+  const [major, minor, patch] = plan.version.split(".").map(Number);
+  const downloadOnly = major > 1 || (major === 1 && (minor > 2 || (minor === 2 && patch >= 47)));
+  let verifyToonFactory = downloadOnly ? (app, arch) => ({ mediaTools: checks.verifyMacDownloadOnlyResources(app, arch) })
+    : checks.verifyMacToonFactoryBundle;
   if (plan.version === "1.2.31") {
     if (plan.manifest.sha256 !== "52f5df10f17b5094d088ecca2b00afa24bc892f2ce06c5b0e3e811d6173a65f6"
       || Object.entries(historicalDigests).some(([type, digest]) => plan.objects.find((item) => item.type === type)?.sha256 !== digest)) {

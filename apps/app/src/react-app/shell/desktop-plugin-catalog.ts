@@ -80,12 +80,12 @@ export function useDesktopPluginCatalog(bridge: ReturnType<typeof readDesktopPlu
 export function useDesktopPluginAvailability() {
   const bridge = readDesktopPluginBridge();
   const development = bridge?.desktopPluginDevelopment === true;
-  const { catalog, status, refresh } = useDesktopPluginCatalog(development ? bridge : undefined);
+  const { catalog, status, refresh } = useDesktopPluginCatalog(bridge);
   return {
     development,
     reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
-    pending: development && refresh !== undefined && status === "initial",
-    allows: (view: DesktopPluginView) => !development || (
+    pending: refresh !== undefined && status === "initial",
+    allows: (view: DesktopPluginView) => (
       status === "ready" && catalog?.configured === true && catalog.entries.some(entry =>
         entry.id === pluginIds[view] && Boolean(entry.installedVersion))
     ),

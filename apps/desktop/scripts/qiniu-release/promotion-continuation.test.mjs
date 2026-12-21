@@ -328,6 +328,7 @@ function packageChecks({ media = true, fail = "", version = "1.2.34" } = {}) {
   const verifier = Object.fromEntries([
     ["verifyBundleMetadata", {}], ["verifyCodeSignature", {}], ["verifyMachOArchitectures", {}],
     ["verifyMacToonFactoryBundle", media ? { mediaTools: { manifest: { phase: "signed", signingTeam: "H7PDHSK3C7" } } } : {}],
+    ["verifyMacDownloadOnlyResources", media ? { manifest: { phase: "signed", signingTeam: "H7PDHSK3C7" } } : {}],
     ["verifyPackagedUpdaterConfiguration", {}], ["verifyAppleTrust", trust],
     ["verifyDmgTrust", { ...trust, signature: { status: "accepted", teamIdentifier: "H7PDHSK3C7" }, image: { status: "verified" } }],
   ].map(([name, result]) => [name, (...args) => {
@@ -370,6 +371,18 @@ test(`${version} freshly verifies both containers with current signed media and 
   await assert.rejects(verifyRestoredPackages(plan, { parent, platform: "linux" }), /requires macOS/);
 });
 }
+
+test("download-only candidates use the host media and no-bundled-plugin gate on both containers", async (t) => {
+  const parent = await temporary(t);
+  const version = "1.2.47";
+  const plan = candidatePlan(standingCandidate(version), parent, standingOptions);
+  const checks = packageChecks({ version });
+  const result = await verifyRestoredPackages(plan, { parent, ...checks });
+  assert.equal(result.status, "verified");
+  assert.equal(checks.calls.filter(([name]) => name === "verifyMacDownloadOnlyResources").length, 2);
+  assert.equal(checks.calls.some(([name]) => name === "verifyMacToonFactoryBundle"), false);
+  await assert.rejects(verifyRestoredPackages(plan, { parent, ...packageChecks({ version, media: false }) }), /signed media tools/);
+});
 
 test("restored immutable downloads require exact bytes and never overwrite local output", async (t) => {
   const parent = await temporary(t);

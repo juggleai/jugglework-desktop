@@ -100,10 +100,12 @@ test("development management shares its catalog with entrypoints", async () => {
   expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(3);
 });
 
-test("without the dev preload flag, preview catalog state does not gate entrypoints", async () => {
+test("packaged entrypoints also require an installed package without the dev preload flag", async () => {
   await renderSection(fixture(true, "code-review"), false, true);
-  expect(view!.root.findByType("output").props).toEqual({ "data-reviews": true, "data-toon": true, "data-game": true });
+  expect(view!.root.findByType("output").props).toEqual({ "data-reviews": false, "data-toon": false, "data-game": false });
   expect(button("Add")).toBeDefined();
+  await act(async () => button("Add")!.props.onClick());
+  expect(view!.root.findByType("output").props).toEqual({ "data-reviews": true, "data-toon": false, "data-game": false });
 });
 
 test("a failed development catalog read keeps entrypoints hidden and can be retried from the catalog", async () => {

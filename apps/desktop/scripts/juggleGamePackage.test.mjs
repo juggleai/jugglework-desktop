@@ -100,9 +100,10 @@ describe("juggleGame package inputs", () => {
     assert.ok(skill.length > 400, "the skill is real guidance, not a stub");
   });
 
-  it("copies the package into the installer rather than reading the repo at runtime", () => {
+  it("keeps the game runtime and its authoring skill out of the installer", () => {
     const builder = readFileSync(path.join(desktop, "electron-builder.yml"), "utf8");
-    assert.match(builder, /- from: resources\/juggleGame\s*\n\s*to: juggleGame/);
+    assert.doesNotMatch(builder, /- from: resources\/juggleGame/);
     assert.match(builder, /- from: resources\/skills\s*\n\s*to: skills/);
+    assert.match(builder, /!public-skills\/jugglegame-authoring/);
   });
 });

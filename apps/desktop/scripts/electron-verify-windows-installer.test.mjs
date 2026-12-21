@@ -7,7 +7,7 @@ const { verifyArchiveListing } = verifyWindowsArtifact;
 const required = [
   "JuggleWork.exe", "resources\\app.asar", "resources\\mediaTools\\ffmpeg.exe",
   "resources\\mediaTools\\ffprobe.exe", "resources\\sidecars\\opencode.exe",
-  "resources\\toonFactoryV2\\bun.exe", "resources\\helpers\\MeetingWindowDisplayWindows.exe",
+  "resources\\helpers\\MeetingWindowDisplayWindows.exe",
 ];
 
 function listing({ headerMethod = "LZMA2:20 LZMA:20 BCJ2", files = required, entryMethod = "BCJ2 LZMA2:20" } = {}) {
@@ -19,6 +19,14 @@ function listing({ headerMethod = "LZMA2:20 LZMA:20 BCJ2", files = required, ent
 
 test("accepts a complete payload with compatible compression", () => {
   assert.equal(verifyArchiveListing(listing().replaceAll("\n", "\r\n"), "arm64"), 256);
+});
+
+test("rejects legacy plugin payloads on either architecture", () => {
+  for (const arch of ["x64", "arm64"]) {
+    for (const resource of ["toonFactoryV2\\bun.exe", "juggleGame\\service.mjs", "code-review\\index.html", "skills\\public-skills\\jugglegame-authoring\\SKILL.md"]) {
+      assert.throws(() => verifyArchiveListing(listing({ files: [...required, `resources\\${resource}`] }), arch), /Unexpected bundled desktop plugin resource/);
+    }
+  }
 });
 
 test("rejects the ARM64 filter even if modern 7za lists every file", () => {

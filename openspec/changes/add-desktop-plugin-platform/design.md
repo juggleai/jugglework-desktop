@@ -5,6 +5,8 @@ The workspace design is in `../docs/jugglegame-optional-extension.md` relative t
 Share the release and installation lifecycle; preserve workspace data. Do not implement arbitrary third-party execution or replace GitHub Connect.
 
 ## Decisions
+Release follow-up: after macOS and Windows plugin install/use acceptance reported by the user, current desktop packaging no longer includes the old workbench fallbacks. Both packaged and development clients use the verified installed packages. Shared host integration and media tooling remain; the historical rollout notes below describe earlier builds, not the new release defaults.
+
 Verify a detached signed release manifest before extracting the ZIP. Stage in the installation volume and commit a version reference only after verification. Keep server and desktop authorization independent of renderer-controlled state. Migrate Toon Factory first, then Code Review and Game Workshop; retain current production packaging until the replacement channel is verified.
 
 The initial single-writer registry uses an atomic JSON snapshot to exercise promotion and unregister without a database dependency. Package collection and startup reconciliation are not implemented by this primitive; the host must account for live leases and rollback references before collecting files.
