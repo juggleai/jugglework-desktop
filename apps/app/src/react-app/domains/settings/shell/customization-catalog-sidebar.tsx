@@ -6,6 +6,7 @@ import type { DenOrgPlugin } from "@/app/lib/den";
 import type { JuggleWorkHostMarketplaceInstallation } from "@/app/lib/jugglework-server";
 import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { SkillAvatar } from "../pages/project-extensions/skill-avatar";
@@ -93,6 +94,10 @@ const CATALOG_SECTIONS: Array<{
 
 function InstalledItemIcon({ item }: { item: CustomizationInstalledItem }) {
   if (item.section === "skills") return <SkillAvatar name={item.name} sizeClass="size-4" className="rounded" />;
+  if (item.section === "plugins" && item.source === "public" && item.id.startsWith("builtin:")) {
+    const logo = desktopPluginLogo(item.id.slice("builtin:".length), "size-4 text-current");
+    if (logo) return logo;
+  }
   const iconUrl = resolveExtensionIconUrl({ iconSrc: item.iconSrc, iconSlug: item.iconSlug, serviceUrl: item.url });
   if (iconUrl) {
     return (

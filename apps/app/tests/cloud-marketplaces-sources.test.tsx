@@ -220,6 +220,18 @@ test("downloadable desktop plugins share the Computer Use cards and detail workf
 });
 
 const header = () => renderer!.root.findByType(CatalogHeader);
+test.each([
+  ["jugglework-browser", "lucide-app-window"],
+  ["computer-use", "lucide-monitor-cog"],
+  ["jugglework-voice", "lucide-mic"],
+])("%s has the same functional icon on the public card and details", async (id, icon) => {
+  await render({ builtInEntries: [{ id, name: id, oauth: false, iconSrc: "/jugglework-logo.png" }] });
+  const card = renderer!.root.findByType(ExtensionCard);
+  expect(card.findByProps({ "data-desktop-plugin-logo": id }).findByType("svg").props.className).toContain(icon);
+  await act(async () => card.props.onClick());
+  expect(renderer!.root.findByProps({ "data-testid": "detail-page" }).findByProps({ "data-desktop-plugin-logo": id }).findByType("svg").props.className).toContain(icon);
+});
+
 function deferred() {
   let resolve!: () => void;
   let reject!: (error: Error) => void;
