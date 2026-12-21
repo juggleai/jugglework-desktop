@@ -69,7 +69,7 @@ The execution host SHALL expose a versioned registry and root-level API for orga
 
 ### Requirement: Catalog state is conveyed without redundant tags
 
-Plugin cards SHALL omit Installed, Enabled, and the redundant JuggleWork Extension type tags. Installation SHALL be conveyed by Add versus overflow actions. Enabled plugins SHALL show a status mark at the lower-right of their icon; disabled plugins SHALL show no enabled mark. Preview and Beta release-stage tags remain. The Installed sidebar SHALL show each plugin, skill, or connector's configured/catalog icon, using the existing category icon as fallback.
+Plugin cards SHALL omit redundant installation and setup text, including Installed, Not installed, Enabled, and the JuggleWork Extension type tag. Installable entries SHALL expose an Add action when not installed and installation is supported; installed entries expose an overflow action where management actions apply. The mark at the lower-right of the icon SHALL indicate enablement or verified connection for configurable integrations. Preview and Beta release-stage tags remain. The Installed sidebar SHALL show each plugin, skill, or connector's configured/catalog icon, using the existing category icon as fallback.
 
 #### Scenario: Installed enabled plugin
 
@@ -86,6 +86,19 @@ Plugin cards SHALL omit Installed, Enabled, and the redundant JuggleWork Extensi
 - **WHEN** an Installed shortcut has an icon URL, icon slug, service URL, or Skill identity
 - **THEN** that visual is rendered before its name
 - **AND** missing visuals use the existing plugin, skill, or connector category icon
+
+#### Scenario: Built-in setup stays in details
+
+- **WHEN** the user selects the Voice Mode or Google Workspace card
+- **THEN** the details open without enabling the feature or starting authorization
+- **AND** the details distinguish missing configuration or authorization from a ready integration
+
+#### Scenario: Optional local Ollama installation
+
+- **WHEN** an authorized user clicks Add for Ollama on a supported macOS, Windows, or Linux desktop
+- **THEN** the desktop downloads and verifies a pinned official package before installing it or opening the official installer
+- **AND** the Installed shortcut depends on detecting the local installation, not on the built-in catalog record or provider connection state
+- **AND** model selection, downloads and provider setup remain separate actions in the details
 
 ### Requirement: Catalog details are pages, not overlays
 

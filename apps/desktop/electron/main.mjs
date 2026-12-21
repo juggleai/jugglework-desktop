@@ -19,6 +19,7 @@ import { createCloudDocsPanel } from './cloud-docs-panel.mjs';
 import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
 import { createNativeActionsApi } from "./native-actions-api.mjs";
+import { createOllamaInstaller } from "./ollama-installer.mjs";
 import "./socket-tos-compat.mjs";
 import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
 import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
@@ -4183,6 +4184,19 @@ ipcMain.handle("jugglework:desktop-plugin:catalog", async event => {
   await authorizeDesktopPluginPreview(event, false);
   return getDesktopPluginPreview().list();
 });
+const ollamaInstaller = createOllamaInstaller({
+  home: app.getPath("home"), temporaryDirectory: app.getPath("temp"),
+  openExternal: async (url) => {
+    const result = await openExternalUrl(url);
+    if (!result.ok) throw new Error("Could not open the official Ollama download page");
+  },
+});
+ipcMain.handle("jugglework:ollama:status", async event => {
+  await authorizeDesktopPluginPreview(event, false);
+  return ollamaInstaller.status();
+});
+ipcMain.handle("jugglework:ollama:install", event =>
+  ollamaInstaller.install(() => authorizeDesktopPluginPreview(event, true)));
 ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) => {
   const authorize = () => authorizeDesktopPluginPreview(event, true);
   await authorize();

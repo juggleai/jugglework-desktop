@@ -34,6 +34,7 @@ export function globalCustomizationInstalledItems(input: {
   hostInstallations?: JuggleWorkHostMarketplaceInstallation[];
   organization?: { id: string; name: string; skills: Array<{ id?: string; name: string }>; connectors: Array<{ id: string; name: string; url?: string }> };
   includeOrganization?: boolean;
+  ollamaInstalled?: boolean;
 }): CustomizationInstalledItem[] {
   const installedPluginIds = new Set(input.installedPluginIds ?? []);
   const plugins = input.includeOrganization === false ? [] : input.hostInstallations ? input.hostInstallations.map((installation) => {
@@ -64,7 +65,10 @@ export function globalCustomizationInstalledItems(input: {
   });
   return [
     ...plugins,
-    ...(input.localPlugins ?? []).map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
+    ...(input.localPlugins ?? [])
+      // Game Workshop's built-in record is not a separate install. Ollama needs a detected local app.
+      .filter((plugin) => !(plugin.source === "public" && (plugin.id === "builtin:jugglegame" || (plugin.id === "builtin:ollama" && !input.ollamaInstalled))))
+      .map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,
       name: skill.name,

@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
-import { Download, Gamepad2, LayoutGrid, MessageSquare, Plus, ScanLine, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Download, LayoutGrid, MessageSquare, Plus, ScanLine, SlidersHorizontal, Smartphone } from "lucide-react";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import type { JuggleGameProject } from "@jugglework/types/desktop-ipc";
 import { t } from "@/i18n";
 
@@ -19,7 +20,7 @@ export function JuggleGameIntro(props: {
   return (
     <div className="min-h-0 flex-1 overflow-auto px-5 pb-[76px] pt-[66px] text-dls-text mac:titlebar-no-drag" data-testid="jugglegame-intro">
       <section className="mx-auto max-w-[760px] text-center" aria-labelledby="game-intro-title">
-        <Gamepad2 className="mx-auto size-14 text-primary" strokeWidth={1.6} aria-hidden />
+        {desktopPluginLogo("jugglegame", "size-14 text-primary")}
         <h2 id="game-intro-title" className="mb-2 mt-4 text-[22px] font-semibold">{t("navigation.jugglegame")}</h2>
         <p className="whitespace-pre-line text-[13px] leading-relaxed text-dls-secondary">{t("jugglegame.intro.summary")}</p>
         <div className="mt-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,290px),1fr))] gap-3.5 text-left">

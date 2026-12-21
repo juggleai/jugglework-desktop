@@ -82,6 +82,33 @@ describe("global Plugins sidebar", () => {
     }]);
   });
 
+  test("omits the built-in Game Workshop shortcut without hiding a similarly named personal plugin", () => {
+    const items = globalCustomizationInstalledItems({
+      plugins: [],
+      skills: [],
+      connectors: [],
+      localPlugins: [
+        { id: "builtin:jugglegame", name: "JuggleGame", source: "public" },
+        { id: "personal:jugglegame", name: "JuggleGame", source: "personal" },
+        { id: "builtin:browser", name: "Browser", source: "public" },
+      ],
+    });
+    expect(items.map((item) => item.id)).toEqual(["builtin:browser", "personal:jugglegame"]);
+  });
+
+  test("omits the built-in Ollama integration without hiding an independently listed personal plugin", () => {
+    const items = globalCustomizationInstalledItems({
+      plugins: [],
+      skills: [],
+      connectors: [],
+      localPlugins: [
+        { id: "builtin:ollama", name: "Ollama", source: "public" },
+        { id: "personal:ollama", name: "Ollama", source: "personal" },
+      ],
+    });
+    expect(items.map((item) => item.id)).toEqual(["personal:ollama"]);
+  });
+
   test("uses host registry records as the authoritative Installed plugin inventory", () => {
     const items = globalCustomizationInstalledItems({
       plugins: [plugin("not-installed", "desktop_only")],

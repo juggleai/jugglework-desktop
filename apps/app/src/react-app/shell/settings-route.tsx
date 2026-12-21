@@ -83,6 +83,7 @@ import { AiSettingsView } from "@/react-app/domains/settings/pages/ai-view";
 import { buildModelGroupRows } from "@/react-app/domains/settings/model-group-rows";
 // Side-effect imports: register extension config components into the registry.
 import "@/react-app/domains/settings/ollama-config";
+import { useOllamaInstallation } from "@/react-app/domains/settings/pages/use-ollama-installation";
 import "@/react-app/domains/settings/computer-use-config";
 import "@/react-app/domains/settings/browser-extension-config";
 import "@/react-app/domains/settings/jugglework-voice-config";
@@ -2508,7 +2509,9 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     () => filterStandaloneCatalogSkills(globalSkills),
     [globalSkills],
   );
+  const { installed: ollamaInstalled } = useOllamaInstallation(Boolean(props.pluginCatalogOnly) && !builtInExtensionsDisabled, true);
   const customizationInstalledItems = useMemo(() => globalCustomizationInstalledItems({
+    ollamaInstalled,
     plugins: extensionsSnapshot.cloudOrgPlugins,
     hostInstallations: hostMarketplaceSnapshot.registry?.installations ?? [],
     skills: standaloneCatalogSkills,
@@ -2542,7 +2545,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         url: item.builtInEntry?.url,
       })),
     ],
-  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
+  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, ollamaInstalled, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
   usePublishAppNavigationPluginItems(props.pluginCatalogOnly ? customizationInstalledItems : null);
   const workspaceVisiblePlugins = useMemo<WorkspacePluginRow[]>(() => {
     const catalogPlugins = customizationInstalledItems.filter((item) => item.section === "plugins").flatMap((item) => {

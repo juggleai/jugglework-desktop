@@ -121,6 +121,8 @@ try {
 contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
   desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
+  ollamaStatus: () => ipcRenderer.invoke("jugglework:ollama:status"),
+  ollamaInstall: () => ipcRenderer.invoke("jugglework:ollama:install"),
   desktopPluginInstall: (id, version) => ipcRenderer.invoke("jugglework:desktop-plugin:install", id, version),
   desktopPluginUninstall: id => ipcRenderer.invoke("jugglework:desktop-plugin:uninstall", id),
   codeReviewPluginAvailable: workspaceId => ipcRenderer.invoke("jugglework:code-review-plugin:available", workspaceId),

@@ -327,12 +327,11 @@ describe("navigation rail visual proportions", () => {
     expect(automation).toContain('tooltipLabel={t("automation.tabs.tasks")}');
   });
 
-  test("keeps selected Automation, Tasks, Calendar, and Toon Factory icon details visible", () => {
+  test("keeps selected Automation, Tasks, and Calendar icon details visible", () => {
     const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
     const automationIcon = source.slice(source.indexOf("function AutomationRailIcon"), source.indexOf("function TaskRailIcon"));
     const taskIcon = source.slice(source.indexOf("function TaskRailIcon"), source.indexOf("function CalendarRailIcon"));
-    const calendarIcon = source.slice(source.indexOf("function CalendarRailIcon"), source.indexOf("function ToonFactoryRailIcon"));
-    const toonFactoryIcon = source.slice(source.indexOf("function ToonFactoryRailIcon"), source.indexOf("function RailButton"));
+    const calendarIcon = source.slice(source.indexOf("function CalendarRailIcon"), source.indexOf("function CloudDocsRailIcon"));
     expect(automationIcon).toContain('stroke={detailColor} data-automation-clock-hands');
     expect(taskIcon).toContain('active ? "var(--dls-active)" : "currentColor"');
     expect(taskIcon).toContain('stroke={detailColor}');
@@ -341,10 +340,14 @@ describe("navigation rail visual proportions", () => {
     expect(calendarIcon).toContain('stroke={detailColor} data-calendar-rail-header');
     expect(calendarIcon).toContain('stroke={detailColor} strokeWidth="2.4" data-calendar-rail-dates');
     expect(source).toContain('<CalendarRailIcon active={calendarActive} />');
-    expect(toonFactoryIcon.match(/data-toon-factory-clapper-detail/g)).toHaveLength(2);
-    expect(toonFactoryIcon).toContain('active ? "var(--dls-active)" : "currentColor"');
-    expect(toonFactoryIcon).toContain('const bodyStroke = active ? "none" : "currentColor"');
-    expect(toonFactoryIcon.match(/stroke=\{bodyStroke\}/g)).toHaveLength(2);
+  });
+
+  test("reuses the plugin logos in More Apps and pinned navigation", () => {
+    const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
+    for (const id of ["code-review", "toon-factory", "jugglegame"]) {
+      expect(source).toContain(`desktopPluginLogo("${id}", "size-4")`);
+      expect(source).toContain(`desktopPluginLogo("${id}", "size-5"`);
+    }
   });
 
   test("routes hover previews only for Rail destinations with workspace menus", () => {

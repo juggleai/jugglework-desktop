@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import {
   Card,
@@ -39,6 +39,7 @@ export type ExtensionDetailModalProps = {
   description: string;
   iconSlug?: string;
   iconSrc?: string;
+  icon?: ReactNode;
   kind?: ExtensionKind;
   /** Compact origin/scope labels shown beside the extension kind. */
   contextLabels?: string[];
@@ -192,6 +193,7 @@ export function ExtensionDetailModal({
   description,
   iconSlug,
   iconSrc,
+  icon,
   kind = "mcp",
   contextLabels = [],
   connected = false,
@@ -256,7 +258,7 @@ export function ExtensionDetailModal({
                   connected ? "border-green-6 bg-green-2" : "border-dls-border bg-dls-hover",
                 )}
               >
-                {resolvedIconSrc ? (
+                 {icon ?? (resolvedIconSrc ? (
                   <div className="flex size-8 items-center justify-center rounded-md bg-white">
                     <img src={resolvedIconSrc} alt="" width={20} height={20} loading="lazy" style={{ display: "block" }} />
                   </div>
@@ -266,7 +268,7 @@ export function ExtensionDetailModal({
                     category={kind}
                     className="size-9 rounded-lg shadow-inner"
                   />
-                )}
+                 ))}
               </div>
               {connected ? (
                 <div className="absolute -bottom-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full border-2 border-dls-surface bg-green-9">

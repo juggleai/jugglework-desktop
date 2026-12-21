@@ -38,6 +38,7 @@ import { t } from "@/i18n";
 import { canDisconnectNativeProviderAccount } from "@/react-app/domains/connections/native-provider-connections";
 import { ExtensionCard } from "@/react-app/design-system/extension-card";
 import { ExtensionDetailModal } from "@/react-app/design-system/extension-detail-modal";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import {
   aggregatePluginDelivery,
   resolvePluginMcpComponents,
@@ -75,6 +76,7 @@ import {
 } from "@/react-app/domains/settings/extension-state";
 import { CatalogHeader, type CatalogSource } from "./catalog-source";
 import { DesktopPluginPackageNotice, useDesktopPluginPackages, type CatalogEntry } from "./desktop-plugin-packages-section";
+import { useOllamaInstallation } from "./use-ollama-installation";
 import {
   marketplaceResolvedCacheKey,
   resolveMarketplacePluginComponentAvailability,
@@ -235,6 +237,7 @@ export type BuiltInMarketplaceRow = {
   status: MarketplacePackageStatus;
   active: boolean;
   setupReady: boolean;
+  configurationStatus?: "pending_enable" | "pending_connection" | "pending_setup" | "enabled" | "connected";
   unmetRequirements: string[];
   searchableText: string;
 };
@@ -717,6 +720,8 @@ export function CloudMarketplacesView({
   const desktopPackages = useDesktopPluginPackages(source === "public" && !builtInExtensionsDisabled && !skillsOnly
     ? desktopPluginManagementDisabled : undefined);
   const developmentPlugins = desktopPackages.development;
+  const ollama = useOllamaInstallation(source === "public" && !skillsOnly && !builtInExtensionsDisabled,
+    desktopPluginManagementDisabled !== false);
   const builtInRows = React.useMemo<BuiltInMarketplaceRow[]>(() => {
     return builtInEntries.filter(entry => !developmentPlugins || (entry.id ?? entry.serverName) !== "jugglegame").map((entry) => {
       const item = extensionItemsByBuiltInId.get(entry.id ?? entry.serverName ?? entry.name);
@@ -733,7 +738,12 @@ export function CloudMarketplacesView({
       const mcpLifecycleManaged = entry.extensionManifest?.resources.some((resource) => resource.type === "mcp") === true &&
         entry.extensionManifest.enablement?.some((condition) => condition.type === "toggle-enabled") !== true;
       const catalogEnabled = mcpLifecycleManaged ? true : isJuggleWorkExtensionEnabled(entry);
-      const active = item?.active ?? (catalogEnabled && setupReady);
+       const active = item?.active ?? (catalogEnabled && setupReady);
+       const id = entry.id ?? entry.serverName;
+       const voiceEnabled = enablement?.results.find(({ condition }) => condition.type === "toggle-enabled")?.met ?? catalogEnabled;
+       const configurationStatus = id === "jugglework-voice"
+         ? !voiceEnabled ? "pending_enable" : !setupReady ? "pending_setup" : "enabled"
+         : id === "google-workspace" ? runtimeReady ? "connected" : "pending_connection" : undefined;
       const unmetRequirements = nonToggleConditions.flatMap((condition) => {
         const result = nonToggleResults.find((candidate) => candidate.condition.type === condition.type && candidate.condition.ref === condition.ref);
         return result?.met ? [] : [condition.label];
@@ -744,11 +754,12 @@ export function CloudMarketplacesView({
         marketplaceName: "JuggleWork Built-ins",
         entry,
         active,
-        setupReady,
+         setupReady,
+         configurationStatus,
         unmetRequirements,
-        // Public built-ins ship with JuggleWork. Enablement is runtime state,
-        // not installation state, so disabled built-ins remain installed.
-        status: "installed",
+         // Ollama's integration ships with JuggleWork, but Ollama itself does not.
+         // Provider connection state is not an independent plugin install.
+         status: (entry.id ?? entry.serverName) === "ollama" && !ollama.installed ? "available" : "installed",
         searchableText: [
           entry.name,
           entry.description,
@@ -757,7 +768,7 @@ export function CloudMarketplacesView({
         ].join(" ").toLowerCase(),
       };
     });
-  }, [builtInEntries, developmentPlugins, enablementContext, extensionItemsByBuiltInId, isBuiltInConnected]);
+   }, [builtInEntries, developmentPlugins, enablementContext, extensionItemsByBuiltInId, isBuiltInConnected, ollama.installed]);
 
   const orgMcpRows = React.useMemo<OrgMcpMarketplaceRow[]>(() => {
     if (!includeOrgMcpRows) return [];
@@ -1244,6 +1255,7 @@ export function CloudMarketplacesView({
               return (
                 <div key={marketplaceRowKey(row)} className="relative min-w-0">
                   <ExtensionCard name={row.name} description={row.description} kind="extension"
+                    icon={desktopPluginLogo(row.entry.id, "size-6")}
                     preview={!developmentPlugins} connected={Boolean(row.entry.installedVersion)} statusBadge="icon-only"
                     connecting={desktopPackages.operation?.id === row.entry.id} plain={plainCards}
                     onClick={() => setDetailSelection({ rowKey: marketplaceRowKey(row), organizationId: activeOrgId, workspaceKey })} />
@@ -1318,7 +1330,8 @@ export function CloudMarketplacesView({
                 orgMcpDisconnectingId={orgMcpDisconnectingId}
                 onDisconnectOrgMcp={onDisconnectOrgMcp}
                 builtInDisabled={builtInExtensionsDisabled}
-                builtInConnectingName={builtInConnectingName}
+                 builtInConnectingName={builtInConnectingName}
+                 ollama={ollama}
                 highlighted={isHighlighted}
                 plain={plainCards}
                 applicationCatalog={applicationCatalogMode}
@@ -1402,8 +1415,9 @@ export function CloudMarketplacesView({
           hostInstallation={detailRow.hostInstallation}
         />
        ) : detailRow?.source === "desktop-package" ? (
-         <ExtensionDetailModal presentation={inlineDetails ? "page" : "modal"} open
-           onClose={() => setDetailSelection(null)} name={detailRow.name} description={detailRow.description}
+          <ExtensionDetailModal presentation={inlineDetails ? "page" : "modal"} open
+            onClose={() => setDetailSelection(null)} name={detailRow.name} description={detailRow.description}
+            icon={desktopPluginLogo(detailRow.entry.id, "size-7")}
            kind="extension" preview={!developmentPlugins} connected={Boolean(detailRow.entry.installedVersion)}
            connectedLabel={t("marketplace.lifecycle_current")} disconnectedLabel={t("mcp.friendly_status_not_installed")}
            connecting={desktopPackages.operation?.id === detailRow.entry.id} showEnablementCard={false}
@@ -1422,7 +1436,15 @@ export function CloudMarketplacesView({
           row={detailRow}
           disabled={builtInExtensionsDisabled}
           connecting={builtInConnectingName === detailRow.entry.name}
-          configSlot={configSlotForBuiltIn?.(detailRow.entry) ?? null}
+           configSlot={(detailRow.entry.id ?? detailRow.entry.serverName) === "ollama" && ollama.managedLinux ? (
+             <div className="space-y-3">
+               <div className="space-y-1 text-sm text-dls-secondary">
+                 <p>{t("ollama.linux_start_service")}</p>
+                 <code className="block break-all">{'"$HOME/.local/share/JuggleWork/ollama/bin/ollama" serve'}</code>
+               </div>
+               {configSlotForBuiltIn?.(detailRow.entry)}
+             </div>
+           ) : configSlotForBuiltIn?.(detailRow.entry) ?? null}
           onSetEnabled={setBuiltInEnabled}
           onClose={() => setDetailSelection(null)}
         />
@@ -1524,7 +1546,9 @@ export function CloudMarketplacesView({
     return (
       <CatalogDetailPage
         categoryLabel={title ?? t("extensions.marketplace_title")}
-        name={name}
+         name={name}
+         icon={detailRow.source === "desktop-package" || detailRow.source === "built-in"
+           ? desktopPluginLogo(detailRow.entry.id ?? "", "size-9") : undefined}
          description={detailRow.source === "desktop-package" ? detailRow.description : detailRow.source === "cloud"
           ? detailRow.plugin.description || t("marketplace.no_description")
           : detailRow.source === "host-registry"
@@ -1647,7 +1671,8 @@ function MarketplaceCard(props: {
   orgMcpDisconnectingId: string | null;
   onDisconnectOrgMcp?: (connectionId: string) => void;
   builtInDisabled: boolean;
-  builtInConnectingName: string | null;
+   builtInConnectingName: string | null;
+   ollama: ReturnType<typeof useOllamaInstallation>;
   highlighted?: boolean;
   plain?: boolean;
   applicationCatalog: boolean;
@@ -1673,6 +1698,8 @@ function MarketplaceCard(props: {
     : "";
 
   if (row.source === "built-in") {
+    const ollama = (row.entry.id ?? row.entry.serverName) === "ollama" ? props.ollama : undefined;
+    const configured = row.configurationStatus === "enabled" || row.configurationStatus === "connected";
     const actionBusy = props.builtInConnectingName === row.entry.name;
     const canSetEnabled = canSetJuggleWorkExtensionEnabled(row.entry);
     const entryUrl = typeof row.entry.url === "string" ? row.entry.url : undefined;
@@ -1683,23 +1710,28 @@ function MarketplaceCard(props: {
           description={row.entry.description}
           iconSlug={row.entry.iconSlug}
           iconSrc={row.entry.iconSrc}
+          icon={desktopPluginLogo(row.entry.id ?? "", "size-6")}
           url={entryUrl}
           kind={row.entry.kind ?? "extension"}
           preview={row.entry.preview}
-          connected={row.active}
+           connected={row.configurationStatus ? configured : row.status === "installed" && row.active}
           statusBadge="icon-only"
+           actionLabel={ollama?.busy ? t("marketplace.lifecycle_installing") : undefined}
           connecting={actionBusy}
           disabled={props.builtInDisabled}
           disabledReason={props.builtInDisabled ? "Disabled by organization" : null}
           plain={props.plain}
           onClick={() => onOpenDetail(row)}
         />
-        <PluginCardAction
-          installed
-          busy={actionBusy}
+        {ollama?.error ? <p role="alert" className="px-3 pb-2 text-xs text-destructive">{t("ollama.install_failed")}</p> : null}
+        {row.configurationStatus || (ollama && row.status === "installed") ? null : <PluginCardAction
+           installed={row.status === "installed"}
+           busy={ollama ? ollama.busy : actionBusy}
+           onInstall={ollama?.install ? () => void ollama.install?.() : undefined}
+           installLabel={ollama?.automatic === false ? t("ollama.download") : undefined}
           builtIn
           enabled={row.active}
-          disabled={props.builtInDisabled || !canSetEnabled || !props.onSetBuiltInEnabled}
+           disabled={ollama ? ollama.disabled : props.builtInDisabled || !canSetEnabled || !props.onSetBuiltInEnabled}
           onToggle={canSetEnabled && props.onSetBuiltInEnabled
             ? () => requestBuiltInEnabled(
                 row,
@@ -1708,7 +1740,7 @@ function MarketplaceCard(props: {
                 () => onOpenDetail(row),
               )
             : undefined}
-        />
+         />}
       </div>
     );
   }
@@ -1813,7 +1845,8 @@ function PluginCardAction(props: {
   disabled?: boolean;
   canUninstall?: boolean;
   updateAvailable?: boolean;
-  onInstall?: () => void;
+   onInstall?: () => void;
+   installLabel?: string;
   onUninstall?: () => void;
   onToggle?: () => void;
 }) {
@@ -1827,8 +1860,8 @@ function PluginCardAction(props: {
         <button
           type="button"
           className={buttonClass}
-          aria-label={t(props.preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}
-          title={t(props.preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}
+          aria-label={props.installLabel ?? t(props.preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}
+          title={props.installLabel ?? t(props.preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}
           disabled={props.disabled || props.busy || !props.onInstall}
           onClick={() => props.onInstall?.()}
         >
@@ -1890,6 +1923,8 @@ function BuiltInMarketplaceDetailModal(props: {
 }) {
   const { row, disabled, connecting, configSlot, onClose, onSetEnabled } = props;
   const entry = row.entry;
+  const configurationLabel = row.configurationStatus ? t(`marketplace.configuration_${row.configurationStatus}`) : undefined;
+  const configured = row.configurationStatus === "enabled" || row.configurationStatus === "connected";
   const canSetEnabled = canSetJuggleWorkExtensionEnabled(entry);
   return (
     <ExtensionDetailModal
@@ -1900,11 +1935,12 @@ function BuiltInMarketplaceDetailModal(props: {
       description={entry.description}
       iconSlug={entry.iconSlug}
       iconSrc={entry.iconSrc}
+      icon={desktopPluginLogo(entry.id ?? "", "size-7")}
       url={typeof entry.url === "string" ? entry.url : undefined}
       kind={entry.kind ?? "extension"}
-      connected={row.active}
-      connectedLabel={entry.defaultEnabled ? "Ready" : "Active"}
-      disconnectedLabel="Needs setup"
+       connected={row.configurationStatus ? configured : row.status === "installed" && row.active}
+       connectedLabel={configurationLabel ?? (entry.defaultEnabled ? "Ready" : "Active")}
+       disconnectedLabel={configurationLabel ?? (row.status === "available" ? t("marketplace.lifecycle_not_installed") : "Needs setup")}
       connecting={connecting}
       preview={entry.preview}
       disabledReason={disabled ? "Disabled by organization" : null}

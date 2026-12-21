@@ -4,8 +4,6 @@ import { useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
-  Clapperboard,
-  Gamepad2,
   ArrowUpRight,
   Check,
   Coins,
@@ -70,7 +68,8 @@ import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automa
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
 import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, organizationMenuGroups } from "./account-menu-model";
-import { ChatRailIcon, CodeReviewRailIcon, ContactsRailIcon, JuggleGameRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { ChatRailIcon, ContactsRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
@@ -209,28 +208,6 @@ function CalendarRailIcon({ active }: { active: boolean }) {
         <path d="M12 18h.01" />
         <path d="M16 18h.01" />
       </g>
-    </svg>
-  );
-}
-
-function ToonFactoryRailIcon({ active }: { active: boolean }) {
-  const detailColor = active ? "var(--dls-active)" : "currentColor";
-  const bodyFill = active ? "currentColor" : "none";
-  const bodyStroke = active ? "none" : "currentColor";
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      data-toon-factory-rail-icon
-    >
-      <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" fill={bodyFill} stroke={bodyStroke} />
-      <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill={bodyFill} stroke={bodyStroke} />
-      <path d="m12.296 3.464 3.02 3.956" fill="none" stroke={detailColor} data-toon-factory-clapper-detail />
-      <path d="m6.18 5.276 3.1 3.899" fill="none" stroke={detailColor} data-toon-factory-clapper-detail />
     </svg>
   );
 }
@@ -878,7 +855,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-reviews"
               >
-                <CodeReviewRailIcon />
+                 {desktopPluginLogo("code-review", "size-4")}
                 <span className="truncate">{t("navigation.reviews")}</span>
               </DropdownMenuItem>
               <button
@@ -916,7 +893,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-toon-factory"
               >
-                <Clapperboard />
+                 {desktopPluginLogo("toon-factory", "size-4")}
                 <span className="truncate">{t("navigation.toon_factory")}</span>
               </DropdownMenuItem>
               <button
@@ -955,7 +932,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-jugglegame"
               >
-                <Gamepad2 />
+                 {desktopPluginLogo("jugglegame", "size-4")}
                 <span className="truncate">{t("navigation.jugglegame")}</span>
               </DropdownMenuItem>
               <button
@@ -1049,7 +1026,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               testId="app-rail-pinned-reviews"
               onPreviewMenuChange={props.onPreviewMenuChange}
             >
-              <CodeReviewRailIcon />
+               {desktopPluginLogo("code-review", "size-5")}
             </RailButton>
             ) : null}
             {juggleGamePinned ? (
@@ -1057,7 +1034,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 onClick={juggleGame} testId="app-rail-pinned-jugglegame" onPreviewMenuChange={props.onPreviewMenuChange}
                 appPreviewTarget={juggleGameActive ? "jugglegame" : undefined}
                 onAppPreviewChange={appSidebarPreview.onTriggerChange}>
-                <JuggleGameRailIcon active={juggleGameActive} />
+                 {desktopPluginLogo("jugglegame", "size-5", juggleGameActive)}
               </RailButton>
             ) : null}
             {toonFactoryPinned ? (
@@ -1071,7 +1048,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               appPreviewTarget={toonFactoryActive ? "toon-factory" : undefined}
               onAppPreviewChange={appSidebarPreview.onTriggerChange}
             >
-              <ToonFactoryRailIcon active={toonFactoryActive} />
+               {desktopPluginLogo("toon-factory", "size-5")}
             </RailButton>
             ) : null}
           </div>

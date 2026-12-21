@@ -83,6 +83,8 @@ declare global {
     __JUGGLEWORK_ELECTRON__?: {
       desktopPluginDevelopment?: true;
       desktopPluginCatalog?: () => Promise<DesktopPluginCatalog>;
+      ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
+      ollamaInstall?: () => Promise<"installed" | "external">;
       desktopPluginInstall?: (id: string, version: string) => Promise<void>;
       desktopPluginUninstall?: (id: string) => Promise<void>;
       codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;

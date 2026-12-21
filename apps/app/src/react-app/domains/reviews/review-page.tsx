@@ -56,6 +56,7 @@ import { toast } from "sonner";
 import { currentLocale } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { AppNavigationRail } from "@/react-app/shell/app-navigation-rail";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { AppInsetSurface } from "@/react-app/shell/app-inset-surface";
 import { AppSecondarySidebarResizeHandle } from "@/react-app/shell/app-secondary-sidebar-resize-handle";
 import { AppSecondarySidebarTopControls } from "@/react-app/shell/app-secondary-sidebar-top-controls";
@@ -1238,7 +1239,7 @@ export function ConnectedState(props: { loading?: boolean; connection?: ReviewCo
         </div>
         <div className="relative m-auto flex w-full max-w-xl flex-col items-center text-center" data-testid="review-github-setup">
           <div aria-hidden="true" className="mb-7 flex size-14 items-center justify-center rounded-2xl bg-black text-white sm:mb-8 sm:size-16 sm:rounded-[18px]">
-            <GitPullRequestArrow className="size-9 sm:size-10" strokeWidth={2.25} />
+            {desktopPluginLogo("code-review", "size-9 sm:size-10")}
           </div>
           <h1 id="review-setup-title" className="text-2xl font-semibold tracking-tight text-dls-text sm:text-[28px] sm:leading-9">
             {text("Code review", "代码审查")}
