@@ -32,3 +32,5 @@
 - [ ] Verify the complete `pnpm dev` desktop UI with a fresh profile: download and install all three packages from **插件** in the left navigation rail, launch them from their new navigation entries, then uninstall and confirm the entries disappear and direct routes are blocked.
 - [x] Remove the built-in workbench fallbacks from desktop routes and packaging after macOS and Windows plugin installation and use were confirmed by the user.
 - [ ] Verify the next fallback-free packaged macOS and Windows candidates: install, update, uninstall, old-session behavior and data preservation.
+
+The local macOS arm64 1.3.1 candidate starts from `origin/dev` at `bce81e1124f1f78c3c6a96a1d0ccf819ccab27e9` with `origin/main` at `c92867c422d96cf0e3b6cf76250b0b2dd404ba39`. It synchronizes App/Desktop/Server versions and fixes the Electron typecheck for the downloaded-only host without restoring bundled fallbacks. Packaged acceptance, when run, must bind its evidence to the resulting local commit and final artifact digests. This note does not close any lifecycle or publication tasks.

@@ -74,7 +74,7 @@ async function verifyResources(root) {
   }
 }
 
-export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot, resolveInstalledService, downloadedOnly = false }) {
+export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoot = undefined, resolveInstalledService, downloadedOnly = false }) {
   let current;
   let generation = 0;
   const children = new Set();
@@ -82,6 +82,7 @@ export function createJuggleGameRuntime({ getWindow, resolveWorkspace, moduleRoo
 
   async function resolveService() {
     if (useDownloaded) return await requireInstalledJuggleGameService(resolveInstalledService);
+    if (!moduleRoot) throw new Error("Game Workshop module root is required for standalone use");
     await verifyResources(moduleRoot);
     return path.join(moduleRoot, "service.mjs");
   }

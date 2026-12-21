@@ -96,9 +96,10 @@ export function registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner, i
     active.assertScope();
     active.mount?.setBounds(bounds);
   });
-  ipcMain.handle(`${prefix}reply`, (event, { mountId, requestId, result, error } = {}) => {
+  ipcMain.handle(`${prefix}reply`, (event, input) => {
     assertSender(event);
-    if (active?.mountId !== mountId) throw denied();
+    const { mountId, requestId, result, error } = input ?? {};
+    if (!active || typeof mountId !== "string" || active.mountId !== mountId || typeof requestId !== "string") throw denied();
     active.assertScope();
     const pending = active.pending.get(requestId);
     if (!pending) return;

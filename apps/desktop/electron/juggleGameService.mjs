@@ -37,7 +37,8 @@ export function createJuggleGameToolRequest({ resolveInstalledService, resolveWo
   const children = new Set();
   let generation = 0;
 
-  async function request({ root, input } = {}) {
+  async function request(request = undefined) {
+    const { root, input } = request ?? {};
     const startedIn = generation;
     const operation = input?.operation;
     const kind = operation?.kind;

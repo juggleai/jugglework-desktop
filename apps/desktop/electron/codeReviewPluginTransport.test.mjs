@@ -30,14 +30,17 @@ test("only the installed workbench's main frame can call the scoped transport", 
 });
 
 test("renderer exit revokes the transport and suppresses in-flight responses", async () => {
-  let finish;
-  let signal;
+  /** @type {{ finish?: (value: string) => void, signal?: AbortSignal }} */
+  const pending = {};
   const { event, contents, handlers, invoke } = setup(async (_request, context) => {
-    signal = context.signal;
-    return new Promise(resolve => { finish = resolve; });
+    pending.signal = context.signal;
+    return new Promise(resolve => { pending.finish = resolve; });
   });
   const response = invoke(event, '{"method":"inbox"}');
   contents.emit("render-process-gone");
+  const { signal, finish } = pending;
+  assert.ok(signal);
+  assert.ok(finish);
   assert.equal(signal.aborted, true);
   assert.equal(handlers.size, 0);
   finish("stale data");

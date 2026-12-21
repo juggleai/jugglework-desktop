@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 import { createOllamaInstaller, downloadOllamaImage } from "./ollama-installer.mjs";
 
+const openExternal = () => assert.fail("must not open an external download");
+
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ollama-installer-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -17,7 +19,7 @@ async function fixture(t) {
 test("pins the download contents and refuses redirects outside the official asset hosts", async t => {
   const root = await fixture(t);
   const data = "test disk image";
-  const asset = { url: "https://github.com/ollama/ollama/releases/download/test/Ollama.dmg", size: data.length,
+  const asset = { name: "Ollama.dmg", url: "https://github.com/ollama/ollama/releases/download/test/Ollama.dmg", size: data.length,
     sha256: createHash("sha256").update(data).digest("hex") };
   const destination = path.join(root, "ok");
   await downloadOllamaImage(destination, { asset, fetcher: async () => new Response(data) });
@@ -33,7 +35,7 @@ test("pins the download contents and refuses redirects outside the official asse
 test("checks policy again, verifies the staged app, and detects it without launching it", async t => {
   const root = await fixture(t);
   const commands = [];
-  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "darwin",
+  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "darwin", openExternal,
     download: file => writeFile(file, "mock image"),
     execute: async (command, args) => {
       commands.push([command, args[0]]);
@@ -66,12 +68,12 @@ test("Windows verifies Authenticode before opening the wizard and checks the ins
   const commands = [];
   let valid = false;
   let finished = false;
-  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "win32", arch: "arm64", localAppData: root,
+  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "win32", arch: "arm64", localAppData: root, openExternal,
     download: async (file, { asset }) => { assert.equal(asset.name, "OllamaSetup.exe"); await writeFile(file, "mock"); },
     execute: async (file, args, options) => {
       commands.push(path.basename(file));
       if (file.endsWith("powershell.exe")) {
-        assert.match(options.env.JUGGLEWORK_OLLAMA_INSTALLER, /OllamaSetup\.exe$/);
+        assert.match(options.env?.JUGGLEWORK_OLLAMA_INSTALLER ?? "", /OllamaSetup\.exe$/);
         if (!valid) throw new Error("invalid signature");
       } else if (finished) {
         assert.ok(args.includes(`/DIR=${target}`));
@@ -79,6 +81,7 @@ test("Windows verifies Authenticode before opening the wizard and checks the ins
         const executable = path.join(target, "ollama.exe");
         await writeFile(executable, "mock", { mode: 0o700 });
       }
+      return { stdout: "" };
     },
   });
   await assert.rejects(installer.install(() => {}), /invalid signature/);
@@ -97,7 +100,7 @@ test("Linux selects the native release and publishes an unpacked user-local inst
   await mkdir(path.join(payload, "bin"), { recursive: true });
   await writeFile(path.join(payload, "bin", "ollama"), "mock", { mode: 0o700 });
   const data = zstdCompressSync(execFileSync("/usr/bin/tar", ["-cf", "-", "-C", payload, "bin"]));
-  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "linux", arch: "arm64",
+  const installer = createOllamaInstaller({ home: root, temporaryDirectory: root, platform: "linux", arch: "arm64", openExternal,
     download: async (file, { asset }) => { assert.equal(asset.name, "ollama-linux-arm64.tar.zst"); await writeFile(file, data); },
     execute: async () => assert.fail("must not launch the binary or a system installer"),
   });

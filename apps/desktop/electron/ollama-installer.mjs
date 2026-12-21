@@ -18,6 +18,16 @@ const linuxArm64Release = assetFor("ollama-linux-arm64.tar.zst", 1822796688, "cd
 const officialDownload = "https://ollama.com/download";
 const run = promisify(execFile);
 
+/**
+ * @param {string} file
+ * @param {string[]} args
+ * @param {import('node:child_process').ExecFileOptionsWithStringEncoding} options
+ * @returns {Promise<{ stdout: string }>}
+ */
+async function executeFile(file, args, options) {
+  return run(file, args, options);
+}
+
 export async function downloadOllamaImage(destination, { fetcher = fetch, asset = release } = {}) {
   const signal = AbortSignal.timeout(30 * 60 * 1000);
   let url = new URL(asset.url);
@@ -73,7 +83,7 @@ async function extractLinuxArchive(archive, destination) {
 
 export function createOllamaInstaller({ home, temporaryDirectory, openExternal, platform = process.platform,
   arch = process.arch, localAppData = process.env.LOCALAPPDATA, systemRoot = process.env.SystemRoot,
-  execute = run, download = downloadOllamaImage, extract = extractLinuxArchive }) {
+  execute = executeFile, download = downloadOllamaImage, extract = extractLinuxArchive }) {
   const userApplications = path.join(home, "Applications");
   const target = path.join(userApplications, "Ollama.app");
   const linuxParent = path.join(home, ".local", "share", "JuggleWork");

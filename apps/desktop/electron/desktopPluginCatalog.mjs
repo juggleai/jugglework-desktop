@@ -36,7 +36,7 @@ async function boundedFetch(url, limit, fetcher) {
 }
 
 /** Package source and runtime opt-in belong to the main process. */
-export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin, trustedPublicKey, registry, target, fetcher = fetch,
+export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefined, trustedPublicKey, registry, target, fetcher = fetch,
   requiresRuntimeProof = (_id) => false, onChanged = (_id) => {}, mapEntries = entries => entries }) {
   const catalog = catalogUrl && trustedPublicKey ? httpsUrl(catalogUrl) : null;
   const pinnedOrigin = downloadOrigin ? httpsUrl(downloadOrigin).origin : null;

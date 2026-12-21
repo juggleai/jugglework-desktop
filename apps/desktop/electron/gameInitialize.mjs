@@ -118,11 +118,12 @@ async function saveIndex({ file, records, entry = undefined, original = undefine
   } finally { await rm(temp, { force: true }); }
 }
 
-export function createGameInitializer({ userDataDir, moduleRoot, resolveLocal, confirm, publish, pickStarter,
+export function createGameInitializer({ userDataDir, moduleRoot = undefined, resolveLocal, confirm, publish, pickStarter,
   resolveInstalledService, downloadedOnly = false }) {
   const indexDir = path.resolve(userDataDir, 'game-workspace-index');
   const useDownloaded = downloadedOnly || (process.versions.electron && process.env.JUGGLEWORK_DEV_MODE === '1' &&
     createRequire(import.meta.url)('electron').app?.isPackaged === false);
+  if (!useDownloaded && !moduleRoot) throw new Error('Game Workshop module root is required for standalone use');
   let generation = 0;
   const children = new Set();
 
