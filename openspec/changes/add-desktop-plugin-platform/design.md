@@ -26,6 +26,39 @@ The signing command performs no network operations. Supply `JUGGLEWORK_PLUGIN_SI
 - Reproduce the inert fixture test from the repo root with `JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE="$HOME/.jugglework/desktop-plugin-release-keys/desktop-plugin-release-private.pem" pnpm --dir apps/desktop run test:desktop-plugin-signing`. Omit the variable for ordinary verification tests; the private-key fixture test is then skipped.
 - The local signing command is `pnpm --dir apps/desktop run sign:desktop-plugin --id <id> --version <major.minor.patch> --target <target> --archive <absolute-zip-path> --out <new-absolute-output-directory>`. Invoke it only on release-approved inputs. Use ZIPs with explicit file entries and no directory records. The command binds the archive and per-file hashes to the identity, signs the exact manifest bytes, and runs the desktop verifier before emitting `package.zip`, `release.json`, and `release.sig`. It will not overwrite an existing output directory. The upload and catalog steps are separate.
 
+### Windows plugin releases
+
+From the repository root on Windows, with workspace dependencies installed, use PowerShell:
+
+```powershell
+pnpm.cmd --dir apps/app exec vite build --config vite.code-review.config.ts
+node apps/desktop/scripts/buildJuggleGame.mjs
+node apps/desktop/scripts/buildToonFactory.mjs --windows-plugin candidate-1 $x64Bun $arm64Bun
+$candidates = "$PWD\out\windows-desktop-plugins-candidates"
+node apps/desktop/scripts/packageWindowsDesktopPlugins.mjs --toon-build candidate-1 --out $candidates
+```
+
+`$x64Bun` and `$arm64Bun` are absolute paths to the upstream Windows Bun executables pinned in `toonFactoryBundle.mjs`. The Toon build compiles clean Git `HEAD` sources with the pinned host Bun; it validates both target executables and assembles the portable JS/static assets without copying FFmpeg. Windows x64 and ARM64 still need runtime acceptance on their actual Electron targets. A ZIP passing local staging checks is not a signed release. Code Review and Game Workshop use identical ZIP bytes on both targets, but each release manifest binds a separate target. The Game Workshop ZIP includes the authoring skill in addition to the packaged runtime resources.
+
+With `JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE` supplied securely by the release operator, sign approved candidates into a new directory. Example versions match the existing macOS releases; increment a version if its Windows object keys already contain different bytes.
+
+```powershell
+$releases = "$PWD\out\windows-desktop-plugin-releases"
+$versions = @{ 'code-review' = '1.0.1'; 'toon-factory' = '1.0.0'; 'jugglegame' = '1.0.0' }
+foreach ($target in @('win32-x64','win32-arm64')) {
+  New-Item -ItemType Directory -Path "$releases\$target" -Force | Out-Null
+  foreach ($id in $versions.Keys) {
+    node apps/desktop/scripts/signDesktopPlugin.mjs --id $id --version $versions[$id] --target $target --archive "$candidates\$target\$id.zip" --out "$releases\$target\$id"
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed: $id/$target" }
+  }
+}
+node apps/desktop/scripts/publishWindowsDesktopPlugins.mjs --releases $releases --code-review 1.0.1 --toon-factory 1.0.0 --jugglegame 1.0.0
+```
+
+After local verification, run the last command with `--upload` using the authorized `qshell` profile. This verifies the official signatures, uploads only missing objects without overwrite, and compares all 18 CDN objects byte-for-byte, without redirects. It does not update the catalog. Publish catalog entries separately only after validating the relevant clients: the current packaged app does not enable the complete downloaded Code Review bridge and still uses built-in Toon Factory and Game Workshop runtimes.
+
+Windows catalog rollout (2026-12-21): `code-review` `1.0.1`, `toon-factory` `1.0.0`, and `jugglegame` `1.0.0` are published for both `win32-x64` and `win32-arm64`. All 18 CDN objects matched the signed local files. The domestic and overseas catalogs each added the six Windows records without changing their existing macOS records. Health and readiness passed in both regions. The desktop catalog client selected only the three matching releases per target, then downloaded, verified, staged, and prepared them in isolated registries against both live feeds. This did not verify click-through on packaged Windows clients or change packaged runtime behavior.
+
 ### Development UI acceptance
 
 Run `pnpm --dir apps/desktop dev`. The development client uses the China production catalog (`https://work.jugglework.cn/jwork/api/v1/desktop-plugins`) and pinned Qiniu CDN, with the repository release public key and a separate `<userData>/desktop-plugins/downloaded-dev-v1` registry. The old local activation JSON is not used. A fresh profile hides the three workbench routes until installation. Open **插件** in the left navigation rail to download and install the packages. Code Review mounts only a verified installation with the full-workbench bridge; the legacy preview cannot open this view, and there is no built-in page fallback. Toon Factory and Game Workshop use signed installed runtime paths, with no bundled dev runtime fallback. The launcher defaults the frontend cloud origin to `https://work.jugglework.cn` when starting a new Vite instance; stop any stale Vite process before acceptance. For a clean profile, set `JUGGLEWORK_ELECTRON_USERDATA` and `JUGGLEWORK_DATA_DIR` to separate subdirectories of a fresh temporary directory. Packaged fallback behavior and build resources stay unchanged.
