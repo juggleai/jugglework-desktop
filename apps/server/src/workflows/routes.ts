@@ -239,6 +239,7 @@ export async function registerWorkflows(
             id: w.id,
             name: w.active?.definition.name ?? w.definition.name,
             version: w.active?.version,
+            hasDraftChanges: store.hasDraftChanges(w),
             revision: w.revision,
             nextAt: w.nextAt,
             paused: w.paused,

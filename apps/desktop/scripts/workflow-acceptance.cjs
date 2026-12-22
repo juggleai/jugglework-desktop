@@ -302,6 +302,11 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     assert.deepEqual(await gallery.locator("b").allTextContents(), common);
     await gallery.getByRole("button", { name: "使用提取会议待办模板" }).click();
     await task.waitFor();
+    assert.deepEqual(
+      await task.evaluate((el) => [getComputedStyle(el).height, getComputedStyle(el).padding]),
+      ["99px", "0px"],
+      "任务要求应保留四行输入空间，避免重复计算材料容器内边距",
+    );
     const checkNodePanel = async () => {
       const nodes = p.locator("button.node");
       const selected = await nodes.evaluateAll((items) =>
@@ -527,9 +532,20 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await api("workflows")).items[0].trigger, "interval");
     await click("编排");
+    await p.locator(".activeVersion").filter({ hasText: "已启用 v1" }).waitFor();
+    await task.waitFor();
+    const previousPrompt = await task.inputValue();
+    await task.fill(previousPrompt + "保留原文。");
+    await click("撤销");
+    await p.getByRole("button", { name: "运行", exact: true }).waitFor();
+    assert.equal(await task.inputValue(), previousPrompt);
     await click("固定间隔");
     await dialog.locator("select").first().selectOption("manual");
     await confirm("保存到草稿");
+    await click("工作流计划");
+    await p.locator(".entry .left").getByText("有未启用的修改", { exact: true }).waitFor();
+    await capture("workflow-modified");
+    await p.locator(".entry").getByRole("button", { name: "修改", exact: true }).click();
     await click("启用新版");
     await confirm("启用并关闭自动运行");
     await click("运行工作流");
@@ -547,6 +563,7 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
       mainPanel = p.locator(".jr-main");
     const liveStep = timeline.locator('[data-status="running"]');
     await liveStep.waitFor();
+    assert.match(await p.locator(".jr-history").innerText(), /· v2$/);
     await mainPanel.getByRole("heading", { name: /正在/ }).waitFor();
     assert(await timeline.locator('[data-status="finished"]').count());
     assert(await timeline.locator('[data-status="later"]').count());
@@ -627,6 +644,30 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await p.getByText("暂无自动运行计划", { exact: true }).waitFor();
     assert.equal(await gallery.count(), 0);
     await click("查看全部工作流");
+    const more = p
+      .locator(".entry")
+      .filter({ hasText: "已完成" })
+      .getByRole("button", { name: /的更多操作/ });
+    const rowMenu = p.getByRole("menu");
+    await more.waitFor();
+    assert.equal(await p.locator(".entry .left small").count(), 0, "已启用且无修改时标题下不应显示版本或待同步提示");
+    await more.click();
+    await rowMenu.getByRole("menuitem", { name: "编排与分享" }).waitFor();
+    assert.equal(await dialog.count(), 0);
+    const anchor = await more.boundingBox();
+    const menuBounds = await rowMenu.boundingBox();
+    assert(Math.abs(anchor.x + anchor.width - menuBounds.x - menuBounds.width) < 8, "操作菜单应与当前行按钮右对齐");
+    await capture("workflow-more");
+    await p.keyboard.press("Escape");
+    await rowMenu.waitFor({ state: "hidden" });
+    await p.waitForFunction(() => document.activeElement?.matches(".entry .icon"));
+    await p.keyboard.press("Enter");
+    await rowMenu.getByRole("menuitem", { name: "删除工作流" }).click();
+    await confirm("取消");
+    await p.waitForFunction(() => document.activeElement?.matches(".entry .icon"));
+    await more.click();
+    await search.click();
+    await rowMenu.waitFor({ state: "hidden" });
     await p.locator(".entry").getByText("已完成", { exact: true }).click();
     await p.locator(".jr-heading").click();
     await p.locator(".readColumn .report").getByText("验收结果").waitFor();
@@ -762,7 +803,18 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await confirm("AI 生成草稿");
     await confirm("创建草稿");
     await p.waitForFunction(() => document.querySelector("#taskText")?.value === "列出待办");
+    // 模拟同一个已启用工作流同步失败，恢复后不再显示提示。
+    const failSync = async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.items.find((item) => item.version).syncError = "请检查连接";
+      await route.fulfill({ response, json });
+    };
+    await p.route("**/workflows?limit=100", failSync);
     await click("全部工作流");
+    const failure = p.locator(".entry .left").getByText("同步失败", { exact: true });
+    await failure.waitFor();
+    await p.unroute("**/workflows?limit=100", failSync);
     // 发布简报保留为导入契约样例，不占首页入口。
     const release = fs.readFileSync(
       join(root, "openspec/changes/add-desktop-workflows/contracts/release.workflow.json"),
@@ -770,6 +822,11 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     const example = await api("workflows/import-preview", "POST", { data: release.toString("base64") });
     const importedFlow = await api("workflows/import", "POST", { previewId: example.previewId, name: example.name });
     await click("全部工作流");
+    await p.locator(".entry .left").getByText("草稿", { exact: true }).first().waitFor();
+    await click("收起模板");
+    await failure.waitFor({ state: "hidden", timeout: 10000 });
+    await capture("workflow-status");
+    await click("展开模板");
     await p
       .locator(".entry")
       .getByText(importedFlow.definition.name, { exact: true })
@@ -923,7 +980,12 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     assert.equal(fs.readFileSync(run.target, "utf8"), "保留原件");
     assert.equal(fs.readFileSync(renamed.target, "utf8"), "已确认的正文");
     await runHistory();
+    // 启用 v2 后回看旧记录，确认运行详情仍展示当时的快照。
+    await p.locator(".histRow").filter({ hasText: "已停止" }).getByText("查看详情").click();
+    await p.locator(".jr-history").filter({ hasText: /· v1$/ }).waitFor();
+    await runHistory();
     await click("编排");
+    await p.locator(".activeVersion").filter({ hasText: "已启用 v2" }).waitFor();
     await click("运行设置");
     await dialog.locator("summary").filter({ hasText: "管理本机授权" }).click();
     await confirm("撤销完全访问");
@@ -959,7 +1021,9 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await click("全部工作流");
     const removed = p.locator(".entry").filter({ hasText: "云端已删除" });
     await removed.getByRole("button", { name: /的更多操作/ }).click();
-    await confirm("移除本机副本");
+    await rowMenu.getByRole("menuitem", { name: "移除本机副本" }).waitFor();
+    assert.equal(await rowMenu.getByRole("menuitem", { name: "编排与分享" }).count(), 0);
+    await rowMenu.getByRole("menuitem", { name: "移除本机副本" }).click();
     await confirm("移除本机副本");
     await click("已删除工作流的记录");
     const historyButton = p.locator("details").filter({ hasText: "已删除工作流的记录" }).getByRole("button").first();

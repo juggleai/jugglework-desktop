@@ -72,7 +72,8 @@
     min-height: 32px;
     color: var(--sub);
   }
-  :is(.plain, .icon, .side, .tab):hover {
+  :is(.plain, .icon, .side, .tab):hover,
+  .entry .icon[aria-expanded="true"] {
     background: var(--dls-hover);
     border-color: transparent;
   }
@@ -290,6 +291,11 @@
     color: var(--sub);
     padding: 0 3px;
     font-size: 0.875rem;
+  }
+  .activeVersion {
+    flex: none;
+    white-space: nowrap;
+    color: var(--sub);
   }
   .saved {
     display: flex;
@@ -1497,10 +1503,10 @@
   }
   .nodeSettings .matBox textarea {
     border: 0;
-    padding: 0 2px;
+    padding: 0;
     outline: 0;
     box-shadow: none;
-    height: 76px;
+    height: 99px;
     min-height: 52px;
   }
   .matActions button,

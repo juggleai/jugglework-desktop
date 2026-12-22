@@ -1,4 +1,11 @@
 import { JuggleWorkServerError } from "@/app/lib/jugglework-server";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { modelName } from "./model";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -14,12 +21,14 @@ import {
   FlaskConical,
   Folder,
   HardDrive,
+  History as HistoryIcon,
   LayoutGrid,
   Pencil,
   Play,
   Plus,
   Share2,
   Sparkles,
+  Trash2,
   Undo2,
 } from "lucide-react";
 import {
@@ -50,6 +59,13 @@ import "./workflow.css";
 type Index = { items: Summary[]; total: number; available: boolean; failed?: number };
 type Import = { name: string; previewId: string; definition: Definition };
 const triggers = { once: "只运行一次", calendar: "按日历重复", interval: "固定间隔" };
+function WorkflowStatus({ item }: { item: Summary }) {
+  if (item.remoteDeleted) return <small>云端已删除</small>;
+  const draft = !item.version ? "草稿" : item.hasDraftChanges ? "有未启用的修改" : "";
+  const sync = item.conflict ? "云端有更新" : item.syncError ? "同步失败" : "";
+  const label = [sync, draft].filter(Boolean).join(" · ");
+  return label ? <small title={label}>{label}</small> : null;
+}
 const activeLabel = (r: Run) =>
   r.mode !== "formal"
     ? "查看试运行"
@@ -569,6 +585,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                         <Pencil size={14} />
                       </button>
                     )}
+                    {edit && w?.active && <small className="activeVersion">已启用 v{w.active.version}</small>}
                   </>
                 )}
                 <div className="grow" />
@@ -587,7 +604,15 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                   edit && (
                     <>
                       <span className="saved" role="status">
-                        {pending ? (error ? "保存失败" : "正在保存…") : "草稿已保存"}
+                        {pending
+                          ? error
+                            ? "保存失败"
+                            : "正在保存…"
+                          : !w.active
+                            ? "草稿已保存"
+                            : overview?.hasDraftChanges
+                              ? "有未启用的修改"
+                              : null}
                       </span>
                       <button className="ai" disabled={missingAgent || !!materialJobs} onClick={() => open("ai")}>
                         <Sparkles size={15} />
@@ -788,19 +813,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                           <b className="cut" title={x.name}>
                             {x.name}
                           </b>
-                          <small>
-                            {x.remoteDeleted
-                              ? "云端已删除"
-                              : x.conflict
-                                ? "云端有更新"
-                                : x.syncError
-                                  ? "同步未完成"
-                                  : x.pending
-                                    ? "待同步"
-                                    : x.version
-                                      ? "v" + x.version
-                                      : "草稿"}
-                          </small>
+                          <WorkflowStatus item={x} />
                         </div>
                       </button>
                       <span>
@@ -834,14 +847,33 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                         <button onClick={() => move("/workflows/" + x.id + (plans ? "/edit" : ""))}>
                           {x.remoteDeleted ? "查看" : plans ? "修改" : x.version ? "概览" : "编排"}
                         </button>
-                        <button
-                          className="icon"
-                          title={x.name + "的更多操作"}
-                          aria-label={x.name + "的更多操作"}
-                          onClick={() => open("actions", x.id)}
-                        >
-                          <Ellipsis size={16} />
-                        </button>
+                        <DropdownMenu modal={false}>
+                          <DropdownMenuTrigger
+                            id={"workflow-more-" + x.id}
+                            className="icon"
+                            aria-label={x.name + "的更多操作"}
+                            title="更多操作"
+                          >
+                            <Ellipsis size={16} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" sideOffset={4} className="w-56">
+                            <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "/runs")}>
+                              <HistoryIcon />
+                              运行记录
+                            </DropdownMenuItem>
+                            {!x.remoteDeleted && (
+                              <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "/edit")}>
+                                <Pencil />
+                                编排与分享
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onClick={() => open("delete", x.id)}>
+                              <Trash2 />
+                              {x.remoteDeleted ? "移除本机副本" : "删除工作流"}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </div>
                   ))}
@@ -935,10 +967,10 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
               <p role="alert">有 {index.failed} 个工作流未能同步，请检查连接或更新客户端后重试。</p>
             )}
             {index.items
-              .filter((x) => x.syncError && !x.conflict)
+              .filter((x) => !x.conflict && (x.syncError || x.pending))
               .map((x) => (
                 <small key={x.id}>
-                  {x.name} · {x.syncError}
+                  {x.name} · {x.syncError || (x.deleted ? "删除待同步" : "待同步")}
                 </small>
               ))}
             {syncMessage && <p role="status">{syncMessage}</p>}
@@ -954,7 +986,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                       result.available
                         ? result.failed
                           ? ""
-                          : "已刷新同步状态，请在列表查看待同步项和冲突。"
+                          : "已刷新同步状态。"
                         : "暂时无法同步。可以继续在本机工作，连接恢复后会自动重试。",
                     );
                     refresh();
@@ -1063,18 +1095,10 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
             <Steps d={imported.definition} />
           </Modal>
         )}
-        {modal === "actions" && row && (
-          <Modal title={row.name} close={close}>
-            <button onClick={() => move("/workflows/" + row.id + "/runs")}>运行记录</button>
-            {!row.remoteDeleted && <button onClick={() => move("/workflows/" + row.id + "/edit")}>编排与分享</button>}
-            <button className="danger" onClick={() => popup("delete")}>
-              {row.remoteDeleted ? "移除本机副本" : "删除工作流"}
-            </button>
-          </Modal>
-        )}
         {modal === "delete" && row && (
           <Modal
             title={row.remoteDeleted ? "移除本机副本？" : "删除工作流？"}
+            returnFocusId={"workflow-more-" + row.id}
             close={close}
             actions={
               <>

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { AutomationSqlite } from "../automation/sqlite.js";
 import {
   blocking,
@@ -11,6 +12,22 @@ import {
 } from "@jugglework/types/workflows";
 
 type Row = { data: string };
+
+// 表单会写出显式默认值。只在比较时补齐，保留原始草稿和已启用的运行快照。
+function comparableBinding(b: Workflow["binding"]) {
+  return {
+    ...b,
+    schedule: b.schedule ?? null,
+    ask: b.ask ?? false,
+    text: b.text ?? "",
+    days: b.days ?? 0,
+    folder: b.folder ?? "",
+    toolMode: b.toolMode ?? "off",
+    onPermission: b.onPermission ?? "wait",
+    assistants: Object.fromEntries(Object.entries(b.assistants ?? {}).filter(([, name]) => name)),
+  };
+}
+
 function requiredInputs(w: Workflow): Overview["requiredInputs"] {
   const fields: Overview["requiredInputs"] = [];
   const version = w.active ?? w,
@@ -160,20 +177,24 @@ export class WorkflowStore {
           ),
       );
   }
+  /** 比较已启用的定义和运行设置，忽略画布位置、同步进度和草稿修订号。 */
+  hasDraftChanges(w: Workflow) {
+    return (
+      !!w.active &&
+      (!isDeepStrictEqual(w.active.definition, w.definition) ||
+        !isDeepStrictEqual(comparableBinding(w.active.binding), comparableBinding(w.binding)))
+    );
+  }
   /** 按正式登记顺序分别选择最近一次尝试和最近成功成果。 */
   overview(w: Workflow): Overview {
     const history = this.history(w.id),
       formal = history.filter((r) => r.mode === "formal" && (!r.cleanup || r.cleanup === "reclaimed"));
-    const a = w.active,
-      changed =
-        !!a &&
-        (JSON.stringify(a.definition) !== JSON.stringify(w.definition) ||
-          JSON.stringify(a.binding) !== JSON.stringify(w.binding));
+    const a = w.active;
     return {
       blockingRun: history.find((r) => blocking.includes(r.state)),
       latestAttempt: formal[0],
       lastSuccess: formal.find((r) => r.state === "succeeded" && r.receipt),
-      hasDraftChanges: changed,
+      hasDraftChanges: this.hasDraftChanges(w),
       activeVersion: a?.version,
       draftRevision: w.revision,
       schedule: a?.binding.schedule,

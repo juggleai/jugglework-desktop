@@ -301,10 +301,7 @@ export function sessionCandidate(store: WorkflowStore, source: Source, id: strin
       name: flow.definition.name,
       revision: flow.revision,
       active: !!flow.active,
-      changed:
-        !!flow.active &&
-        (JSON.stringify(flow.active.definition) !== JSON.stringify(flow.definition) ||
-          JSON.stringify(flow.active.binding) !== JSON.stringify(flow.binding)),
+      changed: store.hasDraftChanges(flow),
     },
     latest: latest && { id: latest.id, state: latest.state, mode: latest.mode },
   };

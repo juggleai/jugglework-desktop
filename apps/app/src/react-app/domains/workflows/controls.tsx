@@ -32,12 +32,15 @@ export function Modal({
   children,
   actions,
   wide = false,
+  returnFocusId,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
   actions?: ReactNode;
   wide?: boolean;
+  /** 从菜单打开时，关闭后将焦点交还给仍在页面中的触发按钮。 */
+  returnFocusId?: string;
 }) {
   const error = useContext(ErrorContext);
   const ref = useRef<HTMLDialogElement>(null);
@@ -46,14 +49,14 @@ export function Modal({
   }, [error]);
   useEffect(() => {
     const dialog = ref.current!;
-    const previous = document.activeElement;
+    const previous = returnFocusId ? document.getElementById(returnFocusId) : document.activeElement;
     dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-focus]")?.focus();
     return () => {
       dialog.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
-  }, []);
+  }, [returnFocusId]);
   return (
     <dialog
       ref={ref}

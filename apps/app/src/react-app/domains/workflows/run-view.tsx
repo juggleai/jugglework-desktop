@@ -378,6 +378,7 @@ export function RunView(props: Props) {
   const text = editing ? draft.text : (r.preview?.text ?? "");
   const editable = !r.preview?.sources || !!r.preview.sections;
   const state = r.state;
+  const version = r.version ? "v" + r.version : "草稿";
   const conflict = state === "waiting_review" && steps.some((s) => s.node.kind === "end" && s.last?.error);
   const canRun = !w.deleted && !w.remoteDeleted;
   const canStop = ["queued", "running", "waiting_review", "waiting_permission"].includes(state);
@@ -684,8 +685,13 @@ export function RunView(props: Props) {
               {r.name}
             </button>
             <span className="jr-muted">/</span>
-            <button className="jr-history" title="运行记录" aria-label="运行记录" onClick={() => go("runs")}>
-              运行 #{r.number}
+            <button
+              className="jr-history"
+              title="运行记录"
+              aria-label={`运行 #${r.number} · ${version}，查看运行记录`}
+              onClick={() => go("runs")}
+            >
+              运行 #{r.number} · {version}
             </button>
             <span role="status" aria-atomic="true" className="jr-pill">
               <Icon size={14} />

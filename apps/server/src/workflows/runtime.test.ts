@@ -487,6 +487,36 @@ test("对话清理失败时保留历史与文件，再清理只删除剩余会�
     assert.ok(!fs.existsSync(r.folder));
   }));
 
+test("恢复运行默认值后清除草稿提示，保留真实的设置和任务差异", () =>
+  fixture(async (runtime, store, _tools, dir) => {
+    const { id } = minutes(store, dir);
+    await runtime.activate(id, 1);
+    const flow = store.get(id);
+    const agent = flow.definition.nodes.find((n) => n.kind === "agent")!;
+    const changed = () => store.overview(flow).hasDraftChanges;
+    flow.revision++;
+    flow.positions = { [agent.id]: { x: 100, y: 200 } };
+    assert.equal(changed(), false);
+    flow.binding.schedule = null;
+    assert.equal(changed(), false);
+    flow.binding.assistants = { [agent.id]: "writer" };
+    assert.equal(changed(), true);
+    flow.binding.assistants[agent.id] = "";
+    assert.equal(changed(), false);
+    flow.binding.ask = false;
+    flow.binding.text = "";
+    flow.binding.toolMode = "off";
+    assert.equal(changed(), false);
+    flow.binding.toolMode = "ask";
+    assert.equal(changed(), true);
+    flow.binding.toolMode = "off";
+    const prompt = agent.prompt;
+    agent.prompt += "保留原文";
+    assert.equal(changed(), true);
+    agent.prompt = prompt;
+    assert.equal(changed(), false);
+  }));
+
 test("未确认扩大对话范围的旧计划暂停，不触发模型请求", () =>
   fixture(async (runtime, s, tools, dir) => {
     const w = sequence(s, dir, "next");

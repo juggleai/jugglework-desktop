@@ -11,6 +11,7 @@ export type Summary = {
   id: string;
   name: string;
   version?: number;
+  hasDraftChanges: boolean;
   revision: number;
   paused?: boolean;
   scheduled?: boolean;
