@@ -19,7 +19,6 @@ import {
   Search,
   Settings,
   Share2,
-  Film,
   Folder,
   FolderOpen,
   Gamepad2,
@@ -154,6 +153,7 @@ import { useWorkspaceIndicatorStore } from "./workspace-indicator-store";
 import { setTaskScope, useTaskScope, useTaskScopeStore, workspaceTaskScope, type TaskScope } from "./task-scope-store";
 import { cn } from "@/lib/utils";
 import { WorkspaceIcon } from "../../../design-system/workspace-icon";
+import { desktopPluginLogo } from "../../../design-system/desktop-plugin-logo";
 import { getSessionActivityStatusLabel, type SessionActivityStatus } from "../status/session-activity-store";
 import { SessionDotMatrixLoader } from "./session-dot-matrix-loader";
 import { SessionCircularProgress } from "./session-circular-progress";
@@ -2298,9 +2298,8 @@ function WorkspaceHeader({
   onClick,
   ...props
 }: WorkspaceHeaderProps) {
-  const ProjectBadge = isLocalGame(workspace) ? Gamepad2
-    : workspace.workspaceType === "local" && workspace.projectType === "motion" && workspace.motionProjectId?.trim() ? Film
-    : null;
+  const isMotionProject = workspace.workspaceType === "local" && workspace.projectType === "motion" && Boolean(workspace.motionProjectId?.trim());
+  const projectBadgeClass = "pointer-events-none absolute -right-px -bottom-px rounded bg-[var(--app-secondary-sidebar-bg)]";
   return (
     <SidebarMenuButton
       {...props}
@@ -2321,11 +2320,11 @@ function WorkspaceHeader({
         ) : (
           <Folder className={cn("size-4.5", isLoading && "animate-pulse")} strokeWidth={1.8} />
         )}
-        {ProjectBadge && (
-          <ProjectBadge aria-hidden="true" strokeWidth={2.2}
+        {isLocalGame(workspace) ? (
+          <Gamepad2 aria-hidden="true" strokeWidth={2.2}
             style={{ width: 10, height: 10 }}
-            className="pointer-events-none absolute -right-px -bottom-px rounded bg-[var(--app-secondary-sidebar-bg)]" />
-        )}
+            className={projectBadgeClass} />
+        ) : isMotionProject ? desktopPluginLogo("jugglemotion", `${projectBadgeClass} size-2.5`) : null}
       </span>
       <div
         // TIPS: 默认仅给 loading 留出小槽，尽可能展示名称；悬浮、菜单打开或键盘聚焦时

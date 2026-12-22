@@ -25,7 +25,7 @@ import { isJuggleWorkExtensionEnabled, isJuggleWorkExtensionHidden, JUGGLEWORK_E
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
-import { JuggleGameRailIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { ModelBehaviorSelect } from "@/components/model-behavior-select";
 import { ModelSelect } from "@/components/model-select";
 import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge";
@@ -400,10 +400,15 @@ function mcpStatusBadgeClass(status: McpServerStatus) {
   }
 }
 
-function extensionIcon(entry: McpDirectoryInfo, size = 16) {
-  if (entry.id === "jugglegame") {
-    return <span className="inline-flex shrink-0 text-gray-9" style={{ width: size, height: size }}><JuggleGameRailIcon active={false} /></span>;
+function extensionIcon(entry: McpDirectoryInfo) {
+  const id = entry.id ?? entry.serverName ?? "";
+  if (id === "ollama") {
+    return <span aria-hidden="true" className="size-[18px] shrink-0 bg-current"
+      style={{ mask: "url(/ext-ollama.svg) center / contain no-repeat" }} />;
   }
+  const logo = desktopPluginLogo(id, "size-[18px]");
+  if (logo) return logo;
+  const size = 18;
   const serviceUrl = typeof entry.url === "string" ? entry.url : undefined;
   const iconUrl = resolveExtensionIconUrl({ iconSrc: entry.iconSrc, iconSlug: entry.iconSlug, serviceUrl });
   if (iconUrl) {
@@ -1664,7 +1669,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                          {entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
                         {entry.kind === "agent" ? plusMenuAgentIcon(entry.name) : null}
                         {entry.kind === "goal" ? <GoalIcon size={18} strokeWidth={1.8} className="shrink-0 text-gray-10" /> : null}
-                        {entry.kind === "extension" ? extensionIcon(entry.extension, 18) : null}
+                         {entry.kind === "extension" ? extensionIcon(entry.extension) : null}
                         {entry.kind === "plugin-file" ? <FileText size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "mcp" || entry.kind === "mcp-management" ? <Plug size={18} strokeWidth={1.8} /> : null}
                       </span>

@@ -39,7 +39,7 @@ import { canDisconnectNativeProviderAccount } from "@/react-app/domains/connecti
 import { ExtensionCard } from "@/react-app/design-system/extension-card";
 import { ExtensionDetailModal } from "@/react-app/design-system/extension-detail-modal";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
-import { isVerifiedVideoWorkshop, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
+import { desktopPluginDetailId, isInstalledDesktopPlugin, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
 import {
   aggregatePluginDelivery,
   resolvePluginMcpComponents,
@@ -497,7 +497,7 @@ function hostMarketplaceLifecycle(input: {
 }
 
 function marketplaceRowKey(row: MarketplaceRow): string {
-  if (row.source === "desktop-package") return `desktop-package:${row.entry.id}`;
+  if (row.source === "desktop-package") return desktopPluginDetailId(row.entry.id);
   if (row.source === "personal") return `personal:${row.plugin.id}`;
   if (row.source === "cloud") return `cloud:${row.marketplaceId}:${row.plugin.id}`;
   if (row.source === "host-registry") return `cloud:${row.marketplaceId}:${row.installation.pluginId}`;
@@ -808,7 +808,7 @@ export function CloudMarketplacesView({
       ? desktopPackageLabels[entry.id as keyof typeof desktopPackageLabels] : undefined;
     const name = labels ? t(labels[0]) : entry.name;
     const description = labels ? t(labels[1]) : t("marketplace.no_description");
-    const installed = entry.id === VIDEO_WORKSHOP_PLUGIN_ID ? isVerifiedVideoWorkshop(entry) : Boolean(entry.installedVersion);
+    const installed = isInstalledDesktopPlugin(entry);
     return { source: "desktop-package", marketplaceId: "jugglework-builtins", entry, name, description,
       status: !installed ? "available" : desktopPackages.configured && entry.installedVersion && entry.installedVersion !== entry.version ? "update_available" : "installed",
       searchableText: `${name} ${entry.name} ${entry.id} ${description}` };

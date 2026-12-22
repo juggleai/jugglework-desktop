@@ -16,6 +16,14 @@ export function isVerifiedVideoWorkshop(entry: DesktopPluginCatalog["entries"][n
   return entry.id === VIDEO_WORKSHOP_PLUGIN_ID && entry.verifiedInstalled === true;
 }
 
+export function isInstalledDesktopPlugin(entry: DesktopPluginCatalog["entries"][number]) {
+  return entry.id === VIDEO_WORKSHOP_PLUGIN_ID ? isVerifiedVideoWorkshop(entry) : Boolean(entry.installedVersion);
+}
+
+export function desktopPluginDetailId(id: string) {
+  return `desktop-package:${id}`;
+}
+
 export type DesktopPluginView = keyof typeof pluginIds;
 
 export function isDesktopPluginView(view: string): view is DesktopPluginView {
