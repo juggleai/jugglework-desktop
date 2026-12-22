@@ -16,6 +16,7 @@ async function launch() {
     await build({
       absWorkingDir: resolve(import.meta.dirname, '../../app'),
       stdin: { loader: 'tsx', resolveDir: resolve(import.meta.dirname, '../../app/src'), contents: `
+        import { useState } from 'react';
         import { createRoot } from 'react-dom/client';
         import { MotionWorkshopPage } from './react-app/shell/motion-workshop-page';
         import { WorkspaceMotionPanel } from './react-app/domains/session/chat/session-motion-panel';
@@ -28,9 +29,15 @@ async function launch() {
           motionAssets: async () => ({paths: []}), motionExport: async () => ({job: null}),
         };
         const unexpected = () => { throw Error('Unexpected navigation'); };
+        function Editor({item}) {
+          const [expanded, setExpanded] = useState(false);
+          return <div data-smoke-host style={{width: 900, height: 750}}>
+            <WorkspaceMotionPanel client={client} workspaceId={item.path} projectId={item.projectId}
+              expanded={expanded} onToggleExpanded={() => setExpanded(current => !current)} />
+          </div>;
+        }
         root.render(<MotionWorkshopPage videos={[video]} busy={false} error={null} onCreate={unexpected}
-          onOpen={item => root.render(<WorkspaceMotionPanel client={client} workspaceId={item.path}
-            projectId={item.projectId} onClose={unexpected} />)} />);
+          onOpen={item => root.render(<Editor item={item} />)} />);
       ` },
       jsx: 'automatic', bundle: true, outfile: join(root, 'renderer.js'),
     });
@@ -57,7 +64,7 @@ async function inspect(title, frame, message, action) {
   const $ = selector => document.querySelector(selector);
   const seek = 'input[aria-label="播放位置"]';
   const field = 'input[name="title"]';
-  const panel = 'dialog[aria-label="分镜编辑器"]';
+  const panel = 'section[aria-label="分镜编辑器"]';
   const start = performance.now();
   async function until(condition) {
     while (!condition()) {
@@ -79,6 +86,26 @@ async function inspect(title, frame, message, action) {
     input(seek, String(frame));
   }
   if (action === 'edit') input(field, title);
+  if (action === 'toggle') {
+    const host = $('[data-smoke-host]');
+    const button = $(`${panel} header button[aria-expanded]`);
+    const preview = $(`${panel} .motion-preview`);
+    const inspector = $(`${panel} aside`);
+    const sideBySide = () => inspector.getBoundingClientRect().left >= preview.getBoundingClientRect().right;
+    const originalField = $(field);
+    if (sideBySide()) throw Error('Collapsed layout is not stacked');
+    button.click();
+    await until(() => button.getAttribute('aria-expanded') === 'true' && sideBySide());
+    if (document.querySelector('dialog') || $(panel).getBoundingClientRect().width !== host.clientWidth ||
+        $(field) !== originalField || $(field).value !== title || Number($(seek).value) !== frame) {
+      throw Error('Expansion did not preserve the editor inside its host');
+    }
+    host.style.width = '650px';
+    await until(() => !sideBySide());
+    host.style.width = '900px';
+    button.click();
+    await until(() => button.getAttribute('aria-expanded') === 'false' && !sideBySide());
+  }
   if (action === 'format') {
     for (const [label,value,expected] of [['画幅','9:16','720 × 1280'],['导出分辨率','1080','1080 × 1920'],['画幅','1:1','1080 × 1080'],['画幅','16:9','1920 × 1080']]) {
       const select = $(`select[aria-label="${label}"]`);
@@ -90,7 +117,7 @@ async function inspect(title, frame, message, action) {
   }
   if (action === 'discard') $('button[type="reset"]').click();
   await until(() => $(field)?.value === title && Number($(seek).value) === frame &&
-    [...document.querySelectorAll('dialog [role="group"]')].some(el => el.innerText === title && el.getClientRects().length) &&
+    [...document.querySelectorAll(`${panel} [role="group"]`)].some(el => el.innerText === title && el.getClientRects().length) &&
     document.body.innerText.includes(message));
   if (!window.originalPanel || window.originalPanel !== $(panel) || document.hidden) throw Error('Panel replaced or hidden');
   if (action === 'discard' && $('button[type="reset"]')) throw Error('Draft still active');
@@ -140,6 +167,7 @@ async function run(app, BrowserWindow, ipcMain) {
   publish(); // Same revision, different content; retain second shot + 10 frames.
   await check('Agent A', 70, '已同步工程修改');
   await check('本地草稿', 70, '保存后可继续操作时间轴', 'edit');
+  await check('本地草稿', 70, '保存后可继续操作时间轴', 'toggle');
   project.revision++;
   project.scenes[1].title = 'Agent B';
   publish();

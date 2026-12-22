@@ -228,7 +228,10 @@ describe("desktop session shell layout", () => {
     const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
     const rightPadding = Number(header.match(/windows:pr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
-    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(7);
+    const motionButton = toolbar.slice(toolbar.indexOf('aria-label="视频预览"'), toolbar.indexOf('{showCloudSignIn'));
+    expect(toolbar.indexOf('aria-label="Find in conversation"')).toBeLessThan(toolbar.indexOf('aria-label="视频预览"'));
+    expect(motionButton).toContain('aria-pressed={motionOpen}');
+    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(8);
     expect(header).toContain("px-4 md:px-6");
     expect(header).toContain("windows:pr-0");
     expect(rightPadding).toBe(138);
@@ -401,7 +404,7 @@ describe("desktop session shell layout", () => {
     expect(topbar).toContain('aria-pressed={extensionsRailActive}');
     expect(topbar).toContain('mac:titlebar-no-drag');
     expect(topbar).toContain('isElectronRuntime() && actionSessionId');
-    expect(topbar).toContain('isLocalWorkspace && actionSessionId');
+    expect(topbar).toContain('isLocalWorkspace && sidePanelSessionId');
     expect(topbar).toContain('props.settingsSlot && actionSessionId ? openExtensionsRailPane : props.onOpenSettings');
     expect(sessionPage).toContain('windows:mr-[138px]');
     expect(sessionPage).toContain('windows:pr-0');
@@ -427,7 +430,7 @@ describe("desktop session shell layout", () => {
     expect(trailing).toMatch(/onClick=\{onToggleFullscreen\}[\s\S]*fullscreen \? <Minimize2[\s\S]*: <Maximize2/);
     expect(sessionPage).toContain('!filesPanelExpanded && !browserPanelExpanded');
     expect(sessionPage).toContain('browserPanelExpanded && "rounded-tl-none"');
-    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*browserPanelExpanded \? browserSidePanel : <FilesPanel/);
+    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*data-motion-fullscreen-surface[\s\S]*browserPanelExpanded \? browserSidePanel : sidePanelSessionId && <FilesPanel/);
     expect(sessionPage).toContain('if (browserPanelExpanded) setExpandedBrowserSession(undefined)');
   });
 });

@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import { expect, test } from 'bun:test';
+import { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { releaseTemplate } from '../src/react-app/domains/session/chat/motion-project';
 import { MotionTimeline } from '../src/react-app/domains/session/chat/motion-timeline';
@@ -20,9 +21,13 @@ test('reject mismatched files and reload the registered project without template
     return {id, revision: 3, fps: 24, scenes: [{id:'one', title:'自定义镜头', frames:48}]};
   }};
   try {
-    await act(async () => {root = create(<WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p" onClose={() => {}}/>);});
+    act(() => {root = create(<WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p"/>);});
+    expect(JSON.stringify(root.toJSON())).toContain('正在加载视频工程');
+    expect(root.root.findAllByType('button')).toHaveLength(0);
+    await act(async () => {});
     expect(root.root.findAllByProps({role:'alert'})).toHaveLength(1);
     expect(root.root.findAllByType('input')).toHaveLength(0);
+    expect(root.root.findAllByType('button').map(button => button.children)).toEqual([['重试']]);
     id = 'p';
     await act(async () => {root.root.findAllByType('button')[0]!.props.onClick();});
     expect(calls).toEqual(['ws','ws']);
@@ -55,7 +60,7 @@ test('keep the same scene and clamp the local playhead after reorder, resize and
   };
   const track = () => root.root.findByType(MotionTimeline).props;
   try {
-    await act(async () => {root = create(<WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p" onClose={() => {}}/>);});
+    await act(async () => {root = create(<WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p"/>);});
     act(() => track().onSeek(110));
     await act(async () => {track().onEdit({sceneId:'search',moveTo:0});});
     expect(track().frame).toBe(20);
@@ -89,20 +94,32 @@ test('split uses a relative frame and selects the right side; expansion keeps dr
       return {...initial,revision:2,scenes};
     },
   };
+  function ControlledPanel() {
+    const [expanded, setExpanded] = useState(false);
+    return <WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p" expanded={expanded}
+      onToggleExpanded={() => setExpanded(current => !current)} />;
+  }
   const button = (text:string) => root.root.findAllByType('button').find(b=>b.children.includes(text))!;
+  const toggle = () => root.root.findAllByType('button').find(b => typeof b.props['aria-expanded'] === 'boolean')!;
   try {
-    await act(async () => {root = create(<WorkspaceMotionPanel client={client} workspaceId="ws" projectId="p" onClose={()=>{}}/>);});
+    await act(async () => {root = create(<ControlledPanel />);});
     expect(button('分割镜头').props.disabled).toBe(true);
     act(()=>root.root.findByType(MotionTimeline).props.onSeek(105));
     await act(async()=>{await button('分割镜头').props.onClick();});
     expect(calls).toEqual([{projectId:'p',revision:1,sceneId:'search',operation:'split',atFrame:15}]);
     expect(root.root.findByType(MotionStage).props.scene.id).toBe('right');
     act(()=>root.root.findByType(MotionTextInspector).props.update({title:'未保存文字',titleColor:'#f0aa00'}));
-    act(()=>button('展开编辑').props.onClick());
-    act(()=>button('退出展开').props.onClick());
-    expect(root.root.findByType(MotionStage).props.scene.title).toBe('未保存文字');
-    expect(root.root.findByType(MotionTimeline).props.frame).toBe(105);
-    expect(button('删除镜头').props.disabled).toBe(true);
+    expect(toggle().props['aria-expanded']).toBe(false);
+    const editor = root.root.findByProps({'aria-label':'分镜编辑器'});
+    expect(editor.findAllByProps({'aria-label':'收起视频预览'})).toHaveLength(0);
+    for (const expanded of [true, false]) {
+      act(() => toggle().props.onClick({ defaultPrevented: false }));
+      expect(toggle().props['aria-expanded']).toBe(expanded);
+      expect(root.root.findByProps({'aria-label':'分镜编辑器'})).toBe(editor);
+      expect(root.root.findByType(MotionStage).props.scene.title).toBe('未保存文字');
+      expect(root.root.findByType(MotionTimeline).props.frame).toBe(105);
+      expect(button('删除镜头').props.disabled).toBe(true);
+    }
   } finally {
     act(()=>root?.unmount());
     env.IS_REACT_ACT_ENVIRONMENT = saved;
@@ -119,7 +136,7 @@ test('chat completion refreshes the open preview, retaining cursor and protectin
     motionAssets:async () => ({paths:[]}),motionBlob:async () => new Blob(),motionImport:async () => '',motionExport:async () => ({job:null}),
     motionProject:async () => project,
   };
-  const view = (busy:boolean) => <WorkspaceMotionPanel client={client} workspaceId="ws" projectId="demo" sessionBusy={busy} onClose={()=>{}}/>;
+  const view = (busy:boolean) => <WorkspaceMotionPanel client={client} workspaceId="ws" projectId="demo" sessionBusy={busy}/>;
   const current = () => root.root.findByType(MotionStage).props.scene.title;
   try {
     await act(async()=>{root=create(view(true));});
@@ -152,7 +169,7 @@ test('only local motion workspaces enable the panel', () => {
   }
 });
 
-test('seek to the second shot, play and release the frame callback on close', () => {
+test('seek to the second shot, play and release the frame callback on unmount', () => {
   let root!: ReactTestRenderer;
   let cancelled = false;
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -161,11 +178,11 @@ test('seek to the second shot, play and release the frame callback on close', ()
   globalThis.requestAnimationFrame = () => 42;
   globalThis.cancelAnimationFrame = id => { cancelled = id === 42; };
   try {
-    act(() => {root = create(<SessionMotionPanel project={releaseTemplate('a')} onClose={() => root.unmount()}/>);});
+    act(() => {root = create(<SessionMotionPanel project={releaseTemplate('a')}/>);});
     act(() => root.root.findByProps({'aria-label':'快速找到工作资料，180 帧'}).props.onClick({detail:0}));
     expect(root.root.findByProps({'aria-label':'播放位置'}).props.value).toBe(90);
     act(() => root.root.findByProps({'aria-label':'播放'}).props.onClick());
-    act(() => root.root.findByProps({'aria-label':'收起视频预览'}).props.onClick());
+    act(() => root.unmount());
     expect(cancelled).toBe(true);
   } finally {
     Object.assign(globalThis, saved);

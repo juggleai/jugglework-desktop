@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Pause, Play, X } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import { MotionStage } from './motion-stage';
 import { MotionTimeline } from './motion-timeline';
 import { MotionEditorShell } from './motion-editor-shell';
@@ -15,11 +15,13 @@ export function sessionMotionProjectId(workspace?: { workspaceType?: string; pro
   }
 }
 
-export function WorkspaceMotionPanel({client, workspaceId, projectId, onClose, download, sessionBusy=false}: {
+type ExpansionProps = { expanded?: boolean; onToggleExpanded?: () => void };
+
+export function WorkspaceMotionPanel({client, workspaceId, projectId, expanded, onToggleExpanded, download, sessionBusy=false}: ExpansionProps & {
   sessionBusy?:boolean;
   download?: (path:string) => Promise<void>;
   client: Pick<JuggleWorkServerClient, 'motionProject' | 'motionExport' | 'motionAssets' | 'motionImport' | 'motionBlob'> | null;
-  workspaceId?: string | null; projectId: string; onClose: () => void;
+  workspaceId?: string | null; projectId: string;
 }) {
   const [attempt, retry] = useState(0);
   const [project, setProject] = useState<MotionProject | null>();
@@ -42,7 +44,8 @@ export function WorkspaceMotionPanel({client, workspaceId, projectId, onClose, d
     }).catch(() => { if (active) setProject(null); });
     return () => { active = false; };
   }, [client, workspaceId, projectId, attempt]);
-  if (project && client && workspaceId) return <SessionMotionPanel project={project} onClose={onClose} onRefresh={() => retry(n => n + 1)}
+  if (project && client && workspaceId) return <SessionMotionPanel project={project} expanded={expanded} onToggleExpanded={onToggleExpanded}
+    onRefresh={() => retry(n => n + 1)}
     sessionBusy={sessionBusy} readLatest={readLatest} acceptLatest={acceptLatest}
     assets={assets} loadAsset={path => client.motionBlob(workspaceId,path)} importAsset={async file => {
       const path = await client.motionImport(workspaceId,file);
@@ -58,7 +61,6 @@ export function WorkspaceMotionPanel({client, workspaceId, projectId, onClose, d
   return <section className="space-y-3 p-4 text-sm">
     {project === null ? <><p role="alert">无法读取分镜，请检查 motion.json 的格式和工程 ID。</p>
       <button onClick={() => retry(n => n + 1)}>重试</button></> : <p>正在加载视频工程…</p>}
-    <button className="ml-3" onClick={onClose}>收起</button>
   </section>;
 }
 
@@ -110,11 +112,11 @@ function ExportBar({project, renderJob, download, locked}: {project: MotionProje
   </div>;
 }
 
-export function SessionMotionPanel({project, onClose, onRefresh, edit, renderJob, download, assets=[], loadAsset, importAsset, sessionBusy=false, readLatest, acceptLatest}: {
+export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefresh, edit, renderJob, download, assets=[], loadAsset, importAsset, sessionBusy=false, readLatest, acceptLatest}: ExpansionProps & {
   sessionBusy?:boolean; readLatest?:()=>Promise<MotionProject|undefined>; acceptLatest?:(latest:MotionProject)=>void;
   assets?:string[]; loadAsset?:(path:string)=>Promise<Blob>; importAsset?:(file:File)=>Promise<string>;
   download?: (path:string) => Promise<void>;
-  project: MotionProject; onClose: () => void; onRefresh?: () => void;
+  project: MotionProject; onRefresh?: () => void;
   edit?: (command: MotionCommand) => Promise<MotionProject>; renderJob?: RenderJob;
 }) {
   const scenes = useMemo(() => timeline(project), [project]);
@@ -207,11 +209,10 @@ export function SessionMotionPanel({project, onClose, onRefresh, edit, renderJob
   const ratio = project.aspectRatio ?? '16:9';
   const short = project.resolution ?? 720;
   const long = short === 720 ? 1280 : 1920;
-  return <MotionEditorShell aspectRatio={ratio} header={<>
+  return <MotionEditorShell aspectRatio={ratio} expanded={expanded} onToggleExpanded={onToggleExpanded} header={<>
       <span className="truncate">分镜预览 · v{project.revision}</span>
       {edit && <button disabled={locked} onClick={() => save({...version, undo:true})}>撤销</button>}
       {onRefresh && <button disabled={locked} onClick={onRefresh}>刷新</button>}
-      <button aria-label="收起视频预览" onClick={onClose}><X size={16}/></button>
     </>}
     canvas={scene && <MotionStage aspectRatio={ratio} scene={scene} frame={frame} start={scene.start} fps={fps} playing={playing} audio={project.audio} volume={project.volume} loadAsset={loadAsset}
       onImageTransform={edit && !busy ? (id,x,y,width) => {
