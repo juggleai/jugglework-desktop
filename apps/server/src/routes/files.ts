@@ -39,6 +39,7 @@ type ReadJsonBody = (request: Request) => Promise<Record<string, unknown>>;
 interface RegisterFileRoutesOptions {
   routes: Route[];
   config: ServerConfig;
+  motionExportFfmpeg?: string | null;
   jsonResponse: JsonResponse;
   readJsonBody: ReadJsonBody;
   ensureWritable: (config: ServerConfig) => void;
@@ -738,7 +739,7 @@ export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
       throw new ApiError(409, 'motion_conflict', '请刷新工程或等待当前任务完成');
     }
     try {
-      return jsonResponse({job: await startMotionExport(root, project)});
+      return jsonResponse({job: await startMotionExport(root, project, options.motionExportFfmpeg)});
     } catch {
       throw new ApiError(400, 'motion_export_failed', '请检查工程限制：100 个镜头、每镜 96 字、总计 18000 帧');
     }

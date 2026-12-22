@@ -13,7 +13,9 @@ import { defaultWorkspaceJuggleWorkConfig, ensureWorkspaceFiles } from "../works
 import { seedJuggleWorkWorkspaceConfigIfEmpty } from "../jugglework-workspace-config-store.js";
 import { visibleWorkspaces, workspaceIdForPath, workspaceIdForRemote } from "../workspaces.js";
 import { detectMotionProject } from "../motion-project.js";
-import { addRoute, type Route } from "./registry.js";
+import { compileReference } from "../motion-reference/compile.js";
+import { createFromReference, referenceOwner, type ReferenceJob } from "../motion-reference/jobs.js";
+import { addRoute, type RequestContext, type Route } from "./registry.js";
 
 type JsonResponse = (data: unknown, status?: number) => Response;
 
@@ -100,9 +102,9 @@ async function readMotionImport(config: ServerConfig, input: unknown) {
   } catch { throw denied; }
 }
 
-async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown) {
+async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown, draft?: ReferenceJob) {
   const lines = typeof template === "string" ? template.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
-  if (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line))) {
+  if (!draft && (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line)))) {
     throw new ApiError(400, "invalid_payload", "请输入 1 至 100 行有效分镜，每行最多 96 字");
   }
   const conflict = new ApiError(409, "workspace_conflict", "请选择未登记、非链接的空目录");
@@ -121,10 +123,11 @@ async function createMotionManifest(root: string, template: unknown, config: Ser
     if (!current.isDirectory() || current.dev !== info.dev || current.ino !== info.ino || await realpath(root) !== root) throw conflict;
   };
   const id = randomUUID();
-  const scenes = lines.map((title, index) => ({ id: `scene-${index + 1}`, title, frames: 120,
-    ...(video && index === 0 ? {media:video.asset.path} : {}) }));
+  const content = draft ? compileReference(draft) : { scenes: lines.map((title, index) => ({
+    id: `scene-${index + 1}`, title, frames: 120, ...(video && index === 0 ? { media: video.asset.path } : {}),
+  })) };
   try {
-    if (video) {
+    if (video || draft) {
       await verifyRoot();
       if ((await readdir(root)).length) throw conflict;
     }
@@ -143,7 +146,7 @@ async function createMotionManifest(root: string, template: unknown, config: Ser
           await output.writeFile(video.data);
         } finally { await output.close(); }
       }
-      await manifest.writeFile(JSON.stringify({ id, revision: 1, fps: 30, scenes, ...(video ? { assets: [video.asset] } : {}) }, null, 2));
+      await manifest.writeFile(JSON.stringify({ id, revision: 1, fps: 30, ...content, ...(video ? { assets: [video.asset] } : {}) }, null, 2));
     } finally { await manifest.close(); }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw conflict;
@@ -446,6 +449,22 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
   addRoute(routes, "POST", "/workspaces/local", "host", async (ctx) => {
     ensureWritable(config);
     const body = await readJsonBody(ctx.request);
+    if (body.motionReference === undefined) return createLocalWorkspace(ctx, body);
+    const owner = referenceOwner(ctx);
+    const reference = body.motionReference as { id?: unknown; revision?: unknown } | null;
+    if (!reference || typeof reference.id !== "string" || !Number.isSafeInteger(reference.revision) ||
+        Number(reference.revision) < 1 || body.motionTemplate !== undefined || body.motionImport !== undefined ||
+        body.motionProjectId !== undefined || body.gameProjectId !== undefined ||
+        body.purpose === "jugglegame-project" || body.purpose === "jugglegame" ||
+        typeof body.folderPath !== "string" || body.folderPath.trim() !== body.folderPath || !isAbsolute(body.folderPath)) {
+      throw new ApiError(400, "invalid_payload", "请选择本地空目录和有效的参考草稿版本，不可同时使用模板或视频交接");
+    }
+    return createFromReference(owner, reference.id, Number(reference.revision), resolve(body.folderPath),
+      (draft, creation) => createLocalWorkspace(ctx, body, { draft, creation }));
+  });
+
+  async function createLocalWorkspace(ctx: RequestContext, body: Record<string, unknown>,
+    reference?: { draft: ReferenceJob; creation: { projectId?: string } }) {
     const folderPath = typeof body.folderPath === "string" ? body.folderPath.trim() : "";
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : basename(folderPath || "Workspace");
     const preset = typeof body.preset === "string" && body.preset.trim() ? body.preset.trim() : "starter";
@@ -460,9 +479,10 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
     const gameWorkspace = creatingGame || body.purpose === "jugglegame";
     const existing = config.workspaces.find(entry => entry.id === workspaceId ||
       (entry.workspaceType !== "remote" && entry.path === workspacePath));
-    const creatingMotion = body.motionTemplate !== undefined;
+    const creatingMotion = body.motionTemplate !== undefined || !!reference;
+    const previousProjectId = reference?.creation.projectId;
     if (!creatingMotion && body.motionImport !== undefined) throw new ApiError(400, "invalid_payload", "视频素材仅可导入新工程");
-    if (creatingMotion && (existing || gameWorkspace || body.gameProjectId !== undefined ||
+    if (creatingMotion && ((existing && (!previousProjectId || existing.motionProjectId !== previousProjectId)) || gameWorkspace || body.gameProjectId !== undefined ||
         body.motionProjectId !== undefined || !isAbsolute(folderPath) || folderPath !== body.folderPath)) {
       throw new ApiError(409, "workspace_conflict", "请选择未登记的本地空目录");
     }
@@ -487,8 +507,12 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       }
       if (existing) return jsonResponse({ workspaceId: existing.id });
     }
-    const motionProjectId = creatingMotion ? await createMotionManifest(workspacePath, body.motionTemplate, config, body.motionImport)
+    const motionProjectId = creatingMotion && !previousProjectId ? await createMotionManifest(workspacePath, body.motionTemplate, config, body.motionImport, reference?.draft)
       : gameWorkspace || existing?.fileAssistantManaged ? undefined : await detectMotionProject(workspacePath);
+    if (previousProjectId && previousProjectId !== motionProjectId) {
+      throw new ApiError(409, "workspace_conflict", "先前创建的参考工程已变更或不存在");
+    }
+    if (reference) reference.creation.projectId = motionProjectId;
     if ((existing?.projectType === "motion" && (!motionProjectId || existing.motionProjectId !== motionProjectId)) ||
         (body.motionProjectId !== undefined && body.motionProjectId !== motionProjectId)) {
       throw new ApiError(409, "workspace_conflict", "Motion project mismatch");
@@ -548,7 +572,7 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace),
       persisted,
     }, 201);
-  });
+  }
 
   addRoute(routes, "POST", "/workspaces/remote", "host", async (ctx) => {
     ensureWritable(config);

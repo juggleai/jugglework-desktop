@@ -5,7 +5,10 @@ import {
   type WorkspaceList,
 } from "./desktop";
 import type { JuggleWorkServerClient } from "./jugglework-server";
+import type { MotionReferenceSelection } from "@jugglework/types/motion-reference";
 import { isDesktopRuntime } from "../utils";
+
+export type { MotionReferenceSelection } from "@jugglework/types/motion-reference";
 
 export type LocalWorkspaceCreateInput = {
   folderPath: string;
@@ -14,6 +17,7 @@ export type LocalWorkspaceCreateInput = {
   motionTemplate?: string;
   motionImport?: { authorized: true; workspaceId: string; sessionId: string; jobId: string; name: string; bytes: number };
   motionProjectId?: string;
+  motionReference?: MotionReferenceSelection;
 };
 
 export type LocalWorkspaceCreateResult = {
@@ -44,6 +48,10 @@ export async function createLocalWorkspaceForRuntime(
   input: LocalWorkspaceCreateInput,
   dependencies: LocalWorkspaceCreateDependencies = defaultDependencies,
 ): Promise<LocalWorkspaceCreateResult> {
+  if (input.motionReference && (input.motionTemplate !== undefined || input.motionImport !== undefined ||
+      input.motionProjectId !== undefined)) {
+    throw new Error("参考视频不能与分镜模板、视频交接或已有工程同时使用。");
+  }
   const list = await client.createLocalWorkspace(input);
   const workspaceId =
     resolveWorkspaceListSelectedId(list) ||
@@ -55,7 +63,7 @@ export async function createLocalWorkspaceForRuntime(
     throw new Error("JuggleWork server did not return the created workspace.");
   }
 
-  if ((input.motionTemplate !== undefined || input.motionProjectId !== undefined) &&
+  if ((input.motionTemplate !== undefined || input.motionProjectId !== undefined || input.motionReference !== undefined) &&
       (workspace.projectType !== "motion" || !workspace.motionProjectId ||
         (input.motionProjectId && input.motionProjectId !== workspace.motionProjectId))) {
     throw new Error("视频工程登记不匹配，请检查工程目录。");

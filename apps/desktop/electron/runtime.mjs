@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { createSandboxRuntime } from "./sandbox-runtime.mjs";
 import { indexedGames } from "./gameWorkspaceRouter.mjs";
+import { mediaRun, verifyMediaTools } from "./mediaTools.mjs";
 
 const __runtimeDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -645,6 +646,24 @@ export function resolveOfficeEngineResourceDirectory({ isPackaged, desktopRoot, 
   return path.join(desktopRoot, "resources", "office-engine");
 }
 
+/** @returns {{ffmpeg: string, ffprobe: string} | null | undefined} */
+export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.resourcesPath) {
+  if (!isPackaged) return undefined; // Keep the server's fixed development paths.
+  if (!resourcesPath || !path.isAbsolute(resourcesPath)) return null;
+  const root = path.join(resourcesPath, "mediaTools");
+  try {
+    // Same packaged trust policy as Toon Factory: the signed macOS app seals the manifest.
+    const team = "H7PDHSK3C7";
+    if (process.platform === "darwin") {
+      mediaRun("/usr/bin/codesign", ["--verify", "--strict", "-R", `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`, path.resolve(root, "../../..")]);
+    }
+    const { ffmpeg, ffprobe } = verifyMediaTools(root, process, { phase: "signed", team });
+    return { ffmpeg, ffprobe };
+  } catch {
+    return null; // Do not fail desktop startup or enable the development fallback.
+  }
+}
+
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
 export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
@@ -1147,6 +1166,8 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       engineState.opencodeBinSource = managedOpencode?.source ?? null;
     }
 
+    const referenceMediaTools = resolveReferenceMediaTools(app.isPackaged);
+
     // Inject user env vars so the server and managed OpenCode inherit them.
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
@@ -1195,6 +1216,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const handle = await startEmbeddedServer({
       // TIPS: 安装包路径不落入 ASAR，且不允许环境变量将桌面 SDK 切到外部 App。
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
+      referenceMediaTools,
       host,
       port: portSelection.port,
       corsOrigins: ["*"],

@@ -134,6 +134,9 @@ import { createSessionRunJournal } from "./session-run-journal.js";
 import { readInteractionSnapshot, registerInteractionRoutes } from "./routes/interactions.js";
 import { registerSessionPermissionRoutes } from "./routes/session-permissions.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
+import { registerMotionReferenceRoutes } from "./routes/motion-reference.js";
+import { isLocalReferenceServer, ReferenceJobs } from "./motion-reference/jobs.js";
+import { analyzeReference, type ReferenceMediaTools } from "./motion-reference/analyze.js";
 import { registerReviewRoutes, registerReviewWorkflowRoutes } from "./routes/reviews.js";
 import { registerCloudMcpRoutes } from "./routes/cloud-mcp.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
@@ -1010,6 +1013,7 @@ export async function startServer(config: ServerConfig, options: {
   fileAssistantRoot?: string;
   /** 显式 Office SDK 本地资源目录；桌面安装包优先使用自身资源。 */
   officeResourceDirectory?: string;
+  referenceMediaTools?: ReferenceMediaTools | null;
   interactionResolutions?: InteractionResolutionCoordinator;
   logger?: ServerLogger;
   reviewService?: ReviewReadService;
@@ -1722,6 +1726,7 @@ export async function startServer(config: ServerConfig, options: {
     },
   };
   const imageGenerationRuntime = new ToonflowImageRuntime({ config, env, repository: imageGenerationRepository });
+  const referenceMediaTools = options.referenceMediaTools;
   const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally } = createRoutes(
     config,
     approvals,
@@ -1765,7 +1770,14 @@ export async function startServer(config: ServerConfig, options: {
     localOfficeFiles,
     (automationId, prepareOptions) => automationExecutor.prepareSession(automationId, prepareOptions),
     goalStore,
+    referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
   );
+  const motionReferenceJobs = isLocalReferenceServer(config)
+    ? new ReferenceJobs(join(runtimeStorageDir(config), "motion-reference"), {
+      analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
+    })
+    : undefined;
+  if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
 
   const sessionCreationLedger = createSessionCreationLedger();
   const serverOptions: {
@@ -1941,6 +1953,8 @@ export async function startServer(config: ServerConfig, options: {
             }, AGENT_DIAGNOSTICS_ERROR_FLUSH_MS);
           }
         }
+        if (request.method === "POST" && /^\/motion-reference(?:\/[^/]+\/cuts)?$/.test(url.pathname) &&
+            request.body && !request.bodyUsed) response.headers.set("Connection", "close");
         return finalize(response);
       }
     },
@@ -1974,6 +1988,7 @@ export async function startServer(config: ServerConfig, options: {
     hostMarketplaceMigration.close();
     hostMarketplacePlugins.close();
     clearHostMarketplaceMcpOverlay(config);
+    await motionReferenceJobs?.dispose().catch(() => undefined);
     await officeDocuments.dispose();
     throw error;
   }
@@ -2110,6 +2125,7 @@ export async function startServer(config: ServerConfig, options: {
       watcherHandle.close();
       internalReloadDispatchers.delete(config);
       const errors: unknown[] = [];
+      try { await motionReferenceJobs?.dispose(); } catch (error) { errors.push(error); }
       automationExecutor.dispose();
       sessionPermissionBroker.stop();
       try { await automationEventPoller.dispose(); } catch (error) { errors.push(error); }
@@ -3477,6 +3493,7 @@ function createRoutes(
     options?: { initializeConversation?: boolean; locale?: string },
   ) => Promise<{ workspaceId: string; sessionId: string }>,
   goals: GoalStore,
+  motionExportFfmpeg: string | null | undefined,
 ): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
@@ -4600,6 +4617,7 @@ function createRoutes(
   registerFileRoutes({
     routes,
     config,
+    motionExportFfmpeg,
     jsonResponse,
     readJsonBody,
     ensureWritable,

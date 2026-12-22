@@ -20,6 +20,7 @@ import {
   goBinPaths,
   prioritizeWorkspacePaths,
   resolveOfficeEngineResourceDirectory,
+  resolveReferenceMediaTools,
   seedWorkspacePathsForEmbeddedServer,
   selectStickyJuggleWorkPortWorkspace,
   shouldReuseHealthyManagedRuntime,
@@ -168,6 +169,23 @@ describe("commandMatchesPackagedSidecar", () => {
 });
 
 describe("Electron managed runtime", () => {
+  it("marks missing or untrusted packaged reference tools unavailable but keeps development defaults", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "jugglework-reference-tools-"));
+    try {
+      const resources = path.join(root, "JuggleWork.app", "Contents", "Resources");
+      assert.equal(resolveReferenceMediaTools(false, resources), undefined);
+      assert.equal(resolveReferenceMediaTools(true, resources), null);
+      const mediaTools = path.join(resources, "mediaTools");
+      await mkdir(mediaTools, { recursive: true });
+      const suffix = process.platform === "win32" ? ".exe" : "";
+      for (const tool of ["ffmpeg", "ffprobe"]) {
+        await writeFile(path.join(mediaTools, `${tool}${suffix}`), "not a trusted executable", { mode: 0o755 });
+      }
+      assert.equal(resolveReferenceMediaTools(true, resources), null);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it("resolves Office resources from the application rather than working directory or external App", () => {
     for (const resourcesPath of ["/Applications/JuggleWork.app/Contents/Resources", "C:/Program Files/JuggleWork/resources"]) {
       assert.equal(resolveOfficeEngineResourceDirectory({ isPackaged: true, desktopRoot: "/unrelated/app.asar", resourcesPath }), path.join(resourcesPath, "office-engine"));

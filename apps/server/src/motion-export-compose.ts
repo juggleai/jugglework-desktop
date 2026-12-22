@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { titleCard, type CanvasSize, type Font, type TextRun } from "./motion-export-card.js";
 import { readMotionAsset } from "./motion-assets.js";
 
@@ -94,9 +94,13 @@ function graph(scene: Scene, fps: number, still: boolean, { width, height, scale
   return filters.join(";");
 }
 
-export async function compose(root: string, project: Project, signal: AbortSignal, progress: (value: number) => void) {
-  const ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find(p => existsSync(p));
-  if (!ffmpeg) throw new Error("FFmpeg unavailable");
+export async function compose(root: string, project: Project, signal: AbortSignal, progress: (value: number) => void, configuredFfmpeg?: string | null) {
+  // Only an omitted path opts into the fixed development locations. A failed
+  // packaged verification (null) or a failed launch must never fall back.
+  const ffmpeg = configuredFfmpeg === undefined
+    ? ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find(p => existsSync(p))
+    : configuredFfmpeg;
+  if (!ffmpeg || !isAbsolute(ffmpeg)) throw new Error("FFmpeg unavailable");
   const { fps, scenes, audio } = project;
   const canvas = canvasSize(project);
   const total = scenes.reduce((sum, scene) => sum + scene.frames, 0);

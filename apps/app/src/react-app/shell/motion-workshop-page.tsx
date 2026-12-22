@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { ChevronRight, Film, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { MotionReferenceSelection } from "@/app/lib/local-workspace-create";
+import { MotionReferenceReview, type MotionReferenceClient } from "./motion-reference-review";
 
 type Video = { path: string; title: string; projectId: string };
 type Props = {
@@ -10,6 +12,8 @@ type Props = {
   error: string | null;
   onCreate: (template: string) => void;
   onOpen: (video: Video) => void;
+  referenceClient?: MotionReferenceClient | null;
+  onCreateFromReference?: (reference: MotionReferenceSelection) => void;
 };
 
 const templates = [
@@ -18,7 +22,7 @@ const templates = [
   { title: "读书会邀请", scenes: ["最近，哪句话打动了你？", "带上一本喜欢的书", "读一段，聊一聊", "期待在读书会见到你"] },
 ];
 
-export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen }: Props) {
+export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen, referenceClient, onCreateFromReference }: Props) {
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<typeof templates[number] | null>(null);
   const keyword = query.trim().toLowerCase();
@@ -32,6 +36,8 @@ export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen }: Pr
         <Button disabled={busy} onClick={() => onCreate("")}><Plus size={16} />新建视频</Button>
       </header>
       {error && <p role="alert" className="break-all text-destructive">{error}</p>}
+      {referenceClient && onCreateFromReference &&
+        <MotionReferenceReview client={referenceClient} busy={busy} onContinue={onCreateFromReference} />}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold">我的视频</h2>

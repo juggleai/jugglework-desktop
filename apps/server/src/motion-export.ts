@@ -123,7 +123,7 @@ function validImages(images: Project["scenes"][number]["images"]) {
   return true;
 }
 
-export async function startMotionExport(root: string, project: Project): Promise<Job> {
+export async function startMotionExport(root: string, project: Project, ffmpeg?: string | null): Promise<Job> {
   const identity = key(root);
   const current = latest.get(identity);
   if (current?.job.status === "running") throw new Error("Motion export already running");
@@ -153,10 +153,11 @@ export async function startMotionExport(root: string, project: Project): Promise
   let failure = "无法创建安全的 artifacts 目录";
   try {
     const folder = outputDirectory(path);
-    failure = "本地渲染失败，请检查素材、系统 FFmpeg、libx264、AAC 和中文字体，或缩短工程";
+    failure = ffmpeg === null ? "随包 FFmpeg 不可用，无法导出 MP4"
+      : "本地渲染失败，请检查素材、FFmpeg、libx264、AAC 和中文字体，或缩短工程";
     void compose(path, snapshot, task.controller.signal, progress => {
       if (job.status === "running") job.progress = progress;
-    }).then(data => {
+    }, ffmpeg).then(data => {
       if (job.status !== "running") return;
       failure = "无法安全写入 MP4 产物";
       job.path = publish(path, identity, folder, snapshot.revision, data);

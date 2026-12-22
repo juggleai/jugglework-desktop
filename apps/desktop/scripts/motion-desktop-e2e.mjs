@@ -1,16 +1,44 @@
 // node apps/desktop/scripts/motion-desktop-e2e.mjs (macOS, built server and sidecars)
+// Local reference flow: node apps/desktop/scripts/motion-desktop-e2e.mjs --reference
+// Public HTTPS flow: set MOTION_TEST_REFERENCE_URL and use --reference.
+// Existing local sample: set MOTION_TEST_REFERENCE_FILE to its absolute path and use --reference.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const promptText='将首镜标题改成 After';
 const editName='jugglework_motion_edit_scene';
+const sourceName = 'reference-fixture.mp4';
+const autoCut = 15, totalFrames = 30;
+const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+
+function probeStreams(file) {
+  return JSON.parse(execFileSync('ffprobe', ['-v','error','-count_frames','-show_entries',
+    'stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames','-of','json',file], {timeout:15000})).streams;
+}
+
+function makeReferenceFixture(root, env) {
+  const file = join(root,sourceName);
+  execFileSync('ffmpeg', ['-nostdin','-v','error',
+    '-f','lavfi','-i','color=red:s=160x90:r=30:d=0.5',
+    '-f','lavfi','-i','color=blue:s=160x90:r=30:d=0.5',
+    '-f','lavfi','-i','sine=frequency=997:sample_rate=48000:duration=1',
+    '-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map','[v]','-map','2:a:0',
+    '-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',file], {env,timeout:15000});
+  const streams = probeStreams(file);
+  assert.deepEqual(streams.map(s=>s.codec_type), ['video','audio']);
+  assert.equal(streams[0].avg_frame_rate, '30/1');
+  assert.equal(Number(streams[0].nb_read_frames), totalFrames);
+  log(`fixture ready: ${sourceName}, ${totalFrames} frames at 30 fps, ${streams[1].codec_name} audio, hard cut at ${autoCut}`);
+}
+
 async function completion(req,res,root) {
   let body='';
   for await(const chunk of req) body+=chunk;
@@ -34,7 +62,7 @@ async function completion(req,res,root) {
   res.end(`data: ${packet({delta:{},finish_reason:finish})}\n\ndata: [DONE]\n\n`);
 }
 
-async function launch() {
+async function launch(reference) {
   const {default: electron} = await import('electron');
   const appRoot = resolve(import.meta.dirname, '../../app');
   const req = createRequire(join(appRoot, 'package.json'));
@@ -79,6 +107,20 @@ async function launch() {
       JUGGLEWORK_ELECTRON_START_URL:`http://127.0.0.1:${vite.httpServer.address().port}/` };
     env.JUGGLEWORK_DESKTOP_BOOTSTRAP_PATH=join(root,'bootstrap.json');
     env.MOTION_FIXTURE_CLIENT=clientToken;
+    if(reference){
+      env.MOTION_TEST_REFERENCE='1';
+      const url = process.env.MOTION_TEST_REFERENCE_URL;
+      const file = process.env.MOTION_TEST_REFERENCE_FILE;
+      assert.ok(!url || !file,'Choose either a local sample or a public URL');
+      if (url) {
+        const parsed = new URL(url);
+        assert.ok(parsed.protocol==='https:' && !parsed.username && !parsed.password,'Expected a public HTTPS media URL');
+        env.MOTION_TEST_REFERENCE_URL=url;
+      } else if (file) {
+        copyFileSync(resolve(file),join(root,sourceName));
+        env.MOTION_TEST_LOCAL_SAMPLE='1';
+      } else makeReferenceFixture(root, env);
+    }
     const modelConfig={model:'fixture/motion-test',small_model:'fixture/motion-test',enabled_providers:['fixture'],
       provider:{fixture:{npm:'@ai-sdk/openai-compatible',name:'Fixture',options:{baseURL:env.JUGGLEWORK_ELECTRON_START_URL+'v1',apiKey:'fixture-only'},
         models:{'motion-test':{name:'MotionTest',tool_call:true,limit:{context:128000,output:4096}}}}}};
@@ -95,28 +137,177 @@ async function launch() {
     child = spawn(electron,[`--user-data-dir=${profile}`,'--use-mock-keychain','--disable-background-networking',import.meta.filename],
       {cwd:root,env,detached:true,stdio:['ignore','pipe','pipe']});
     let passed=false;
-    for (const pipe of [child.stdout,child.stderr]) pipe.on('data',data=>{
-      for(const line of String(data).split('\n')) if(line.startsWith('E2E:')) {
+    for (const pipe of [child.stdout,child.stderr]) createInterface({input:pipe}).on('line',line=>{
+      if(line.startsWith('E2E:')) {
         if(line.startsWith('E2E: PASS ')) passed=true;
         console.log(line);
       }
     });
-    timeout = setTimeout(stop,150000);
+    timeout = setTimeout(()=>{log('Electron runner deadline exceeded');stop();},env.MOTION_TEST_REFERENCE_URL?420000:reference?210000:150000);
     process.once('SIGINT',stop); process.once('SIGTERM',stop);
-    const [code] = await once(child,'exit');
-    assert.equal(code,0);
+    const [code,signal] = await once(child,'close');
+    assert.equal(code,0,`Electron exited with ${code ?? signal}`);
     assert.ok(passed,'missing decode confirmation');
   } finally {
     clearTimeout(timeout); stop(); await vite?.close();
+    process.removeListener('SIGINT',stop); process.removeListener('SIGTERM',stop);
     rmSync(root,{recursive:true,force:true,maxRetries:5});
   }
 }
 
 const log = text => console.log('E2E: '+String(text).replace(/\s+/g,' '));
+
+async function referenceFlow({root,folder,web,js,click,wait,workshop,getCreatedWorkspace}) {
+  const section = `document.querySelector('input[type=file][accept=".mp4,video/mp4"]')?.closest('section')`;
+  const fileInput = 'input[type=file][accept=".mp4,video/mp4"]';
+  const url=process.env.MOTION_TEST_REFERENCE_URL;
+  const sample=!!url || process.env.MOTION_TEST_LOCAL_SAMPLE==='1';
+  const see = text=>js(`(${section})?.innerText.includes(${JSON.stringify(text)})`);
+  await wait('reference file input',()=>js(`!!(${section})`));
+  if (url) {
+    await js(`(() => {
+      const field=(${section}).querySelector('input[inputmode="url"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(url)});
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+  } else {
+  // Set the actual input's on-disk FileList, as a picker would, without OS UI or a fake upload.
+  web.debugger.attach('1.3');
+  try {
+    const {root:{nodeId}}=await web.debugger.sendCommand('DOM.getDocument');
+    const input=await web.debugger.sendCommand('DOM.querySelector',{nodeId,selector:fileInput});
+    assert.ok(input.nodeId,'reference MP4 picker not found');
+    await web.debugger.sendCommand('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[join(root,sourceName)]});
+  } finally { web.debugger.detach(); }
+  await wait('local MP4 selected',()=>see(sourceName));
+  }
+  await click('button','开始分析');
+  const cuts = ()=>js(`[...(${section}).querySelectorAll('button[aria-label^="删除第 "]')]
+    .map(b=>Number(b.getAttribute('aria-label').match(/\\d+/)[0]))`);
+  let analysis;
+  await wait('analysis ready for review',async()=>{
+    analysis=await js(`(${section})?.innerText.match(/(16:9|9:16|1:1) · ([0-9]+) 帧 · 30 fps/)?.slice(1)`);
+    if(!analysis && await see('如果直链无法打开')) throw Error('Reference import or analysis failed');
+    return !!analysis;
+  },sample?165000:45000);
+  const [aspectRatio,count]=analysis;
+  const frames=Number(count), detected=await cuts();
+  if(!sample) {
+    assert.equal(frames,totalFrames);
+    assert.equal(aspectRatio,'16:9');
+    assert.deepEqual(detected,[autoCut],'hard-cut analysis');
+  }
+  log(`analysis: ${frames} frames, ${aspectRatio}, detected cuts [${detected.join(', ')}]`);
+  await wait('source preview and thumbnails loaded',()=>js(`(() => {
+    const video=document.querySelector('video[aria-label="参考原片"]');
+    const thumbs=[...document.querySelectorAll('ul[aria-label="参考缩略图"] img')];
+    return video?.readyState>=1 && video.videoWidth>0 && thumbs.length===${detected.length+1} && thumbs.every(img=>img.complete&&img.naturalWidth>0);
+  })()`),20000);
+
+  const original=detected.find(cut=>cut+1<frames&&!detected.includes(cut+1));
+  const correctedCut=original===undefined?1:original+1;
+  assert.ok(frames>1 && (original!==undefined || !detected.includes(correctedCut)),'sample needs a movable or insertable cut');
+  if(original!==undefined) await click('button',`第 ${original} 帧`);
+  await click('button','下一帧');
+  await wait(`seek to frame ${correctedCut}`,()=>js(`Number((${section}).querySelector('input[type=range]').value)===${correctedCut}
+    && Math.abs(document.querySelector('video[aria-label="参考原片"]').currentTime-${correctedCut}/30)<0.002`));
+  if(original!==undefined) await click(`button[aria-label="删除第 ${original} 帧切点"]`);
+  await click('button','添加切点');
+  const expectedCuts=[...detected.filter(cut=>cut!==original),correctedCut].sort((a,b)=>a-b);
+  assert.deepEqual(await cuts(),expectedCuts,'corrected cut in review');
+  await click('button','确认切点并继续创建');
+  await wait(`corrected cut ${correctedCut} accepted`,()=>js(`document.querySelector('[role="dialog"]')?.innerText.includes('从参考视频创建工程')`));
+  await click('[role="dialog"] button','选择空目录');
+  await wait('isolated project directory selected',()=>js(`[...document.querySelectorAll('[role="dialog"] [title]')].some(e=>e.title===${JSON.stringify(folder)})`));
+  await click('[role="dialog"] button','创建视频工程');
+
+  const manifest=join(folder,'motion.json');
+  const registry=join(root,'profile','jugglework-workspaces.json');
+  const desktopEntries=()=>readJson(registry).workspaces.filter(w=>w.path===folder);
+  await wait('server created reference workspace',()=>getCreatedWorkspace()?.path===folder && existsSync(manifest),30000);
+  const workspace=getCreatedWorkspace();
+  const project=readJson(manifest);
+  assert.ok(workspace.id && project.id);
+  assert.equal(workspace.projectType,'motion');
+  assert.equal(workspace.motionProjectId,project.id);
+  const boundaries=[0,...expectedCuts,frames];
+  const sceneFrames=boundaries.slice(1).map((end,index)=>end-boundaries[index]);
+  const checkProject = snapshot => {
+    assert.equal(snapshot.id,project.id);
+    assert.equal(snapshot.fps,30);
+    assert.equal(snapshot.aspectRatio,aspectRatio);
+    assert.equal(snapshot.resolution,720);
+    assert.deepEqual(snapshot.scenes.map(s=>s.frames),sceneFrames);
+    assert.ok(!snapshot.audio && snapshot.scenes.every(s=>!s.media),'reference media must not be attached to the project');
+  };
+  checkProject(project);
+  assert.deepEqual(project.scenes.map(s=>s.title),sceneFrames.map((_,index)=>`镜头 ${index+1}`));
+  await wait(`Electron workspace synced: ${workspace.id}, scene frames ${sceneFrames.join('+')}`,()=>{
+    const entries=desktopEntries();
+    return entries.length===1 && entries[0].id===workspace.id && entries[0].projectType==='motion' && entries[0].motionProjectId===project.id;
+  });
+
+  const preview='[aria-label="视频预览"]';
+  const editor='[aria-label="分镜编辑器"]';
+  const title=`document.querySelector('${editor} input[aria-label="镜头标题"]')`;
+  const currentWorkspace=()=>js(`location.hash.split(/[/?#]/).includes(${JSON.stringify(workspace.id)})`);
+  const openPreview = async () => {
+    await wait('project session selected',currentWorkspace,30000);
+    await wait('open video preview',()=>js(`(() => {
+      const button=[...document.querySelectorAll('${preview}')].find(b=>b.getClientRects().length&&!b.disabled);
+      if(!button)return false;
+      if(button.getAttribute('aria-pressed')!=='true')button.click();
+      return true;
+    })()`),25000);
+  };
+  await openPreview();
+  await wait('created first scene loaded',()=>js(`${title}?.value==='镜头 1'`));
+  const newTitle='Reference E2E edited';
+  await js(`(() => {
+    const field=${title};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(newTitle)});
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await click(`${editor} button`,'保存镜头');
+  await wait('edited scene persisted',()=>{
+    const snapshot=readJson(manifest);
+    return snapshot.revision===project.revision+1 && snapshot.scenes[0].title===newTitle;
+  });
+  const saved=readFileSync(manifest,'utf8');
+  const revision=JSON.parse(saved).revision;
+  checkProject(JSON.parse(saved));
+  await click(preview);
+  await wait('editor closed before reopen',()=>js(`!document.querySelector('${editor}')`));
+  await workshop();
+  await click('li button','VideoTest');
+  await openPreview();
+  await wait('edited title restored on reopen',()=>js(`${title}?.value===${JSON.stringify(newTitle)}`));
+  assert.equal(readFileSync(manifest,'utf8'),saved,'reopen must not rewrite the edited manifest');
+  assert.deepEqual(desktopEntries().map(w=>[w.id,w.motionProjectId]),[[workspace.id,project.id]],'no duplicate desktop registration');
+
+  await click(`${editor} button`,'导出 MP4');
+  let name;
+  await wait(`exported edited revision ${revision}`,async()=>name=await js(`document.body.innerText.match(/artifacts\\/motion-r${revision}-[a-f0-9-]+\\.mp4/)?.[0]`),45000);
+  const file=join(folder,name);
+  const streams=probeStreams(file);
+  assert.deepEqual(streams.map(s=>s.codec_type),['video'],'export must contain only video (no reference audio track)');
+  const [video]=streams;
+  assert.equal(Number(video.nb_read_frames),frames,'decoded output frame count');
+  // WebCodecs timestamps are integer microseconds (e.g. 1000000/33333 fps).
+  const [numerator,denominator]=video.avg_frame_rate.split('/').map(Number);
+  assert.ok(Math.abs(numerator/denominator-30)<0.001,`expected ~30 fps, got ${video.avg_frame_rate}`);
+  assert.equal(video.height,aspectRatio==='9:16'?1280:720);
+  assert.equal(video.width,aspectRatio==='16:9'?1280:720);
+  execFileSync('ffmpeg',['-nostdin','-v','error','-xerror','-i',file,'-map','0:v:0','-f','null','-'],{timeout:15000});
+  log(`PASS ${url?'public HTTPS':'local MP4'} reference → review → corrected → created/synced → edited/reopened → ${name}; ${frames} decoded frames, ${video.width}x${video.height}, ${video.codec_name}, no audio`);
+}
+
 async function desktop({app,BrowserWindow,dialog,session}) {
   const root = process.cwd(), folder = join(root,'VideoTest');
+  const reference = process.env.MOTION_TEST_REFERENCE==='1';
   assert.equal(root,process.env.HOME);
   assert.equal(app.getPath('userData'),join(root,'profile'));
+  assert.ok(!app.isPackaged,'must not launch packaged desktop sidecar cleanup');
   for(const key of ['home','appData','documents','downloads','desktop','videos','pictures','music','logs','sessionData']) {
     const path = key==='home'?root:join(root,key);
     mkdirSync(path,{recursive:true}); app.setPath(key,path);
@@ -126,17 +317,38 @@ async function desktop({app,BrowserWindow,dialog,session}) {
   const start = process.env.JUGGLEWORK_ELECTRON_START_URL;
   const local = url => ['127.0.0.1','localhost','[::1]'].includes(new URL(url).hostname);
   const fetchLocal = globalThis.fetch;
-  let embedded,edited=false;
+  let embedded,createdWorkspace,edited=false;
   globalThis.fetch = async (url,...args)=>{
     if (!local(url.url??url)) throw Error('Offline test');
     const response=await fetchLocal(url,...args);
     const u=new URL(url.url??url);
+    if(reference && u.pathname==='/workspaces/local' && args[0]?.method==='POST') {
+      log(`POST /workspaces/local ${response.status}`);
+      if(response.ok && JSON.parse(args[0].body ?? '{}').motionReference) {
+        const list=await response.clone().json();
+        createdWorkspace=list.workspaces.find(w=>w.id===list.activeId);
+      }
+    }
     if(/^\/workspace\/[^/]+\/motion$/.test(u.pathname)&&response.ok&&u.hostname==='127.0.0.1')embedded=u.origin;
     if(u.pathname.endsWith('/motion/edit')&&response.ok&&u.origin===embedded)edited=true;
     if(/\/motion(\/export)?$/.test(u.pathname)&&(!args[0]?.method||args[0].method==='POST'||!u.pathname.endsWith('export')))log(`${u.port} ${u.pathname} ${response.status}`);
     return response;
   };
-  const restrict = s => s.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^(https?|wss?):/.test(d.url)&&!local(d.url)}));
+  const restrict = s => {
+    s.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^(https?|wss?):/.test(d.url)&&!local(d.url)}));
+    if(reference){
+      const filter={urls:['http://127.0.0.1/*','http://localhost/*']};
+      const report = d => {
+        const {pathname}=new URL(d.url);
+        if(pathname.startsWith('/motion-reference') && d.error!=='net::ERR_ABORTED' &&
+            (d.method==='POST' || d.statusCode>=400 || (d.error && d.error!=='net::OK'))) {
+          log(`${d.method} ${pathname} ${d.statusCode || d.error}`);
+        }
+      };
+      s.webRequest.onCompleted(filter,report);
+      s.webRequest.onErrorOccurred(filter,report);
+    }
+  };
   app.on('session-created',restrict);
   app.on('web-contents-created',(_,w)=>w.on('preload-error',(_,p,e)=>log(e.message)));
   process.on('unhandledRejection',e=>log(e?.stack?.slice(0,450)));
@@ -157,7 +369,9 @@ async function desktop({app,BrowserWindow,dialog,session}) {
   async function wait(label,fn,ms=15000) {
     const end=Date.now()+ms;
     while(Date.now()<end){ if(await fn()){log(label);return;} await delay(150); }
-    if(web) log(await web.executeJavaScript('JSON.stringify([document.readyState,document.body.innerText.slice(0,250),document.body.innerText.slice(-320)])'));
+    if(web) log(await web.executeJavaScript(`JSON.stringify({ready:document.readyState,
+      start:document.body.innerText.slice(0,250), end:document.body.innerText.slice(-320),
+      alerts:[...document.querySelectorAll('[role="alert"],[role="status"]')].map(e=>e.innerText).filter(Boolean).slice(0,12)})`));
     else log(BrowserWindow.getAllWindows().map(w=>w.webContents.getURL().split(/[?#]/)[0].slice(0,80)));
     throw Error('Timeout '+label);
   }
@@ -177,6 +391,7 @@ async function desktop({app,BrowserWindow,dialog,session}) {
   }
   await wait('Seed ready',()=>js(`document.body.innerText.includes('Seed')&&location.hash.includes('workspace')`),30000);
   await workshop();
+  if(reference) return referenceFlow({root,folder,web,js,click,wait,workshop,getCreatedWorkspace:()=>createdWorkspace});
   await click('button','新建视频');
   await click('button','选择空目录');
   await js(`(()=>{const t=document.querySelector('textarea[aria-label="分镜文案"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Before');t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -261,4 +476,8 @@ async function desktop({app,BrowserWindow,dialog,session}) {
 if(process.versions.electron){
   const electron=await import('electron');
   desktop(electron).then(()=>electron.app.exit(0),e=>{log(e.stack);electron.app.exit(1);});
-}else await launch();
+}else {
+  assert.ok(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==='--reference'),
+    'Usage: node apps/desktop/scripts/motion-desktop-e2e.mjs [--reference]');
+  await launch(process.argv[2]==='--reference');
+}

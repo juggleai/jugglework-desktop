@@ -33,6 +33,7 @@ import {
   reconcileCoordinatorProbeSessionIds,
 } from "@/react-app/domains/session/sidebar/utils";
 import {
+  isLoopbackJuggleWorkServerUrl,
   readJuggleWorkServerSettings,
   type JuggleWorkSessionModelPreference,
 } from "@/app/lib/jugglework-server";
@@ -134,9 +135,10 @@ import { CreateRemoteWorkspaceModal } from "@/react-app/domains/workspace/create
 import { CreateWorkspaceModal } from "@/react-app/domains/workspace/create-workspace-modal";
 import { MotionWorkshop } from "./motion-workshop";
 import { MotionWorkshopPage } from "./motion-workshop-page";
+import { MotionReferenceCreateDialog } from "./motion-reference-review";
 import { createPortal } from "react-dom";
 import { MotionHandoffContext, type MotionHandoff, type MotionSource } from "@/components/chat/motion-handoff";
-import type { LocalWorkspaceCreateInput } from "@/app/lib/local-workspace-create";
+import type { LocalWorkspaceCreateInput, MotionReferenceSelection } from "@/app/lib/local-workspace-create";
 import type {
   CreateWorkspaceOptions,
   CreateWorkspaceScreen,
@@ -606,6 +608,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [handoff, setHandoff] = useState<(MotionHandoff & MotionSource) | null>(null);
   const [motionTemplate, setMotionTemplate] = useState<string>();
+  const [motionReference, setMotionReference] = useState<MotionReferenceSelection>();
   const [createWorkspaceInitialScreen, setCreateWorkspaceInitialScreen] =
     useState<CreateWorkspaceScreen>("chooser");
   const [createWorkspaceBusy, setCreateWorkspaceBusy] = useState(false);
@@ -1703,6 +1706,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     setCreateWorkspaceInitialScreen(screen);
     setHandoff(input ?? null);
     setMotionTemplate(undefined);
+    setMotionReference(undefined);
     setCreateWorkspaceOpen(true);
   }, [checkDesktopRestriction, restrictionNotice, workspaces.length]);
 
@@ -2403,7 +2407,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const handleCreateWorkspace = useCallback(async (
     preset: WorkspacePreset,
     folder: string | null,
-    options?: CreateWorkspaceOptions & Pick<LocalWorkspaceCreateInput, "motionImport">,
+    options?: CreateWorkspaceOptions & Pick<LocalWorkspaceCreateInput, "motionImport" | "motionReference">,
   ) => {
     if (!folder) return;
     const navigationGeneration = ++workspaceNavigationGenerationRef.current;
@@ -2422,6 +2426,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         motionTemplate: options?.motionTemplate,
         motionImport: options?.motionImport,
         motionProjectId: options?.motionProjectId,
+        motionReference: options?.motionReference,
       });
       const list = created.list;
       const targetWorkspaceId = created.workspaceId;
@@ -2466,6 +2471,17 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       setCreateWorkspaceBusy(false);
     }
   }, [baseUrl, token, client, local, navigateToWorkspaceSession, refreshRouteState]);
+
+  function createMotionWorkspace(folder: string, options: Pick<LocalWorkspaceCreateInput, "motionReference" | "motionTemplate" | "motionImport">) {
+    if (createWorkspaceBusy) return;
+    if (workspaces.length && checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })) {
+      setCreateWorkspaceError("组织管理员已限制添加工作区。");
+      return;
+    }
+    void handleCreateWorkspace("starter", folder, options);
+  }
+
+  const pickMotionDirectory = () => pickDirectory({ title: "选择视频工程空目录" }) as Promise<string | null>;
 
   const createWorkspaceControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "workspace.create",
@@ -2875,6 +2891,11 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     {props.motionHost && createPortal(
       <MotionWorkshopPage
         videos={videos} busy={createWorkspaceBusy} error={createWorkspaceError}
+        referenceClient={client && isLoopbackJuggleWorkServerUrl(client.baseUrl) ? client : null}
+        onCreateFromReference={reference => {
+          openCreateWorkspace("motion");
+          setMotionReference(reference);
+        }}
         onCreate={template => {
           openCreateWorkspace("motion");
           setMotionTemplate(template);
@@ -2882,20 +2903,20 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         onOpen={openVideo}
       />, props.motionHost)}
     {createWorkspaceInitialScreen === "motion" ? createWorkspaceOpen && (
-      <MotionWorkshop
+      motionReference ? <MotionReferenceCreateDialog
+        busy={createWorkspaceBusy} error={createWorkspaceError}
+        onClose={() => setCreateWorkspaceOpen(false)} onPick={pickMotionDirectory}
+        onCreate={folder => createMotionWorkspace(folder, { motionReference })}
+      /> : <MotionWorkshop
         handoff={handoff}
         initialTemplate={motionTemplate}
         videos={videos}
         busy={createWorkspaceBusy} error={createWorkspaceError}
         onClose={() => setCreateWorkspaceOpen(false)}
-        onPick={() => pickDirectory({ title: "选择视频工程空目录" }) as Promise<string | null>}
+        onPick={pickMotionDirectory}
         onCreate={(folder, motionTemplate) => {
-          if (workspaces.length && checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })) {
-            setCreateWorkspaceError("组织管理员已限制添加工作区。");
-            return;
-          }
           if (handoff && (motionSource?.workspaceId !== handoff.workspaceId || motionSource.sessionId !== handoff.sessionId)) return;
-          void handleCreateWorkspace("starter", folder, { motionTemplate,
+          createMotionWorkspace(folder, { motionTemplate,
             motionImport: handoff && "jobId" in handoff ? { ...handoff, authorized: true } : undefined,
           });
         }}

@@ -10,6 +10,7 @@ import type {
   Todo,
 } from "@opencode-ai/sdk/v2/client";
 import type { SessionFileArtifacts } from "@jugglework/types/file-artifacts";
+import type { MotionReferenceJob } from "@jugglework/types/motion-reference";
 import type { OfficeCapabilities, OfficeDocumentSession } from "@jugglework/types/office";
 import {
   agentContextDiagnosticsReportSchema,
@@ -2125,6 +2126,9 @@ const resolveFetch = (url?: string) => {
   return desktopFetch;
 };
 
+const resolveNativeFetch = () =>
+  typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch;
+
 const DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS = 10_000;
 const ENGINE_RELOAD_TIMEOUT_MS = 60_000;
 
@@ -2185,7 +2189,7 @@ async function requestJson<T>(
   // main-process I/O. Cancellable side requests use the native transport through
   // this same authenticated client, just as event streams do.
   const fetchImpl = options.cancellable
-    ? (typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch)
+    ? resolveNativeFetch()
     : resolveFetch(url);
   const response = await fetchWithTimeout(
     fetchImpl,
@@ -2199,6 +2203,10 @@ async function requestJson<T>(
     options.timeoutMs ?? DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS,
   );
 
+  return readJsonResponse<T>(response);
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let json: any = null;
   try { json = text ? JSON.parse(text) : null; }
@@ -2345,6 +2353,10 @@ export type NativeActionProposalView = {
   state: "pending" | "running" | "succeeded" | "partial" | "failed" | "unknown" | "cancelled" | "expired";
   steps: Array<{ name: string; status: "succeeded" | "failed" | "unknown" | "skipped"; error?: string; result?: Record<string, unknown> }>;
 };
+
+export type { MotionReferenceJob } from "@jugglework/types/motion-reference";
+
+const motionReferencePath = (id: string) => `/motion-reference/${encodeURIComponent(id)}`;
 
 export function createJuggleWorkServerClient(options: { baseUrl: string; token?: string; hostToken?: string }) {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -3545,6 +3557,38 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         { token, hostToken, timeoutMs: timeouts.binary },
       ),
 
+    motionReferenceCreate: async (input: { url: string } | File, signal?: AbortSignal) => {
+      if ("url" in input) {
+        return requestJson<{ id: string }>(baseUrl, "/motion-reference", {
+          token, hostToken, method: "POST", body: input, signal, cancellable: true,
+        });
+      }
+      // Send the file directly. The desktop IPC fetch only serializes text and multipart bodies.
+      const response = await fetchWithTimeout(resolveNativeFetch(), `${baseUrl}/motion-reference`, {
+        method: "POST", headers: buildAuthHeaders(token, hostToken, { "Content-Type": "application/octet-stream" }),
+        body: input, signal,
+      }, 90_000);
+      return readJsonResponse<{ id: string }>(response);
+    },
+    motionReferenceList: (signal?: AbortSignal) =>
+      requestJson<{ jobs: MotionReferenceJob[] }>(baseUrl, "/motion-reference", { token, hostToken, signal, cancellable: true }),
+    motionReferenceGet: (id: string, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true }),
+    motionReferenceCancel: (id: string, signal?: AbortSignal) =>
+      requestJson<unknown>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true, method: "DELETE" }),
+    motionReferenceSaveCuts: (id: string, body: { revision: number; cuts: number[] }, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, `${motionReferencePath(id)}/cuts`, {
+        token, hostToken, signal, cancellable: true, method: "POST", body,
+      }),
+    motionReferenceMedia: async (id: string, name: string, signal?: AbortSignal) => {
+      if (!name || name === "." || name === ".." || /[/\\]/.test(name)) throw new Error("无效的参考媒体名称。");
+      const response = await fetchWithTimeout(resolveNativeFetch(),
+        `${baseUrl}${motionReferencePath(id)}/media?name=${encodeURIComponent(name)}`, {
+          headers: buildAuthHeaders(token, hostToken), signal,
+        }, timeouts.binary);
+      if (!response.ok) await readJsonResponse<never>(response);
+      return response.blob();
+    },
     motionAssets: (id: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets`, {token,hostToken}),
     motionBlob: async (id:string, path:string) => {
       const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}`, {token,hostToken,timeoutMs:60000});

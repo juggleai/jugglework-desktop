@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startEmbeddedServer, type EmbeddedServerHandle } from "./embedded.js";
+import { startEmbeddedServer, type EmbeddedServerHandle, type EmbeddedServerOptions } from "./embedded.js";
 import type { Job } from "./motion-export.js";
 import type { MotionProject } from "./motion-project.js";
 
@@ -27,7 +27,8 @@ async function json<T>(url: string, body?: object, status = 200): Promise<T> {
   return result as T;
 }
 
-async function withMotion(run: (endpoint: string, folderPath: string) => Promise<void>) {
+async function withMotion(run: (endpoint: string, folderPath: string) => Promise<void>,
+  mediaTools?: EmbeddedServerOptions["referenceMediaTools"]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "motion-integration-"));
   const env = { HOME: process.env.HOME, JUGGLEWORK_RUNTIME_DB: process.env.JUGGLEWORK_RUNTIME_DB };
   process.env.HOME = root;
@@ -39,6 +40,7 @@ async function withMotion(run: (endpoint: string, folderPath: string) => Promise
     server = await startEmbeddedServer({
       host: "127.0.0.1", port: 0, token: "server-token", hostToken: "host-token",
       configPath: join(root, "server.json"), workspaces: [], manageOpencode: false,
+      referenceMediaTools: mediaTools,
     });
     const { activeId } = await json<{ activeId: string }>(`${server.url}/workspaces/local`, {
       folderPath, motionTemplate: "开场",
@@ -57,6 +59,27 @@ async function withMotion(run: (endpoint: string, folderPath: string) => Promise
 }
 
 const version = (project: MotionProject) => ({ projectId: project.id, revision: project.revision });
+
+for (const mode of ["unverified", "missing binary"] as const) {
+  test.serial(`Motion export fails closed with ${mode} packaged tools`, () => {
+    const missing = join(tmpdir(), "motion-missing-" + crypto.randomUUID());
+    const tools = mode === "unverified" ? null : { ffmpeg: join(missing, "ffmpeg"), ffprobe: join(missing, "ffprobe") };
+    return withMotion(async endpoint => {
+      const project = await json<MotionProject>(endpoint);
+      const url = `${endpoint}/export`;
+      // A request body cannot override the embedded server's tool choice.
+      const { job } = await json<{ job: Job }>(url, { action: "start", ...version(project), ffmpeg: "/opt/homebrew/bin/ffmpeg" });
+      expect(job.status).toBe("running");
+      const deadline = Date.now() + 5000;
+      let result = await json<{ job: Job; outputs?: unknown[] }>(url);
+      while (result.job.status === "running" && Date.now() < deadline) {
+        await Bun.sleep(25);
+        result = await json(url);
+      }
+      expect(result).toMatchObject({ job: { status: "failed", progress: 0 }, outputs: [] });
+    }, tools);
+  }, 15000);
+}
 
 test.serial("模板创建后两个会话并发编辑同一版本，仅一个提交成功", () => withMotion(async endpoint => {
   const titles = ["会话甲", "会话乙"];
