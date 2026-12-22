@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { homedir, platform } from "node:os";
 import { z } from "zod";
 import { responseLanguageInstruction } from "@jugglework/types/response-language";
+import { sessionPlan } from "../workflows/session-plan.js";
 import { generateArtifactFiles } from "./artifact-generate.js";
 import { CLOUD_DOCS_INSTRUCTION } from "./cloud-docs-context.js";
 import { NATIVE_ACTIONS_INSTRUCTION } from "./native-actions-context.js";
@@ -1302,6 +1303,13 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   const factoryContext = normalizeOpenCodeContext(factoryInput);
   const engineMcpStatusClient = readEngineMcpStatusClient(factoryInput);
   const engineMcpStatusDirectory = factoryContext.directory ?? factoryContext.worktree;
+  const workflowRequest = async (context: unknown, plan?: unknown) => {
+    const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
+    if (!caller.sessionID || !caller.messageID) throw Error("请在项目会话中生成工作流");
+    const project = await resolveContextWorkspace(caller.workspaceId ?? caller.workspaceID, caller);
+    const path = `/workspace/${encodeURIComponent(project.id)}/sessions/${encodeURIComponent(caller.sessionID)}/workflow-proposals`;
+    return JSON.stringify(await postJson(path, { messageId: caller.messageID, plan }));
+  };
   return {
   "experimental.chat.system.transform": async (input: unknown, output: { system: string[] }) => {
     const mergedInput = mergeTransformInputWithFactoryContext(input, factoryContext);
@@ -1350,6 +1358,16 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
     output.system.push(...composeAgentInstructions(sections));
   },
   tool: {
+    jugglework_workflow_context: {
+      description: "Load workflow templates and current project chat attachment IDs for workflow-creator. No file contents.",
+      args: {},
+      execute: (_args: unknown, context: unknown) => workflowRequest(context),
+    },
+    jugglework_workflow_propose: {
+      description: "Create a local JuggleWork workflow preview card from this conversation. Supply previous to revise. Only the user can save, enable or run it.",
+      args: sessionPlan.shape,
+      execute: (args: unknown, context: unknown) => workflowRequest(context, sessionPlan.parse(args)),
+    },
     jugglework_artifact_generate: {
       description: "artifact.generate_files: execute a program to generate deliverable files with existing bash permission approval. The host supplies JUGGLEWORK_ARTIFACT_DIR as cwd, then automatically collects outputs after a successful exit. Use an executable (python3, node, python.exe, etc.) and literal arguments; use absolute script/input paths. Does not invoke a shell. Do not launch background children.",
       args: {

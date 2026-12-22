@@ -113,6 +113,7 @@ type PendingDelta = {
 };
 
 type SyncEntry = {
+  workflowSessions?: Set<string>;
   input: SyncOptions;
   refs: number;
   dispose: () => void;
@@ -576,6 +577,7 @@ function getSessionCreatedInfo(event: OpencodeEvent): Session | null {
   if (!props || typeof props !== "object") return null;
   const info = (props as { info?: unknown }).info;
   if (!info || typeof info !== "object") return null;
+  if ((info as { metadata?: { juggleworkWorkflow?: boolean } }).metadata?.juggleworkWorkflow) return null;
   const record = info as Partial<Session>;
   if (typeof record.id !== "string" || !record.id) return null;
   return record as Session;
@@ -1208,6 +1210,14 @@ export function subscribeWorkspaceFileChanges(workspaceId: string, listener: () 
 }
 
 function applyEvent(entry: SyncEntry, workspaceId: string, event: OpencodeEvent) {
+  // 工作流的交互由运行详情处理，避免重复弹出普通对话的授权通知。
+  const data = event.properties as { sessionID?: string; info?: { id?: string; metadata?: { juggleworkWorkflow?: boolean } } } | undefined;
+  if (event.type === "session.created" || event.type === "session.updated" || event.type === "session.deleted") {
+    const sessionId = data?.sessionID ?? data?.info?.id;
+    if (sessionId && data?.info?.metadata?.juggleworkWorkflow) (entry.workflowSessions ??= new Set()).add(sessionId);
+    if (sessionId && event.type === "session.deleted") entry.workflowSessions?.delete(sessionId);
+  }
+  if (data?.sessionID && entry.workflowSessions?.has(data.sessionID) && /^(permission|question)\./.test(event.type)) return;
   const queryClient = getReactQueryClient();
   const input = entry.input;
   // TIPS: 会话实时事实推进版本；todo独立保护，其他会话的事件不能使本次快照失效。
@@ -1236,7 +1246,7 @@ function applyEvent(entry: SyncEntry, workspaceId: string, event: OpencodeEvent)
 
   if (event.type === "session.updated") {
     const update = getSessionUpdatedInfo(event);
-    if (!update) return;
+    if (!update || (update.info.metadata as { juggleworkWorkflow?: boolean } | undefined)?.juggleworkWorkflow) return;
     if (typeof update.info.title === "string") {
       const revision = ++sessionRevision;
       liveSessionTitles.set(todoRevisionKey(workspaceId, update.sessionId), { revision, title: update.info.title });

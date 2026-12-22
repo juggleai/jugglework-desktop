@@ -1297,6 +1297,7 @@ export default {
   "mcp.friendly_status_paused": "Paused",
   "mcp.friendly_status_ready": "Ready",
   "mcp.last_synced": "Synced",
+  "navigation.workflows": "Workflows",
   "navigation.calendar": "Calendar",
   "navigation.chat": "Chat",
   "navigation.contacts": "Contacts",

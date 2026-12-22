@@ -432,3 +432,8 @@ export function releasableOfficeReferences(state: ComposerStateStore, sessionId:
 export function getComposerOfficeGroups(state: ComposerStateStore, sessionId: string): OfficeComposerGroup[] {
   return state.sessions[sessionId]?.officeGroups ?? EMPTY_OFFICE_GROUPS;
 }
+
+/** 将生成工作流技能放进原会话输入栏，由用户确认后发送。 */
+export function prepareWorkflowDraft(sessionId: string) {
+  prepareSkillDraft(sessionId, { slug: "workflow-creator", displayName: "生成工作流" }, "");
+}

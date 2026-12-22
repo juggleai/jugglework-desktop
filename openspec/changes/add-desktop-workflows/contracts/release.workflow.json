@@ -1,0 +1,85 @@
+{
+  "format": "jugglework.workflow/v1",
+  "definition": {
+    "name": "双端发布简报",
+    "nodes": [
+      {
+        "id": "s",
+        "kind": "start",
+        "name": "开始",
+        "rules": {}
+      },
+      {
+        "id": "a",
+        "kind": "readPR",
+        "name": "读取 Android 合并记录",
+        "rules": {
+          "platform": "android",
+          "mergedOnly": true
+        }
+      },
+      {
+        "id": "i",
+        "kind": "readPR",
+        "name": "读取 iOS 合并记录",
+        "rules": {
+          "platform": "ios",
+          "mergedOnly": true
+        }
+      },
+      {
+        "id": "g",
+        "kind": "agent",
+        "name": "整理发布简报",
+        "prompt": "按用户能感知的变化归类，合并双端相同改动。标明适用平台，每项附上原始 PR 编号。",
+        "rules": {
+          "timeoutSeconds": 300,
+          "formatRetries": 1,
+          "output": "release",
+          "outputName": "简报正文"
+        }
+      },
+      {
+        "id": "e",
+        "kind": "end",
+        "name": "保存发布简报",
+        "rules": {
+          "format": "markdown",
+          "onConflict": "suffix"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "s",
+        "out": "context",
+        "to": "a",
+        "in": "context"
+      },
+      {
+        "from": "s",
+        "out": "context",
+        "to": "i",
+        "in": "context"
+      },
+      {
+        "from": "a",
+        "out": "items",
+        "to": "g",
+        "in": "android"
+      },
+      {
+        "from": "i",
+        "out": "items",
+        "to": "g",
+        "in": "ios"
+      },
+      {
+        "from": "g",
+        "out": "document",
+        "to": "e",
+        "in": "document"
+      }
+    ]
+  }
+}

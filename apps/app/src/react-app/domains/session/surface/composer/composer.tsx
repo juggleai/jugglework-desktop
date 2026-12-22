@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { readDenSettings, createDenClient } from "@/app/lib/den";
 import { cloudDocsTenantId, useCloudDocsTenantId } from "@/app/lib/cloud-doc-turn";
 import { type CloudDocReference } from "@/app/lib/cloud-doc-reference";
@@ -114,7 +115,7 @@ function builtinSlashCommandName(name: string): BuiltinSlashCommandName | null {
 }
 
 function slashCommandLabel(command: ComposerSlashCommandOption, isSkill: boolean) {
-  if (isSkill) return command.name;
+  if (isSkill) return command.name === "workflow-creator" ? "生成工作流" : command.name;
   const builtin = builtinSlashCommandName(command.name);
   if (builtin) return t(`composer.command_${builtin}_label`);
   return `/${command.name}`;
@@ -128,6 +129,7 @@ function slashCommandDescription(command: ComposerSlashCommandOption, isSkill: b
 }
 
 function slashCommandIcon(command: ComposerSlashCommandOption, isSkill: boolean) {
+  if (isSkill && command.name === "workflow-creator") return <WorkflowRailIcon active={false} size={18} />;
   if (isSkill) return <Zap size={18} strokeWidth={1.8} />;
   switch (builtinSlashCommandName(command.name)) {
     case "new":
@@ -1171,7 +1173,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     prompt: string,
     options?: { replaceSkillDraft?: boolean },
   ) => {
-    props.onRegisterCapability?.({ kind, name, prompt });
+    props.onRegisterCapability?.({ kind, name, prompt, ...(kind === "skill" && name === "workflow-creator" ? { displayName: "生成工作流" } : {}) });
     const token = composerCapabilityToken(kind, name);
     if (options?.replaceSkillDraft) {
       props.onDraftChange(`${token} `);

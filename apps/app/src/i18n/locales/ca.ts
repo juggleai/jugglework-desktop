@@ -1279,6 +1279,7 @@ export default {
   "sketch.discard_description": "Your drawing will be lost and no attachment will be added.",
   "sketch.keep_editing": "Keep editing",
   "sketch.discard": "Discard",
+  "navigation.workflows": "Fluxos de treball",
   "navigation.calendar": "Calendari",
   "calendar.title": "Calendari",
   "calendar.loading": "S'està carregant el calendari…",

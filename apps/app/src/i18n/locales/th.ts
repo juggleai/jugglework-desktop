@@ -1263,6 +1263,7 @@ export default {
   "sketch.discard_description": "Your drawing will be lost and no attachment will be added.",
   "sketch.keep_editing": "Keep editing",
   "sketch.discard": "Discard",
+  "navigation.workflows": "เวิร์กโฟลว์",
   "navigation.calendar": "ปฏิทิน",
   "calendar.title": "ปฏิทิน",
   "calendar.loading": "กำลังโหลดปฏิทิน…",

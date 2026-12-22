@@ -1,4 +1,7 @@
 /** @jsxImportSource react */
+import { prepareWorkflowDraft } from "../surface/composer-state-store";
+import { requestComposerFocus } from "../surface/composer/focus-request";
+import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
@@ -1293,6 +1296,14 @@ export function SessionPage(props: SessionPageProps) {
                 <DropdownMenuItem onClick={() => useSessionFindStore.getState().openFind({ sessionId: titleSession.id })}>
                   <TextSearch />{t("session.find_in_conversation")}<kbd className="ml-auto text-xs opacity-70">Ctrl+F</kbd>
                 </DropdownMenuItem>
+                {isLocalWorkspace && !archived && (
+                  <DropdownMenuItem onClick={() => {
+                    prepareWorkflowDraft(titleSession.id);
+                    requestAnimationFrame(() => requestComposerFocus(titleSession.id, "control"));
+                  }}>
+                    <WorkflowRailIcon active={false} size={16} />提取为工作流
+                  </DropdownMenuItem>
+                )}
                 {(props.onArchiveSession || props.onDeleteSession) && <DropdownMenuSeparator />}
                 {props.onArchiveSession && <DropdownMenuItem onClick={() => void props.onArchiveSession?.(titleSession.id, !archived)}>
                   {archived ? <ArchiveRestore /> : <Archive />}

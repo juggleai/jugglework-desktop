@@ -81,6 +81,18 @@ describe("desktop notifications", () => {
     });
   });
 
+  test("等待授权使用重要通知并打开对应工作流记录", async () => {
+    setPreference("important");
+    const href = "/workflows/flow/runs/run";
+    notifyDesktopEvent({ type: "workflow.result", attention: true, permission: true, href });
+    await Promise.resolve();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      command: "desktopNotificationShow",
+      args: [{ body: "A workflow needs permission. Review the request.", href }],
+    });
+  });
+
   test("all sends task completion notifications", async () => {
     setPreference("all");
 

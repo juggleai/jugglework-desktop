@@ -34,6 +34,7 @@ afterEach(() => {
 
 describe("app navigation pins", () => {
   test("accepts only known, unique pinnable destinations", () => {
+    expect(parsePinnedAppNavigationItems('["workflows","tasks","workflows"]')).toEqual(["workflows", "tasks"]);
     expect(parsePinnedAppNavigationItems('["reviews","unknown","reviews"]')).toEqual(["reviews"]);
     expect(parsePinnedAppNavigationItems('["tasks","reviews","toon-factory","toon-factory"]')).toEqual(["tasks", "reviews", "toon-factory"]);
     expect(parsePinnedAppNavigationItems('["calendar","tasks","calendar"]')).toEqual(["calendar", "tasks"]);

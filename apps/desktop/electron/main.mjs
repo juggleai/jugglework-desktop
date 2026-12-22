@@ -1,3 +1,5 @@
+import { isSupportedFileWindowPath } from "../dist/runtime/file-window.js";
+import { readWorkflowFile, resolveWorkflowResultFile, writeAtomicFile } from "./workflow-files.mjs";
 import { createMeetingScreenPicker } from "./meeting-screen-picker.mjs";
 import { CALENDAR_WINDOW_GESTURE, applyCalendarWindowGesture } from "./calendar-window-gestures.mjs";
 import { createMeetingAnnotation } from "./meeting-annotation.mjs";
@@ -927,6 +929,7 @@ if (remoteDebugPort > 0) {
 // Make the resolved port available to the embedded server so it flows into
 // agent instructions via ensureJuggleWorkAgent → resolveAgentTemplate.
 process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT = String(remoteDebugPort);
+process.env.JUGGLEWORK_WORKFLOW_ROOT = path.join(app.getPath("documents"), "JuggleWork", "Workflows");
 process.env.JUGGLEWORK_AUTOMATION_ROOT = path.join(app.getPath("documents"), "JuggleWork", "Automations");
 
 // Apply extra Chromium flags from ELECTRON_EXTRA_LAUNCH_ARGS.
@@ -3302,6 +3305,21 @@ const desktopCommandHandlers = {
       if (result.canceled) return null;
       return options.multiple ? result.filePaths : (result.filePaths[0] ?? null);
   },
+  /** 从工作流打开已经交付的本机文件，复用文件浏览器的分组和标签。 */
+  "openWorkflowResult": async (event, input) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开工作流成果");
+    const target = await resolveWorkflowResultFile(await runtimeManager.juggleworkServerInfo(), input, nodeFetch);
+    if (isSupportedFileWindowPath(target)) await fileWindows.openLocal(target);
+    else shell.showItemInFolder(target);
+  },
+  /** 只从原生选择框读取单个工作流文件，限制原始字节数。 */
+  "pickWorkflow": async (event) => {
+    const result = await dialog.showOpenDialog(activeWindowFromEvent(event), {
+      title: "导入工作流文件", properties: ["openFile"], filters: [{ name: "工作流", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return readWorkflowFile(result.filePaths[0]);
+  },
   "pickFile": async (event, ...args) => {
       const options = args[0] ?? {};
       /** @type {import("electron").OpenDialogOptions["properties"]} */
@@ -3355,7 +3373,11 @@ const desktopCommandHandlers = {
         filters: options.filters,
       });
       if (result.canceled || !result.filePath) return null;
-      await writeFile(result.filePath, data);
+      if (options.atomic) {
+        await writeAtomicFile(result.filePath, data);
+      } else {
+        await writeFile(result.filePath, data);
+      }
       return result.filePath;
   },
   "importSkill": async (event, ...args) => {

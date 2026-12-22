@@ -13,6 +13,7 @@ export type WorkspaceAppPath =
   | { view: "reviews"; workspaceId: string; reviewId: string | null }
   | { view: "tasks"; workspaceId: null; taskId: string | null }
   | { view: "automations"; workspaceId: null }
+  | { view: "workflows"; workspaceId: null }
   | { view: "calendar"; workspaceId: null }
   | null;
 
@@ -104,6 +105,10 @@ export function parseWorkspaceAppPath(pathname: string): WorkspaceAppPath {
 
   if (/^\/automations(?:\/.*)?$/.test(pathname)) {
     return { view: "automations", workspaceId: null };
+  }
+
+  if (/^\/workflows(?:\/[\w-]+(?:\/(?:edit|runs(?:\/[\w-]+)?))?)?\/?$/.test(pathname)) {
+    return { view: "workflows", workspaceId: null };
   }
 
   const tasks = pathname.match(/^\/tasks(?:\/([^/]+))?\/?$/);

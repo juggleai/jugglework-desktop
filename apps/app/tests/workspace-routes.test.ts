@@ -245,3 +245,10 @@ describe("workspace refresh order", () => {
     ]);
   });
 });
+
+test("工作流深链独立于工作区项目", () => {
+  for (const path of ["/workflows", "/workflows/id/edit", "/workflows/id/runs", "/workflows/id/runs/run"]) {
+    expect(parseWorkspaceAppPath(path)).toEqual({ view: "workflows", workspaceId: null });
+  }
+  expect(parseWorkspaceAppPath("/workflows/id/edit/invalid")).toBeNull();
+});

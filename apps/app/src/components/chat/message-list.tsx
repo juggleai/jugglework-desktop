@@ -762,12 +762,13 @@ type UserMessageProps = {
 }
 
 function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string }) {
+  const label = props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name
   return (
     <span
       className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.kind)}`}
-      title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${props.name}`}
+      title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${label}`}
     >
-      {props.name}
+      {label}
     </span>
   )
 }
@@ -1136,6 +1137,29 @@ function getRenderableMessage(message: UIMessage) {
   return parts.length > 0 ? { ...message, parts } : null;
 }
 
+const SessionProposal = React.lazy(() => import("@/react-app/domains/workflows/session-result"))
+
+function WorkflowResults({ turns, messages }: { turns: UIMessage[]; messages: UIMessage[] }) {
+  const { workspaceId, sessionId } = useMessageList()
+  const ids = new Set<string>()
+  for (const message of turns) for (const part of message.parts) {
+    if (part.type !== "dynamic-tool" || part.toolName !== "jugglework_workflow_propose" || part.state !== "output-available") continue
+    try {
+      const output = typeof part.output === "string" ? JSON.parse(part.output) : part.output
+      if (typeof output?.proposalId === "string" && /^[a-f0-9-]{36}$/.test(output.proposalId)) ids.add(output.proposalId)
+    } catch { /* 不完整的工具响应没有可用的候选标识。 */ }
+  }
+  if (!ids.size || !workspaceId || !sessionId) return null
+  return <div className="mx-auto w-full max-w-5xl px-3 md:px-8">
+    <React.Suspense fallback={null}>
+      {Array.from(ids, id => (
+        <SessionProposal key={id} id={id} workspaceId={workspaceId} sessionId={sessionId}
+          newer={messages.some(m => m.parts.some(p => p.type === "dynamic-tool" && p.toolName === "jugglework_workflow_propose" && p.state === "output-available" && (p.input as { previous?: string } | undefined)?.previous === id))} />
+      ))}
+    </React.Suspense>
+  </div>
+}
+
 function GeneratedImageResultList({ messages }: { messages: UIMessage[] }) {
   const results = React.useMemo(() => generatedImageResultsFromMessages(messages), [messages])
   if (results.length === 0) return null
@@ -1332,6 +1356,7 @@ function MessageGroup({
       {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
       {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
       {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
+      <WorkflowResults turns={turnMessages} messages={messages} />
       <GeneratedImageResultList messages={items.map((item) => item.message)} />
       <GeneratedVideoResultList
         messages={items.map((item) => item.message)}
@@ -1465,6 +1490,7 @@ export function MessageList({ messages, status, activityStatus = "idle", retryAc
               isStreaming={isLastMessage && isStreaming}
               isLastStep={isLastStep}
             />
+            <WorkflowResults turns={[item.message]} messages={messages} />
             <GeneratedImageResultList messages={[item.message]} />
             <GeneratedVideoResultList messages={[item.message]} allMessages={messages} />
           </div>

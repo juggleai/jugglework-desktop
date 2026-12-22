@@ -1009,6 +1009,10 @@ export type DesktopCommandMap = {
     args: [options?: { title?: string; defaultPath?: string; multiple?: boolean }];
     result: string | string[] | null;
   };
+  /** 核验当前账号的运行成果，在内置文件浏览器打开或定位不支持的文件。 */
+  openWorkflowResult: { args: [input: { scope: string; runId: string; key: string }]; result: void };
+  /** 读取原生选择的工作流文件，返回受限的 Base64。 */
+  pickWorkflow: { args: []; result: string | null };
   pickFile: {
     args: [
       options?: {
@@ -1026,6 +1030,7 @@ export type DesktopCommandMap = {
   };
   saveFileContent: {
     args: [options: {
+      atomic?: boolean;
       title?: string;
       defaultPath?: string;
       filters?: { name: string; extensions: string[] }[];

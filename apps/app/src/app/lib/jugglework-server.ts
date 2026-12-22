@@ -2412,6 +2412,13 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: input,
         timeoutMs: timeouts.config,
       })),
+    /** 通过宿主令牌访问本机工作流，主体标识随每次请求校验。 */
+    workflow: <T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal) =>
+      requestJson<T>(baseUrl, path, { token, hostToken, method, body, signal, timeoutMs: 150000 }),
+    /** 仅使用本机宿主凭证读取当前主体的工作流交付文件。 */
+    workflowFile: (scope: string, run: string, key: string) =>
+      requestBinary(baseUrl, `/workflow-runs/${encodeURIComponent(run)}/files/${encodeURIComponent(key)}?scope=${encodeURIComponent(scope)}`,
+        { token, hostToken, timeoutMs: 150000 }),
     listHostMarketplacePlugins: async (scope: JuggleWorkHostMarketplaceIdentityScope) => {
       const query = new URLSearchParams(scope);
       return parseJuggleWorkHostMarketplaceRegistryList(await requestJson<unknown>(

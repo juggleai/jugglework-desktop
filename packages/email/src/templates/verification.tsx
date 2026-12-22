@@ -14,7 +14,7 @@ export function VerificationEmail({ verificationCode }: VerificationEmailProps) 
           <Text style={styles.eyebrow}>JuggleWork</Text>
           <Heading style={styles.heading}>Verify your email</Heading>
           <Text style={styles.text}>Enter this code to finish signing in to JuggleWork.</Text>
-          <Section style={styles.codeBox}>
+          <Section style={styles.codePanel}>
             <Text style={styles.code}>{verificationCode}</Text>
           </Section>
           <Text style={styles.footer}>This code expires in 10 minutes. If you did not request it, you can ignore this email.</Text>
@@ -59,7 +59,7 @@ const styles = {
     lineHeight: "24px",
     margin: "0 0 24px",
   },
-  codeBox: {
+  codePanel: {
     backgroundColor: "#171412",
     borderRadius: "16px",
     margin: "0 0 24px",

@@ -1,4 +1,7 @@
 /** @jsxImportSource react */
+import { prepareWorkflowDraft } from "../surface/composer-state-store";
+import { requestComposerFocus } from "../surface/composer/focus-request";
+import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import * as React from "react";
 import {
   AlertCircle,
@@ -260,6 +263,12 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
   const { groups, assignments } = useWorkspaceGroups(workspaceId, useSessionManagementStore);
   const store = useSessionManagementStore;
   const assignedGroupId = assignments[sessionId] ?? null;
+  const canExtractWorkflow = !isArchived && ctx.isLocalWorkspace?.(workspaceId);
+  const extractWorkflow = () => {
+    prepareWorkflowDraft(sessionId);
+    ctx.onOpenSession(workspaceId, sessionId);
+    requestAnimationFrame(() => requestComposerFocus(sessionId, "control"));
+  };
 
   if (variant === "dropdown") {
     return (
@@ -274,6 +283,11 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
             {t("workspace_list.rename_session")}
           </DropdownMenuItem>
         ) : null}
+        {canExtractWorkflow && (
+          <DropdownMenuItem onClick={extractWorkflow}>
+            <WorkflowRailIcon active={false} size={16} />提取为工作流
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <Tag className="size-4" />
@@ -348,6 +362,11 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
           {t("workspace_list.rename_session")}
         </ContextMenuItem>
       ) : null}
+      {canExtractWorkflow && (
+        <ContextMenuItem onClick={extractWorkflow}>
+          <WorkflowRailIcon active={false} size={16} />提取为工作流
+        </ContextMenuItem>
+      )}
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <Tag className="mr-2 size-4" />
@@ -1208,6 +1227,7 @@ function WorkspaceListBody(props: AppSidebarProps) {
   ]);
 
   const contextValue: SidebarContextValue = {
+    isLocalWorkspace: (id) => visibleGroups.some(({ workspace }) => workspace.id === id && workspace.workspaceType === "local"),
     selectedWorkspaceId: props.selectedWorkspaceId,
     selectedSessionId: props.selectedSessionId,
     visibleSessionIds,

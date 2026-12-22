@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JuggleWork 工作流文件 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "definition"
+  ],
+  "properties": {
+    "format": {
+      "const": "jugglework.workflow/v1"
+    },
+    "definition": {
+      "$ref": "#/$defs/definition"
+    }
+  },
+  "$defs": {
+    "definition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "start"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [],
+                    "properties": {}
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "readPR"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "platform",
+                      "mergedOnly"
+                    ],
+                    "properties": {
+                      "platform": {
+                        "enum": [
+                          "android",
+                          "ios"
+                        ]
+                      },
+                      "mergedOnly": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "readFile"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "format"
+                    ],
+                    "properties": {
+                      "format": {
+                        "const": "markdown"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "prompt",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "agent"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16000,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "timeoutSeconds",
+                      "formatRetries",
+                      "output",
+                      "outputName"
+                    ],
+                    "properties": {
+                      "timeoutSeconds": {
+                        "enum": [
+                          60,
+                          300,
+                          600
+                        ]
+                      },
+                      "formatRetries": {
+                        "enum": [
+                          0,
+                          1
+                        ]
+                      },
+                      "output": {
+                        "enum": [
+                          "text",
+                          "release"
+                        ]
+                      },
+                      "outputName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80,
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "check"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "match"
+                    ],
+                    "properties": {
+                      "match": {
+                        "const": "platformAndSource"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "review"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "expiresHours"
+                    ],
+                    "properties": {
+                      "expiresHours": {
+                        "const": 24
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "rules"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "kind": {
+                    "const": "end"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "format",
+                      "onConflict"
+                    ],
+                    "properties": {
+                      "format": {
+                        "const": "markdown"
+                      },
+                      "onConflict": {
+                        "const": "suffix"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 3,
+          "maxItems": 64
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "out",
+              "to",
+              "in"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+              },
+              "out": {
+                "enum": [
+                  "context",
+                  "items",
+                  "text",
+                  "document"
+                ]
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+              },
+              "in": {
+                "enum": [
+                  "context",
+                  "android",
+                  "ios",
+                  "text",
+                  "document"
+                ]
+              }
+            }
+          },
+          "minItems": 2,
+          "maxItems": 128
+        }
+      }
+    }
+  }
+}

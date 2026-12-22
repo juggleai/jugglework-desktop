@@ -23,6 +23,11 @@ import { ChatPage } from "./chat-page";
 import { SessionRoute } from "./session-route";
 import { SettingsRoute } from "./settings-route";
 import { AutomationPage } from "../domains/automations/automation-page";
+import { AppInsetSurface } from "./app-inset-surface";
+import { appInsetSidebarCssWidth } from "./workspace-shell-layout";
+import { useUiStateStore } from "./ui-state-store";
+import { WorkflowPage } from "../domains/workflows/page";
+import { useWorkflowClient } from "../domains/workflows/provider";
 import { TaskPage } from "../domains/tasks/task-page";
 import { CalendarPage } from "../domains/calendar/calendar-page";
 import { DownloadedReviewWorkbench } from "../domains/reviews/downloaded-review-workbench";
@@ -100,6 +105,8 @@ function WorkspaceAppRouteContent() {
     view: "session" as const, workspaceId: blockedWorkspaceId, sessionId: blockedSessionId,
   };
   useCloudDocsWarmup(Boolean(appPath));
+  const workflowConnection = useWorkflowClient();
+  const sidebarWidth = useUiStateStore(state => state.workspaceLeftSidebarWidth);
   const [retainedSession, setRetainedSession] = useState<RetainedSessionTarget>(() => (
     initialSessionTarget(location.pathname, location.state)
   ));
@@ -217,6 +224,7 @@ function WorkspaceAppRouteContent() {
   const chatVisible = appPath.view === "chat";
   const appsVisible = appPath.view === "apps";
   const automationsVisible = appPath.view === "automations";
+  const workflowsVisible = appPath.view === "workflows";
   const tasksVisible = appPath.view === "tasks";
   const reviewsVisible = appPath.view === "reviews";
   const juggleGameVisible = appPath.view === "jugglegame";
@@ -233,7 +241,7 @@ function WorkspaceAppRouteContent() {
       routeSessionId={displayedSession.sessionId}
       embedded={automationSessionVisible}
       onSessionTargetChange={automationSessionVisible ? openAutomationSession : undefined}
-      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
+      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || workflowsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
     />
   );
 
@@ -267,12 +275,12 @@ function WorkspaceAppRouteContent() {
       </span>
       <div
         ref={retainedSessionHost}
-        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
+        className={settingsVisible || chatVisible || appsVisible || automationsVisible || workflowsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
           ? navigationPreview.workspaceTarget
             ? "invisible absolute inset-0 z-50 h-full min-h-0 pointer-events-none [&_[data-session-list-preview=true]]:visible [&_[data-session-list-preview=true]]:pointer-events-auto [&_[data-session-preview-title-hover-guard]]:visible"
             : "hidden"
           : "h-full min-h-0"}
-        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
+        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || workflowsVisible || tasksVisible || reviewsVisible || juggleGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
         data-testid="retained-session-surface"
       >
         {/* surfaceVisible gates behavior, not paint. Only the preview list and
@@ -447,6 +455,14 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
+      {workflowsVisible ? (
+        <div className="absolute inset-0 flex bg-dls-sidebar mac:titlebar-drag" data-testid="workspace-workflows-surface" style={{ "--jugglework-left-sidebar-width": appInsetSidebarCssWidth(sidebarWidth) } as React.CSSProperties}>
+          <AppNavigationRail workspaceId={activeSession.workspaceId} onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)} onOpenHome={() => navigate(sessionPath)} onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))} onOpenChat={() => navigate(workspaceChatRoute(activeSession.workspaceId))} onOpenReviews={() => navigate(workspaceReviewsRoute(activeSession.workspaceId))} onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)} onOpenTaskSearch={workspaceShellActions.openTaskSearch} onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace}/>
+          <AppInsetSurface testId="workflow-inset-surface">
+            <WorkflowPage key={workflowConnection?.client?.scope} {...workflowConnection} />
+          </AppInsetSurface>
+        </div>
+      ) : null}
       {tasksVisible ? (
         <div className="absolute inset-0" data-testid="workspace-tasks-surface">
           <TaskPage

@@ -9,6 +9,7 @@ export default defineConfig({
     index: "src/index.ts",
     "agent-context-diagnostics": "src/agent-context-diagnostics.ts",
     "desktop-remote-control": "src/desktop-remote-control.ts",
+    workflows: "src/workflows.ts",
     automation: "src/automation.ts",
     "session-permission-modes": "src/session-permission-modes.ts",
     "jugglework-affordance": "src/jugglework-affordance.ts",

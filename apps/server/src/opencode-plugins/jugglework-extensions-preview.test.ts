@@ -179,6 +179,7 @@ function startFakeJuggleWorkServer(options: { createSkillAvailable?: boolean; re
       if (url.pathname === "/workspace/ws_2/sessions/ses_origin") return Response.json({ item: sessionOrigin });
       if (url.pathname === "/workspace/ws_2/sessions/ses_child") return Response.json({ item: sessionChild });
 
+      if (url.pathname === "/workspace/ws_1/sessions/ses_alpha/workflow-proposals") return Response.json({ proposalId: "local-card" });
       if (url.pathname === "/workspace/ws_1/sessions/ses_alpha/messages") {
         return Response.json({
           items: [
@@ -395,6 +396,20 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
 
     expect(parsed.result.sessionId).toBe("ses_archive");
     expect(parsed.result.messages.at(-1)?.text).toContain("archive importer");
+  });
+
+  test("会话技能仅用调用方的会话和消息提交工作流候选", async () => {
+    const { requests } = startFakeJuggleWorkServer();
+    const plugin = await JuggleWorkExtensionsPreview();
+    const context = { sessionID: "ses_alpha", messageID: "msg_assistant", workspaceId: "ws_1" };
+    const pathname = "/workspace/ws_1/sessions/ses_alpha/workflow-proposals";
+    const plan = { name: "周报", description: "生成项目周报", template: "weekly" };
+    await plugin.tool.jugglework_workflow_context.execute({}, context);
+    expect(requests.at(-1)).toMatchObject({ pathname, method: "POST", body: { messageId: context.messageID } });
+    const result = await plugin.tool.jugglework_workflow_propose.execute(plan, context);
+    expect(JSON.parse(result)).toEqual({ proposalId: "local-card" });
+    expect(requests.at(-1)).toMatchObject({ pathname, method: "POST", body: { messageId: context.messageID, plan } });
+    expect(() => plugin.tool.jugglework_workflow_propose.execute({ ...plan, activate: true }, context)).toThrow();
   });
 
   test("routes native task and contact queries with only the calling turn as identity", async () => {
@@ -705,6 +720,8 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_video_job_cancel",
       "jugglework_video_job_get",
       "jugglework_video_models_list",
+      "jugglework_workflow_context",
+      "jugglework_workflow_propose",
     ]);
 
     const system = await transformedSystem(plugin);

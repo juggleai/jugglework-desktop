@@ -4,6 +4,7 @@ import type { WorkspaceConnectionState } from "../../../../app/types";
 
 export type SidebarContextValue = {
   selectedWorkspaceId: string;
+  isLocalWorkspace?: (workspaceId: string) => boolean;
   selectedSessionId: string | null;
   visibleSessionIds: ReadonlySet<string>;
   developerMode: boolean;

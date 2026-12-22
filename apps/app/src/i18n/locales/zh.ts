@@ -1300,6 +1300,7 @@ export default {
   "mcp.friendly_status_paused": "已暂停",
   "mcp.friendly_status_ready": "就绪",
   "mcp.last_synced": "已同步",
+  "navigation.workflows": "工作流",
   "navigation.calendar": "日历",
   "navigation.chat": "聊天",
   "navigation.contacts": "通讯录",

@@ -40,6 +40,11 @@
       "development": "./src/desktop-remote-control.ts",
       "default": "./dist/desktop-remote-control.js"
     },
+    "./workflows": {
+      "types": "./src/workflows.ts",
+      "development": "./src/workflows.ts",
+      "default": "./dist/workflows.js"
+    },
     "./automation": {
       "types": "./src/automation.ts",
       "development": "./src/automation.ts",

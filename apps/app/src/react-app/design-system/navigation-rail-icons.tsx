@@ -79,3 +79,16 @@ export function JuggleGameRailIcon({ active }: RailIconProps) {
     </svg>
   );
 }
+
+/** 工作流图标。选中时填充三个节点，连线与节点跟随导航主题色。 */
+export function WorkflowRailIcon({ active, size = 20 }: RailIconProps & { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor"
+      strokeWidth={active ? 2 : 1.8} fill={active ? "currentColor" : "none"}>
+      <path d="M8 12h1a3 3 0 0 0 3-3v-.5a3 3 0 0 1 3-3h1M9 12a3 3 0 0 1 3 3v.5a3 3 0 0 0 3 3h1" fill="none" />
+      <rect x="2" y="9" width="6" height="6" rx="1.8" />
+      <rect x="16" y="2.5" width="6" height="6" rx="1.8" />
+      <rect x="16" y="15.5" width="6" height="6" rx="1.8" />
+    </svg>
+  );
+}

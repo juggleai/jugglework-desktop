@@ -45,6 +45,7 @@ import { ShellConfigProvider } from "./shell-config";
 import { resolveSigninGateDecision } from "./signin-gate";
 import { WelcomeRoute } from "./welcome-route";
 import { NotificationCenterController } from "./notification-center";
+import { WorkflowProvider } from "../domains/workflows/provider";
 import { RootJuggleWorkServerProvider } from "../domains/connections/root-jugglework-server-provider";
 import { FileWindowSessionStopCoordinator } from "./file-window-session-stop-coordinator";
 import { FileWindowProviderSyncCoordinator } from "../domains/connections/provider-auth/file-window-provider-sync";
@@ -347,6 +348,7 @@ export function AppRoot() {
                 <FileWindowProviderSyncCoordinator />
                 <CloudDocsCoordinator />
                 <NativeActionsResponder />
+                <WorkflowProvider>
                 <DenSigninGate>
                   <AutomationActivityProvider>
                     <HostMarketplacePluginsProvider>
@@ -394,6 +396,7 @@ export function AppRoot() {
                     </HostMarketplacePluginsProvider>
                   </AutomationActivityProvider>
                 </DenSigninGate>
+                </WorkflowProvider>
               </RootJuggleWorkServerProvider>
             </JuggleWorkControlProvider>
           </AppMenuProvider>

@@ -303,6 +303,17 @@ describe("session question sync", () => {
     expect(requested.sort()).toEqual(["root-a", "root-b"]);
   });
 
+  test("工作流工具请求不进入普通会话的授权列表", () => {
+    const input = { workspaceId: "workflow-test", baseUrl: "http://unused", juggleworkToken: "fixture" };
+    const cleanup = __createWorkspaceSessionSyncForTest(input);
+    try {
+      seedWorkspaceSessionAncestry(input.workspaceId, [{ id: "flow", parentID: undefined }]);
+      __applySessionSyncEventForTest(input, { type: "session.created", properties: { info: { id: "flow", metadata: { juggleworkWorkflow: true } } } } as any);
+      __applySessionSyncEventForTest(input, { type: "permission.asked", properties: permission("wf-request", "flow") } as any);
+      expect(pendingInteractionsForRoot(getWorkspaceInteractionState(input.workspaceId), "flow").permissions).toEqual([]);
+    } finally { cleanup(); }
+  });
+
   test("preserves live interactions when authoritative snapshot recovery fails", async () => {
     const syncInput = { workspaceId: "workspace-a", baseUrl: "http://127.0.0.1:1234", juggleworkToken: "token" };
     const cleanup = __createWorkspaceSessionSyncForTest(syncInput);

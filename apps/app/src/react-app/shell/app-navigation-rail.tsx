@@ -1,6 +1,7 @@
+import { WorkflowAttention } from "../domains/workflows/attention";
 import { MeetingIcon } from "../domains/meeting/meeting-icons";
 /** @jsxImportSource react */
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
@@ -68,7 +69,7 @@ import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automa
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
 import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, organizationMenuGroups } from "./account-menu-model";
-import { ChatRailIcon, ContactsRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { ChatRailIcon, ContactsRailIcon, LocalWorkspaceIcon, WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
@@ -377,6 +378,8 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const taskScope = useTaskScope();
   const automationsActive = location.pathname.startsWith("/automations");
   const tasksActive = location.pathname.startsWith("/tasks");
+  const pendingWorkflowPermissions = useContext(WorkflowAttention);
+  const workflowsActive = parseWorkspaceAppPath(location.pathname)?.view === "workflows";
   const calendarActive = parseWorkspaceAppPath(location.pathname)?.view === "calendar";
   const meetingsActive = parseWorkspaceAppPath(location.pathname)?.view === "meetings";
   const { hasActiveRuns, hasUnreadCompletion } = useAutomationActivity();
@@ -494,6 +497,12 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     navigate("/tasks");
   };
   const toggleTasksPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("tasks", !tasksPinned));
+  const workflowsPinned = pinnedNavigationItems.includes("workflows");
+  const openWorkflows = () => {
+    setNavigationMenuOpen(false);
+    navigate("/workflows");
+  };
+  const toggleWorkflowsPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("workflows", !workflowsPinned));
   const calendarPinned = pinnedNavigationItems.includes("calendar");
   const openCalendar = () => {
     setNavigationMenuOpen(false);
@@ -657,16 +666,17 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                   aria-label={t("navigation.more")}
                   data-testid="app-rail-more"
                   data-app-rail-button
-                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
+                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
                   className={cn(
                     "relative flex size-9 items-center justify-center rounded-xl text-dls-secondary/80 transition-[background-color,color,transform] duration-150 mac:titlebar-no-drag",
                     "hover:bg-dls-hover hover:text-dls-text active:scale-[0.96]",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-dls-sidebar",
                     "data-popup-open:bg-dls-active data-popup-open:text-dls-text",
-                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
+                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
                   )}
                 >
                   <Ellipsis className="size-5" strokeWidth={2} />
+                  {!workflowsPinned && pendingWorkflowPermissions > 0 && <span className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-dls-sidebar bg-red-9" />}
                   {!tasksPinned && taskUnreadCount > 0 ? (
                     <span
                       className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-dls-sidebar bg-red-9"
@@ -762,6 +772,47 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 data-pinned={tasksPinned ? "true" : undefined}
               >
                 <Pin className={cn("size-4", tasksPinned && "fill-current")} />
+              </button>
+            </div>
+            <div
+              className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
+              data-testid="app-navigation-more-workflows-row"
+            >
+              <DropdownMenuItem
+                onClick={openWorkflows}
+                className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
+                data-testid="app-navigation-more-workflows"
+                data-active={workflowsActive ? "true" : undefined}
+                aria-current={workflowsActive ? "page" : undefined}
+              >
+                <WorkflowRailIcon active={workflowsActive} />
+                <span className="truncate">{t("navigation.workflows")}</span>
+                {pendingWorkflowPermissions > 0 && <span className="rounded-full bg-red-9 px-1.5 text-xs text-white">{pendingWorkflowPermissions}</span>}
+              </DropdownMenuItem>
+              <button
+                type="button"
+                aria-label={workflowsPinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                title={workflowsPinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                aria-pressed={workflowsPinned}
+                tabIndex={0}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleWorkflowsPinned();
+                }}
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-[background-color,color,opacity,transform] duration-150",
+                  "hover:text-popover-foreground active:scale-[0.94]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35",
+                  workflowsPinned
+                    ? "text-popover-foreground opacity-100"
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100",
+                )}
+                data-testid="app-navigation-pin-workflows"
+                data-pinned={workflowsPinned ? "true" : undefined}
+              >
+                <Pin className={cn("size-4", workflowsPinned && "fill-current")} />
               </button>
             </div>
             <div
@@ -963,7 +1014,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        {tasksPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned ? (
+        {tasksPinned || workflowsPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned ? (
           <div className="mt-0.5 flex flex-col items-center gap-2" data-app-navigation-pinned-items>
             <div
               className="h-px w-6 rounded-full bg-dls-secondary/20"
@@ -993,6 +1044,18 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               onAppPreviewChange={appSidebarPreview.onTriggerChange}
             >
               <TaskRailIcon active={tasksActive} />
+            </RailButton>
+            ) : null}
+            {workflowsPinned ? (
+            <RailButton
+              label={t("navigation.workflows")}
+              active={workflowsActive}
+              onClick={openWorkflows}
+              testId="app-rail-pinned-workflows"
+              onPreviewMenuChange={props.onPreviewMenuChange}
+            >
+              <WorkflowRailIcon active={workflowsActive} />
+              {pendingWorkflowPermissions > 0 && <span className="absolute right-0 top-0 size-2.5 rounded-full bg-red-9" />}
             </RailButton>
             ) : null}
             {calendarPinned ? (

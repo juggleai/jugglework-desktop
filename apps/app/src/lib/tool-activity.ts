@@ -119,6 +119,7 @@ export function getToolActivityLabel(part: AnyToolPart): string {
   }
   if (isSkillToolPart(part)) {
     const name = trimmedString(part.input?.name)
+    if (name === "workflow-creator") return "生成工作流"
     return name ? `Loading ${name} skill` : "Loading a skill"
   }
   if (isTodoWriteToolPart(part)) {
@@ -148,6 +149,8 @@ export function getToolActivityLabel(part: AnyToolPart): string {
       : "Running an agent"
   }
   if (part.type === "dynamic-tool") {
+    if (part.toolName === "jugglework_workflow_context") return "匹配工作流模板与会话材料"
+    if (part.toolName === "jugglework_workflow_propose") return "生成工作流方案"
     return `Running ${part.toolName.replace(/[_-]+/g, " ")}`
   }
   return "Working"

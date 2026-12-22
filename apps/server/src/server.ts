@@ -136,6 +136,7 @@ import { registerSessionPermissionRoutes } from "./routes/session-permissions.js
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerReviewRoutes, registerReviewWorkflowRoutes } from "./routes/reviews.js";
 import { registerCloudMcpRoutes } from "./routes/cloud-mcp.js";
+import { registerWorkflows } from "./workflows/routes.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
 import { registerToonflowRoutes } from "./routes/toonflow.js";
 import { registerProviderAuthRoutes } from "./routes/provider-auth.js";
@@ -1767,6 +1768,11 @@ export async function startServer(config: ServerConfig, options: {
     goalStore,
   );
 
+  const closeWorkflows = await registerWorkflows(
+    routes, config, (workspace) => createWorkspaceOpencodeClient(config, workspace, { workflow: true }),
+    createWorkspaceProviderCredentialResolver({ config, env, readOnly: true }),
+    interactionResolutions,
+  );
   const sessionCreationLedger = createSessionCreationLedger();
   const serverOptions: {
     hostname: string;
@@ -1962,6 +1968,7 @@ export async function startServer(config: ServerConfig, options: {
     goalStore.close();
     void automationEventPoller.dispose();
     void automationSubscriptionSync.dispose();
+    void closeWorkflows();
     void automationScheduler.dispose();
     void reviewWorkflow.dispose();
     void reviewService.dispose();
@@ -2114,6 +2121,7 @@ export async function startServer(config: ServerConfig, options: {
       sessionPermissionBroker.stop();
       try { await automationEventPoller.dispose(); } catch (error) { errors.push(error); }
       try { await automationSubscriptionSync.dispose(); } catch (error) { errors.push(error); }
+      try { await closeWorkflows(); } catch (error) { errors.push(error); }
       try { await automationScheduler.dispose(); } catch (error) { errors.push(error); }
       try { await mediaGenerationWorker.dispose(); } catch (error) { errors.push(error); }
       try { await officeDocuments!.dispose(); } catch (error) { errors.push(error); }
@@ -2216,15 +2224,19 @@ async function skipNoopOpencodeConfigPatch(input: {
   return jsonResponse(current);
 }
 
-function createOpencodeDirectoryFetch(directory: string, fetchImpl: typeof fetch = fetch): typeof fetch {
+function createOpencodeDirectoryFetch(directory: string, workflow = false): typeof fetch {
   return Object.assign(
     (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const headers = new Headers(init?.headers ?? request.headers);
       headers.set("x-opencode-directory", buildOpencodeDirectoryHeader(directory));
-      return fetchImpl(new Request(request, { headers }));
+      const next = new Request(request, { headers });
+      // 工作流等待授权时保留原请求，超时由节点预算和授权期限控制。
+      if (workflow && next.method === "POST" && new URL(next.url).pathname.endsWith("/message"))
+        Object.assign(next, { timeout: false });
+      return fetch(next);
     },
-    { preconnect: fetchImpl.preconnect },
+    { preconnect: fetch.preconnect },
   );
 }
 
@@ -2235,11 +2247,11 @@ type OpencodeClientResult<T, E> =
 function createWorkspaceOpencodeClient(
   config: ServerConfig,
   workspace: WorkspaceInfo,
-  options?: { boundedDiagnosticsReads?: boolean },
+  options?: { boundedDiagnosticsReads?: boolean; workflow?: boolean },
 ) {
   const connection = resolveWorkspaceOpencodeConnection(config, workspace);
   const directory = resolveOpencodeDirectory(workspace);
-  const baseFetch = directory ? createOpencodeDirectoryFetch(directory) : fetch;
+  const baseFetch = directory ? createOpencodeDirectoryFetch(directory, options?.workflow) : fetch;
   const clientFetch = options?.boundedDiagnosticsReads
     ? createAgentDiagnosticsEngineFetch(baseFetch)
     : directory ? baseFetch : undefined;
