@@ -511,6 +511,23 @@ test("permission reply uses the authoritative endpoint and forwards response and
   assert.equal(client.calls.some((call) => call.pathname.includes("/opencode/")), false);
 });
 
+test("remote grants require verified workspace binding and preserve authoritative ownership", async () => {
+  const client = fakeManagedClient({ getStatus: 200, postResult: { interactionId: "p", status: "resolved" },
+    workspaces: [{ id: WORKSPACE_ID, path: WORKSPACE_PATH }] });
+  const permission = interactionRegistration(harness({ client }).registrations, "interaction.permission.reply");
+  const binding = { workspaceId: WORKSPACE_ID, rootSessionId: SESSION_ID, rootVerified: true };
+  const input = { payloadVersion: 2, correlationId: "cmd", arguments: { workspaceId: WORKSPACE_ID, rootSessionId: SESSION_ID,
+    targetSessionId: "ses_child", parentSessionId: SESSION_ID, interactionId: "p", response: "allow_always" } };
+  for (const override of [{ workspaceId: "other" }, { rootVerified: false }, { rootSessionId: "other" }]) {
+    await assert.rejects(permission.execute({ ...input, context: { remoteSessionBinding: { ...binding, ...override } } }));
+  }
+  assert.equal(client.calls.some(call => call.method === "POST"), false);
+  await permission.execute({ ...input, context: { remoteSessionBinding: binding } });
+  assert.deepEqual(client.calls.find(call => call.method === "POST"), { method: "POST",
+    pathname: "/workspace/ws_test/sessions/ses_child/interactions/p/permission/remote-grant-reply",
+    body: { origin: "remote-control", commandCorrelationId: "cmd", rootSessionId: SESSION_ID, parentSessionId: SESSION_ID, response: "allow_always" } });
+});
+
 test("question reply preserves answer IDs and values on the authoritative endpoint", async () => {
   const client = fakeManagedClient({
     getStatus: 200,

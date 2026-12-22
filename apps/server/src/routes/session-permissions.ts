@@ -5,6 +5,7 @@
  * - PUT    /workspace/:id/sessions/:rootSessionId/permission-mode
  * - POST   /workspace/:id/sessions/:rootSessionId/permission-mode/grants/clear
  * - POST   /workspace/:id/sessions/:sessionId/interactions/:interactionId/permission/grant-reply
+ * - POST   /workspace/:id/sessions/:sessionId/interactions/:interactionId/permission/remote-grant-reply
  * - GET    /workspace/:id/session-permission-mode-events?since=
  *
  * Authority is derived exclusively from authenticated transport context
@@ -14,6 +15,7 @@
 
 import {
   SESSION_PERMISSION_PROFILE_VERSION,
+  remoteDirectoryGrant,
   type SessionPermissionAuthorizingPrincipal,
   type SessionPermissionModeUpdateRequest,
 } from "@jugglework/types/session-permission-modes";
@@ -23,7 +25,7 @@ import { ApiError } from "../errors.js";
 import type { InteractionResolutionCoordinator } from "../interaction-resolution-coordinator.js";
 import {
   captureActivationBoundary,
-  evaluateSessionApprovalCeiling,
+  createInteractionPermissionCeiling,
   normalizePendingPermissionRequest,
   resolveLocalHostAuthorizingPrincipal,
   resolveServerFullAccessPolicy,
@@ -33,8 +35,12 @@ import type { SessionPermissionModeStore } from "../session-permission-mode-stor
 import type { ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
 import {
   dispatchPermissionReply,
+  identifierSchema,
+  parseIdentifier,
+  requireUnresolved,
   readInteractionSnapshot,
   readPendingPermissions,
+  resolveSessionAncestry,
   type InteractionWorkspaceOpencodeClient,
 } from "./interactions.js";
 import { addRoute, type RequestContext, type Route } from "./registry.js";
@@ -280,48 +286,34 @@ export function registerSessionPermissionRoutes(options: RegisterSessionPermissi
     });
   });
 
-  addRoute(routes, "POST", "/workspace/:id/sessions/:sessionId/interactions/:interactionId/permission/grant-reply", "client", async (ctx) => {
+  const remoteGrantSchema = z.object({
+    origin: z.literal("remote-control"),
+    response: z.literal("allow_always"),
+    commandCorrelationId: identifierSchema,
+    rootSessionId: identifierSchema,
+    parentSessionId: identifierSchema.nullable(),
+  }).strict();
+  const checkCeiling = createInteractionPermissionCeiling(config);
+  const grantReply = async (ctx: RequestContext, remote: boolean) => {
     ensureWritable(config);
     requireClientScope(ctx, "collaborator");
     const principal = await principalFromActor(ctx, config);
     if (!principal) throw new ApiError(403, "forbidden", "Grant creation requires collaborator authority");
     const workspace = await resolveWorkspace(config, ctx.params.id);
-    const targetSessionId = ctx.params.sessionId;
-    const interactionId = ctx.params.interactionId;
+    const targetSessionId = parseIdentifier(ctx.params.sessionId, "sessionId");
+    const interactionId = parseIdentifier(ctx.params.interactionId, "interactionId");
+    const body = await readJsonBody(ctx.request);
+    const binding = remote ? remoteGrantSchema.safeParse(body).data : null;
+    if (remote ? !binding : Object.keys(body).length > 0) {
+      throw new ApiError(400, "invalid_payload", "Invalid session grant reply");
+    }
     const client = createWorkspaceOpencodeClient(config, workspace);
-    const now = Date.now();
-
-    // Exact pending re-read — the request must exist right now.
-    const pendingList = await readPendingPermissions(client, targetSessionId);
-    const pending = pendingList.find((item) => item.id === interactionId);
-    if (!pending) throw new ApiError(404, "interaction_not_found", "The interaction was not found");
-
-    const request = normalizePendingPermissionRequest(pending);
-    if (!request || !request.wellFormed) {
-      throw new ApiError(400, "malformed_request", "The permission request cannot be normalized");
+    const ancestry = await resolveSessionAncestry(client);
+    const rootSessionId = ancestry.rootOf(targetSessionId);
+    if (!rootSessionId || (binding && (binding.rootSessionId !== rootSessionId ||
+        binding.parentSessionId !== ancestry.parentOf(targetSessionId)))) {
+      throw new ApiError(404, "interaction_not_found", "The interaction was not found");
     }
-    if (request.reusableScopeResources.length === 0) {
-      throw new ApiError(400, "no_reusable_scope", "The request offers no reusable session scope");
-    }
-
-    // Shared approval ceiling applies to grant creation like every dispatch.
-    const verdict = evaluateSessionApprovalCeiling({
-      context: {
-        readOnly: config.readOnly,
-        fullAccessPolicyAllowed: resolveServerFullAccessPolicy(config),
-        disabledMcpServers: [], // workspace MCP policy is enforced at execution time
-      },
-      permissionAction: request.permissionAction,
-      resources: request.requestedResources,
-      wellFormed: request.wellFormed,
-    });
-    if (!verdict.allowed) {
-      throw new ApiError(403, "permission_policy_blocked", `Blocked by server permission policy (${verdict.reason})`);
-    }
-
-    // Resolve the authoritative root for this target.
-    const targetSnapshot = await readInteractionSnapshot(client, targetSessionId, false);
-    const rootSessionId = targetSnapshot.rootSessionId;
 
     const scope = {
       workspaceId: workspace.id,
@@ -331,19 +323,39 @@ export function registerSessionPermissionRoutes(options: RegisterSessionPermissi
     };
 
     const result = await rootLocks.with(`${workspace.id}\0${rootSessionId}`, async () => {
-      // Arming: exclude every other matching request present at the boundary;
-      // the explicitly approved source request is exempt by design.
-      let exclusionRequestIds: string[];
+      requireUnresolved(interactionResolutions, scope);
+      // Use the same complete, locked snapshot for ownership, source and exclusions.
+      let snapshot;
       try {
-        exclusionRequestIds = (await captureActivationBoundary(client, rootSessionId, {
-          matchingOnly: (candidate) =>
-            candidate.protocol === request.protocol &&
-            candidate.permissionAction === request.permissionAction &&
-            candidate.requestId !== request.requestId,
-        }));
+        snapshot = await readInteractionSnapshot(client, rootSessionId, true);
       } catch {
         throw new ApiError(502, "activation_snapshot_unavailable", "Grant activation snapshot could not be read");
       }
+      const source = snapshot.permissions.find(item => item.id === interactionId && item.sessionID === targetSessionId);
+      if (!source || (binding && source.parentSessionId !== binding.parentSessionId)) {
+        throw new ApiError(404, "interaction_not_found", "The interaction was not found");
+      }
+      const pending = (await readPendingPermissions(client, targetSessionId)).find(item => item.id === interactionId);
+      if (!pending || pending.protocol !== source.protocol || (binding &&
+          JSON.stringify(remoteDirectoryGrant(source)) !== JSON.stringify(remoteDirectoryGrant(pending)))) {
+        throw new ApiError(404, "interaction_not_found", "The interaction was not found");
+      }
+      const request = normalizePendingPermissionRequest(pending);
+      if (!request?.wellFormed) throw new ApiError(400, "malformed_request", "The permission request cannot be normalized");
+      if (!request.reusableScopeResources.length || (binding && !remoteDirectoryGrant(pending))) {
+        throw new ApiError(400, "no_reusable_scope", "The request offers no reusable session scope");
+      }
+      const verdict = await checkCeiling(workspace.id, pending);
+      if (!verdict.allowed) {
+        throw new ApiError(403, "permission_policy_blocked", `Blocked by server permission policy (${verdict.reason})`);
+      }
+      const exclusionRequestIds = snapshot.permissions.flatMap(item => {
+        const candidate = normalizePendingPermissionRequest(item);
+        return item !== source && candidate?.protocol === request.protocol && candidate.permissionAction === request.permissionAction
+          ? [candidate.requestId] : [];
+      });
+      requireUnresolved(interactionResolutions, scope);
+      const now = Date.now();
 
       // Durable intent + inactive pending grant BEFORE dispatch (tasks 3.4/3.5).
       const decision = store.appendDecisionIntent({
@@ -352,7 +364,7 @@ export function registerSessionPermissionRoutes(options: RegisterSessionPermissi
         targetSessionId,
         kind: "grant-create",
         resourceSummary: request.reusableScopeResources,
-        actor: { origin: "renderer", id: principal.id },
+        actor: binding ? { origin: "system", id: `remote-control:${principal.id}` } : { origin: "renderer", id: principal.id },
         authorityRevision: null,
         requestId: request.requestId,
         now,
@@ -374,8 +386,8 @@ export function registerSessionPermissionRoutes(options: RegisterSessionPermissi
       interactionResolutions.observePending(scope);
       const reservation = interactionResolutions.reserve({
         ...scope,
-        origin: "local-renderer",
-        commandCorrelationId: null,
+        origin: binding ? "remote-control" : "local-renderer",
+        commandCorrelationId: binding?.commandCorrelationId ?? null,
       });
       try {
         await dispatchPermissionReply(client, pending, "allow_once");
@@ -391,6 +403,10 @@ export function registerSessionPermissionRoutes(options: RegisterSessionPermissi
       }
     });
 
+    if (binding) return jsonResponse({ interactionId, status: "resolved" });
     return jsonResponse({ grant: result, state: store.readModeState(workspace.id, rootSessionId) });
-  });
+  };
+  const permissionPath = "/workspace/:id/sessions/:sessionId/interactions/:interactionId/permission";
+  addRoute(routes, "POST", `${permissionPath}/grant-reply`, "client", ctx => grantReply(ctx, false));
+  addRoute(routes, "POST", `${permissionPath}/remote-grant-reply`, "client", ctx => grantReply(ctx, true));
 }

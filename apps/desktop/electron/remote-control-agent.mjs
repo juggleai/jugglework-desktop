@@ -446,7 +446,7 @@ function validRequest(value) {
         !isIdentifier(args.rootSessionId) || !isIdentifier(args.targetSessionId) ||
         !(args.parentSessionId === null || isIdentifier(args.parentSessionId)) || !isIdentifier(args.interactionId)) return false;
     if (value.operation === "interaction.permission.reply") {
-      return hasExactKeys(args, [...ownershipKeys, "response"]) && (args.response === "allow_once" || args.response === "reject");
+      return hasExactKeys(args, [...ownershipKeys, "response"]) && ["allow_once", "allow_always", "reject"].includes(args.response);
     }
     if (value.operation === "interaction.question.reply") {
       if (!hasExactKeys(args, [...ownershipKeys, "answers"]) || !Array.isArray(args.answers) || args.answers.length < 1 || args.answers.length > 100) return false;
@@ -475,7 +475,7 @@ function validRequest(value) {
       isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && isIdentifier(args.pendingOperationId);
     case "interaction.permission.reply": return hasExactKeys(args, ["workspaceId", "sessionId", "interactionId", "response"]) &&
       isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && isIdentifier(args.interactionId) &&
-      (args.response === "allow_once" || args.response === "reject");
+      ["allow_once", "allow_always", "reject"].includes(args.response);
     case "interaction.question.reply": {
       if (!hasExactKeys(args, ["workspaceId", "sessionId", "interactionId", "answers"]) ||
         !isIdentifier(args.workspaceId) || !isIdentifier(args.sessionId) || !isIdentifier(args.interactionId) ||

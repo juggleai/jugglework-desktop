@@ -221,6 +221,39 @@ export function matchesSessionPermissionResource(pattern: string, resource: stri
   return new RegExp(`^${escaped}$`).test(resource);
 }
 
+export function isExternalDirectoryAction(action: unknown): action is string {
+  return typeof action === "string" && /^(?:[\w-]+\.)*external_directory$/.test(action);
+}
+
+/** Only literal absolute directories, optionally with a terminal subtree glob. */
+function directoryBase(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 1000 || value.trim() !== value || /[\x00-\x1f\x7f]/.test(value)) return null;
+  const base = value.replace(/[\\/]\*{1,2}$/, "");
+  const windows = /^[A-Za-z]:[\\/]/.test(base);
+  if (!windows && (!base.startsWith("/") || base.includes("\\"))) return null;
+  const segments = base.slice(windows ? 3 : 1).split(/[\\/]/);
+  if (segments.some(part => !part || part === "." || part === ".." || /[*?:]/.test(part) || (windows && /[. ]$/.test(part)))) return null;
+  return base;
+}
+
+/** Shared by snapshot/event projection and the server's live pending check.
+ * Never filter out malformed resources or accept a parent/sibling save scope. */
+export function remoteDirectoryGrant(entry: Record<string, unknown>, requireSave = true) {
+  const nested = entry.v2 as Record<string, unknown> | undefined;
+  const v2 = entry.action !== undefined || nested !== undefined;
+  const action = v2 ? entry.action ?? nested?.action : entry.permission;
+  if (!isExternalDirectoryAction(action) || (entry.permission !== undefined && entry.permission !== "external_directory" && entry.permission !== action)) return null;
+  const requested = v2 ? entry.resources ?? nested?.resources : entry.patterns;
+  const hint = v2 ? entry.save ?? nested?.save : entry.always;
+  const scope = !requireSave && (hint === undefined || (Array.isArray(hint) && !hint.length)) ? requested : hint;
+  if (!Array.isArray(requested) || !requested.length || !Array.isArray(scope) || !scope.length) return null;
+  const bases = new Set(requested.map(directoryBase));
+  const saved = new Set(scope.map(directoryBase));
+  if (bases.has(null) || saved.has(null) || bases.size !== saved.size || ![...saved].every(base => bases.has(base))) return null;
+  if (requireSave && `${action}: ${requested.join(", ")}`.length > 2000) return null;
+  return { action, requested: requested as string[], scope: scope as string[] };
+}
+
 /**
  * True when every requested resource is covered by at least one grant pattern
  * (complete coverage rule). Fails closed on empty or malformed input.

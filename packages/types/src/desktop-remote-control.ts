@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { SESSION_PERMISSION_PROFILE_VERSION } from "./session-permission-modes.js"
+export { remoteDirectoryGrant } from "./session-permission-modes.js"
 
 export { SESSION_PERMISSION_PROFILE_VERSION }
 
@@ -699,17 +700,19 @@ const interactionBaseShape = {
   expiresAt: dateTimeSchema.nullable(),
 } as const
 
+const remotePermissionResponse = z.enum(["allow_once", "allow_always", "reject"])
+
 export const desktopRemotePermissionInteractionV1Schema = z
   .object({
     ...interactionBaseShape,
     type: z.literal("permission"),
     description: z.string().trim().max(2_000),
     permittedResponses: z
-      .array(z.enum(["allow_once", "reject"]))
+      .array(remotePermissionResponse)
       .min(1)
-      .max(2)
+      .max(3)
       .refine((responses) => new Set(responses).size === responses.length, "responses must be unique"),
-    resolution: z.enum(["allow_once", "reject"]).nullable(),
+    resolution: remotePermissionResponse.nullable(),
   })
   .strict()
 
@@ -1022,7 +1025,7 @@ const permissionReplyRequestSchema = z
         workspaceId: identifierSchema,
         sessionId: identifierSchema,
         interactionId: identifierSchema,
-        response: z.enum(["allow_once", "reject"]),
+        response: remotePermissionResponse,
       })
       .strict(),
   })
@@ -1037,7 +1040,7 @@ const permissionReplyV2RequestSchema = z
       targetSessionId: identifierSchema,
       parentSessionId: identifierSchema.nullable(),
       interactionId: identifierSchema,
-      response: z.enum(["allow_once", "reject"]),
+      response: remotePermissionResponse,
     }).strict(),
   })
   .strict()

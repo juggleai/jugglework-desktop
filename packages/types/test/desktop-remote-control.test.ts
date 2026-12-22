@@ -460,6 +460,18 @@ describe("desktop remote-control contracts", () => {
     )
   })
 
+  test("session grants use the existing v1 and v2 reply shapes without caller-defined scope", () => {
+    for (const [payloadVersion, owner] of [
+      [1, { sessionId: "root" }],
+      [2, { rootSessionId: "root", targetSessionId: "child", parentSessionId: "root" }],
+    ] as const) {
+      const args = { ...owner, workspaceId: "ws", interactionId: "req", response: "allow_always" }
+      const command = { operation: "interaction.permission.reply", payloadVersion, arguments: args }
+      assert.equal(desktopRemoteOperationRequestSchema.safeParse(command).success, true)
+      assert.equal(desktopRemoteOperationRequestSchema.safeParse({ ...command, arguments: { ...args, resources: ["*"] } }).success, false)
+    }
+  })
+
   test("rejects persistent permission and unsupported busy-session expansion", () => {
     assert.equal(
       desktopRemoteOperationRequestSchema.safeParse({

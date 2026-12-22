@@ -129,6 +129,7 @@ function mapInteractionClientError(error) {
     if (INTERACTION_ERROR_CODES.has(error.serverCode)) {
       throw new RemoteControlOperationExecutionError(error.serverCode);
     }
+    if (error.status === 403) throw new RemoteControlOperationExecutionError("forbidden");
     if (error.status === 400) throw new RemoteControlOperationExecutionError("invalid_request");
   }
   throw new RemoteControlOperationExecutionError("internal_error");
@@ -492,7 +493,7 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
           throw new TypeError("Remote mutation arguments are invalid.");
         }
       }
-      if (value.response !== "allow_once" && value.response !== "reject") {
+      if (value.response !== "allow_once" && value.response !== "allow_always" && value.response !== "reject") {
         throw new TypeError("Remote mutation arguments are invalid.");
       }
       if (payloadVersion === 2 && !(value.parentSessionId === null || identifierSchema.safeParse(value.parentSessionId).success)) {
@@ -504,7 +505,12 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
     }, async ({ arguments: args, correlationId, payloadVersion = 1, context, signal }) => {
       try {
         const workspace = await authorizedWorkspace(workspaceStore, managedRuntimeClient, args.workspaceId, signal);
-        const boundRootSessionId = context?.remoteSessionBinding?.rootSessionId;
+        const binding = context?.remoteSessionBinding;
+        const boundRootSessionId = binding?.rootSessionId;
+        const grant = args.response === "allow_always";
+        if (grant && (binding?.rootVerified !== true || binding.workspaceId !== workspace.id || !identifierSchema.safeParse(correlationId).success)) {
+          throw new RemoteControlOperationExecutionError("interaction_not_found");
+        }
         const expectedRootSessionId = payloadVersion === 2 ? args.rootSessionId : args.sessionId;
         const targetSessionId = payloadVersion === 2 ? args.targetSessionId : args.sessionId;
         if (!identifierSchema.safeParse(boundRootSessionId).success || boundRootSessionId !== expectedRootSessionId ||
@@ -514,13 +520,16 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
         const ownership = await interactions.resolveOwnership({ workspaceId: workspace.id, targetSessionId });
         const owner = ownership && typeof ownership === "object" ? /** @type {Record<string, unknown>} */ (ownership) : null;
         if (!owner || owner.rootSessionId !== boundRootSessionId || owner.targetSessionId !== targetSessionId ||
-            (payloadVersion === 2 && owner.parentSessionId !== args.parentSessionId)) {
+            (payloadVersion === 2 && owner.parentSessionId !== args.parentSessionId) ||
+            (grant && (targetSessionId === boundRootSessionId ? owner.parentSessionId !== null : !identifierSchema.safeParse(owner.parentSessionId).success))) {
           throw new RemoteControlOperationExecutionError("interaction_not_found");
         }
         assertMutationGeneration(signal);
         const response = await managedRuntimeClient.postJson(
-          `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(targetSessionId)}/interactions/${encodeURIComponent(args.interactionId)}/permission/reply`,
-          { origin: "remote-control", commandCorrelationId: correlationId, rootSessionId: boundRootSessionId, response: args.response },
+          `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(targetSessionId)}/interactions/${encodeURIComponent(args.interactionId)}/permission/${grant ? "remote-grant-reply" : "reply"}`,
+          { origin: "remote-control", commandCorrelationId: correlationId, rootSessionId: boundRootSessionId, response: args.response,
+            ...(grant ? { parentSessionId: owner.parentSessionId } : {}) },
+          { signal },
         );
         assertMutationGeneration(signal);
         return desktopRemoteOperationResultSchema.parse({

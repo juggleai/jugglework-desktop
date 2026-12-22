@@ -228,14 +228,14 @@ The system SHALL durably record sanitized permission-mode changes, reusable gran
 - **AND** genuinely unresolved or indeterminate decisions remain available for reconciliation
 
 ### Requirement: Remote control cannot silently widen session authority
-Remote control SHALL NOT create reusable session grants or send protocol-native persistent permission approvals. A device owner may enable Full access for a verified, bound root session through the desktop host, only after explicit confirmation of the current profile, a successful revision check, and applicable policy checks. The system SHALL audit the change and derive origin from authenticated transport, not caller-supplied origin fields.
+Remote control SHALL NOT send protocol-native persistent permission approvals. A verified controller may explicitly select `allow_always` only for a live external-directory request with matching reusable directory scope in its bound workspace and root tree. The server SHALL verify ownership, collaborator authority and approval policy, dispatch only `once`, and activate a session grant only on success. A device owner may enable Full access for a verified, bound root session through the desktop host, only after explicit confirmation of the current profile, a successful revision check, and applicable policy checks. The system SHALL audit the change and derive origin from authenticated transport, not caller-supplied origin fields.
 
 #### Scenario: Remote controller requests persistent authority
 - **WHEN** a remote-control client attempts to create a reusable grant or enable Full access without meeting those requirements
 - **THEN** the request is rejected without changing the root session's permission configuration
 
 #### Scenario: Remote controller resolves a displayed request
-- **WHEN** an authorized remote controller resolves a pending permission
+- **WHEN** an authorized remote controller resolves a pending permission without an eligible external-directory scope
 - **THEN** only the existing one-time approval or rejection choices are accepted
 
 #### Scenario: Remote request forges a local origin field

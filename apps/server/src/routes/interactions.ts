@@ -64,7 +64,7 @@ type OwnedInteraction<T> = T & {
 
 const SNAPSHOT_V2_CONCURRENCY = 8;
 
-const identifierSchema = z.string().trim().min(1).max(256)
+export const identifierSchema = z.string().trim().min(1).max(256)
   .refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
 const baseReplyShape = {
   origin: z.enum(["local-renderer", "remote-control"]),
@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseIdentifier(value: unknown, field: string): string {
+export function parseIdentifier(value: unknown, field: string): string {
   const parsed = identifierSchema.safeParse(value);
   if (!parsed.success) throw new ApiError(400, "invalid_payload", `${field} is invalid`);
   return parsed.data;
@@ -496,7 +496,7 @@ function remapResolutionError(error: unknown): never {
   throw error;
 }
 
-function requireUnresolved(interactionResolutions: InteractionResolutionCoordinator, scope: InteractionScope): void {
+export function requireUnresolved(interactionResolutions: InteractionResolutionCoordinator, scope: InteractionScope): void {
   const status = interactionResolutions.status(scope);
   if (status === "reserved" || status === "resolved") remapResolutionError(new InteractionResolutionError("already_resolved"));
   if (status === "expired") remapResolutionError(new InteractionResolutionError("interaction_expired"));
