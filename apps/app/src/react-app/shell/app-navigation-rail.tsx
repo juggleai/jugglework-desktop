@@ -69,7 +69,7 @@ import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automa
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
 import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, organizationMenuGroups } from "./account-menu-model";
-import { ChatRailIcon, ContactsRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { ChatRailIcon, ContactsRailIcon, JuggleMotionRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
@@ -106,7 +106,6 @@ type AppNavigationRailProps = {
 type RailButtonProps = {
   label: string;
   active?: boolean;
-  activeIconStyle?: "filled" | "outline";
   disabled?: boolean;
   onClick?: () => void;
   children: React.ReactNode;
@@ -274,7 +273,6 @@ function RailHint({ label, nativeLabel = label, children }: { label: string; nat
 export function RailButton({
   label,
   active = false,
-  activeIconStyle = "filled",
   disabled = false,
   onClick,
   children,
@@ -324,8 +322,7 @@ export function RailButton({
           "relative flex size-9 items-center justify-center rounded-xl text-dls-secondary/80 transition-[background-color,color,transform] duration-150 mac:titlebar-no-drag [&>svg]:size-5 [&>svg]:stroke-[1.85]",
           "hover:bg-dls-hover hover:text-dls-text active:scale-[0.96]",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-dls-sidebar",
-          active && "bg-dls-active",
-          active && (activeIconStyle === "outline" ? "text-dls-text [&>svg]:fill-none" : "[&>svg]:fill-current"),
+          active && "bg-dls-active [&>svg]:fill-current",
           disabled && "cursor-default opacity-40 hover:bg-transparent hover:text-dls-secondary active:scale-100",
         )}
       >
@@ -1051,9 +1048,9 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             </RailButton>
             ) : null}
             {motionPinned ? (
-              <RailButton label="视频工作坊" active={motionActive} activeIconStyle="outline" disabled={!workspaceId}
+              <RailButton label="视频工作坊" active={motionActive} disabled={!workspaceId}
                 onClick={openMotion} testId="app-rail-pinned-jugglemotion" onPreviewMenuChange={props.onPreviewMenuChange}>
-                <Film />
+                <JuggleMotionRailIcon active={motionActive} />
               </RailButton>
             ) : null}
             {juggleGamePinned ? (
