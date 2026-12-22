@@ -23,6 +23,27 @@ const plugin = (id: string, state: "ready" | "desktop_only" | "needs_signin"): D
 });
 
 describe("global Plugins sidebar", () => {
+  test("shows installed desktop packages and opens the matching public catalog detail", async () => {
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
+      { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true },
+      { id: "jugglegame", name: "游戏工坊", version: "2.0.0", installedVersion: "1.0.0" },
+      { id: "toon-factory", name: "漫画工坊", version: "1.0.0", installedVersion: null },
+    ] });
+    expect(items.map(item => item.id).sort()).toEqual(["desktop-package:jugglegame", "desktop-package:jugglemotion"]);
+    const selected: string[] = [];
+    const renderer = await act(async () => TestRenderer.create(<CustomizationCatalogSidebar activeSection="plugins" installedItems={items}
+      onSelectSection={() => {}} onSelectInstalledItem={(item) => selected.push(`${item.source}/${item.detailId ?? item.id}`)} />));
+    const filmIcon = renderer.root.findByProps({ "data-desktop-plugin-logo": "jugglemotion" });
+    const button = renderer.root.findAllByType("button").find(node => node.findAllByProps({ "data-desktop-plugin-logo": "jugglemotion" }).includes(filmIcon));
+    expect(button).toBeDefined();
+    await act(async () => button!.props.onClick());
+    expect(selected).toEqual(["public/desktop-package:jugglemotion"]);
+    await act(async () => renderer.unmount());
+    expect(globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
+      { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: false },
+    ] })).toEqual([]);
+  });
+
   test("uses the functional icons for built-in browser, computer use, and voice shortcuts", async () => {
     const icons = [["jugglework-browser", "lucide-app-window"], ["computer-use", "lucide-monitor-cog"], ["jugglework-voice", "lucide-mic"]] as const;
     const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [],

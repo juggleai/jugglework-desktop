@@ -25,6 +25,7 @@ import { ensureFileAssistantWorkspace } from "./office/file-assistant-workspace.
 import { keepJuggleWorkRuntimeConfigFileFresh, writeJuggleWorkRuntimeConfigFile } from "./jugglework-runtime-config.js";
 import { sweepLegacyOpenCodeConfig } from "./legacy-config-sweep.js";
 import type { ServerConfig, WorkspaceInfo } from "./types.js";
+import type { ReferenceMediaTools } from "./motion-reference/analyze.js";
 
 export type EmbeddedServerOptions = CliArgs & {
   indexedGames?: IndexedGame[];
@@ -32,6 +33,9 @@ export type EmbeddedServerOptions = CliArgs & {
   fileAssistantRoot?: string;
   /** 桌面宿主显式传入随安装包交付的 SDK 目录，不从外部 App 查找。 */
   officeResourceDirectory?: string;
+  /** In-process host only: verified bundled paths, or null to forbid the development fallback. */
+  referenceMediaTools?: ReferenceMediaTools | null;
+  videoWorkshopAvailable?: () => Promise<boolean>;
   /** Historical local-host token hashes used for a bounded upgrade migration. */
   trustedLegacyHostTokenHashes?: string[];
   /** When true, spawn a managed OpenCode child process. */
@@ -181,7 +185,11 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
   // legitimately replace port 0 (or an address-in-use preferred port) with an
   // OS-assigned port, and the engine plugin must receive that authoritative
   // callback URL rather than the requested port.
-  server = await duringStartup(() => startServer(config, { logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot }));
+  server = await duringStartup(() => startServer(config, {
+    logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot,
+    referenceMediaTools: options.referenceMediaTools,
+    videoWorkshopAvailable: options.videoWorkshopAvailable,
+  }));
   config.port = server.port;
   const serverUrl = `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`;
 

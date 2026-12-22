@@ -171,6 +171,7 @@ import { PresentationDeliveryCoordinator } from "../presentation/presentation-de
 import { usePresentationPendingStore } from "../presentation/presentation-pending-store";
 import { presentationSourcePath, type PresentationRequest } from "../presentation/presentation-request";
 import { submitPresentationCreation } from "../presentation/presentation-submit";
+import { createMotionChatTurnId, motionChatInstruction, motionChatSources, type MotionChatSource } from "@/app/lib/motion-chat-plan";
 import type { ThreadStatus } from "@/lib/messages";
 import {
   EnvironmentVariableProvider,
@@ -259,6 +260,7 @@ export type SessionSurfaceProps = {
     sessionId: string,
     options?: ComposerSubmissionOptions,
   ) => Promise<CloudMcpSubmissionResult>;
+  prepareMotionChat?: (sessionId: string, turnId: string, sources: readonly MotionChatSource[]) => () => void;
   onCreateNewSession: () => Promise<string | null>;
   cloudMcpSubmissionState: CloudMcpSubmissionGateState;
   onOpenConnect: () => void;
@@ -1508,16 +1510,32 @@ export function SessionSurface(props: SessionSurfaceProps) {
   // share the same immediate path.
   const submitComposerDraft = useCallback(async (
     submission: ComposerSubmissionOptions = { delivery: "start" },
+    motionChat = false,
   ) => {
-    if (props.taskSubmissionDisabled) return;
-    if ((imageGeneration && !effectiveImageGeneration.selection) || (videoGeneration && !effectiveVideoGeneration.selection)) return;
+    if (!motionChat && (props.taskSubmissionDisabled || (imageGeneration && !effectiveImageGeneration.selection) || (videoGeneration && !effectiveVideoGeneration.selection))) return;
     const surfaceIdentity = `${props.workspaceId}:${props.sessionId}`;
     const originalDraft = draft;
     const text = originalDraft.trim();
-    if (!text && attachments.length === 0) return;
+    if (!motionChat && !text && attachments.length === 0) return;
     const nextDraft = buildDraft(text, attachments);
     const sentAttachments = attachments;
     try {
+      let startMotionDelivery: (() => void) | undefined;
+      if (motionChat) {
+        if (!props.prepareMotionChat || props.taskSubmissionDisabled || chatStreaming || fileHost || props.isRemoteWorkspace || props.isSandboxWorkspace) {
+          throw new Error("当前会话暂不能发送 JuggleMotion 请求。");
+        }
+        if (!text || nextDraft.command || attachments.length || imageGeneration || videoGeneration ||
+            nextDraft.parts.some((part) => part.type !== "text" && part.type !== "paste")) {
+          throw new Error("JuggleMotion 仅接受分镜文字或直接输入的 MP4 路径／HTTPS 链接，请移除附件、提及或命令。");
+        }
+        const originalText = nextDraft.parts.map((part) => part.type === "text" || part.type === "paste" ? part.text : "").join("");
+        if (originalText.includes("[cloud-doc ")) throw new Error("请移除云文档引用，再发送 JuggleMotion 请求。");
+        const sources = motionChatSources(originalText);
+        const turnId = createMotionChatTurnId();
+        submission = { delivery: "start", messageID: turnId, syntheticText: motionChatInstruction(sources) };
+        startMotionDelivery = props.prepareMotionChat(props.sessionId, turnId, sources);
+      }
       officeSubmissionFromDraft(nextDraft);
       if (fileHost && (nextDraft.command || nextDraft.mode === "shell" || submission.delivery !== "start")) throw new Error(t("file_window.operation_unavailable"));
       if (nextDraft.command && nextDraft.parts.some((part) => part.type === "office-selection")) throw new Error("选区修改要求请单独发送，不与快捷指令混用");
@@ -1555,7 +1573,11 @@ export function SessionSurface(props: SessionSurfaceProps) {
         }
       }
       const result = await pendingSend;
-      if (result.outcome === "blocked" || result.outcome === "cancelled") return;
+      if (result.outcome === "blocked" || result.outcome === "cancelled") {
+        if (motionChat) throw new Error("JuggleMotion 消息未发送，请检查会话状态后重试。");
+        return;
+      }
+      startMotionDelivery?.();
       const currentState = useComposerStateStore.getState();
       const currentDraft = getComposerDraft(currentState, props.sessionId);
       const currentAttachments = getComposerAttachments(currentState, props.sessionId);
@@ -1574,6 +1596,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
       if (activeSurfaceIdentityRef.current === surfaceIdentity) {
         setError(parseSessionError(nextError));
       }
+      if (motionChat) {
+        toast.error(nextError instanceof Error ? nextError.message : "JuggleMotion 消息发送失败。");
+        throw nextError;
+      }
     } finally {
       setSubmissionPendingIdentity((current) => current === surfaceIdentity ? null : current);
       recordInspectorEvent("task_submission.preparation", {
@@ -1583,7 +1609,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         phase: "finished",
       });
     }
-  }, [fileHost, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.onCreateNewSession, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
+  }, [fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareMotionChat, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
 
   // Goals are a local-workspace feature in the first release.
   const goalsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
@@ -2968,7 +2994,8 @@ export function SessionSurface(props: SessionSurfaceProps) {
           onDismissPromptSuggestion={promptSuggestions.dismiss}
           mentions={mentions}
           onDraftChange={handleComposerDraftChange}
-        onSend={handleSend}
+         onSend={handleSend}
+         onSendMotionChat={props.prepareMotionChat && !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace ? () => submitComposerDraft({ delivery: "start" }, true) : undefined}
         onSteer={handleSteer}
         onQueue={handleQueue}
         onStop={handleAbort}

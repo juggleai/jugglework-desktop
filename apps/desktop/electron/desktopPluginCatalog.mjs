@@ -1,6 +1,7 @@
 import { verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
+import { videoWorkshopPluginId, videoWorkshopPluginName } from "./videoWorkshopPlugin.mjs";
 
-const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame"]);
+const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", videoWorkshopPluginId]);
 const PUBLISHER = "jugglework";
 const versionPattern = /^\d+\.\d+\.\d+$/;
 export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api/v1/desktop-plugins";
@@ -37,7 +38,8 @@ async function boundedFetch(url, limit, fetcher) {
 
 /** Package source and runtime opt-in belong to the main process. */
 export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefined, trustedPublicKey, registry, target, fetcher = fetch,
-  requiresRuntimeProof = (_id) => false, onChanged = (_id) => {}, mapEntries = entries => entries }) {
+  requiresRuntimeProof = (_id) => false, onChanged = (_id) => {}, mapEntries = entries => entries,
+  readVideoWorkshopStatus = async () => ({ verifiedInstalled: false, installedVersion: null }) }) {
   const catalog = catalogUrl && trustedPublicKey ? httpsUrl(catalogUrl) : null;
   const pinnedOrigin = downloadOrigin ? httpsUrl(downloadOrigin).origin : null;
   function assetUrl(entry, key) {
@@ -74,13 +76,36 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
     return selected;
   }
 
+  async function localVideoWorkshopEntry() {
+    const status = await readVideoWorkshopStatus();
+    if (!status.verifiedInstalled || !status.installedVersion) return null;
+    return { id: videoWorkshopPluginId, name: videoWorkshopPluginName, version: status.installedVersion, ...status };
+  }
+
   return {
     async list() {
       if (!catalog) return { configured: false, entries: [] };
-      const [selected, installed] = await Promise.all([releases(), registry.list()]);
-      return { configured: true, entries: [...selected.values()].map(({ id, name, version }) => ({ id, name, version,
-        installedVersion: installed.find(item => item.id === id && item.publisher === PUBLISHER &&
-          (!requiresRuntimeProof(id) || item.runtimeReady === true))?.version ?? null })) };
+      let selected, installed;
+      try {
+        [selected, installed] = await Promise.all([releases(), registry.list()]);
+      } catch (error) {
+        // Keep a verified installation visible for offline use/uninstall, without advertising a download.
+        const local = await localVideoWorkshopEntry();
+        if (local) return { configured: false, entries: [local] };
+        throw error;
+      }
+      const entries = await Promise.all([...selected.values()].map(async ({ id, name, version }) => {
+        if (id === videoWorkshopPluginId) {
+          return { id, name: videoWorkshopPluginName, version, ...await readVideoWorkshopStatus() };
+        }
+        return { id, name, version, installedVersion: installed.find(item => item.id === id && item.publisher === PUBLISHER &&
+          (!requiresRuntimeProof(id) || item.runtimeReady === true))?.version ?? null };
+      }));
+      if (!selected.has(videoWorkshopPluginId)) {
+        const local = await localVideoWorkshopEntry();
+        if (local) entries.push(local);
+      }
+      return { configured: true, entries };
     },
     install: (id, version, authorize) => serialize(async () => {
       if (!catalog || !PLUGINS.has(id) || typeof version !== "string") throw new Error("Unknown official desktop plugin");

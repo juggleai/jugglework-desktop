@@ -36,6 +36,8 @@
     "test:toon-factory-build": "node --test scripts/buildToonFactory.test.mjs",
     "test:code-review-plugin": "pnpm --dir ../../plugins/code-review run build && pnpm --dir ../app exec vite build --config vite.code-review.config.ts && node --test electron/desktopPluginPackage.test.mjs electron/codeReviewPluginTransport.test.mjs && electron ./scripts/codeReviewPluginSmoke.mjs",
     "sign:desktop-plugin": "node ./scripts/signDesktopPlugin.mjs",
+    "build:video-workshop-plugin": "node ./scripts/buildVideoWorkshopPlugin.mjs",
+    "test:video-workshop-plugin": "node --test electron/videoWorkshopPlugin.test.mjs electron/desktopPluginPackage.test.mjs electron/runtime.test.mjs",
     "test:desktop-plugin-signing": "node --test scripts/signDesktopPlugin.test.mjs electron/desktopPluginPackage.test.mjs",
     "test:runtime-imports": "node --test scripts/check-electron-runtime-imports.test.mjs",
     "test:windows-titlebar": "node --test electron/windows-titlebar.test.mjs",

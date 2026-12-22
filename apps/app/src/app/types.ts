@@ -185,6 +185,8 @@ export type ComposerSubmissionOptions = { claimId?: string } & (
       messageID?: string;
       editHistory?: { messageId: string; lastMessageId: string };
       intent?: "presentation-creation";
+      /** Extra model guidance, excluded from the user-visible message. */
+      syntheticText?: string;
     }
   | { delivery: "steer"; admissionId: string });
 

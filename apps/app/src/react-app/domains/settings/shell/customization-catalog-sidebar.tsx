@@ -3,12 +3,14 @@ import type { ComponentType, SVGProps } from "react";
 import { Box, PlugZap } from "lucide-react";
 
 import type { DenOrgPlugin } from "@/app/lib/den";
+import type { DesktopPluginCatalog } from "@/app/lib/desktop";
 import type { JuggleWorkHostMarketplaceInstallation } from "@/app/lib/jugglework-server";
 import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
+import { desktopPluginDetailId, isInstalledDesktopPlugin } from "@/react-app/shell/desktop-plugin-catalog";
 import { SkillAvatar } from "../pages/project-extensions/skill-avatar";
 import type { CatalogSource } from "../pages/catalog-source";
 
@@ -31,6 +33,7 @@ export function globalCustomizationInstalledItems(input: {
   skills: Array<{ name: string; path: string; ownerPluginId?: string; sourceKind?: "standalone" | "plugin" | "public" }>;
   connectors: Array<{ name: string; source?: CatalogSource; iconSrc?: string; iconSlug?: string; url?: string }>;
   localPlugins?: Array<{ id: string; name: string; source?: CatalogSource; iconSrc?: string; iconSlug?: string; url?: string }>;
+  desktopPluginEntries?: DesktopPluginCatalog["entries"];
   installedPluginIds?: string[];
   hostInstallations?: JuggleWorkHostMarketplaceInstallation[];
   organization?: { id: string; name: string; skills: Array<{ id?: string; name: string }>; connectors: Array<{ id: string; name: string; url?: string }> };
@@ -70,6 +73,9 @@ export function globalCustomizationInstalledItems(input: {
       // Game Workshop's built-in record is not a separate install. Ollama needs a detected local app.
       .filter((plugin) => !(plugin.source === "public" && (plugin.id === "builtin:jugglegame" || (plugin.id === "builtin:ollama" && !input.ollamaInstalled))))
       .map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
+    ...(input.desktopPluginEntries ?? []).filter(isInstalledDesktopPlugin).map((entry) => ({
+      id: desktopPluginDetailId(entry.id), name: entry.name, section: "plugins" as const, source: "public" as const,
+    })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,
       name: skill.name,
@@ -94,8 +100,8 @@ const CATALOG_SECTIONS: Array<{
 
 function InstalledItemIcon({ item }: { item: CustomizationInstalledItem }) {
   if (item.section === "skills") return <SkillAvatar name={item.name} sizeClass="size-4" className="rounded" />;
-  if (item.section === "plugins" && item.source === "public" && item.id.startsWith("builtin:")) {
-    const logo = desktopPluginLogo(item.id.slice("builtin:".length), "size-4 text-current");
+  if (item.section === "plugins" && item.source === "public" && /^(builtin|desktop-package):/.test(item.id)) {
+    const logo = desktopPluginLogo(item.id.slice(item.id.indexOf(":") + 1), "size-4 text-current");
     if (logo) return logo;
   }
   const iconUrl = resolveExtensionIconUrl({ iconSrc: item.iconSrc, iconSlug: item.iconSlug, serviceUrl: item.url });

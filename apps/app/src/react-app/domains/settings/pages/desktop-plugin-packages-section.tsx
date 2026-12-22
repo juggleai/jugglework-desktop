@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { DesktopPluginCatalog } from "@/app/lib/desktop";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { readDesktopPluginBridge, useDesktopPluginCatalog } from "@/react-app/shell/desktop-plugin-catalog";
+import { isVerifiedVideoWorkshop, readDesktopPluginBridge, useDesktopPluginCatalog, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
 
 export type CatalogEntry = DesktopPluginCatalog["entries"][number];
 
@@ -20,7 +20,8 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
 
   const run = async (action: "refresh" | "install" | "uninstall", entry?: CatalogEntry) => {
     if (!bridge?.desktopPluginInstall || !bridge.desktopPluginUninstall || !refresh || inFlight.current) return;
-    if (action !== "refresh" && (!catalog?.configured || !entry || managementDisabled || status === "failed")) return;
+    if (action !== "refresh" && (!entry || managementDisabled || status !== "ready" ||
+      (!catalog?.configured && !(action === "uninstall" && isVerifiedVideoWorkshop(entry))))) return;
     inFlight.current = true;
     setOperation({ action, id: entry?.id });
     setError(null);
@@ -31,16 +32,18 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
     } catch {
       setError(action === "install" ? "install_failed" : "uninstall_failed");
       // A failed IPC can still have changed installation state before returning.
-      if (development) await refresh();
+      if (development || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
     } finally {
       inFlight.current = false;
       setOperation(null);
     }
   };
 
+  const catalogEntries = catalog?.configured ? catalog.entries : catalog?.entries.filter(isVerifiedVideoWorkshop) ?? [];
+  const entries = status === "failed" ? catalogEntries.filter(entry => entry.id !== VIDEO_WORKSHOP_PLUGIN_ID) : catalogEntries;
   return {
-    development, entries: catalog?.configured ? catalog.entries : [],
-    visible: Boolean(refresh && (development || catalog?.configured)),
+    development, entries, configured: catalog?.configured === true,
+    visible: Boolean(refresh && (development || catalog?.configured || catalogEntries.length)),
     error: error ? t(`desktop_plugins.${error}`) : null,
     operation, disabled: Boolean(managementDisabled || operation || status === "failed"), run,
   };

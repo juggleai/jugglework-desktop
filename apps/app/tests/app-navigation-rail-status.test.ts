@@ -52,7 +52,7 @@ describe("Code Review navigation", () => {
   test("shares the pinned separator while keeping the Review entry conditional", () => {
     const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
     const pinnedSection = source.slice(
-      source.indexOf("{tasksPinned || workflowsPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned ? ("),
+      source.indexOf("data-app-navigation-pinned-items"),
       source.indexOf("</nav>"),
     );
     const pinnedBlock = source.slice(source.indexOf("{reviewsPinned ? ("), source.indexOf(") : null}", source.indexOf("{reviewsPinned ? (")));
@@ -195,6 +195,10 @@ describe("navigation rail visual proportions", () => {
     expect(source).toContain('rounded-xl');
     expect(source).toContain('active && "bg-dls-active [&>svg]:fill-current"');
     expect(source).not.toContain('active && "border-dls-border bg-background text-dls-text shadow-sm"');
+  });
+
+  test("视频工坊按选中状态切换专用胶片图标", () => {
+    expect(railSource).toContain('<JuggleMotionRailIcon active={motionActive} />');
   });
 
   test("uses a theme-token home icon for the local workspace", () => {

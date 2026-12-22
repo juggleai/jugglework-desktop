@@ -9,6 +9,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import type { Agent } from "@opencode-ai/sdk/v2/client";
 import type { UIMessage } from "ai";
 import { AppWindowMac, ArrowUp, Check, FileCog, FileText, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
+import { JuggleMotionRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { GoalIcon } from "@/components/icons/goal-icon";
 import fuzzysort from "fuzzysort";
 import { toast } from "@/components/ui/sonner";
@@ -25,7 +26,7 @@ import { isJuggleWorkExtensionEnabled, isJuggleWorkExtensionHidden, JUGGLEWORK_E
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
-import { JuggleGameRailIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { ModelBehaviorSelect } from "@/components/model-behavior-select";
 import { ModelSelect } from "@/components/model-select";
 import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge";
@@ -92,6 +93,7 @@ type PlusMenuEntry =
   | { kind: "agent"; id: string; label: string; description: string; name: string | null }
   | { kind: "goal"; id: "goal"; label: string; description: string }
   | { kind: "extension"; id: string; label: string; description: string; extension: McpDirectoryInfo }
+  | { kind: "motion-chat"; id: "motion-chat"; label: string; description: string }
   | { kind: "plugin-file"; id: string; label: string; description: string; file: CloudImportedPluginFile }
   | { kind: "mcp-management"; id: "mcp-management"; label: string; description: string }
   | { kind: "mcp"; id: string; label: string; description: string; entry: McpServerEntry; status: McpServerStatus };
@@ -187,6 +189,8 @@ export type ComposerProps = {
   /** 真实编辑（包括 undo/redo），不含外部草稿同步和 Tab 接受。 */
   onUserEdit?: () => void;
   onSend: () => void | Promise<void>;
+  /** Submit the current draft through Motion. Return/resolve only once accepted; reject to keep the selection. The host owns draft clearing and error reporting. */
+  onSendMotionChat?: ComposerProps["onSend"];
   onSteer: () => void | Promise<void>;
   onQueue: () => void | Promise<void>;
   onStop: () => void | Promise<void>;
@@ -398,10 +402,15 @@ function mcpStatusBadgeClass(status: McpServerStatus) {
   }
 }
 
-function extensionIcon(entry: McpDirectoryInfo, size = 16) {
-  if (entry.id === "jugglegame") {
-    return <span className="inline-flex shrink-0 text-gray-9" style={{ width: size, height: size }}><JuggleGameRailIcon active={false} /></span>;
+function extensionIcon(entry: McpDirectoryInfo) {
+  const id = entry.id ?? entry.serverName ?? "";
+  if (id === "ollama") {
+    return <span aria-hidden="true" className="size-[18px] shrink-0 bg-current"
+      style={{ mask: "url(/ext-ollama.svg) center / contain no-repeat" }} />;
   }
+  const logo = desktopPluginLogo(id, "size-[18px]");
+  if (logo) return logo;
+  const size = 18;
   const serviceUrl = typeof entry.url === "string" ? entry.url : undefined;
   const iconUrl = resolveExtensionIconUrl({ iconSrc: entry.iconSrc, iconSlug: entry.iconSlug, serviceUrl });
   if (iconUrl) {
@@ -446,6 +455,13 @@ export function ReactSessionComposer(props: ComposerProps) {
   const [slashOpen, setSlashOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [plusMenuIndex, setPlusMenuIndex] = useState(0);
+  const [motionSelection, setMotionSelection] = useState<{ sessionId: string } | null>(null);
+  const pendingMotionSelection = useRef<typeof motionSelection>(null);
+  const motionAvailable = Boolean(props.onSendMotionChat);
+  const motionModeConflict = Boolean(props.goalMode || props.imageGeneration || props.videoGeneration);
+  const activeMotionSelection = motionAvailable && !motionModeConflict && motionSelection?.sessionId === props.sessionId
+    ? motionSelection
+    : null;
   const [sketchOpen, setSketchOpen] = useState(false);
   const [presentationOpen, setPresentationOpen] = useState(false);
   const [openingAttachment, setOpeningAttachment] = useState(false);
@@ -633,18 +649,41 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (escapeTimerRef.current) clearTimeout(escapeTimerRef.current);
   }, []);
 
-  // Editor submit (Enter). While idle this sends normally; while busy every
-  // submission joins the FIFO queue.
-  const handleEditorSubmit = useCallback((options: { queue: boolean }) => {
-    const hasContent = props.draft.trim().length > 0 || props.attachments.length > 0;
-    if (!hasContent) return;
-    if (props.submissionPreparing || props.submissionDisabled) return;
+  useEffect(() => {
+    if (!motionAvailable || motionModeConflict) {
+      setMotionSelection(null);
+    } else {
+      setMotionSelection((current) => current?.sessionId === props.sessionId ? current : null);
+    }
+  }, [motionAvailable, motionModeConflict, props.sessionId]);
+
+  const canSend = props.draft.trim().length > 0 || props.attachments.length > 0;
+  const handleSubmit = useCallback(async () => {
+    if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled) return;
+    if (activeMotionSelection && props.onSendMotionChat) {
+      // The normal FIFO queue cannot preserve the Motion selection.
+      if (props.busy) {
+        toast.info(t("composer.motion_chat_busy"));
+        return;
+      }
+      if (pendingMotionSelection.current === activeMotionSelection) return;
+      pendingMotionSelection.current = activeMotionSelection;
+      try {
+        await props.onSendMotionChat();
+        setMotionSelection((current) => current === activeMotionSelection ? null : current);
+      } catch {
+        // The host reports the error; keep the selection for retry.
+      } finally {
+        if (pendingMotionSelection.current === activeMotionSelection) pendingMotionSelection.current = null;
+      }
+      return;
+    }
     if (!props.restrictedHost && resolveComposerSubmitAction(props.busy) === "queue") {
       void props.onQueue();
       return;
     }
     void props.onSend();
-  }, [props.restrictedHost, props.busy, props.draft, props.attachments, props.onSend, props.onQueue, props.submissionDisabled, props.submissionPreparing]);
+  }, [activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendMotionChat, props.onQueue, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
@@ -718,6 +757,12 @@ export function ReactSessionComposer(props: ComposerProps) {
       : []),
   ], [plusMenuAgentEntries, props.restrictedHost, props.imageGenerationModels.length, props.onCreatePresentation, props.onOpenGoal, props.videoGenerationModels.length]);
   const plusMenuPluginEntries: PlusMenuEntry[] = [
+    ...(motionAvailable ? [{
+      kind: "motion-chat" as const,
+      id: "motion-chat" as const,
+      label: t("navigation.jugglemotion"),
+      description: t(motionModeConflict ? "composer.motion_chat_mode_conflict" : "composer.motion_chat_description"),
+    }] : []),
     ...composerExtensions.map((extension) => ({
       kind: "extension" as const,
       id: `extension:${extension.id ?? extension.serverName ?? extension.name}`,
@@ -1112,7 +1157,6 @@ export function ReactSessionComposer(props: ComposerProps) {
   const mentionFiltered = [...regularMentions, ...cloudDocItems];
   const activeMenu = slashOpen ? "slash" : mentionOpen ? "mention" : null;
   const activeItems = activeMenu === "slash" ? slashFiltered : activeMenu === "mention" ? mentionFiltered : [];
-  const canSend = props.draft.trim().length > 0 || props.attachments.length > 0;
   const promptSuggestion = !props.disabled && props.draft.length === 0 && !props.attachments.length &&
     !Object.keys(props.mentions).length && !props.pastedText.length && !props.officeGroups?.length && !props.queuedCount
     ? props.promptSuggestion || null : null;
@@ -1296,6 +1340,12 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (entry.kind === "goal") {
       setPlusMenuOpen(false);
       props.onOpenGoal?.();
+      return;
+    }
+    if (entry.kind === "motion-chat") {
+      if (!motionAvailable || motionModeConflict) return;
+      setPlusMenuOpen(false);
+      setMotionSelection((current) => current?.sessionId === props.sessionId ? null : { sessionId: props.sessionId });
       return;
     }
     if (entry.kind === "extension") {
@@ -1580,7 +1630,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                       ? false
                       : attachmentAction
                         ? !props.attachmentsEnabled
-                        : (entry.kind === "agent" || entry.kind === "presentation") && props.busy
+                        : entry.kind === "motion-chat" ? motionModeConflict
+                          : (entry.kind === "agent" || entry.kind === "presentation") && props.busy
                   );
                   const selected = entry.kind === "agent"
                     ? entry.name === null ? !props.selectedAgent : props.selectedAgent === entry.name
@@ -1588,7 +1639,9 @@ export function ReactSessionComposer(props: ComposerProps) {
                       ? Boolean(props.goalMode)
                     : entry.kind === "image-generation"
                       ? Boolean(props.imageGeneration)
-                      : entry.kind === "video-generation" && Boolean(props.videoGeneration);
+                       : entry.kind === "video-generation"
+                         ? Boolean(props.videoGeneration)
+                         : entry.kind === "motion-chat" && Boolean(activeMotionSelection);
                   const disabledTitle = attachmentAction && disabled
                     ? props.attachmentsDisabledReason ?? t("composer.attachments_unavailable")
                     : entry.kind === "mcp" && disabled
@@ -1601,7 +1654,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                         plusItemRefs.current[index] = element;
                       }}
                       type="button"
-                      role="menuitem"
+                       role={entry.kind === "motion-chat" ? "menuitemcheckbox" : "menuitem"}
+                       aria-checked={entry.kind === "motion-chat" ? selected : undefined}
                       disabled={disabled}
                       title={disabledTitle ?? entry.description}
                       className={`flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-[13px] px-1.5 py-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gray-7 ${selected || plusMenuIndex === index ? "bg-gray-3 text-gray-12" : "text-gray-11 hover:bg-gray-2/80"} ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
@@ -1613,10 +1667,11 @@ export function ReactSessionComposer(props: ComposerProps) {
                         {entry.kind === "presentation" ? <Presentation size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "sketch" ? <PenLine size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "image-generation" ? <ImagePlus size={18} strokeWidth={1.8} /> : null}
-                        {entry.kind === "video-generation" ? <SquarePlay size={18} strokeWidth={1.8} /> : null}
+                         {entry.kind === "video-generation" ? <SquarePlay size={18} strokeWidth={1.8} /> : null}
+                         {entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
                         {entry.kind === "agent" ? plusMenuAgentIcon(entry.name) : null}
                         {entry.kind === "goal" ? <GoalIcon size={18} strokeWidth={1.8} className="shrink-0 text-gray-10" /> : null}
-                        {entry.kind === "extension" ? extensionIcon(entry.extension, 18) : null}
+                         {entry.kind === "extension" ? extensionIcon(entry.extension) : null}
                         {entry.kind === "plugin-file" ? <FileText size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "mcp" || entry.kind === "mcp-management" ? <Plug size={18} strokeWidth={1.8} /> : null}
                       </span>
@@ -1821,6 +1876,25 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>
           ) : null}
 
+          {activeMotionSelection ? (
+            <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
+              <div className="flex h-8 items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11">
+                <JuggleMotionRailIcon active={false} className="size-[15px]" />
+                <span title="JuggleMotion">{t("navigation.jugglemotion")}</span>
+                <button
+                  type="button"
+                  className="-mr-1 inline-flex size-6 items-center justify-center rounded-lg text-gray-9 transition-colors hover:bg-gray-4 hover:text-gray-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-7"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setMotionSelection(null)}
+                  aria-label={t("composer.motion_chat_clear")}
+                  title={t("composer.motion_chat_clear")}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className={props.compact ? "grid h-[62px] grid-cols-[auto_minmax(120px,1fr)_auto] items-center gap-1 px-3" : "px-4 pt-3 pb-2"}>
             {props.selectedAgent?.trim().toLowerCase() === "plan" ? (
               <div className="mb-2 flex min-w-0 items-center" data-testid="composer-plan-mode-control">
@@ -1960,7 +2034,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   : t("composer.placeholder")}
               onChange={handleEditorDraftChange}
               onUserEdit={props.onUserEdit}
-              onSubmit={handleEditorSubmit}
+               onSubmit={handleSubmit}
               isComposing={() => imeComposingRef.current}
               onPastePartsChange={props.onPastePartsChange}
               onRemoveAttachment={props.onRemoveAttachment}
@@ -2202,7 +2276,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                 ) : (
                   <button
                     type="button"
-                    onClick={canSend && !props.submissionDisabled && !props.submissionPreparing ? props.onSend : undefined}
+                     onClick={handleSubmit}
                     disabled={props.disabled || props.submissionDisabled || !canSend || props.submissionPreparing}
                     className={`inline-flex items-center justify-center rounded-full transition-colors active:scale-[0.98] ${props.compact ? "size-10" : "h-9 max-h-9 w-9"} ${
                       !canSend || props.disabled || props.submissionDisabled || props.submissionPreparing

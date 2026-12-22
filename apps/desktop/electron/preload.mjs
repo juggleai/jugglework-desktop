@@ -121,6 +121,7 @@ try {
 contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
   desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
+  videoWorkshopStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:video-workshop-status"),
   ollamaStatus: () => ipcRenderer.invoke("jugglework:ollama:status"),
   ollamaInstall: () => ipcRenderer.invoke("jugglework:ollama:install"),
   desktopPluginInstall: (id, version) => ipcRenderer.invoke("jugglework:desktop-plugin:install", id, version),

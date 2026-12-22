@@ -40,19 +40,21 @@ make install-lib-static
 cp config.mak "$output/build-info/x264-config.mak"
 cp COPYING "$output/licenses/x264-COPYING"
 cd "$work/ffmpeg"
+# Reference analysis writes RGB24 frames as rawvideo to pipe:1.
+# Motion export reads AppKit PNG title cards and assembles raw H.264 segments locally.
 /bin/sh ./configure --prefix="$work/install" --cc=/usr/bin/clang --arch="$cpu" --target-os=darwin \
   --pkg-config="$sources/media-tools-pkg-config.sh" --pkg-config-flags=--static \
   --disable-autodetect --disable-everything --disable-network --disable-nonfree \
-  --enable-gpl --enable-libx264 --enable-static --disable-shared --disable-asm \
+  --enable-gpl --enable-libx264 --enable-zlib --enable-static --disable-shared --disable-asm \
   --disable-doc --disable-debug --disable-ffplay --enable-ffmpeg --enable-ffprobe \
-  --enable-protocol=file,pipe --enable-demuxer=mov,matroska,concat \
-  --enable-muxer=mp4,mov,ipod,image2,null \
-  --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,aac,mp3,opus,vorbis,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,wrapped_avframe \
+  --enable-protocol=file,pipe --enable-demuxer=mov,matroska,concat,h264,image_png_pipe,image_jpeg_pipe,mp3,wav \
+  --enable-muxer=mp4,mov,ipod,image2,null,rawvideo,h264 \
+  --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,aac,mp3,opus,vorbis,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,wrapped_avframe,png \
   --enable-parser=h264,hevc,vp8,vp9,mpeg4video,mjpeg,aac,mpegaudio,opus,vorbis \
-  --enable-encoder=libx264,aac,mjpeg,wrapped_avframe,pcm_s16le \
+  --enable-encoder=libx264,aac,mjpeg,wrapped_avframe,pcm_s16le,rawvideo \
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc \
   --enable-indev=lavfi \
-  --enable-filter=scale,pad,setsar,fps,format,select,metadata,trim,setpts,anullsrc,apad,atrim,asetpts,aresample,aformat,anull,null,testsrc2,sine
+  --enable-filter=scale,pad,setsar,fps,format,select,metadata,trim,setpts,anullsrc,apad,atrim,asetpts,aresample,aformat,anull,null,testsrc2,sine,color,crop,loop,fade,overlay,colorchannelmixer,setrange,volume
 make -j4
 cp ffmpeg ffprobe "$output/"
 cp ffbuild/config.mak "$output/build-info/ffmpeg-config.mak"

@@ -19,6 +19,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Film,
   Download,
   FileIcon,
   LoaderCircle,
@@ -81,6 +82,7 @@ import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge"
 import { GeneratedImageResultCard } from "@/components/chat/generated-image-result-card"
 import { generatedImageResultsFromMessages } from "@/components/chat/generated-image-result"
 import { GeneratedVideoResultCard } from "@/components/chat/generated-video-result-card"
+import { useMotionHandoff } from "./motion-handoff"
 import { generatedVideoJobsForMessageScope } from "@/components/chat/generated-video-result"
 import { Image } from "@/components/ui/image"
 import {
@@ -630,6 +632,8 @@ interface CopyMessageButtonProps {
 }
 
 function CopyMessageButton({ messages }: CopyMessageButtonProps) {
+  const { workspaceId, sessionId } = useMessageList()
+  const handoff = useMotionHandoff(workspaceId, sessionId)
   const [copied, setCopied] = React.useState(false)
   const text = React.useMemo(() => getMessagesText(messages), [messages])
 
@@ -652,6 +656,22 @@ function CopyMessageButton({ messages }: CopyMessageButtonProps) {
   }
 
   return (
+    <>
+    {handoff && <MessageAction tooltip="将选中文案交给视频工坊">
+      <Button variant="ghost" size="icon-xs" aria-label="将选中文案交给视频工坊"
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => {
+          const selection = window.getSelection()
+          const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null
+          const node = range?.commonAncestorContainer
+          const messageId = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-message-id]")?.dataset.messageId
+          if (!range || range.collapsed || !messages.some(message => message.id === messageId) || !selection?.toString().trim()) {
+            toast.error("请先在这条消息内选中要使用的文案。")
+            return
+          }
+          handoff({ text: selection.toString().trim() })
+        }}><Film /></Button>
+    </MessageAction>}
     <MessageAction tooltip={copied ? t("session.message_copied") : t("session.message_copy")}>
       <Button
         variant="ghost"
@@ -662,6 +682,7 @@ function CopyMessageButton({ messages }: CopyMessageButtonProps) {
         {copied ? <Check /> : <Copy />}
       </Button>
     </MessageAction>
+    </>
   )
 }
 

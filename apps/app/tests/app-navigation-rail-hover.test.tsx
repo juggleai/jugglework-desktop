@@ -3,6 +3,7 @@ import { afterAll, expect, mock, test } from "bun:test";
 import * as React from "react";
 import { act, create } from "react-test-renderer";
 import { useCloudDocsBounds } from "../src/react-app/domains/cloud-docs/use-cloud-docs-bounds";
+import { JuggleMotionRailIcon } from "../src/react-app/design-system/navigation-rail-icons";
 
 mock.module("../src/components/ui/tooltip", () => ({
   Tooltip: ({ children }: React.PropsWithChildren) => children,
@@ -48,5 +49,28 @@ test("RailButton 保留可访问名称，悬停预览和点击不会要求云文
   await act(async () => { button.props.onClick(); previewButton.props.onMouseEnter(); previewButton.props.onMouseLeave(); });
   expect(click).toHaveBeenCalledTimes(1);
   expect(preview.mock.calls).toEqual([["plugins", true], ["plugins", false]]);
+  await act(async () => renderer.unmount());
+});
+
+test("视频工坊两态图形一致，继承侧栏颜色并在选中时反色", async () => {
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(<>
+      <RailButton label="视频工坊"><JuggleMotionRailIcon active={false} /></RailButton>
+      <RailButton label="视频工坊" active><JuggleMotionRailIcon active /></RailButton>
+    </>);
+  });
+  const [outline, filled] = renderer.root.findAllByType("button");
+  expect(outline.findByType("svg").props["data-jugglemotion-rail-icon"]).toBe("outline");
+  expect(outline.props.className).toContain("text-dls-secondary/80");
+  expect(outline.findByType("svg").props.className).toBeUndefined();
+  const outlineBody = outline.findByType("rect").props;
+  expect(outlineBody).toMatchObject({ fill: "none", stroke: "currentColor", strokeWidth: "1.65" });
+  expect(filled.props["data-active"]).toBe("true");
+  expect(filled.findByType("svg").props["data-jugglemotion-rail-icon"]).toBe("filled");
+  expect(filled.findByType("rect").props).toEqual({ ...outlineBody, fill: "currentColor" });
+  const outlineDetail = outline.findByType("path").props;
+  expect(outlineDetail.fill).toBe("currentColor");
+  expect(filled.findByType("path").props).toEqual({ ...outlineDetail, fill: "var(--dls-active)" });
   await act(async () => renderer.unmount());
 });

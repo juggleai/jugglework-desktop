@@ -715,6 +715,10 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_execute",
       "jugglework_image_generate",
       "jugglework_image_models_list",
+      "jugglework_motion_chat_plan",
+      "jugglework_motion_edit_scene",
+      "jugglework_motion_read",
+      "jugglework_motion_undo",
       "jugglework_query",
       "jugglework_video_generate",
       "jugglework_video_job_cancel",
@@ -734,6 +738,75 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
     expect(system).toContain("Use jugglework_context");
     expect(system).toContain("session.search");
     expect(system).toContain("browser.open_url");
+  });
+
+  test("returns an exact Motion reference in a JSON result without contacting the host or source", async () => {
+    const fake = startFakeJuggleWorkServer();
+    const { tool } = await JuggleWorkExtensionsPreview({ directory: "/tmp/archive" });
+    const sources = [
+      { kind: "local", value: "/nonexistent/参考 视频.MP4" },
+      { kind: "local", value: "C:\\Clips\\参考 视频.mp4" },
+      { kind: "https", value: "https://Video.Example/clip%20one.mp4?sig=A%2fb&v=1" },
+      { kind: "https", value: "https://video.example/download?id=23" },
+    ];
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = Object.assign(async () => {
+      fetchCalls++;
+      throw new Error("The Motion plan tool must not use fetch");
+    }, { preconnect: originalFetch.preconnect });
+    try {
+      for (const source of sources) {
+        const result = await tool.jugglework_motion_chat_plan.execute({ source, aspectRatio: "9:16" });
+        expect(JSON.parse(result)).toEqual({ kind: "jugglemotion-chat-plan", source, aspectRatio: "9:16" });
+      }
+      expect(fetchCalls).toBe(0);
+      expect(fake.requests).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("returns ordered Motion scenes and needs no host configuration", async () => {
+    delete process.env.JUGGLEWORK_SERVER_URL;
+    delete process.env.JUGGLEWORK_SERVER_TOKEN;
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const scenes = [{ title: "开场", frames: 60 }, { title: "展示产品", frames: 90 }];
+    expect(JSON.parse(await tool.jugglework_motion_chat_plan.execute({ scenes }))).toEqual({
+      kind: "jugglemotion-chat-plan", scenes,
+    });
+  });
+
+  test("rejects ambiguous, malformed and oversized Motion plans", async () => {
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const execute = tool.jugglework_motion_chat_plan.execute;
+    const source = { kind: "local", value: "/tmp/clip.mp4" };
+    const scene = { title: "Intro", frames: 60 };
+    for (const args of [{}, { aspectRatio: "16:9" }, { source, scenes: [scene] }]) {
+      await expect(execute(args)).rejects.toThrow("Supply exactly one of source or scenes");
+    }
+    for (const args of [
+      { source: { ...source, value: "clip.mp4" } },
+      { source: { ...source, value: "/tmp/clip.mov" } },
+      { source: { ...source, value: "//remote/clip.mp4" } },
+      { source: { ...source, value: "/tmp/clip\0.mp4" } },
+      { source: { ...source, value: `/tmp/${"片".repeat(1400)}.mp4` } },
+      { source: { ...source, extra: true } },
+      { source: { kind: "file", value: "file:///tmp/clip.mp4" } },
+      ...["http://video.example/clip.mp4", "https:/video.example/clip.mp4", "https:///clip.mp4",
+        "https://user:password@video.example/clip.mp4", "https://video.example:0/clip.mp4",
+        "https://video.example/clip.mp4\n"].map(value => ({ source: { kind: "https", value } })),
+      { scenes: [] },
+      { scenes: Array(101).fill(scene) },
+      ...["  ", "a\0b", "字".repeat(97)].map(title => ({ scenes: [{ ...scene, title }] })),
+      ...[0, -1, 1.5, "60", 18001].map(frames => ({ scenes: [{ ...scene, frames }] })),
+      { scenes: [{ ...scene, frames: 18000 }, scene] },
+      { scenes: [{ ...scene, media: "assets/clip.mp4" }] },
+      { scenes: [scene], aspectRatio: "4:3" },
+      { scenes: [scene], kind: "other" },
+    ]) {
+      await expect(execute(args)).rejects.toThrow();
+    }
   });
 
   test("routes direct image generation to the configured local extension", async () => {

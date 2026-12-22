@@ -2,7 +2,7 @@ import type { WorkspaceSessionGroup } from "../../../../app/types";
 import { useSessionManagementStore } from "./session-management-store";
 import { normalizeSidebarGroupOrder, useSidebarSectionsStore } from "./sidebar-sections-store";
 
-type Workspace = WorkspaceSessionGroup["workspace"] & { projectType?: "game"; gameProjectId?: string };
+type Workspace = WorkspaceSessionGroup["workspace"];
 export const isLocalGame = (workspace: Workspace) => workspace.workspaceType === "local" && workspace.projectType === "game";
 
 function record(value: unknown): Record<string, unknown> {

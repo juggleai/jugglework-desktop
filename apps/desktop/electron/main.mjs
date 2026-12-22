@@ -255,6 +255,7 @@ import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
 import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
 import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
+import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
 import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
 import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
 import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
@@ -1634,6 +1635,7 @@ const runtimeManager = createRuntimeManager({
   desktopRoot: path.resolve(__dirname, ".."),
   listLocalWorkspacePaths: () => workspaceStore.listLocalWorkspacePaths(),
   syncGameWorkspaces: entries => workspaceActivityWatcher.mutate(() => workspaceStore.syncGameWorkspaces(entries)),
+  videoWorkshopAvailable: async () => (await getVideoWorkshopStatus()).verifiedInstalled,
   // Lets the engine read its provider catalog from the connected private
   // cloud instead of the public mirror.
   readDenBaseUrl: () => workspaceStore.readDesktopBootstrapConfigSync()?.baseUrl ?? null,
@@ -4111,6 +4113,7 @@ const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath(
   prepareInstallation: (directory, input) => {
     switch (input.expected.id) {
       case "jugglegame": return prepareJuggleGameInstallation(directory, input);
+      case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
       case "toon-factory": return prepareToonFactoryInstallation(directory, input);
       case codeReviewPluginId: return prepareFullCodeReviewInstallation(directory, input);
       default: throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
@@ -4125,6 +4128,13 @@ function getDesktopPluginTrustKey() {
     if (error?.code === "ENOENT") return undefined;
     throw error;
   }
+}
+async function getVideoWorkshopStatus() {
+  try {
+    const status = await readVideoWorkshopVerifiedState(installedPluginOptions());
+    if (!pluginMutation) return status;
+  } catch { /* Busy or trust key unavailable. */ }
+  return { verifiedInstalled: false, installedVersion: null };
 }
 function isTrustedCodeReviewAppUrl(value) {
     const url = new URL(value);
@@ -4158,6 +4168,7 @@ function getDesktopPluginCatalog() {
     registry: desktopPluginRegistry,
     target: desktopPluginTarget,
     requiresRuntimeProof: () => true,
+    readVideoWorkshopStatus: getVideoWorkshopStatus,
   });
 }
 
@@ -4193,7 +4204,15 @@ async function authorizeDesktopPlugins(event, mutate) {
 
 ipcMain.handle("jugglework:desktop-plugin:catalog", async event => {
   await authorizeDesktopPlugins(event, false);
-  return getDesktopPluginCatalog().list();
+  const catalog = await getDesktopPluginCatalog().list();
+  await authorizeDesktopPlugins(event, false);
+  return catalog;
+});
+ipcMain.handle("jugglework:desktop-plugin:video-workshop-status", async event => {
+  await authorizeDesktopPlugins(event, false);
+  const status = await getVideoWorkshopStatus();
+  await authorizeDesktopPlugins(event, false);
+  return status;
 });
 const ollamaInstaller = createOllamaInstaller({
   home: app.getPath("home"), temporaryDirectory: app.getPath("temp"),

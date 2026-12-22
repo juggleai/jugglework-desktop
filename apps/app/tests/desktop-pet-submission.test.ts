@@ -111,6 +111,25 @@ test("shared delivery preserves presentation turn identity and the source file M
   });
 });
 
+test("Motion sends the literal user text and one synthetic hint without a file part", async () => {
+  const requests: unknown[] = [];
+  const text = "/project/Clip one.mp4";
+  const hint = "Call jugglework_motion_chat_plan for this turn only";
+  const result = await submitSessionDraft({
+    draft: { text, mode: "prompt", attachments: [], parts: [{ type: "text", text }] },
+    sessionId: "motion-turn", workspaceId: "project", workspaceRoot: "/project", endpoint: null,
+    submission: { delivery: "start", messageID: "msg_motion_stable", syntheticText: hint },
+    client: { session: { promptAsync: async (request: unknown) => { requests.push(request); return {}; } } } as unknown as Client,
+    host: { baseUrl: "motion-turn", listUserEnvKeys: async () => ({ keys: [] }) } as unknown as JuggleWorkServerClient,
+    isCurrent: () => true, prepare: async () => ({ model: null, variant: null }), validateGeneration: () => true,
+    cloudSubmit: async ({ send }) => { await send(); return { outcome: "sent" }; },
+  });
+  expect(result.outcome).toBe("sent");
+  expect(requests[0]).toMatchObject({ messageID: "msg_motion_stable", parts: [
+    { type: "text", text, metadata: { composerTextSource: "user" } }, { type: "text", text: hint, synthetic: true },
+  ] });
+});
+
 test("provider mutation during async preparation cancels delivery and releases the shared claim", async () => {
   let valid = true, sent = 0;
   const input = {draft:{text:"generate",parts:[{type:"text",text:"generate"}],attachments:[],mode:"prompt"} as ComposerDraft,sessionId:"generation-race",workspaceId:"project",workspaceRoot:"/project",endpoint:null,

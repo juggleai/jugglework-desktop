@@ -107,6 +107,9 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
         let system: string | undefined;
         if (draft.mode !== "shell" && !compact && !draft.command) {
           parts = await draftToParts(draft, input.workspaceRoot, sessionId, input.endpoint);
+          if (submission.delivery !== "steer" && submission.syntheticText) {
+            parts.push({ type: "text", text: submission.syntheticText, synthetic: true });
+          }
           system = mergeVideoGenerationSystemContext(draft, mergeImageGenerationSystemContext(draft,
             input.hostKind === "file" ? undefined : await buildJuggleWorkEnvSystemContext(host, { cacheKey: sessionId, runtimeKey: input.runtimeKey })));
           system = [system, input.systemContext].filter(Boolean).join("\n\n") || undefined;

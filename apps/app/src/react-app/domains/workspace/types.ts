@@ -1,6 +1,6 @@
 import type { WorkspacePreset } from "../../../app/types";
 
-export type CreateWorkspaceScreen = "chooser" | "local" | "remote";
+export type CreateWorkspaceScreen = "chooser" | "local" | "remote" | "motion";
 
 export type OpenCreateWorkspace = (screen?: CreateWorkspaceScreen) => void;
 
@@ -15,6 +15,8 @@ export type RemoteWorkspaceInput = {
 };
 
 export type CreateWorkspaceOptions = {
+  motionTemplate?: string;
+  motionProjectId?: string;
   projectLabel?: string | null;
 };
 

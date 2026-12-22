@@ -69,12 +69,12 @@ import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automa
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
 import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, organizationMenuGroups } from "./account-menu-model";
-import { ChatRailIcon, ContactsRailIcon, LocalWorkspaceIcon, WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { ChatRailIcon, ContactsRailIcon, JuggleMotionRailIcon, LocalWorkspaceIcon, WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
 import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
-import { parseWorkspaceAppPath, workspaceJuggleGameRoute, workspaceToonFactoryRoute } from "./workspace-routes";
+import { parseWorkspaceAppPath, workspaceJuggleGameRoute, workspaceJuggleMotionRoute, workspaceToonFactoryRoute } from "./workspace-routes";
 import { useDesktopPet } from "@/react-app/domains/pet/use-desktop-pet";
 
 export { APP_PRIMARY_RAIL_ORDER } from "./app-navigation-order";
@@ -474,6 +474,14 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     else setPinnedNavigationItems(setAppNavigationItemPinned(view, !pinned));
   };
   const juggleGameEnabled = useJuggleGameEnabled();
+  const motionEnabled = desktopPlugins.allows("jugglemotion");
+  const motionActive = motionEnabled && appPath?.view === "jugglemotion" && appPath.workspaceId === workspaceId;
+  const motionPinned = motionEnabled && pinnedNavigationItems.includes("jugglemotion");
+  const openMotion = () => {
+    if (!motionEnabled || !workspaceId) return;
+    setNavigationMenuOpen(false);
+    navigate(workspaceJuggleMotionRoute(workspaceId));
+  };
   const juggleGameActive = (!desktopPlugins.development || juggleGameEnabled) && appPath?.view === "jugglegame" && appPath.workspaceId === workspaceId;
   const juggleGamePinned = juggleGameEnabled && pluginPinned("jugglegame");
   const juggleGame = () => {
@@ -590,6 +598,11 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     }
   };
 
+  const moreActive = navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned)
+    || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned)
+    || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned)
+    || (motionActive && !motionPinned) || (toonFactoryActive && !toonFactoryPinned);
+
   return (
     <aside
       aria-label={t("navigation.primary")}
@@ -666,13 +679,13 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                   aria-label={t("navigation.more")}
                   data-testid="app-rail-more"
                   data-app-rail-button
-                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
+                  data-active={moreActive ? "true" : undefined}
                   className={cn(
                     "relative flex size-9 items-center justify-center rounded-xl text-dls-secondary/80 transition-[background-color,color,transform] duration-150 mac:titlebar-no-drag",
                     "hover:bg-dls-hover hover:text-dls-text active:scale-[0.96]",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-dls-sidebar",
                     "data-popup-open:bg-dls-active data-popup-open:text-dls-text",
-                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
+                    moreActive && "bg-dls-active text-dls-text",
                   )}
                 >
                   <Ellipsis className="size-5" strokeWidth={2} />
@@ -972,49 +985,54 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 <Pin className={cn("size-4", toonFactoryPinned && "fill-current")} />
               </button>
             </div> : null}
-            {juggleGameEnabled && (
+            {([
+              { id: "jugglemotion", enabled: motionEnabled, label: t("navigation.jugglemotion"), icon: <JuggleMotionRailIcon active={false} />, pinned: motionPinned, open: openMotion },
+              { id: "jugglegame", enabled: juggleGameEnabled, label: t("navigation.jugglegame"), icon: juggleGameEnabled ? desktopPluginLogo("jugglegame", "size-4") : null, pinned: juggleGamePinned, open: juggleGame },
+            ] as const).map(({ id, enabled, label, icon, pinned, open }) => enabled && (
             <div
+              key={id}
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
-              data-testid="app-navigation-more-jugglegame-row"
+              data-testid={`app-navigation-more-${id}-row`}
             >
               <DropdownMenuItem
-                onClick={juggleGame}
+                onClick={open}
                 disabled={!workspaceId}
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
-                data-testid="app-navigation-more-jugglegame"
+                data-testid={`app-navigation-more-${id}`}
               >
-                 {desktopPluginLogo("jugglegame", "size-4")}
-                <span className="truncate">{t("navigation.jugglegame")}</span>
+                {icon}
+                <span className="truncate">{label}</span>
               </DropdownMenuItem>
               <button
                 type="button"
-                aria-label={juggleGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
-                title={juggleGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                aria-label={pinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                title={pinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
                 tabIndex={0}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  toggleJuggleGamePinned();
+                  if (id === "jugglegame") toggleJuggleGamePinned();
+                  else setPinnedNavigationItems(setAppNavigationItemPinned(id, !pinned));
                 }}
                 className={cn(
                   "flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-[background-color,color,opacity,transform] duration-150",
                   "hover:text-popover-foreground active:scale-[0.94]",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35",
-                  juggleGamePinned
+                  pinned
                     ? "text-popover-foreground opacity-100"
                     : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus:opacity-100 focus:pointer-events-auto",
                 )}
-                data-testid="app-navigation-pin-jugglegame"
-                data-pinned={juggleGamePinned ? "true" : undefined}
+                data-testid={`app-navigation-pin-${id}`}
+                data-pinned={pinned ? "true" : undefined}
               >
-                <Pin className={cn("size-4", juggleGamePinned && "fill-current")} />
+                <Pin className={cn("size-4", pinned && "fill-current")} />
               </button>
             </div>
-            )}
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        {tasksPinned || workflowsPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned ? (
+        {tasksPinned || workflowsPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned || motionPinned ? (
           <div className="mt-0.5 flex flex-col items-center gap-2" data-app-navigation-pinned-items>
             <div
               className="h-px w-6 rounded-full bg-dls-secondary/20"
@@ -1091,6 +1109,12 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             >
                {desktopPluginLogo("code-review", "size-5")}
             </RailButton>
+            ) : null}
+            {motionPinned ? (
+              <RailButton label={t("navigation.jugglemotion")} active={motionActive} disabled={!workspaceId}
+                onClick={openMotion} testId="app-rail-pinned-jugglemotion" onPreviewMenuChange={props.onPreviewMenuChange}>
+                <JuggleMotionRailIcon active={motionActive} />
+              </RailButton>
             ) : null}
             {juggleGamePinned ? (
               <RailButton label={t("navigation.jugglegame")} active={juggleGameActive} disabled={!workspaceId}

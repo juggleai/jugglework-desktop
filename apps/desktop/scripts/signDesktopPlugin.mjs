@@ -5,10 +5,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 import { verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
+import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWorkshopPluginId } from "../electron/videoWorkshopPlugin.mjs";
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const ids = new Set(["code-review", "toon-factory", "jugglegame"]);
+const ids = new Set(["code-review", "toon-factory", "jugglegame", videoWorkshopPluginId]);
 
 async function main() {
   const { values: args } = parseArgs({ options: Object.fromEntries(
@@ -37,6 +38,23 @@ async function main() {
   if (!stat.isFile() || stat.size < 1 || stat.size > 128 * 1024 * 1024) throw new Error("Invalid release ZIP size");
   const archive = await readFile(args.archive);
   if (archive.length !== stat.size) throw new Error("Release ZIP size changed during read");
+  const expected = { publisher: "jugglework", id: args.id, version: args.version, target: args.target };
+  const { manifestBytes, signature } = createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey });
+
+  await mkdir(args.out, { mode: 0o700 });
+  try {
+    for (const [name, bytes] of /** @type {const} */ ([["package.zip", archive], ["release.json", manifestBytes], ["release.sig", signature]])) {
+      await writeFile(path.join(args.out, name), bytes, { flag: "wx", mode: 0o600 });
+    }
+  } catch (error) {
+    await rm(args.out, { recursive: true, force: true });
+    throw error;
+  }
+  console.log(`Signed and verified ${args.id} ${args.version} (${args.target}): ${args.out}`);
+}
+
+// The CLI pins the production trust key; fixtures can supply their own in-memory pair.
+export function createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey }) {
   let total = 0;
   const names = new Set();
   const unpacked = unzipSync(archive, { filter(entry) {
@@ -51,22 +69,14 @@ async function main() {
     if (!Object.hasOwn(unpacked, name)) throw new Error("Invalid release ZIP file entry");
     return { path: name, bytes: unpacked[name].length, sha256: digest(unpacked[name]) };
   });
-  const expected = { publisher: "jugglework", id: args.id, version: args.version, target: args.target };
-  const manifestBytes = Buffer.from(JSON.stringify({ schemaVersion: 1, ...expected, bytes: archive.length,
-    sha256: digest(archive), unpackedBytes: total, files }) + "\n");
+  const manifest = { schemaVersion: 1, ...expected, bytes: archive.length,
+    sha256: digest(archive), unpackedBytes: total, files };
+  if (expected.id === videoWorkshopPluginId) assertVideoWorkshopDeclaration(manifest, unpacked[videoWorkshopDeclarationFile]);
+  const manifestBytes = Buffer.from(JSON.stringify(manifest) + "\n");
   const signature = sign(null, manifestBytes, key);
   verifyDesktopPluginPackage({ manifestBytes, signature, archive, trustedPublicKey, expected });
 
-  await mkdir(args.out, { mode: 0o700 });
-  try {
-    for (const [name, bytes] of [["package.zip", archive], ["release.json", manifestBytes], ["release.sig", signature]]) {
-      await writeFile(path.join(args.out, name), bytes, { flag: "wx", mode: 0o600 });
-    }
-  } catch (error) {
-    await rm(args.out, { recursive: true, force: true });
-    throw error;
-  }
-  console.log(`Signed and verified ${args.id} ${args.version} (${args.target}): ${args.out}`);
+  return { archive, manifestBytes, signature, trustedPublicKey, expected };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -10,6 +10,7 @@ import type {
   Todo,
 } from "@opencode-ai/sdk/v2/client";
 import type { SessionFileArtifacts } from "@jugglework/types/file-artifacts";
+import type { MotionReferenceJob } from "@jugglework/types/motion-reference";
 import type { OfficeCapabilities, OfficeDocumentSession } from "@jugglework/types/office";
 import {
   agentContextDiagnosticsReportSchema,
@@ -578,6 +579,20 @@ export type JuggleWorkSkillDetail = JuggleWorkSkillContent & {
   files: Array<{ relPath: string; size: number }>;
 };
 
+export type MotionExportJob = { revision: number; status: 'running' | 'completed' | 'failed' | 'cancelled'; progress: number; path?: string; error?: string };
+export type MotionFont = 'sans' | 'serif' | 'mono';
+export type MotionLayer = {id:string; text:string; x:number; y:number; font:MotionFont; size:number; color:string};
+export type MotionImageLayer = {id:string; path:string; kind:'image'|'logo'|'watermark'; x:number; y:number; width:number; opacity:number; aboveText:boolean};
+export type MotionCommand = { revision: number; projectId: string } & ({ undo: true } | {
+  sceneId:string; operation:'insert'|'duplicate'|'delete'|'split'; atFrame?:number;
+} | {
+  titleFont?:MotionFont; titleSize?:number; titleColor?:string; layers?:MotionLayer[];
+  images?:MotionImageLayer[];
+  sceneId: string; title?: string; frames?: number; media?: string | null; audio?: string | null;
+  moveTo?: number; titleX?: number; titleY?: number;
+  aspectRatio?: '16:9' | '9:16' | '1:1'; resolution?: 720 | 1080;
+  animation?: 'none' | 'fade' | 'rise'; transition?: 'cut' | 'fade'; volume?: number;
+});
 export type JuggleWorkWorkspaceFileContent = {
   path: string;
   content: string;
@@ -2111,6 +2126,9 @@ const resolveFetch = (url?: string) => {
   return desktopFetch;
 };
 
+const resolveNativeFetch = () =>
+  typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch;
+
 const DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS = 10_000;
 const ENGINE_RELOAD_TIMEOUT_MS = 60_000;
 
@@ -2171,7 +2189,7 @@ async function requestJson<T>(
   // main-process I/O. Cancellable side requests use the native transport through
   // this same authenticated client, just as event streams do.
   const fetchImpl = options.cancellable
-    ? (typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch)
+    ? resolveNativeFetch()
     : resolveFetch(url);
   const response = await fetchWithTimeout(
     fetchImpl,
@@ -2185,6 +2203,10 @@ async function requestJson<T>(
     options.timeoutMs ?? DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS,
   );
 
+  return readJsonResponse<T>(response);
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let json: any = null;
   try { json = text ? JSON.parse(text) : null; }
@@ -2243,7 +2265,7 @@ async function requestAgentContextDiagnosticsJson(
 async function requestMultipartRaw(
   baseUrl: string,
   path: string,
-  options: { method?: string; token?: string; hostToken?: string; body?: FormData; timeoutMs?: number } = {},
+  options: { method?: string; token?: string; hostToken?: string; body?: FormData | Blob; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; status: number; text: string }>{
   const url = `${baseUrl}${path}`;
   const fetchImpl = resolveFetch(url);
@@ -2331,6 +2353,10 @@ export type NativeActionProposalView = {
   state: "pending" | "running" | "succeeded" | "partial" | "failed" | "unknown" | "cancelled" | "expired";
   steps: Array<{ name: string; status: "succeeded" | "failed" | "unknown" | "skipped"; error?: string; result?: Record<string, unknown> }>;
 };
+
+export type { MotionReferenceJob } from "@jugglework/types/motion-reference";
+
+const motionReferencePath = (id: string) => `/motion-reference/${encodeURIComponent(id)}`;
 
 export function createJuggleWorkServerClient(options: { baseUrl: string; token?: string; hostToken?: string }) {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -2724,7 +2750,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       requestJson<{ ok: true }>(baseUrl, "/automation-sync/fail", {
         token, hostToken, method: "POST", body: input, timeoutMs: timeouts.config,
       }),
-    createLocalWorkspace: (payload: { folderPath: string; name: string; preset: string }) =>
+    createLocalWorkspace: (payload: import("./local-workspace-create").LocalWorkspaceCreateInput) =>
       requestJson<WorkspaceList>(baseUrl, "/workspaces/local", {
         token,
         hostToken,
@@ -2732,6 +2758,12 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: payload,
         timeoutMs: timeouts.activateWorkspace,
       }),
+    createMotionChatWorkspace: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
+      requestJson<{ activeId: string; workspaces: WorkspaceInfo[]; persisted: boolean }>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
+          token, hostToken, method: "POST", body: payload, timeoutMs: 120_000,
+        },
+      ),
     createRemoteWorkspace: (payload: {
       baseUrl: string;
       juggleworkHostUrl?: string | null;
@@ -3538,6 +3570,56 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         { token, hostToken, timeoutMs: timeouts.binary },
       ),
 
+    motionReferenceCreate: async (input: { url: string } | File, signal?: AbortSignal) => {
+      if ("url" in input) {
+        return requestJson<{ id: string }>(baseUrl, "/motion-reference", {
+          token, hostToken, method: "POST", body: input, signal, cancellable: true,
+        });
+      }
+      // Send the file directly. The desktop IPC fetch only serializes text and multipart bodies.
+      const response = await fetchWithTimeout(resolveNativeFetch(), `${baseUrl}/motion-reference`, {
+        method: "POST", headers: buildAuthHeaders(token, hostToken, { "Content-Type": "application/octet-stream" }),
+        body: input, signal,
+      }, 90_000);
+      return readJsonResponse<{ id: string }>(response);
+    },
+    motionReferenceList: (signal?: AbortSignal) =>
+      requestJson<{ jobs: MotionReferenceJob[] }>(baseUrl, "/motion-reference", { token, hostToken, signal, cancellable: true }),
+    motionReferenceGet: (id: string, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true }),
+    motionReferenceCancel: (id: string, signal?: AbortSignal) =>
+      requestJson<unknown>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true, method: "DELETE" }),
+    motionReferenceSaveCuts: (id: string, body: { revision: number; cuts: number[] }, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, `${motionReferencePath(id)}/cuts`, {
+        token, hostToken, signal, cancellable: true, method: "POST", body,
+      }),
+    motionReferenceMedia: async (id: string, name: string, signal?: AbortSignal) => {
+      if (!name || name === "." || name === ".." || /[/\\]/.test(name)) throw new Error("无效的参考媒体名称。");
+      const response = await fetchWithTimeout(resolveNativeFetch(),
+        `${baseUrl}${motionReferencePath(id)}/media?name=${encodeURIComponent(name)}`, {
+          headers: buildAuthHeaders(token, hostToken), signal,
+        }, timeouts.binary);
+      if (!response.ok) await readJsonResponse<never>(response);
+      return response.blob();
+    },
+    motionAssets: (id: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets`, {token,hostToken}),
+    motionBlob: async (id:string, path:string) => {
+      const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}`, {token,hostToken,timeoutMs:60000});
+      return new Blob([response.data], {type:response.contentType || 'application/octet-stream'});
+    },
+    motionImport: async (id:string, file:File):Promise<string> => {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      if (file.size > 64*1024*1024) throw Error('单个素材不能超过 64 MiB');
+      const result = await requestMultipartRaw(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?ext=${encodeURIComponent(ext)}`, {token,hostToken,body:file,timeoutMs:90000});
+      if (!result.ok) throw Error('导入失败，请检查素材格式与工程权限');
+      return JSON.parse(result.text).path;
+    },
+    motionProject: (id: string, command?: MotionCommand) => requestJson<unknown>(baseUrl,
+      `/workspace/${encodeURIComponent(id)}/motion${command ? '/edit' : ''}`,
+      { token, hostToken, ...(command ? { method: 'POST' as const, body: command } : {}) }),
+    motionExport: (id: string, command?: { action: 'start' | 'cancel'; revision: number; projectId: string }) =>
+      requestJson<{ job: MotionExportJob | null; outputs?: {path:string; revision:number; bytes:number}[] }>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/export`,
+        { token, hostToken, ...(command ? {method: 'POST' as const, body: command} : {}) }),
     readWorkspaceFile: (workspaceId: string, path: string) =>
       requestJson<JuggleWorkWorkspaceFileContent>(
         baseUrl,

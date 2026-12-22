@@ -55,6 +55,9 @@ export function buildWorkspaceInfos(
       preset: workspace.preset?.trim() || (workspaceType === "remote" ? "remote" : "starter"),
       workspaceType,
       hidden: workspace.hidden,
+      ...(workspaceType === "local" && !workspace.hidden && !workspace.fileAssistantManaged &&
+          workspace.projectType === "motion" && typeof workspace.motionProjectId === "string" && workspace.motionProjectId.trim()
+        ? { projectType: "motion" as const, motionProjectId: workspace.motionProjectId } : {}),
       ...(workspaceType === "local" && !workspace.hidden && workspace.projectType === "game" && workspace.gameProjectId?.trim()
         ? { projectType: "game" as const, gameProjectId: workspace.gameProjectId } : {}),
       fileAssistantManaged: workspace.fileAssistantManaged,

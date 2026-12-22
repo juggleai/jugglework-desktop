@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -860,6 +860,89 @@ test("clearDesktopBootstrapConfig removes bootstrap files without deleting works
     assert.equal(config.baseUrl, "https://default.example.com");
     assert.equal(config.requireSignin, false);
     assert.equal(config.fromFile, false);
+  });
+});
+
+const scene = { id: "one", title: "开场", frames: 86400 };
+const motion = { id: "disk", revision: 1, fps: 24, scenes: [scene] };
+
+test("server motion registration survives restart and reopening the folder", async () => {
+  await withIsolatedBootstrapStore(async ({ store, createStore, root }) => {
+    const folderPath = path.join(root, "project");
+    await writeBootstrapConfig(path.join(folderPath, "motion.json"), motion);
+    await store.createWorkspace({ folderPath, workspaceId: "ws", projectType: "motion", motionProjectId: "server" });
+    const reopened = createStore();
+    for (const state of [await reopened.readWorkspaceState(), await reopened.createWorkspace({ folderPath })]) {
+      assert.equal(state.selectedId, "ws");
+      assert.equal(state.workspaces.length, 1);
+      assert.equal(state.workspaces[0].projectType, "motion");
+      assert.equal(state.workspaces[0].motionProjectId, "server");
+    }
+  });
+});
+
+test("background Motion registration preserves the current desktop workspace", async () => {
+  await withIsolatedBootstrapStore(async ({ store, createStore, root }) => {
+    const before = await store.createWorkspace({ folderPath: path.join(root, "current") });
+    const folderPath = path.join(root, "parent", "motion-generated");
+    await writeBootstrapConfig(path.join(folderPath, "motion.json"), motion);
+    const registered = await store.createWorkspace({ folderPath, workspaceId: "ws_motion", projectType: "motion", motionProjectId: "disk", registerOnly: true });
+    for (const state of [registered, await createStore().readWorkspaceState()]) {
+      assert.equal(state.selectedId, before.selectedId);
+      assert.equal(state.activeId, before.activeId);
+      assert.equal(state.watchedId, before.watchedId);
+      assert.equal(state.workspaces.find(w => w.id === "ws_motion")?.motionProjectId, "disk");
+    }
+  });
+});
+
+test("only the selected folder is classified; game and remote registrations stay isolated", async () => {
+  await withIsolatedBootstrapStore(async ({ store, createStore, root }) => {
+    const other = path.join(root, "other");
+    await store.createWorkspace({ folderPath: other });
+    await writeBootstrapConfig(path.join(other, "motion.json"), motion);
+    const folderPath = path.join(root, "selected");
+    await mkdir(folderPath);
+    await writeFile(path.join(folderPath, "motion.json"), JSON.stringify(motion).padEnd(1024 * 1024 - 4));
+    await store.createWorkspace({ folderPath, workspaceId: "ws" });
+    const { workspaces } = await createStore().readWorkspaceState();
+    assert.equal(workspaces[0].projectType, undefined);
+    assert.equal(workspaces[1].motionProjectId, "disk");
+    await store.syncGameWorkspaces([{ ...workspaces[1], projectType: "game", gameProjectId: "card" }]);
+    const fields = { projectType: "motion", motionProjectId: "wrong" };
+    const game = (await store.createWorkspace({ folderPath, ...fields })).workspaces.find(w => w.id === "ws");
+    assert.equal(game.gameProjectId, "card");
+    assert.equal(game.motionProjectId, undefined);
+    const remote = await store.createRemoteWorkspace({ remoteType: "opencode", baseUrl: "https://example.org", directory: folderPath, ...fields });
+    const entry = remote.workspaces.find(w => w.workspaceType === "remote");
+    assert.equal(entry.projectType, undefined);
+    await assert.rejects(store.createWorkspace({ folderPath, workspaceId: entry.id, ...fields }), /remote workspace/);
+  });
+});
+
+test("invalid, oversized and linked motion manifests leave the folder ordinary", async () => {
+  await withIsolatedBootstrapStore(async ({ store, root }) => {
+    const folderPath = path.join(root, "bad");
+    await mkdir(folderPath);
+    const file = path.join(folderPath, "motion.json");
+    const check = async () => assert.equal((await store.createWorkspace({ folderPath })).workspaces[0].projectType, undefined);
+    for (const patch of [{ id: " " }, { revision: 0 }, { revision: 1.5 }, { fps: 121 }, { fps: 24.5 },
+      { scenes: [] }, { scenes: [scene, scene] }, { scenes: Array.from({ length: 1001 }, (_, i) => ({ ...scene, id: String(i) })) },
+      ...[{ id: "" }, { title: " " }, { frames: 0 }, { frames: 86401 }, { frames: 1.5 }].map(s => ({ scenes: [{ ...scene, ...s }] }))]) {
+      await writeFile(file, JSON.stringify({ ...motion, ...patch }));
+      await check();
+    }
+    await writeFile(file, "{");
+    await check();
+    await writeFile(file, JSON.stringify(motion).padEnd(1024 * 1024));
+    await check();
+    const outside = path.join(root, "outside");
+    await writeFile(outside, JSON.stringify(motion));
+    for (const makeLink of [link, symlink]) {
+      await rm(file);
+      await makeLink(outside, file);
+      await check();
+    }
   });
 });
 

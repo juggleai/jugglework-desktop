@@ -85,6 +85,11 @@
       "development": "./src/media-generation.ts",
       "default": "./dist/media-generation.js"
     },
+    "./motion-reference": {
+      "types": "./src/motion-reference.ts",
+      "development": "./src/motion-reference.ts",
+      "default": "./dist/motion-reference.js"
+    },
     "./provider-credentials": {
       "types": "./src/provider-credentials.ts",
       "development": "./src/provider-credentials.ts",
