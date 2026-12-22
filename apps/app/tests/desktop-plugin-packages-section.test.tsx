@@ -3,6 +3,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 
 import { setLocale } from "../src/i18n";
+import { SessionDesktopConfigProvider } from "../src/react-app/domains/cloud/desktop-config-provider";
 import { DesktopPluginPackageNotice, useDesktopPluginPackages } from "../src/react-app/domains/settings/pages/desktop-plugin-packages-section";
 import { useDesktopPluginAvailability } from "../src/react-app/shell/desktop-plugin-catalog";
 
@@ -23,11 +24,19 @@ function AvailabilityProbe() {
   return <output data-reviews={plugins.allows("reviews")} data-toon={plugins.allows("toon-factory")} data-game={plugins.allows("jugglegame")} />;
 }
 
-async function renderSection(bridge: unknown, managementDisabled = false, probe = false) {
+function VideoWorkshopProbe() {
+  const plugins = useDesktopPluginAvailability();
+  return <output data-video-workshop={plugins.allows("jugglemotion")} />;
+}
+
+async function renderSection(bridge: unknown, managementDisabled = false, probe: boolean | "video" = false) {
   setLocale("en");
   Object.defineProperty(globalThis, "window", { configurable: true, value: { __JUGGLEWORK_ELECTRON__: bridge } });
   await act(async () => {
-    view = TestRenderer.create(<><PackageActionsProbe managementDisabled={managementDisabled} />{probe ? <AvailabilityProbe /> : null}</>);
+    view = TestRenderer.create(<SessionDesktopConfigProvider config={{}}>
+      <PackageActionsProbe managementDisabled={managementDisabled} />
+      {probe === "video" ? <VideoWorkshopProbe /> : probe ? <AvailabilityProbe /> : null}
+    </SessionDesktopConfigProvider>);
   });
   return view!;
 }
@@ -106,6 +115,26 @@ test("packaged entrypoints also require an installed package without the dev pre
   expect(button("Add")).toBeDefined();
   await act(async () => button("Add")!.props.onClick());
   expect(view!.root.findByType("output").props).toEqual({ "data-reviews": true, "data-toon": false, "data-game": false });
+});
+
+test("Video Workshop accepts offline main-process verification and can be removed offline", async () => {
+  let verifiedInstalled = true;
+  const bridge = {
+    desktopPluginCatalog: mock(async () => {
+      if (!verifiedInstalled) throw new Error("Offline");
+      return { configured: false, entries: [
+        { id: "jugglemotion", name: "JuggleMotion", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled },
+      ] };
+    }),
+    desktopPluginInstall: mock(async () => {}),
+    desktopPluginUninstall: mock(async () => { verifiedInstalled = false; }),
+  };
+  await renderSection(bridge, false, "video");
+  expect(view!.root.findByType("output").props["data-video-workshop"]).toBe(true);
+  await act(async () => button("Remove")!.props.onClick());
+  expect(bridge.desktopPluginUninstall).toHaveBeenCalledWith("jugglemotion");
+  expect(view!.root.findByType("output").props["data-video-workshop"]).toBe(false);
+  expect(button("Remove")).toBeUndefined();
 });
 
 test("a failed development catalog read keeps entrypoints hidden and can be retried from the catalog", async () => {

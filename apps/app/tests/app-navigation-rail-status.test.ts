@@ -197,7 +197,7 @@ describe("navigation rail visual proportions", () => {
     expect(source).not.toContain('active && "border-dls-border bg-background text-dls-text shadow-sm"');
   });
 
-  test("视频工作坊按选中状态切换专用胶片图标", () => {
+  test("视频工坊按选中状态切换专用胶片图标", () => {
     expect(railSource).toContain('<JuggleMotionRailIcon active={motionActive} />');
   });
 

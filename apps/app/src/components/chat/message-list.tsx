@@ -657,8 +657,8 @@ function CopyMessageButton({ messages }: CopyMessageButtonProps) {
 
   return (
     <>
-    {handoff && <MessageAction tooltip="将选中文案交给视频工作坊">
-      <Button variant="ghost" size="icon-xs" aria-label="将选中文案交给视频工作坊"
+    {handoff && <MessageAction tooltip="将选中文案交给视频工坊">
+      <Button variant="ghost" size="icon-xs" aria-label="将选中文案交给视频工坊"
         onMouseDown={event => event.preventDefault()}
         onClick={() => {
           const selection = window.getSelection()

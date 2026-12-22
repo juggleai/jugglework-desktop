@@ -2,10 +2,10 @@
 
 type RailIconProps = { active: boolean };
 
-/** 视频工作坊：两态共用同一胶片轮廓和细节，仅切换填充与反色。 */
-export function JuggleMotionRailIcon({ active }: RailIconProps) {
+/** 视频工坊：两态共用同一胶片轮廓和细节，仅切换填充与反色。 */
+export function JuggleMotionRailIcon({ active, className }: RailIconProps & { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" data-jugglemotion-rail-icon={active ? "filled" : "outline"}>
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" className={className} data-jugglemotion-rail-icon={active ? "filled" : "outline"}>
       <rect x="3.8" y="3.8" width="16.4" height="16.4" rx="1.7" stroke="currentColor" strokeWidth="1.65" fill={active ? "currentColor" : "none"} />
       <path fill={active ? "var(--dls-active)" : "currentColor"} d="M5.5 6h2v2h-2zm0 5h2v2h-2zm0 5h2v2h-2zm11-10h2v2h-2zm0 5h2v2h-2zm0 5h2v2h-2zM10.5 8.5l5 3.5-5 3.5z" />
     </svg>

@@ -213,6 +213,7 @@ describe("Electron managed runtime", () => {
     let stopFailure = null;
     let stopChecks = 0;
     let activeSessionRuns = false;
+    let videoWorkshopInstalled = false;
 
     try {
       await mkdir(sidecarDir, { recursive: true });
@@ -256,6 +257,7 @@ describe("Electron managed runtime", () => {
         desktopRoot,
         listLocalWorkspacePaths: async () => [workspacePath],
         readDenBaseUrl: () => null,
+        videoWorkshopAvailable: async () => videoWorkshopInstalled,
         beforeStop: async () => {
           stopChecks++;
           if (stopFailure) throw stopFailure;
@@ -306,6 +308,11 @@ describe("Electron managed runtime", () => {
       const fileRuntime = await manager.ensureFileRuntime();
       assert.equal(fileRuntime.running, true);
       const firstServer = embeddedStartOptions;
+      assert.equal(await firstServer.videoWorkshopAvailable(), false);
+      videoWorkshopInstalled = true;
+      assert.equal(await firstServer.videoWorkshopAvailable(), true);
+      videoWorkshopInstalled = false;
+      assert.equal(await firstServer.videoWorkshopAvailable(), false);
       const engine = await manager.engineStart(workspacePath, { workspacePaths: [workspacePath] });
       assert.equal(embeddedStartOptions, firstServer);
       assert.equal(engine.runtime, "direct");

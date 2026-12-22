@@ -6,6 +6,7 @@ import { usePanelRef } from "react-resizable-panels";
 import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Film, Folders, Globe, Mic2, PanelLeftIcon, Pencil, Play, Settings2, Terminal, TextSearch, Trash2, X, Zap } from "lucide-react";
 import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
 import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
+import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -416,7 +417,8 @@ export function SessionPage(props: SessionPageProps) {
   useEffect(() => { setExpandedGame(undefined); }, [gameKey, surfaceVisible]);
   const gameOpen = surfaceVisible && !!gameKey && expandedGame === gameKey;
   const toggleGame = () => setExpandedGame(gameOpen ? undefined : gameKey || undefined);
-  const motionId = !props.embedded && isLocalWorkspace && isElectronRuntime()
+  const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion");
+  const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
     ? sessionMotionProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
     : undefined;
@@ -1449,7 +1451,7 @@ export function SessionPage(props: SessionPageProps) {
           </Tooltip>
         ) : null}
         {motionKey && (
-          <Button variant="ghost" size="icon-sm" aria-label="JuggleMotion 视频编辑器" title="JuggleMotion 视频编辑器" aria-pressed={motionOpen}
+          <Button variant="ghost" size="icon-sm" aria-label={t("jugglemotion.editor")} title={t("jugglemotion.editor")} aria-pressed={motionOpen}
             className={cn("rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
               motionOpen && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
             onClick={() => toggleCurrentSidePanel("motion")}><Film size={17} aria-hidden /></Button>

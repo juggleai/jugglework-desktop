@@ -52,12 +52,12 @@ test("RailButton 保留可访问名称，悬停预览和点击不会要求云文
   await act(async () => renderer.unmount());
 });
 
-test("视频工作坊两态图形一致，继承侧栏颜色并在选中时反色", async () => {
+test("视频工坊两态图形一致，继承侧栏颜色并在选中时反色", async () => {
   let renderer!: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(<>
-      <RailButton label="视频工作坊"><JuggleMotionRailIcon active={false} /></RailButton>
-      <RailButton label="视频工作坊" active><JuggleMotionRailIcon active /></RailButton>
+      <RailButton label="视频工坊"><JuggleMotionRailIcon active={false} /></RailButton>
+      <RailButton label="视频工坊" active><JuggleMotionRailIcon active /></RailButton>
     </>);
   });
   const [outline, filled] = renderer.root.findAllByType("button");

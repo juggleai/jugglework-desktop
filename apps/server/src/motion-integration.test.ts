@@ -28,7 +28,8 @@ async function json<T>(url: string, body?: object, status = 200): Promise<T> {
 }
 
 async function withMotion(run: (endpoint: string, folderPath: string) => Promise<void>,
-  mediaTools?: EmbeddedServerOptions["referenceMediaTools"]) {
+  mediaTools?: EmbeddedServerOptions["referenceMediaTools"],
+  videoWorkshopAvailable?: EmbeddedServerOptions["videoWorkshopAvailable"]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "motion-integration-"));
   const env = { HOME: process.env.HOME, JUGGLEWORK_RUNTIME_DB: process.env.JUGGLEWORK_RUNTIME_DB };
   process.env.HOME = root;
@@ -41,6 +42,7 @@ async function withMotion(run: (endpoint: string, folderPath: string) => Promise
       host: "127.0.0.1", port: 0, token: "server-token", hostToken: "host-token",
       configPath: join(root, "server.json"), workspaces: [], manageOpencode: false,
       referenceMediaTools: mediaTools,
+      videoWorkshopAvailable,
     });
     const { activeId } = await json<{ activeId: string }>(`${server.url}/workspaces/local`, {
       folderPath, motionTemplate: "开场",
@@ -59,6 +61,33 @@ async function withMotion(run: (endpoint: string, folderPath: string) => Promise
 }
 
 const version = (project: MotionProject) => ({ projectId: project.id, revision: project.revision });
+
+test.serial("Video Workshop rechecks installation and preserves the project when removed", async () => {
+  let installed = true;
+  let verifyError = false;
+  await withMotion(async (endpoint, folderPath) => {
+    const project = await json<MotionProject>(endpoint);
+    const reference = new URL("/motion-reference", endpoint).href;
+    const create = new URL("/workspaces/local", endpoint).href;
+    const child = join(folderPath, "new-motion");
+    await mkdir(child);
+    installed = false;
+    for (const url of [endpoint, `${endpoint}/export`, reference]) {
+      expect(await json(url, undefined, 403)).toMatchObject({ code: "video_workshop_unavailable" });
+    }
+    expect(await json(create, { folderPath: child, motionTemplate: "Opening" }, 403)).toMatchObject({ code: "video_workshop_unavailable" });
+    expect(await readdir(child)).toEqual([]);
+    expect(await readdir(folderPath)).toContain("motion.json");
+    installed = true;
+    verifyError = true;
+    await json(endpoint, undefined, 403);
+    verifyError = false;
+    expect(await json<MotionProject>(endpoint)).toEqual(project);
+  }, undefined, async () => {
+    if (verifyError) throw new Error("Invalid plugin installation");
+    return installed;
+  });
+}, 15000);
 
 for (const mode of ["unverified", "missing binary"] as const) {
   test.serial(`Motion export fails closed with ${mode} packaged tools`, () => {

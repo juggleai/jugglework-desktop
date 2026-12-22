@@ -131,7 +131,7 @@ test("restricted host keeps @ text without querying or accepting file and agent 
   expect(props.onInsertMention).not.toHaveBeenCalled();
 });
 const row = (name: string) => rows().find((item) => item.findAllByType("span").some((span) => span.children.includes(name)))!;
-const motionRow = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find((item) => item.findAllByType("span").some((span) => span.children.includes("JuggleMotion")));
+const motionRow = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find((item) => item.findAllByType("span").some((span) => span.children.includes(t("navigation.jugglemotion"))));
 const motionChipClear = () => renderer.root.findAllByProps({ "aria-label": t("composer.motion_chat_clear") })[0];
 const sendButton = () => renderer.root.findByProps({ title: t("composer.run_task") });
 
@@ -149,12 +149,14 @@ test("Motion is an opt-in plugin with a clearable selection and no dialog", asyn
   const section = renderer.root.findAllByType("section").find((node) => node.findAllByType("div").some((div) => div.children.includes(t("composer.plus_menu_section_plugins"))));
   expect(section?.findAllByProps({ role: "menuitemcheckbox" })).toContain(entry);
   expect(entry.props["aria-checked"]).toBe(false);
+  expect(entry.findByProps({ "data-jugglemotion-rail-icon": "outline" }).props.className).toBe("size-[18px]");
   await act(async () => entry.props.onClick());
   expect(renderer.root.findAllByProps({ role: "menu" })).toHaveLength(0);
   expect(renderer.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
   expect(props.onDraftChange).not.toHaveBeenCalled();
   await act(async () => { renderer.root.findByProps({ "aria-haspopup": "menu" }).props.onClick(); });
   expect(motionRow()?.props["aria-checked"]).toBe(true);
+  expect(motionRow()?.findByProps({ "data-jugglemotion-rail-icon": "filled" })).toBeDefined();
   await key("Escape");
   await act(async () => motionChipClear().props.onClick());
   expect(motionChipClear()).toBeUndefined();

@@ -665,7 +665,7 @@ export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.r
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -1217,6 +1217,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       // TIPS: 安装包路径不落入 ASAR，且不允许环境变量将桌面 SDK 切到外部 App。
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
       referenceMediaTools,
+      videoWorkshopAvailable,
       host,
       port: portSelection.port,
       corsOrigins: ["*"],

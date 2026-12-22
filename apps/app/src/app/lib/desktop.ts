@@ -68,7 +68,14 @@ export type BrowserProxyState = {
 
 export type DesktopPluginCatalog = {
   configured: boolean;
-  entries: { id: string; name: string; version: string; installedVersion: string | null }[];
+  entries: {
+    id: string;
+    name: string;
+    version: string;
+    installedVersion: string | null;
+    /** Local package verification by Electron main, including for offline entries. */
+    verifiedInstalled?: boolean;
+  }[];
 };
 
 export type CodeReviewWorkbenchBounds = { x: number; y: number; width: number; height: number };
@@ -83,6 +90,7 @@ declare global {
     __JUGGLEWORK_ELECTRON__?: {
       desktopPluginDevelopment?: true;
       desktopPluginCatalog?: () => Promise<DesktopPluginCatalog>;
+      videoWorkshopStatus?: () => Promise<{ verifiedInstalled: boolean; installedVersion: string | null }>;
       ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
       ollamaInstall?: () => Promise<"installed" | "external">;
       desktopPluginInstall?: (id: string, version: string) => Promise<void>;

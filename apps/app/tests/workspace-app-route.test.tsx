@@ -56,6 +56,7 @@ mock.module("../src/react-app/domains/settings/cloud/cloud-session-provider", ()
 }));
 mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({
   useDesktopConfig: () => ({ loading: false, config: {} }),
+  useDesktopRestriction: () => false,
 }));
 mock.module("../src/react-app/shell/app-navigation-rail", () => ({
   APP_NAVIGATION_RAIL_WIDTH: 48,
@@ -81,15 +82,17 @@ for (const [id, path, surface] of [
   ["code-review", "reviews/review-1", { "data-testid": "workspace-reviews-surface" }],
   ["toon-factory", "toon-factory", { "data-toon-factory-workspace-id": "workspace-1" }],
   ["jugglegame", "jugglegame", { "data-game-workspace-id": "workspace-1" }],
+  ["jugglemotion", "jugglemotion", { "data-testid": "jugglemotion-surface" }],
 ] as const) {
   test(`packaged ${id} deep link waits for the catalog and closes after uninstall`, async () => {
     const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
     let installedVersion: string | null = "1.0.0";
+    let verifiedInstalled = id === "jugglemotion";
     const initialRead = Promise.withResolvers<void>();
     const bridge = {
       desktopPluginCatalog: async () => {
         await initialRead.promise;
-        return { configured: true, entries: [{ id, name: id, version: "2.0.0", installedVersion }] };
+        return { configured: true, entries: [{ id, name: id, version: "2.0.0", installedVersion, verifiedInstalled }] };
       },
     };
     Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { __JUGGLEWORK_ELECTRON__: bridge }) });
@@ -117,7 +120,9 @@ for (const [id, path, surface] of [
         expect(renderer.root.findAllByProps({ "data-testid": "downloaded-review-workbench" })).toHaveLength(1);
         expect(renderer.root.findByProps({ role: "alert" }).props.children).toContain("does not support the downloaded Code Review");
       }
-      installedVersion = null;
+      // A leftover version record is not proof for Video Workshop.
+      if (id === "jugglemotion") verifiedInstalled = false;
+      else installedVersion = null;
       await act(async () => { await refresh!(); });
       expect(pathname).toBe("/workspace/workspace-1/session/session-1");
       expect(renderer.root.findAllByProps(surface)).toHaveLength(0);
@@ -133,7 +138,8 @@ for (const [id, path, surface] of [
   });
 }
 
-test("视频工作坊挂载到可见区域，主页按钮返回原会话而非最近会话", async () => {
+test("视频工坊挂载到可见区域，主页按钮返回原会话而非最近会话", async () => {
+  const restoreWindow = installCatalogFixture();
   let navigate!: ReturnType<typeof useNavigate>;
   let path = "";
   function Navigation() {
@@ -159,7 +165,10 @@ test("视频工作坊挂载到可见区域，主页按钮返回原会话而非�
     expect(path).toBe(original);
     expect(renderer.root.findAllByProps({ "data-testid": "jugglemotion-surface" })).toHaveLength(0);
     expect(renderer.root.findByProps({ "data-surface-visible": true }).props["data-session-instance"]).toBe(instance);
-  } finally { await act(async () => renderer.unmount()); }
+  } finally {
+    await act(async () => renderer.unmount());
+    restoreWindow();
+  }
 });
 
 test("retains the session and draft while only the list is revealed over every dedicated app", async () => {
@@ -235,7 +244,7 @@ function installCatalogFixture() {
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
     __JUGGLEWORK_ELECTRON__: { desktopPluginCatalog: async () => ({ configured: true,
-      entries: ["code-review", "toon-factory", "jugglegame"].map(id => ({ id, name: id, version: "1.0.0", installedVersion: "1.0.0" })),
+      entries: ["code-review", "toon-factory", "jugglegame", "jugglemotion"].map(id => ({ id, name: id, version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: id === "jugglemotion" })),
     }) },
   }) });
   return () => original ? Object.defineProperty(globalThis, "window", original) : Reflect.deleteProperty(globalThis, "window");

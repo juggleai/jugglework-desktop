@@ -184,6 +184,7 @@ interface RegisterWorkspaceRoutesOptions {
   /** 后台预热该工作区在引擎中的目录实例；不得抛错、不得阻塞响应。 */
   warmWorkspaceEngine?: (workspace: WorkspaceInfo) => void;
   prepareWorkspaceRemoval?: (workspace: WorkspaceInfo) => Promise<void>;
+  requireVideoWorkshop?: () => Promise<void>;
   motionChat?: {
     jobs: ReferenceJobs;
     verifySession: (workspace: WorkspaceInfo, sessionId: string, signal: AbortSignal) => Promise<void>;
@@ -466,6 +467,9 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
   addRoute(routes, "POST", "/workspaces/local", "host", async (ctx) => {
     ensureWritable(config);
     const body = await readJsonBody(ctx.request);
+    if (body.motionTemplate !== undefined || body.motionReference !== undefined || body.motionImport !== undefined || body.motionProjectId !== undefined) {
+      await options.requireVideoWorkshop?.();
+    }
     if (body.motionReference === undefined) return createLocalWorkspace(ctx, body);
     const owner = referenceOwner(ctx);
     const reference = body.motionReference as { id?: unknown; revision?: unknown } | null;

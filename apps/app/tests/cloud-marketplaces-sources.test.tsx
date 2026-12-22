@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
-import { t } from "../src/i18n";
+import { currentLocale, setLocale, t } from "../src/i18n";
 import { writeDenSettings } from "../src/app/lib/den";
 import { JUGGLEWORK_EXTENSION_CATALOG } from "../src/app/constants";
 import { CloudSessionProvider, useCloudSession } from "../src/react-app/domains/settings/cloud/cloud-session-provider";
@@ -217,6 +217,34 @@ test("downloadable desktop plugins share the Computer Use cards and detail workf
   expect(uninstall).toHaveBeenCalledWith("code-review");
   expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
   expect(actions(t("marketplace.install_plugin"))).toHaveLength(1);
+});
+
+test("Video Workshop uses the packaged catalog to install and remove under its Chinese name", async () => {
+  const entry = { id: "jugglemotion", name: "JuggleMotion", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: false };
+  const install = mock(async () => { entry.verifiedInstalled = true; });
+  const uninstall = mock(async () => { entry.verifiedInstalled = false; entry.installedVersion = null; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...entry }] }),
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
+  } });
+  const originalLocale = currentLocale();
+  try {
+    setLocale("zh");
+    await render({ desktopPluginManagementDisabled: false, builtInEntries: [] });
+    const card = () => renderer!.root.findByType(ExtensionCard);
+    const action = (label: string) => renderer!.root.findAllByType("button").find(button => button.props["aria-label"] === label || button.children.includes(label))!;
+    expect(card().props.name).toBe("视频工坊");
+    expect(card().props.connected).toBe(false);
+    await act(async () => action(t("marketplace.install_plugin")).props.onClick());
+    expect(install).toHaveBeenCalledWith("jugglemotion", "1.0.0");
+    expect(card().props.connected).toBe(true);
+    await act(async () => card().props.onClick());
+    await act(async () => action(t("marketplace.uninstall_plugin")).props.onClick());
+    expect(uninstall).toHaveBeenCalledWith("jugglemotion");
+    expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
+  } finally {
+    await act(async () => setLocale(originalLocale));
+  }
 });
 
 const header = () => renderer!.root.findByType(CatalogHeader);

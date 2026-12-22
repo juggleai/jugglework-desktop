@@ -19,6 +19,8 @@ async function launch() {
         import { useState } from 'react';
         import { createRoot } from 'react-dom/client';
         import { MotionWorkshopPage } from './react-app/shell/motion-workshop-page';
+        import { setLocale } from './i18n';
+        setLocale('zh');
         import { WorkspaceMotionPanel } from './react-app/domains/session/chat/session-motion-panel';
         import { releaseTemplate } from './react-app/domains/session/chat/motion-project';
         const root = createRoot(document.querySelector('main'));
@@ -79,7 +81,7 @@ async function inspect(title, frame, message, action) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
   if (action === 'open') {
-    await until(() => $('h1')?.innerText === '视频工作坊' && $('li [title="隔离工程"]'));
+    await until(() => $('h1')?.innerText === '视频工坊' && $('li [title="隔离工程"]'));
     $('li [title="隔离工程"]').closest('button').click();
     await until(() => $(seek));
     window.originalPanel = $(panel);

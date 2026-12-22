@@ -7,7 +7,8 @@ import { useVoiceService } from "./use-voice-service";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@opencode-ai/sdk/v2/client";
 import type { UIMessage } from "ai";
-import { AppWindowMac, ArrowUp, Check, FileCog, FileText, Film, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
+import { AppWindowMac, ArrowUp, Check, FileCog, FileText, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
+import { JuggleMotionRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { GoalIcon } from "@/components/icons/goal-icon";
 import fuzzysort from "fuzzysort";
 import { toast } from "@/components/ui/sonner";
@@ -752,7 +753,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     ...(motionAvailable ? [{
       kind: "motion-chat" as const,
       id: "motion-chat" as const,
-      label: "JuggleMotion",
+      label: t("navigation.jugglemotion"),
       description: t(motionModeConflict ? "composer.motion_chat_mode_conflict" : "composer.motion_chat_description"),
     }] : []),
     ...composerExtensions.map((extension) => ({
@@ -1660,7 +1661,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                         {entry.kind === "sketch" ? <PenLine size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "image-generation" ? <ImagePlus size={18} strokeWidth={1.8} /> : null}
                          {entry.kind === "video-generation" ? <SquarePlay size={18} strokeWidth={1.8} /> : null}
-                         {entry.kind === "motion-chat" ? <Film size={18} strokeWidth={1.8} /> : null}
+                         {entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
                         {entry.kind === "agent" ? plusMenuAgentIcon(entry.name) : null}
                         {entry.kind === "goal" ? <GoalIcon size={18} strokeWidth={1.8} className="shrink-0 text-gray-10" /> : null}
                         {entry.kind === "extension" ? extensionIcon(entry.extension, 18) : null}
@@ -1871,8 +1872,8 @@ export function ReactSessionComposer(props: ComposerProps) {
           {activeMotionSelection ? (
             <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
               <div className="flex h-8 items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11">
-                <Film size={15} strokeWidth={1.8} />
-                <span>JuggleMotion</span>
+                <JuggleMotionRailIcon active={false} className="size-[15px]" />
+                <span title="JuggleMotion">{t("navigation.jugglemotion")}</span>
                 <button
                   type="button"
                   className="-mr-1 inline-flex size-6 items-center justify-center rounded-lg text-gray-9 transition-colors hover:bg-gray-4 hover:text-gray-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-7"

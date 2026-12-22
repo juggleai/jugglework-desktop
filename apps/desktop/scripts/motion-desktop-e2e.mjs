@@ -387,7 +387,7 @@ async function desktop({app,BrowserWindow,dialog,session}) {
   async function workshop(){
     await click('[data-testid="app-rail-more"]','',25000);
     await click('[data-testid="app-navigation-more-jugglemotion"]');
-    await wait('workshop',()=>js(`[...document.querySelectorAll('h1')].some(e=>e.innerText==='视频工作坊'&&e.getClientRects().length)`));
+    await wait('workshop',()=>js(`[...document.querySelectorAll('h1')].some(e=>e.innerText==='视频工坊'&&e.getClientRects().length)`));
   }
   await wait('Seed ready',()=>js(`document.body.innerText.includes('Seed')&&location.hash.includes('workspace')`),30000);
   await workshop();

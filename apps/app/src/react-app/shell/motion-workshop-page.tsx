@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ChevronRight, Film, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { t } from "@/i18n";
 import type { MotionReferenceSelection } from "@/app/lib/local-workspace-create";
 import { MotionReferenceReview, type MotionReferenceClient } from "./motion-reference-review";
 
@@ -32,7 +33,7 @@ export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen, refe
   return <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto text-sm" aria-busy={busy}>
     <div className="mx-auto max-w-4xl space-y-6 px-[clamp(1rem,4%,3rem)] py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">视频工作坊</h1>
+        <h1 className="text-xl font-semibold">{t("navigation.jugglemotion")}</h1>
         <Button disabled={busy} onClick={() => onCreate("")}><Plus size={16} />新建视频</Button>
       </header>
       {error && <p role="alert" className="break-all text-destructive">{error}</p>}

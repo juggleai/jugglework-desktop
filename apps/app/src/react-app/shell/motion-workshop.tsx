@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { MotionHandoff } from "@/components/chat/motion-handoff";
+import { t } from "@/i18n";
 
 type Video = { path: string; title: string; projectId: string };
 type WorkshopProps = {
@@ -21,7 +22,7 @@ export function MotionWorkshop(props: WorkshopProps) {
   return <Dialog open onOpenChange={open => { if (!open && !props.busy) props.onClose(); }}>
     <DialogContent className="max-h-[85vh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>视频工作坊</DialogTitle>
+        <DialogTitle>{t("navigation.jugglemotion")}</DialogTitle>
         <DialogDescription>每行文案生成一个 4 秒镜头，每行最多 96 字。</DialogDescription>
       </DialogHeader>
       <MotionWorkshopBody {...props} />

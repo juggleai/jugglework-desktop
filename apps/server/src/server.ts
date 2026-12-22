@@ -1014,6 +1014,8 @@ export async function startServer(config: ServerConfig, options: {
   /** 显式 Office SDK 本地资源目录；桌面安装包优先使用自身资源。 */
   officeResourceDirectory?: string;
   referenceMediaTools?: ReferenceMediaTools | null;
+  /** Desktop supplies an authoritative local installation check; direct server callers retain existing behavior. */
+  videoWorkshopAvailable?: () => Promise<boolean>;
   interactionResolutions?: InteractionResolutionCoordinator;
   logger?: ServerLogger;
   reviewService?: ReviewReadService;
@@ -1727,6 +1729,12 @@ export async function startServer(config: ServerConfig, options: {
   };
   const imageGenerationRuntime = new ToonflowImageRuntime({ config, env, repository: imageGenerationRepository });
   const referenceMediaTools = options.referenceMediaTools;
+  const requireVideoWorkshop = async () => {
+    const available = options.videoWorkshopAvailable;
+    if (available && !await available().catch(() => false)) {
+      throw new ApiError(403, "video_workshop_unavailable", "请先安装视频工坊插件");
+    }
+  };
   const motionReferenceJobs = isLocalReferenceServer(config)
     ? new ReferenceJobs(join(runtimeStorageDir(config), "motion-reference"), {
       analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
@@ -1777,6 +1785,7 @@ export async function startServer(config: ServerConfig, options: {
     goalStore,
     referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
     motionReferenceJobs,
+    requireVideoWorkshop,
   );
   if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
 
@@ -1918,6 +1927,9 @@ export async function startServer(config: ServerConfig, options: {
               : route.auth === "client"
                 ? await requireClient(request, config, tokens)
                 : undefined;
+        if (/^(?:\/motion-reference(?:\/|$)|\/workspace\/[^/]+\/motion(?:-chat$|\/|$))/.test(url.pathname)) {
+          await requireVideoWorkshop();
+        }
         const response = await route.handler({
           request,
           url,
@@ -3496,6 +3508,7 @@ function createRoutes(
   goals: GoalStore,
   motionExportFfmpeg: string | null | undefined,
   motionReferenceJobs: ReferenceJobs | undefined,
+  requireVideoWorkshop: () => Promise<void>,
 ): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
@@ -3547,6 +3560,7 @@ function createRoutes(
     resolveWorkspaceWithoutBootstrap,
     serializeWorkspace,
     warmWorkspaceEngine: (workspace) => { void workspaceEngineWarmup.warm(config, workspace); },
+    requireVideoWorkshop,
     motionChat: motionReferenceJobs && {
       jobs: motionReferenceJobs,
       verifySession: async (workspace, sessionId, signal) => {

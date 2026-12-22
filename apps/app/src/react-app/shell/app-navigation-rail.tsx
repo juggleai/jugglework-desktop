@@ -4,7 +4,6 @@ import { useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
-  Film,
   ArrowUpRight,
   Check,
   Coins,
@@ -472,10 +471,11 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     else setPinnedNavigationItems(setAppNavigationItemPinned(view, !pinned));
   };
   const juggleGameEnabled = useJuggleGameEnabled();
-  const motionActive = appPath?.view === "jugglemotion" && appPath.workspaceId === workspaceId;
-  const motionPinned = desktopRuntime && pinnedNavigationItems.includes("jugglemotion");
+  const motionEnabled = desktopPlugins.allows("jugglemotion");
+  const motionActive = motionEnabled && appPath?.view === "jugglemotion" && appPath.workspaceId === workspaceId;
+  const motionPinned = motionEnabled && pinnedNavigationItems.includes("jugglemotion");
   const openMotion = () => {
-    if (!workspaceId) return;
+    if (!motionEnabled || !workspaceId) return;
     setNavigationMenuOpen(false);
     navigate(workspaceJuggleMotionRoute(workspaceId));
   };
@@ -935,7 +935,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               </button>
             </div> : null}
             {([
-              { id: "jugglemotion", enabled: desktopRuntime, label: "视频工作坊", icon: <Film />, pinned: motionPinned, open: openMotion },
+              { id: "jugglemotion", enabled: motionEnabled, label: t("navigation.jugglemotion"), icon: <JuggleMotionRailIcon active={false} />, pinned: motionPinned, open: openMotion },
               { id: "jugglegame", enabled: juggleGameEnabled, label: t("navigation.jugglegame"), icon: juggleGameEnabled ? desktopPluginLogo("jugglegame", "size-4") : null, pinned: juggleGamePinned, open: juggleGame },
             ] as const).map(({ id, enabled, label, icon, pinned, open }) => enabled && (
             <div
@@ -1048,7 +1048,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             </RailButton>
             ) : null}
             {motionPinned ? (
-              <RailButton label="视频工作坊" active={motionActive} disabled={!workspaceId}
+              <RailButton label={t("navigation.jugglemotion")} active={motionActive} disabled={!workspaceId}
                 onClick={openMotion} testId="app-rail-pinned-jugglemotion" onPreviewMenuChange={props.onPreviewMenuChange}>
                 <JuggleMotionRailIcon active={motionActive} />
               </RailButton>

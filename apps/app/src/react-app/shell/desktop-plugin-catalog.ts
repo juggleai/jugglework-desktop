@@ -1,12 +1,20 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import type { DesktopPluginCatalog } from "@/app/lib/desktop";
+import { useDesktopRestriction } from "../domains/cloud/desktop-config-provider";
+
+export const VIDEO_WORKSHOP_PLUGIN_ID = "jugglemotion";
 
 const pluginIds = {
   reviews: "code-review",
   "toon-factory": "toon-factory",
   jugglegame: "jugglegame",
+  jugglemotion: VIDEO_WORKSHOP_PLUGIN_ID,
 } as const;
+
+export function isVerifiedVideoWorkshop(entry: DesktopPluginCatalog["entries"][number]) {
+  return entry.id === VIDEO_WORKSHOP_PLUGIN_ID && entry.verifiedInstalled === true;
+}
 
 export type DesktopPluginView = keyof typeof pluginIds;
 
@@ -81,13 +89,16 @@ export function useDesktopPluginAvailability() {
   const bridge = readDesktopPluginBridge();
   const development = bridge?.desktopPluginDevelopment === true;
   const { catalog, status, refresh } = useDesktopPluginCatalog(bridge);
+  const restricted = useDesktopRestriction("allowBuiltInExtensions");
   return {
     development,
     reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
     pending: refresh !== undefined && status === "initial",
     allows: (view: DesktopPluginView) => (
-      status === "ready" && catalog?.configured === true && catalog.entries.some(entry =>
-        entry.id === pluginIds[view] && Boolean(entry.installedVersion))
+      status === "ready" && (view === "jugglemotion"
+        ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
+        : catalog?.configured === true && catalog.entries.some(entry =>
+          entry.id === pluginIds[view] && Boolean(entry.installedVersion)))
     ),
   };
 }

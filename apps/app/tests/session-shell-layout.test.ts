@@ -228,8 +228,9 @@ describe("desktop session shell layout", () => {
     const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
     const rightPadding = Number(header.match(/windows:pr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
-    const motionButton = toolbar.slice(toolbar.indexOf('aria-label="视频预览"'), toolbar.indexOf('{showCloudSignIn'));
-    expect(toolbar.indexOf('aria-label="Find in conversation"')).toBeLessThan(toolbar.indexOf('aria-label="视频预览"'));
+    const motionLabel = 'aria-label={t("jugglemotion.editor")}';
+    const motionButton = toolbar.slice(toolbar.indexOf(motionLabel), toolbar.indexOf('{showCloudSignIn'));
+    expect(toolbar.indexOf('aria-label="Find in conversation"')).toBeLessThan(toolbar.indexOf(motionLabel));
     expect(motionButton).toContain('aria-pressed={motionOpen}');
     expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(8);
     expect(header).toContain("px-4 md:px-6");
