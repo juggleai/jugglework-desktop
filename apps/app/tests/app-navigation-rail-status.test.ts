@@ -193,8 +193,12 @@ describe("navigation rail visual proportions", () => {
     expect(source).toContain('size-9');
     expect(source).toContain('[&>svg]:size-5');
     expect(source).toContain('rounded-xl');
-    expect(source).toContain('active && "bg-dls-active [&>svg]:fill-current"');
+    expect(source).toContain('active && "bg-dls-active"');
     expect(source).not.toContain('active && "border-dls-border bg-background text-dls-text shadow-sm"');
+  });
+
+  test("视频工作坊选中后使用描边图标", () => {
+    expect(railSource).toContain('active={motionActive} activeIconStyle="outline"');
   });
 
   test("uses a theme-token home icon for the local workspace", () => {

@@ -50,3 +50,21 @@ test("RailButton 保留可访问名称，悬停预览和点击不会要求云文
   expect(preview.mock.calls).toEqual([["plugins", true], ["plugins", false]]);
   await act(async () => renderer.unmount());
 });
+
+test("选中的描边图标不填充，并使用随主题变化的前景和背景", async () => {
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(<>
+      <RailButton label="视频工作坊" active activeIconStyle="outline"><svg /></RailButton>
+      <RailButton label="其他应用" active><svg /></RailButton>
+    </>);
+  });
+  const [outline, filled] = renderer.root.findAllByType("button");
+  expect(outline.props["data-active"]).toBe("true");
+  expect(outline.props.className).toContain("bg-dls-active");
+  expect(outline.props.className.split(" ")).toContain("text-dls-text");
+  expect(outline.props.className).toContain("[&>svg]:fill-none");
+  expect(outline.props.className).not.toContain("fill-current");
+  expect(filled.props.className).toContain("[&>svg]:fill-current");
+  await act(async () => renderer.unmount());
+});
