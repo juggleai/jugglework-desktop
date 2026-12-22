@@ -15,6 +15,7 @@ type Dependencies = { analyze: (file: string, dir: string, signal: AbortSignal) 
 type Creation = { revision: number; path: string; projectId?: string; pending?: Promise<unknown> };
 type Entry = {
   owner: string;
+  transient: boolean;
   job: ReferenceJob;
   dir: string | null;
   controller: AbortController;
@@ -23,6 +24,7 @@ type Entry = {
   cleanup?: Promise<void>;
   expires?: ReturnType<typeof setTimeout>;
   creation?: Creation;
+  failure?: ApiError;
 };
 
 export const MAX_REFERENCE_BYTES = 64 * 1024 * 1024;
@@ -122,8 +124,7 @@ function watchAbort(reader: ReadableStreamDefaultReader<Uint8Array>, signal: Abo
   return () => signal.removeEventListener("abort", cancel);
 }
 
-export async function readReferenceJson(request: Request): Promise<Record<string, unknown>> {
-  const limit = 8 * 1024;
+export async function readReferenceJson(request: Request, limit = 8 * 1024): Promise<Record<string, unknown>> {
   if (!request.body || Number(request.headers.get("content-length")) > limit) {
     throw new ApiError(400, "invalid_payload", "Invalid reference JSON payload");
   }
@@ -256,6 +257,36 @@ export class ReferenceJobs {
   }
 
   start(owner: string, openSource: OpenSource, uploadSignal?: AbortSignal): { id: string; ingested: Promise<void> } {
+    const { entry, ingested } = this.startEntry(owner, openSource, uploadSignal, false);
+    return { id: entry.job.id, ingested };
+  }
+
+  /** Host-only one-shot analysis; never publish a draft or keep a preview. */
+  async analyzeOnce(owner: string, openSource: OpenSource, signal: AbortSignal): Promise<ReferenceJob> {
+    signal.throwIfAborted();
+    const { entry } = this.startEntry(owner, openSource, signal, true);
+    const abort = () => this.markCancelled(entry);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      await entry.running;
+      if (entry.job.state !== "review") {
+        throw entry.failure ?? new ApiError(422, "motion_chat_reference_failed", entry.job.error ?? "参考视频处理已取消或超时");
+      }
+      return copy(entry.job);
+    } finally {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(entry.expires);
+      this.markCancelled(entry);
+      try {
+        await this.clean(entry);
+        this.entries.delete(entry.job.id);
+      } catch {
+        this.expire(entry);
+      }
+    }
+  }
+
+  private startEntry(owner: string, openSource: OpenSource, uploadSignal: AbortSignal | undefined, transient: boolean) {
     if (this.stopped) throw new ApiError(503, "motion_reference_unavailable", "参考视频服务已停止");
     const entries = [...this.entries.values()];
     const active = entries.filter(entry => entry.running);
@@ -265,7 +296,7 @@ export class ReferenceJobs {
       throw new ApiError(429, "motion_reference_capacity", "参考视频任务已达上限，请稍后重试或删除旧任务");
     }
     const id = randomUUID();
-    const entry: Entry = { owner, job: { id, state: "ingesting", revision: 1 }, dir: null,
+    const entry: Entry = { owner, transient, job: { id, state: "ingesting", revision: 1 }, dir: null,
       controller: new AbortController(), readers: new Map() };
     this.entries.set(id, entry);
     let finishIngest!: () => void;
@@ -276,7 +307,7 @@ export class ReferenceJobs {
       finishIngest();
       this.expire(entry);
     });
-    return { id, ingested };
+    return { entry, ingested };
   }
 
   private async run(entry: Entry, openSource: OpenSource, uploadSignal: AbortSignal | undefined, finishIngest: () => void) {
@@ -310,9 +341,10 @@ export class ReferenceJobs {
       controller.signal.throwIfAborted();
       this.transition(entry, "review", { totalFrames: result.totalFrames, aspectRatio: result.aspectRatio,
         cuts: [...result.cuts], thumbnails: [...result.thumbnails] });
-      drafts.set(entry.job.id, entry);
+      if (!entry.transient) drafts.set(entry.job.id, entry);
     } catch (error) {
       if (entry.job.state !== "cancelled") {
+        if (entry.transient && !timedOut && error instanceof ApiError) entry.failure = error;
         if (uploadSignal?.aborted && !timedOut) this.transition(entry, "cancelled");
         else this.transition(entry, "failed", { error: timedOut ? "参考视频处理超时" :
           error instanceof ApiError && ["motion_reference_too_large", "motion_reference_invalid_mp4"].includes(error.code) ? error.message :
@@ -332,12 +364,12 @@ export class ReferenceJobs {
 
   private owned(owner: string, id: string) {
     const entry = this.entries.get(id);
-    if (!entry || entry.owner !== owner) throw notFound();
+    if (!entry || entry.transient || entry.owner !== owner) throw notFound();
     return entry;
   }
 
   list(owner: string): ReferenceJob[] {
-    return [...this.entries.values()].filter(entry => entry.owner === owner).reverse().map(entry => copy(entry.job));
+    return [...this.entries.values()].filter(entry => !entry.transient && entry.owner === owner).reverse().map(entry => copy(entry.job));
   }
 
   get(owner: string, id: string): ReferenceJob { return copy(this.owned(owner, id).job); }

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { MediaGenerationRepository } from "../media-generation/repository.js";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -14,7 +14,9 @@ import { seedJuggleWorkWorkspaceConfigIfEmpty } from "../jugglework-workspace-co
 import { visibleWorkspaces, workspaceIdForPath, workspaceIdForRemote } from "../workspaces.js";
 import { detectMotionProject } from "../motion-project.js";
 import { compileReference } from "../motion-reference/compile.js";
-import { createFromReference, referenceOwner, type ReferenceJob } from "../motion-reference/jobs.js";
+import { authorizedMotionPath, canonicalDirectory, openLocalMotionReference, readMotionChat, sameFile } from "../motion-reference/chat.js";
+import { openReferenceUrl } from "../motion-reference/ingest-url.js";
+import { createFromReference, referenceOwner, type ReferenceJob, type ReferenceJobs } from "../motion-reference/jobs.js";
 import { addRoute, type RequestContext, type Route } from "./registry.js";
 
 type JsonResponse = (data: unknown, status?: number) => Response;
@@ -102,9 +104,12 @@ async function readMotionImport(config: ServerConfig, input: unknown) {
   } catch { throw denied; }
 }
 
-async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown, draft?: ReferenceJob) {
+type MotionManifestContent = ReturnType<typeof compileReference>;
+
+async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown,
+  contentOverride?: MotionManifestContent, guard?: () => Promise<void>) {
   const lines = typeof template === "string" ? template.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
-  if (!draft && (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line)))) {
+  if (!contentOverride && (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line)))) {
     throw new ApiError(400, "invalid_payload", "请输入 1 至 100 行有效分镜，每行最多 96 字");
   }
   const conflict = new ApiError(409, "workspace_conflict", "请选择未登记、非链接的空目录");
@@ -119,20 +124,27 @@ async function createMotionManifest(root: string, template: unknown, config: Ser
   if ((await readdir(root)).length) throw conflict;
   const video = motionImport === undefined ? null : await readMotionImport(config, motionImport);
   const verifyRoot = async () => {
+    await guard?.();
     const current = await lstat(root);
     if (!current.isDirectory() || current.dev !== info.dev || current.ino !== info.ino || await realpath(root) !== root) throw conflict;
   };
   const id = randomUUID();
-  const content = draft ? compileReference(draft) : { scenes: lines.map((title, index) => ({
+  const content = contentOverride ?? { scenes: lines.map((title, index) => ({
     id: `scene-${index + 1}`, title, frames: 120, ...(video && index === 0 ? { media: video.asset.path } : {}),
   })) };
   try {
-    if (video || draft) {
+    if (video || contentOverride) {
       await verifyRoot();
       if ((await readdir(root)).length) throw conflict;
     }
     const manifest = await open(join(root, "motion.json"), "wx");
     try {
+      if (guard) {
+        await verifyRoot();
+        const path = join(root, "motion.json");
+        const info = await manifest.stat();
+        if (info.nlink !== 1 || await realpath(path) !== path || !sameFile(info, await lstat(path))) throw conflict;
+      }
       if (video) {
         const assets = join(root, "assets");
         await verifyRoot();
@@ -172,6 +184,10 @@ interface RegisterWorkspaceRoutesOptions {
   /** 后台预热该工作区在引擎中的目录实例；不得抛错、不得阻塞响应。 */
   warmWorkspaceEngine?: (workspace: WorkspaceInfo) => void;
   prepareWorkspaceRemoval?: (workspace: WorkspaceInfo) => Promise<void>;
+  motionChat?: {
+    jobs: ReferenceJobs;
+    verifySession: (workspace: WorkspaceInfo, sessionId: string, signal: AbortSignal) => Promise<void>;
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -426,6 +442,7 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
     serializeWorkspace,
     warmWorkspaceEngine,
     prepareWorkspaceRemoval,
+    motionChat,
   } = options;
 
   const resolveWorkspaceForRegistry = async (id: string): Promise<WorkspaceInfo> => {
@@ -463,8 +480,109 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       (draft, creation) => createLocalWorkspace(ctx, body, { draft, creation }));
   });
 
+  if (motionChat) {
+    type Delivery = { activeId: string; motionProjectId: string; persisted: boolean };
+    type Intent = { fingerprint: string; pending: Promise<Delivery>; expires?: number };
+    const intents = new Map<string, Intent>();
+    let registration = Promise.resolve();
+    const forbiddenParent = () => new ApiError(403, "motion_chat_workspace_forbidden", "当前工作区不是符合条件的已授权本地目录");
+    const conflict = () => new ApiError(409, "workspace_conflict", "Motion 工程目录已变更或不存在");
+    addRoute(routes, "POST", "/workspace/:id/motion-chat", "host", async ctx => {
+      const owner = referenceOwner(ctx);
+      ensureWritable(config);
+      if (ctx.url.search) throw new ApiError(400, "invalid_payload", "此接口不接受查询参数");
+      const input = await readMotionChat(ctx.request);
+      const parent = config.workspaces.find(workspace => workspace.id === ctx.params.id);
+      if (!parent) throw new ApiError(404, "workspace_not_found", "Workspace not found");
+      if (parent.workspaceType !== "local" || parent.hidden || parent.fileAssistantManaged || parent.projectType === "game" ||
+          !isAbsolute(parent.path) || resolve(parent.path) !== parent.path) throw forbiddenParent();
+      const parentInfo = await canonicalDirectory(parent.path);
+      if (!parentInfo) throw forbiddenParent();
+      const verifyParent = async () => {
+        const current = config.workspaces.find(workspace => workspace.id === parent.id);
+        if (!current || current.path !== parent.path || current.workspaceType !== "local" || current.hidden ||
+            current.fileAssistantManaged || current.projectType === "game" || !await authorizedMotionPath(config, parent.path)) throw forbiddenParent();
+        const info = await canonicalDirectory(parent.path);
+        if (!info || !sameFile(info, parentInfo)) throw forbiddenParent();
+      };
+      const signal = AbortSignal.any([ctx.request.signal, AbortSignal.timeout(105_000)]);
+      await verifyParent();
+      await motionChat.verifySession(parent, input.sessionId, signal);
+      const key = JSON.stringify([owner, parent.id, input.sessionId, input.requestId]);
+      const fingerprint = JSON.stringify(input);
+      const now = Date.now();
+      for (const [id, entry] of intents) if (entry.expires !== undefined && entry.expires <= now) intents.delete(id);
+      const existing = intents.get(key);
+      if (existing && existing.fingerprint !== fingerprint) {
+        throw new ApiError(409, "motion_chat_request_conflict", "同一 requestId 不可用于不同的创建内容");
+      }
+      if (!existing && intents.size >= 1024) throw new ApiError(429, "motion_chat_capacity", "Motion 创建请求过多，请稍后重试");
+
+      const create = async (): Promise<Delivery> => {
+        const source = input.source;
+        let content: MotionManifestContent;
+        signal.throwIfAborted();
+        if (source) {
+          const draft = await motionChat.jobs.analyzeOnce(owner, async signal => {
+            await verifyParent();
+            return source.kind === "local" ? openLocalMotionReference(config, parent.path, source.value, signal)
+              : openReferenceUrl(source.value, signal);
+          }, signal);
+          content = compileReference(draft);
+          await motionChat.verifySession(parent, input.sessionId, signal);
+        } else {
+          content = { aspectRatio: "16:9", resolution: 720, scenes: input.scenes!.map((scene, index) => ({ ...scene, id: `scene-${index + 1}` })) };
+        }
+        if (input.aspectRatio) content.aspectRatio = input.aspectRatio;
+        const pending = registration.then(async () => {
+          signal.throwIfAborted();
+          await verifyParent();
+          const root = join(parent.path, `motion-${randomUUID()}`);
+          await mkdir(root, { mode: 0o700 });
+          const info = await canonicalDirectory(root);
+          if (!info) throw conflict();
+          const guard = async () => {
+            await verifyParent();
+            const current = await canonicalDirectory(root);
+            if (!current || !sameFile(info, current)) throw conflict();
+          };
+          try {
+            const response = await createLocalWorkspace(ctx, { folderPath: root }, undefined, { content, guard });
+            return response;
+          } catch (error) {
+            // Only remove an unchanged empty directory. Never recursively delete a workspace path.
+            await guard().then(() => rmdir(root)).catch(() => undefined);
+            throw error;
+          }
+        });
+        registration = pending.then(() => undefined, () => undefined);
+        return pending.then(async response => {
+          const { activeId, persisted } = await response.json() as { activeId: string; persisted: boolean };
+          const entry = config.workspaces.find(workspace => workspace.id === activeId);
+          if (!entry?.motionProjectId) throw conflict();
+          return { activeId, persisted, motionProjectId: entry.motionProjectId };
+        });
+      };
+
+      const intent = existing ?? { fingerprint, pending: create() };
+      if (!existing) {
+        intents.set(key, intent);
+        void intent.pending.then(() => { intent.expires = Date.now() + 60 * 60_000; }, () => { intents.delete(key); });
+      }
+      const { activeId, persisted, motionProjectId } = await intent.pending;
+      await verifyParent();
+      const created = config.workspaces.find(workspace => workspace.id === activeId);
+      if (!created || created.hidden || created.workspaceType !== "local" || created.projectType !== "motion" ||
+          created.motionProjectId !== motionProjectId || dirname(created.path) !== parent.path ||
+          !await canonicalDirectory(created.path) || await detectMotionProject(created.path) !== motionProjectId) throw conflict();
+      return Response.json({ activeId, workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace), persisted },
+        { status: existing ? 200 : 201, headers: { "Cache-Control": "no-store" } });
+    });
+  }
+
   async function createLocalWorkspace(ctx: RequestContext, body: Record<string, unknown>,
-    reference?: { draft: ReferenceJob; creation: { projectId?: string } }) {
+    reference?: { draft: ReferenceJob; creation: { projectId?: string } },
+    chat?: { content: MotionManifestContent; guard: () => Promise<void> }) {
     const folderPath = typeof body.folderPath === "string" ? body.folderPath.trim() : "";
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : basename(folderPath || "Workspace");
     const preset = typeof body.preset === "string" && body.preset.trim() ? body.preset.trim() : "starter";
@@ -479,7 +597,7 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
     const gameWorkspace = creatingGame || body.purpose === "jugglegame";
     const existing = config.workspaces.find(entry => entry.id === workspaceId ||
       (entry.workspaceType !== "remote" && entry.path === workspacePath));
-    const creatingMotion = body.motionTemplate !== undefined || !!reference;
+    const creatingMotion = body.motionTemplate !== undefined || !!reference || !!chat;
     const previousProjectId = reference?.creation.projectId;
     if (!creatingMotion && body.motionImport !== undefined) throw new ApiError(400, "invalid_payload", "视频素材仅可导入新工程");
     if (creatingMotion && ((existing && (!previousProjectId || existing.motionProjectId !== previousProjectId)) || gameWorkspace || body.gameProjectId !== undefined ||
@@ -507,7 +625,8 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       }
       if (existing) return jsonResponse({ workspaceId: existing.id });
     }
-    const motionProjectId = creatingMotion && !previousProjectId ? await createMotionManifest(workspacePath, body.motionTemplate, config, body.motionImport, reference?.draft)
+    const motionProjectId = creatingMotion && !previousProjectId ? await createMotionManifest(workspacePath, body.motionTemplate, config, body.motionImport,
+      chat?.content ?? (reference && compileReference(reference.draft)), chat?.guard)
       : gameWorkspace || existing?.fileAssistantManaged ? undefined : await detectMotionProject(workspacePath);
     if (previousProjectId && previousProjectId !== motionProjectId) {
       throw new ApiError(409, "workspace_conflict", "先前创建的参考工程已变更或不存在");
@@ -526,8 +645,11 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       }
       return jsonResponse({ activeId: existing.id, workspaces: visibleWorkspaces(config.workspaces).map(serializeWorkspace), persisted: !!config.configPath });
     }
-    await ensureDir(workspacePath);
-    await ensureWorkspaceFiles(workspacePath, preset);
+    if (chat) await chat.guard(); // Fresh Motion directories have no engine config to bootstrap.
+    else {
+      await ensureDir(workspacePath);
+      await ensureWorkspaceFiles(workspacePath, preset);
+    }
     // Seed the per-workspace jugglework config in the runtime DB (replaces the
     // legacy `.opencode/jugglework.json` file). No-op if a row already exists.
     await seedJuggleWorkWorkspaceConfigIfEmpty(
@@ -547,16 +669,25 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       ...inheritWorkspaceOpencodeConnection(config),
     };
 
-    config.workspaces = gameWorkspace ? [...config.workspaces, workspace] : [workspace, ...config.workspaces.filter((entry) => entry.id !== workspace.id)];
-    if (!config.authorizedRoots.some((root) => resolve(root) === workspacePath)) {
-      config.authorizedRoots = [...config.authorizedRoots, workspacePath];
+    await chat?.guard();
+    const workspaces = gameWorkspace ? [...config.workspaces, workspace] : [workspace, ...config.workspaces.filter((entry) => entry.id !== workspace.id)];
+    const authorizedRoots = config.authorizedRoots.some((root) => resolve(root) === workspacePath)
+      ? config.authorizedRoots : [...config.authorizedRoots, workspacePath];
+    let persisted: boolean;
+    if (chat) {
+      persisted = await persistServerWorkspaceState({ ...config, workspaces, authorizedRoots });
+      config.workspaces = [workspace, ...config.workspaces.filter(entry => entry.id !== workspace.id)];
+      if (!config.authorizedRoots.includes(workspacePath)) config.authorizedRoots = [...config.authorizedRoots, workspacePath];
+    } else {
+      config.workspaces = workspaces;
+      config.authorizedRoots = authorizedRoots;
+      persisted = await persistServerWorkspaceState(config);
     }
-    const persisted = await persistServerWorkspaceState(config);
     onWorkspacesChanged();
     // 后台预热新目录的引擎实例，不等待、不影响响应。
     warmWorkspaceEngine?.(workspace);
 
-    await recordAudit(workspace.path, {
+    const audit = recordAudit(workspace.path, {
       id: shortId(),
       workspaceId: workspace.id,
       actor: ctx.actor ?? { type: "host" },
@@ -565,6 +696,8 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       summary: `Created workspace ${name}`,
       timestamp: Date.now(),
     });
+    if (chat) await audit.catch(error => console.warn("[motion-chat] workspace creation audit failed", error));
+    else await audit;
 
     if (gameWorkspace) return jsonResponse({ workspaceId: workspace.id }, 201);
     return jsonResponse({

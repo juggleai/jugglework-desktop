@@ -1172,9 +1172,11 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
         (entry) => entry.workspaceType === "remote" || (entry.id !== workspace.id && normalizeWorkspacePathKey(entry.path) !== key),
       );
       state.workspaces.push(workspace);
-      state.selectedId = workspace.id;
-      state.activeId = workspace.id;
-      state.watchedId = workspace.id;
+      if (input.registerOnly !== true) {
+        state.selectedId = workspace.id;
+        state.activeId = workspace.id;
+        state.watchedId = workspace.id;
+      }
       return state;
     });
   }

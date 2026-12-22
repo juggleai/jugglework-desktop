@@ -19,6 +19,7 @@ import {
   Search,
   Settings,
   Share2,
+  Film,
   Folder,
   FolderOpen,
   Gamepad2,
@@ -2297,6 +2298,9 @@ function WorkspaceHeader({
   onClick,
   ...props
 }: WorkspaceHeaderProps) {
+  const ProjectBadge = isLocalGame(workspace) ? Gamepad2
+    : workspace.workspaceType === "local" && workspace.projectType === "motion" && workspace.motionProjectId?.trim() ? Film
+    : null;
   return (
     <SidebarMenuButton
       {...props}
@@ -2317,8 +2321,8 @@ function WorkspaceHeader({
         ) : (
           <Folder className={cn("size-4.5", isLoading && "animate-pulse")} strokeWidth={1.8} />
         )}
-        {isLocalGame(workspace) && (
-          <Gamepad2 aria-hidden="true" strokeWidth={2.2}
+        {ProjectBadge && (
+          <ProjectBadge aria-hidden="true" strokeWidth={2.2}
             style={{ width: 10, height: 10 }}
             className="pointer-events-none absolute -right-px -bottom-px rounded bg-[var(--app-secondary-sidebar-bg)]" />
         )}

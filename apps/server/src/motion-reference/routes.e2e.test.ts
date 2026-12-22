@@ -1,20 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../server.js";
 import { TokenService } from "../tokens.js";
 import type { ServerConfig } from "../types.js";
 import type { ReferenceJob } from "./jobs.js";
+import type { ReferenceMediaTools } from "./analyze.js";
 
 const stops: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const stop of stops.splice(0).reverse()) await stop();
 });
 
-async function setup(host = "127.0.0.1", readOnly = false) {
+async function setup(host = "127.0.0.1", readOnly = false, referenceMediaTools?: ReferenceMediaTools) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "motion-reference-http-"));
   stops.push(() => rm(root, { recursive: true, force: true }));
   const config: ServerConfig = { host, port: 0, token: "test-client", hostToken: "test-host",
@@ -22,7 +23,7 @@ async function setup(host = "127.0.0.1", readOnly = false) {
     workspaces: [], authorizedRoots: [], readOnly, startedAt: Date.now(), tokenSource: "cli", hostTokenSource: "cli",
     logFormat: "pretty", logRequests: false };
   const { token } = await new TokenService(config).create("owner");
-  const server = await startServer(config);
+  const server = await startServer(config, { referenceMediaTools });
   stops.push(() => server.stop());
   const base = `http://127.0.0.1:${server.port}/motion-reference`;
   const headers = { "X-JuggleWork-Host-Token": config.hostToken };
@@ -105,6 +106,69 @@ test.skipIf(!ffmpeg)("real local MP4 upload, review, scoped drafts, media and DE
   expect(await (await fetch(`${base}/${id}`, { method: "DELETE", headers })).json()).toMatchObject({ state: "cancelled" });
   expect((await fetch(`${base}/${id}/media?name=source`, { headers })).status).toBe(404);
 }, 10_000);
+
+const mediaDir = process.env.MOTION_TEST_MEDIA_TOOLS_DIR;
+test.skipIf(!mediaDir || process.platform !== "darwin")("macOS candidate media tools: reference upload through decoded export", async () => {
+  expect(isAbsolute(mediaDir!)).toBe(true);
+  const ffmpeg = join(mediaDir!, "ffmpeg");
+  const ffprobe = join(mediaDir!, "ffprobe");
+  const { root, base, headers } = await setup("127.0.0.1", false, { ffmpeg, ffprobe });
+  const exec = (tool: string, args: string[]) => {
+    const result = spawnSync(tool, args, { env: { PATH: "" }, timeout: 15000 });
+    expect(result.status, result.stderr?.toString() || result.error?.message).toBe(0);
+    return result.stdout;
+  };
+  const path = join(root, "candidate.mp4");
+  for (const color of ["red", "blue"]) {
+    exec(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `color=${color}:s=160x90:r=30:d=0.5`,
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", join(root, `${color}.mp4`)]);
+  }
+  const list = join(root, "fixture.txt");
+  await writeFile(list, "file red.mp4\nfile blue.mp4\n");
+  exec(ffmpeg, ["-v", "error", "-f", "concat", "-safe", "1", "-i", list, "-c", "copy", path]);
+  const upload = await fetch(base, { method: "POST", headers: { ...headers, "Content-Type": "application/octet-stream" }, body: new Uint8Array(await readFile(path)) });
+  expect(upload.status).toBe(202);
+  const { id } = await upload.json() as { id: string };
+  const post = (url: string | URL, body: object) => fetch(url, { method: "POST",
+    headers: { ...headers, Authorization: "Bearer test-client", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const job = await waitForTerminal(async () => await (await fetch(`${base}/${id}`, { headers })).json() as ReferenceJob);
+  expect(job).toMatchObject({ state: "review", totalFrames: 30, cuts: [15] });
+  expect(job.thumbnails).toHaveLength(2);
+  const saved = await post(`${base}/${id}/cuts`, { revision: job.revision, cuts: [16] });
+  expect(saved.status).toBe(200);
+  const draft = await saved.json() as ReferenceJob;
+  const folderPath = join(root, "参考 视频");
+  await mkdir(folderPath);
+  const created = await post(new URL("/workspaces/local", base), { folderPath, motionReference: { id, revision: draft.revision } });
+  expect(created.status).toBe(201);
+  const { activeId } = await created.json() as { activeId: string };
+  const endpoint = new URL(`/workspace/${activeId}/motion`, base);
+  const motionHeaders = { ...headers, Authorization: "Bearer test-client" };
+  const snapshot = await fetch(endpoint, { headers: motionHeaders });
+  expect(snapshot.status).toBe(200);
+  const project = await snapshot.json() as { id: string; revision: number; scenes: { id: string; frames: number }[] };
+  expect(project.scenes.map(scene => scene.frames)).toEqual([16, 14]);
+  const edited = await post(`${endpoint}/edit`, { projectId: project.id, revision: project.revision, sceneId: project.scenes[0].id, title: "中文：'100%' \\ Test" });
+  expect(edited.status).toBe(200);
+  const edit = await edited.json() as { revision: number };
+  const accepted = await post(`${endpoint}/export`, { action: "start", projectId: project.id, revision: edit.revision });
+  expect(accepted.status).toBe(200);
+  const deadline = Date.now() + 15000;
+  let output: { status: string; path: string };
+  do {
+    await delay(50);
+    ({ job: output } = await (await fetch(`${endpoint}/export`, { headers: motionHeaders })).json() as { job: typeof output });
+  } while (output.status === "running" && Date.now() < deadline);
+  expect(output.status).toBe("completed");
+  expect(output.path).toMatch(/^artifacts\/motion-r\d+-[a-f0-9-]+\.mp4$/);
+  const file = join(folderPath, output.path);
+  const { streams } = JSON.parse(exec(ffprobe, ["-v", "error", "-count_frames", "-show_entries",
+    "stream=codec_type,codec_name,width,height,nb_read_frames", "-of", "json", file]).toString());
+  expect(streams).toEqual([{ codec_type: "video", codec_name: "h264", width: 1280, height: 720, nb_read_frames: "30" }]);
+  const frames = exec(ffmpeg, ["-v", "error", "-xerror", "-i", file, "-map", "0:v:0", "-f", "rawvideo",
+    "-vf", "scale=16:9", "-pix_fmt", "gray", "pipe:1"]);
+  expect(frames.length).toBe(30 * 16 * 9);
+}, 60000);
 
 test("host authorization, read-only, local binding, content type and URL payload boundaries", async () => {
   const { base, headers } = await setup();

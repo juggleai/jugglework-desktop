@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
-import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Folders, Globe, Mic2, PanelLeftIcon, Pencil, Play, Settings2, Terminal, TextSearch, Trash2, X, Zap } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Film, Folders, Globe, Mic2, PanelLeftIcon, Pencil, Play, Settings2, Terminal, TextSearch, Trash2, X, Zap } from "lucide-react";
 import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
 import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
@@ -210,6 +210,8 @@ export type SessionPageSurfaceProps = Omit<
 
 export type SessionPageProps = {
   embedded?: boolean;
+  motionEditorTarget?: { workspaceId: string; projectId: string } | null;
+  onMotionEditorTargetConsumed?: () => void;
   selectedSessionId: string | null;
   selectedWorkspaceId: string;
   selectedWorkspaceDisplay: {
@@ -537,6 +539,13 @@ export function SessionPage(props: SessionPageProps) {
     if (panel === "voice") return;
     setSidePanelState(sidePanelSessionId, panel);
   }, [sidePanelSessionId, setSidePanelState]);
+
+  useLayoutEffect(() => {
+    const target = props.motionEditorTarget;
+    if (!surfaceVisible || !target || target.workspaceId !== props.selectedWorkspaceId || target.projectId !== motionId || !sidePanelSessionId) return;
+    setCurrentSidePanel("motion");
+    props.onMotionEditorTargetConsumed?.();
+  }, [motionId, props.motionEditorTarget, props.onMotionEditorTargetConsumed, props.selectedWorkspaceId, setCurrentSidePanel, sidePanelSessionId, surfaceVisible]);
 
   useEffect(() => window.__JUGGLEWORK_ELECTRON__?.fileWindow?.onOpenInPanel?.((file) => {
     props.sidebar.onOpenSession(file.workspaceId, file.sessionId);
@@ -1440,10 +1449,10 @@ export function SessionPage(props: SessionPageProps) {
           </Tooltip>
         ) : null}
         {motionKey && (
-          <Button variant="ghost" size="icon-sm" aria-label="视频预览" title="视频预览" aria-pressed={motionOpen}
+          <Button variant="ghost" size="icon-sm" aria-label="JuggleMotion 视频编辑器" title="JuggleMotion 视频编辑器" aria-pressed={motionOpen}
             className={cn("rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
               motionOpen && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
-            onClick={() => toggleCurrentSidePanel("motion")}><Play size={17} aria-hidden /></Button>
+            onClick={() => toggleCurrentSidePanel("motion")}><Film size={17} aria-hidden /></Button>
         )}
         {showCloudSignIn ? (
           <Button

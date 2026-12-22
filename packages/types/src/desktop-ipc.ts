@@ -447,6 +447,8 @@ export type DesktopFetchResult = {
 export type WorkspaceCreateInput = {
   projectType?: "motion";
   motionProjectId?: string;
+  /** Register a server-created workspace without changing desktop selection. */
+  registerOnly?: boolean;
   folderPath: string;
   name?: string | null;
   preset?: string | null;

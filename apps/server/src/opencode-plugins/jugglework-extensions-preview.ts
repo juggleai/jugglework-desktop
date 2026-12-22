@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, join, sep } from "node:path";
 import { homedir, platform } from "node:os";
 import { z } from "zod";
-import { hasMotionChanges, motionChanges, motionStructure } from "../motion-project.js";
+import { hasMotionChanges, motionChanges, motionProjectSettings, motionStructure } from "../motion-project.js";
 import { responseLanguageInstruction } from "@jugglework/types/response-language";
 import { generateArtifactFiles } from "./artifact-generate.js";
 import { CLOUD_DOCS_INSTRUCTION } from "./cloud-docs-context.js";
@@ -1186,6 +1186,46 @@ function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const motionPlanSourceValue = z.string().min(1).max(4096).refine(
+  value => Buffer.byteLength(value, "utf8") <= 4096 && !/[\p{Cc}\p{Cs}]/u.test(value),
+  "Use a reference of at most 4096 UTF-8 bytes without control characters",
+);
+const motionPlanSource = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("local"),
+    value: motionPlanSourceValue.refine(
+      value => /^(?:\/(?![\\/])|[a-z]:[\\/](?![\\/]))/i.test(value) && /\.mp4$/i.test(value),
+      "Use an absolute local MP4 path",
+    ),
+  }),
+  z.strictObject({
+    kind: z.literal("https"),
+    value: motionPlanSourceValue.refine(value => {
+      // Validate syntax only. Keep the original spelling (including signed query strings).
+      const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1];
+      if (!authority || authority.includes("@") || /[\s\\]/u.test(value)) return false;
+      const url = URL.parse(value);
+      return !!url?.hostname && url.port !== "0";
+    }, "Use an absolute HTTPS URL without credentials"),
+  }),
+]);
+
+// Match Motion's export limits so a generated storyboard can be rendered.
+const motionPlanMaxFrames = 18_000;
+const motionChatPlanArgs = z.strictObject({
+  source: motionPlanSource.optional().describe("Exact reference from the current user message: absolute local MP4 path or direct HTTPS video URL. Omit if supplying scenes."),
+  scenes: z.array(z.strictObject({
+    title: z.string().min(1).max(96).refine(title => !!title.trim() && !/[\p{Cc}\p{Cs}]/u.test(title)),
+    frames: z.int().min(1).max(motionPlanMaxFrames),
+  })).min(1).max(100).refine(
+    scenes => scenes.reduce((total, scene) => total + scene.frames, 0) <= motionPlanMaxFrames,
+    "Storyboard must not exceed 18000 total frames",
+  ).optional().describe("Ordered storyboard for a text brief. Use 30 frames per second. Omit if supplying a source."),
+  aspectRatio: motionProjectSettings.shape.aspectRatio,
+}).refine(({ source, scenes }) => (source !== undefined) !== (scenes !== undefined), {
+  message: "Supply exactly one of source or scenes",
+});
+
 const motionReadArgs = z.object({}).strict();
 const motionVersion = z.object({
   projectId: z.string().min(1),
@@ -1227,7 +1267,7 @@ function motionTools(factory: OpenCodeContext) {
 
   return {
     jugglework_motion_read: {
-      description: "Read the current local motion project before editing. Use its project ID, revision and scene IDs. Re-read on conflict.",
+      description: "Read the current local motion project before editing. Use its project ID, revision and scene IDs. Re-read on conflict. For a new project in a JuggleMotion-enabled chat turn, use jugglework_motion_chat_plan instead.",
       args: motionReadArgs.shape,
       async execute(raw: unknown, context: unknown) {
         motionReadArgs.parse(raw);
@@ -1476,6 +1516,15 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       async execute(rawArgs: unknown, context: OpenCodeContext) {
         const args = imageGenerateArgsSchema.parse(rawArgs);
         return JSON.stringify(await callLocalExtension("openai-image-generation", "image_generate", args, { ...factoryContext, ...normalizeOpenCodeContext(context) }), null, 2);
+      },
+    },
+    jugglework_motion_chat_plan: {
+      description: "Only for a JuggleMotion-enabled chat turn requesting a new project. Call once with either the exact local MP4 path or HTTPS video URL supplied in this turn, or ordered storyboard scenes for a text brief. Do not invent or rewrite a reference or use other tools to read, inspect, or download it. Returns a plan for the desktop to validate against the originating turn; does not create, import, or edit a project. Do not substitute assistant text for this tool result or claim the project was created.",
+      args: motionChatPlanArgs.shape,
+      async execute(raw: unknown, _context?: unknown) {
+        // Only the renderer can bind a completed tool part to its own enabled turn and original source.
+        const args = motionChatPlanArgs.parse(raw);
+        return JSON.stringify({ kind: "jugglemotion-chat-plan", ...args });
       },
     },
     ...motionTools(factoryContext),

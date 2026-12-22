@@ -1,5 +1,5 @@
 import { normalizeCloudDocPromptParts } from "./cloud-docs/prompt.js";
-import { readFile, writeFile, rm, stat } from "node:fs/promises";
+import { readFile, realpath, writeFile, rm, stat } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createSessionCreationLedger } from "./session-create-idempotency.js";
@@ -1727,6 +1727,11 @@ export async function startServer(config: ServerConfig, options: {
   };
   const imageGenerationRuntime = new ToonflowImageRuntime({ config, env, repository: imageGenerationRepository });
   const referenceMediaTools = options.referenceMediaTools;
+  const motionReferenceJobs = isLocalReferenceServer(config)
+    ? new ReferenceJobs(join(runtimeStorageDir(config), "motion-reference"), {
+      analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
+    })
+    : undefined;
   const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally } = createRoutes(
     config,
     approvals,
@@ -1771,12 +1776,8 @@ export async function startServer(config: ServerConfig, options: {
     (automationId, prepareOptions) => automationExecutor.prepareSession(automationId, prepareOptions),
     goalStore,
     referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
+    motionReferenceJobs,
   );
-  const motionReferenceJobs = isLocalReferenceServer(config)
-    ? new ReferenceJobs(join(runtimeStorageDir(config), "motion-reference"), {
-      analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
-    })
-    : undefined;
   if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
 
   const sessionCreationLedger = createSessionCreationLedger();
@@ -1953,7 +1954,7 @@ export async function startServer(config: ServerConfig, options: {
             }, AGENT_DIAGNOSTICS_ERROR_FLUSH_MS);
           }
         }
-        if (request.method === "POST" && /^\/motion-reference(?:\/[^/]+\/cuts)?$/.test(url.pathname) &&
+        if (request.method === "POST" && /^(?:\/motion-reference(?:\/[^/]+\/cuts)?|\/workspace\/[^/]+\/motion-chat)$/.test(url.pathname) &&
             request.body && !request.bodyUsed) response.headers.set("Connection", "close");
         return finalize(response);
       }
@@ -3494,6 +3495,7 @@ function createRoutes(
   ) => Promise<{ workspaceId: string; sessionId: string }>,
   goals: GoalStore,
   motionExportFfmpeg: string | null | undefined,
+  motionReferenceJobs: ReferenceJobs | undefined,
 ): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
@@ -3545,6 +3547,24 @@ function createRoutes(
     resolveWorkspaceWithoutBootstrap,
     serializeWorkspace,
     warmWorkspaceEngine: (workspace) => { void workspaceEngineWarmup.warm(config, workspace); },
+    motionChat: motionReferenceJobs && {
+      jobs: motionReferenceJobs,
+      verifySession: async (workspace, sessionId, signal) => {
+        const connection = resolveWorkspaceOpencodeConnection(config, workspace);
+        if (!connection.baseUrl?.trim()) throw new ApiError(503, "opencode_unconfigured", "当前工作区未连接会话引擎");
+        const result = await createWorkspaceOpencodeClient(config, workspace).session.get({ sessionID: sessionId }, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        }).catch(() => null);
+        if (!result || (result.response.status !== 404 && !result.response.ok)) {
+          throw new ApiError(503, "motion_chat_session_unavailable", "无法验证当前会话");
+        }
+        const session = result.data;
+        if (!session || session.id !== sessionId || typeof session.directory !== "string" || !isAbsolute(session.directory) ||
+            resolve(session.directory) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
+          throw new ApiError(404, "session_not_found", "Session not found in workspace");
+        }
+      },
+    },
     prepareWorkspaceRemoval: async (workspace) => {
       await reconcileWorkspaceActiveRunsForMutation(workspace, AbortSignal.timeout(5_000));
       const activeRuns = sessionMutations.listActive(workspace.id);

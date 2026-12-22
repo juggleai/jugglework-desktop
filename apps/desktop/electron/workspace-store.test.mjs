@@ -881,6 +881,21 @@ test("server motion registration survives restart and reopening the folder", asy
   });
 });
 
+test("background Motion registration preserves the current desktop workspace", async () => {
+  await withIsolatedBootstrapStore(async ({ store, createStore, root }) => {
+    const before = await store.createWorkspace({ folderPath: path.join(root, "current") });
+    const folderPath = path.join(root, "parent", "motion-generated");
+    await writeBootstrapConfig(path.join(folderPath, "motion.json"), motion);
+    const registered = await store.createWorkspace({ folderPath, workspaceId: "ws_motion", projectType: "motion", motionProjectId: "disk", registerOnly: true });
+    for (const state of [registered, await createStore().readWorkspaceState()]) {
+      assert.equal(state.selectedId, before.selectedId);
+      assert.equal(state.activeId, before.activeId);
+      assert.equal(state.watchedId, before.watchedId);
+      assert.equal(state.workspaces.find(w => w.id === "ws_motion")?.motionProjectId, "disk");
+    }
+  });
+});
+
 test("only the selected folder is classified; game and remote registrations stay isolated", async () => {
   await withIsolatedBootstrapStore(async ({ store, createStore, root }) => {
     const other = path.join(root, "other");

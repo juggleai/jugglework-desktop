@@ -2751,6 +2751,12 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: payload,
         timeoutMs: timeouts.activateWorkspace,
       }),
+    createMotionChatWorkspace: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
+      requestJson<{ activeId: string; workspaces: WorkspaceInfo[]; persisted: boolean }>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
+          token, hostToken, method: "POST", body: payload, timeoutMs: 120_000,
+        },
+      ),
     createRemoteWorkspace: (payload: {
       baseUrl: string;
       juggleworkHostUrl?: string | null;

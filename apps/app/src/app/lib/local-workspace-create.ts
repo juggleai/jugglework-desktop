@@ -7,6 +7,7 @@ import {
 import type { JuggleWorkServerClient } from "./jugglework-server";
 import type { MotionReferenceSelection } from "@jugglework/types/motion-reference";
 import { isDesktopRuntime } from "../utils";
+import type { MotionChatRequest } from "./motion-chat-plan";
 
 export type { MotionReferenceSelection } from "@jugglework/types/motion-reference";
 
@@ -84,4 +85,27 @@ export async function createLocalWorkspaceForRuntime(
   }
 
   return { workspaceId, workspace, list };
+}
+
+export async function registerMotionChatWorkspace(
+  client: Pick<JuggleWorkServerClient, "createMotionChatWorkspace">,
+  parentId: string,
+  request: MotionChatRequest,
+  register: typeof workspaceCreate = workspaceCreate,
+) {
+  const { activeId, workspaces, persisted } = await client.createMotionChatWorkspace(parentId, request);
+  const workspace = workspaces.find((item) => item.id === activeId);
+  if (!workspace || !activeId || activeId === parentId || workspace.workspaceType !== "local" || workspace.hidden ||
+      workspace.fileAssistantManaged || workspace.projectType !== "motion" || !workspace.motionProjectId?.trim() || !workspace.path?.trim()) {
+    throw new Error("宿主未返回有效的新 JuggleMotion 工程。");
+  }
+  const desktopList = await register({
+    folderPath: workspace.path, name: workspace.name, preset: workspace.preset,
+    workspaceId: activeId, projectType: "motion", motionProjectId: workspace.motionProjectId, registerOnly: true,
+  });
+  if (!desktopList.workspaces.some((item) => item.id === activeId && item.workspaceType === "local" &&
+      item.projectType === "motion" && item.motionProjectId === workspace.motionProjectId)) {
+    throw new Error("JuggleMotion 工程已创建，但 Electron 登记未确认。");
+  }
+  return { workspace, persisted };
 }

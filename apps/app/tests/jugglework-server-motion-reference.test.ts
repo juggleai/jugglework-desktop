@@ -1,6 +1,25 @@
 import { expect, test } from "bun:test";
 import { createJuggleWorkServerClient } from "../src/app/lib/jugglework-server";
 
+test("Motion chat posts only the validated request to the owner host route", async () => {
+  const originalFetch = globalThis.fetch;
+  const payload = { sessionId: "ses_a", requestId: "msg_a", scenes: [{ title: "Opening", frames: 48 }] };
+  const result = { activeId: "ws_created", workspaces: [], persisted: true };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    expect(request.url).toBe("http://localhost:1234/workspace/ws%2Fparent/motion-chat");
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("Authorization")).toBe("Bearer owner-token");
+    expect(request.headers.get("X-JuggleWork-Host-Token")).toBe("host-token");
+    expect(await request.json()).toEqual(payload);
+    return Response.json(result, { status: 201 });
+  }) as typeof fetch;
+  try {
+    const client = createJuggleWorkServerClient({ baseUrl: "http://localhost:1234", token: "owner-token", hostToken: "host-token" });
+    expect(await client.createMotionChatWorkspace("ws/parent", payload)).toEqual(result);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("reference requests use the specified payload, authenticated media and encoded paths", async () => {
   const originalFetch = globalThis.fetch;
   const id = "job/id";

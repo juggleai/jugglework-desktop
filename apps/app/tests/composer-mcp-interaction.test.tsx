@@ -131,6 +131,80 @@ test("restricted host keeps @ text without querying or accepting file and agent 
   expect(props.onInsertMention).not.toHaveBeenCalled();
 });
 const row = (name: string) => rows().find((item) => item.findAllByType("span").some((span) => span.children.includes(name)))!;
+const motionRow = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find((item) => item.findAllByType("span").some((span) => span.children.includes("JuggleMotion")));
+const motionChipClear = () => renderer.root.findAllByProps({ "aria-label": t("composer.motion_chat_clear") })[0];
+const sendButton = () => renderer.root.findByProps({ title: t("composer.run_task") });
+
+async function updateComposer(overrides: Partial<Props>) {
+  props = { ...props, ...overrides };
+  await act(async () => { renderer.update(<ReactSessionComposer {...props} />); });
+}
+
+test("Motion is an opt-in plugin with a clearable selection and no dialog", async () => {
+  const onSend = mock(noop), onSendMotionChat = mock(noop);
+  await render({ draft: "Keep this draft", onSend });
+  expect(motionRow()).toBeUndefined();
+  await updateComposer({ onSendMotionChat });
+  const entry = motionRow()!;
+  const section = renderer.root.findAllByType("section").find((node) => node.findAllByType("div").some((div) => div.children.includes(t("composer.plus_menu_section_plugins"))));
+  expect(section?.findAllByProps({ role: "menuitemcheckbox" })).toContain(entry);
+  expect(entry.props["aria-checked"]).toBe(false);
+  await act(async () => entry.props.onClick());
+  expect(renderer.root.findAllByProps({ role: "menu" })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  await act(async () => { renderer.root.findByProps({ "aria-haspopup": "menu" }).props.onClick(); });
+  expect(motionRow()?.props["aria-checked"]).toBe(true);
+  await key("Escape");
+  await act(async () => motionChipClear().props.onClick());
+  expect(motionChipClear()).toBeUndefined();
+  await act(async () => sendButton().props.onClick());
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSendMotionChat).not.toHaveBeenCalled();
+});
+
+for (const submitVia of ["Enter", "click"] as const) {
+  test(`Motion ${submitVia} submits the current draft once and clears only on acceptance`, async () => {
+    let accept!: () => void;
+    const onSendMotionChat = mock(() => new Promise<void>((resolve) => { accept = resolve; }));
+    const onSend = mock(noop), onQueue = mock(noop);
+    const submit = () => submitVia === "Enter" ? editorProps.onSubmit({ queue: false }) : sendButton().props.onClick();
+    await render({ onSendMotionChat, onSend, onQueue });
+    await act(async () => motionRow()!.props.onClick());
+    expect(sendButton().props.disabled).toBe(true);
+    await act(async () => { void submit(); });
+    expect(onSendMotionChat).not.toHaveBeenCalled();
+    await updateComposer({ draft: "Create a storyboard", busy: true });
+    await act(async () => editorProps.onSubmit({ queue: true }));
+    expect(onQueue).not.toHaveBeenCalled();
+    expect(onSendMotionChat).not.toHaveBeenCalled();
+    await updateComposer({ busy: false });
+    await act(async () => { void submit(); void submit(); });
+    expect(onSendMotionChat).toHaveBeenCalledTimes(1);
+    expect(onSendMotionChat).toHaveBeenCalledWith();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(motionChipClear()).toBeDefined();
+    await act(async () => accept());
+    expect(motionChipClear()).toBeUndefined();
+    expect(props.onDraftChange).not.toHaveBeenCalled();
+    await act(async () => submit());
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+}
+
+test("Motion rejection keeps the selection, and entering Goal mode restores the normal send path", async () => {
+  const onSend = mock(noop), onSendMotionChat = mock(async () => { throw new Error("Submission rejected"); });
+  await render({ draft: "Storyboard", onSend, onSendMotionChat });
+  await act(async () => motionRow()!.props.onClick());
+  await act(async () => sendButton().props.onClick());
+  expect(onSendMotionChat).toHaveBeenCalledTimes(1);
+  expect(motionChipClear()).toBeDefined();
+  await updateComposer({ goalMode: true });
+  expect(motionChipClear()).toBeUndefined();
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSendMotionChat).toHaveBeenCalledTimes(1);
+});
 
 test("the open composer plugin menu follows Game Workshop installation and removal", async () => {
   let installedVersion: string | null = null;
