@@ -62,6 +62,8 @@ export type JuggleGameReferences = { tools?: string[]; skills?: string[] };
  * Kept in step with apps/server/src/opencode-plugins/jugglework-jugglegame.ts.
  */
 export const juggleGameToolNames = [
+  "jugglegame_search_templates",
+  "jugglegame_initialize",
   "jugglegame_list_games",
   "jugglegame_get_game",
   "jugglegame_read_file",
@@ -74,6 +76,11 @@ export const juggleGameToolNames = [
   "jugglegame_export",
   "jugglegame_set_status",
 ];
+
+export const gameTemplateGuidance = "Only use game tools when the user explicitly asks to create or edit a game; never for questions, advice, plugin selection alone or ordinary chat. "
+  + "For a new game, if you need to choose a template, call jugglegame_search_templates for candidates before initialization. "
+  + "Match core gameplay, not just theme or title. Pass the matching templateId to jugglegame_initialize with the brief, or templateId:'blank' if none fits. "
+  + "Alternatively call jugglegame_initialize({brief}) directly to let the host choose automatically. Do not reinitialize an existing game";
 
 /**
  * The authoring skill that ships with the app. It is named here, never inlined: the skill body
@@ -199,6 +206,7 @@ export function juggleGameChatContext(
   const tools = references.tools ?? juggleGameToolNames;
   if (tools.length) {
     lines.push("game tools available in this session: " + tools.join(", "));
+    if (tools.includes("jugglegame_search_templates") && tools.includes("jugglegame_initialize")) lines.push(gameTemplateGuidance + ".");
     lines.push("Write through jugglegame_write_files with the revision from jugglegame_get_game; a stale revision is rejected rather than overwriting. Validate after every change and only then set the status to ready.");
   }
   if (references.skills?.length) lines.push("authoring skills to follow: " + references.skills.join(", "));

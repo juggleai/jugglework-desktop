@@ -56,6 +56,7 @@ import { toast } from "sonner";
 import { currentLocale } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { AppNavigationRail } from "@/react-app/shell/app-navigation-rail";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { AppInsetSurface } from "@/react-app/shell/app-inset-surface";
 import { AppSecondarySidebarResizeHandle } from "@/react-app/shell/app-secondary-sidebar-resize-handle";
 import { AppSecondarySidebarTopControls } from "@/react-app/shell/app-secondary-sidebar-top-controls";
@@ -72,10 +73,11 @@ import {
   useReviewFiles,
   useReviewInbox,
   useReviewThreads,
-  reviewQueryKeys,
+  isCurrentReviewSnapshotData,
 } from "./review-queries";
+import { projectReviewWorkbench } from "./review-workbench-projection";
 import { reviewViewModel } from "./review-view-model";
-import { useReviewWorkspaceEndpoint } from "./use-review-workspace-endpoint";
+import { useReviewWorkspaceEndpoint, type ReviewWorkspaceEndpointState } from "./use-review-workspace-endpoint";
 import { ReviewWorkflowControls } from "./review-workflow-controls";
 import { ReviewConversationPanel, type ReviewConversationLayout } from "./review-conversation-panel";
 import { ReviewHeaderActions } from "./review-header-actions";
@@ -281,6 +283,7 @@ type ReviewInboxSectionState = {
 };
 
 function ReviewInbox(props: {
+  pluginAction?: ReactNode;
   sections: ReviewInboxSectionState[];
   expandedSections: ReviewInboxSectionKey[];
   pinnedReviews: ReviewPreview[];
@@ -317,6 +320,7 @@ function ReviewInbox(props: {
         showClear={Boolean(props.query)}
         insetDivider
         titleEnd={<>
+          {props.pluginAction}
           {refreshing ? <RefreshCw className="size-3 animate-spin text-dls-secondary" aria-label={text("Refreshing", "正在刷新")} /> : null}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button className="jw-list-panel-icon-button" variant="ghost" size="icon-sm" aria-label={text("Review view options", "代码审查视图选项")} />}>
@@ -886,6 +890,17 @@ function ReviewDetail({ review, unknown, loading, actions, endpoint, operations,
 }
 
 export function ReviewPage(props: ReviewPageProps) {
+  const workspace = useReviewWorkspaceEndpoint(props.workspaceId, props.active);
+  return <ReviewPageSurface {...props} workspace={workspace} />;
+}
+
+/** The host resolves the workspace; the review surface does not bootstrap it. */
+export function ReviewPageSurface(props: ReviewPageProps & {
+  workspace: ReviewWorkspaceEndpointState;
+  /** The isolated workbench delegates account dialogs to the desktop host. */
+  hostConnection?: (input: { connectionId?: string; refresh: () => void }) => void;
+  embeddedWorkbench?: boolean;
+}) {
   const queryClient = useQueryClient();
   const sidebarOpen = useUiStateStore((state) => state.sidebarOpen);
   const toggleSidebar = useUiStateStore((state) => state.toggleSidebar);
@@ -919,7 +934,7 @@ export function ReviewPage(props: ReviewPageProps) {
     return next;
   });
   const deferredQuery = useDeferredValue(query);
-  const workspace = useReviewWorkspaceEndpoint(props.workspaceId, props.active);
+  const { workspace } = props;
   useEffect(() => { setExpandedSections(["pinned", "authored"]); }, [props.workspaceId, workspace.endpoint]);
   useEffect(() => { setReviewPanelReviewId(null); setReviewRequestId(0); setDismissedReviewPanels(new Set()); }, [props.workspaceId]);
   const toggleInboxSection = (relationship: ReviewInboxSectionKey) => setExpandedSections((current) => current.includes(relationship) ? current.filter((item) => item !== relationship) : [...current, relationship]);
@@ -945,6 +960,43 @@ export function ReviewPage(props: ReviewPageProps) {
   const checks = useReviewChecks(workspace.endpoint, props.reviewId, selectedReviewActive);
   const threads = useReviewThreads(workspace.endpoint, props.reviewId, selectedReviewActive);
   const listItems = useMemo(() => [authoredInbox.data, requestedInbox.data, teamInbox.data, mergedInbox.data].flatMap((data) => data?.pages.flatMap((page) => page.items) ?? []), [authoredInbox.data, mergedInbox.data, requestedInbox.data, teamInbox.data]);
+  const [pluginAvailable, setPluginAvailable] = useState(false);
+  const [pluginOpening, setPluginOpening] = useState(false);
+  const pluginBridge = typeof window === "undefined" ? undefined : window.__JUGGLEWORK_ELECTRON__;
+  const downloadedReview = pluginBridge?.desktopPluginDevelopment === true;
+  const canOfferPlugin = !props.embeddedWorkbench && !downloadedReview && props.active && !workspace.loading && inboxReady && !connection.isError
+    && workspace.endpoint?.isRemote === false && workspace.endpoint.workspaceId === props.workspaceId;
+  useEffect(() => {
+    const check = new AbortController();
+    setPluginAvailable(false);
+    if (canOfferPlugin && pluginBridge?.codeReviewPluginAvailable && pluginBridge.codeReviewPluginOpen) {
+      void (async () => {
+        if (check.signal.aborted) return;
+        const value = await pluginBridge.codeReviewPluginAvailable!(props.workspaceId);
+        if (!check.signal.aborted) setPluginAvailable(value);
+      })().catch(() => {});
+    }
+    return () => check.abort();
+  }, [canOfferPlugin, pluginBridge, props.workspaceId]);
+  const openPlugin = async () => {
+    const endpoint = workspace.endpoint;
+    const connectionId = connection.data?.connectionId;
+    if (!canOfferPlugin || !endpoint || !pluginBridge?.codeReviewPluginOpen || pluginOpening) return;
+    const pages = [authoredInbox, requestedInbox, teamInbox, mergedInbox].flatMap(result => result.isError ? [] : result.data?.pages ?? []);
+    const items = new Map(pages.filter(page => page.source.connectionId === connectionId && isCurrentReviewSnapshotData(endpoint, page))
+      .flatMap(page => page.items.map(item => [item.id, item] as const)));
+    const currentDetail = !detail.isError && detail.data && detail.data.item.id === props.reviewId && items.has(detail.data.item.id)
+      && isCurrentReviewSnapshotData(endpoint, detail.data) ? detail.data : undefined;
+    setPluginOpening(true);
+    try {
+      await pluginBridge.codeReviewPluginOpen(props.workspaceId, projectReviewWorkbench([...items.values()].slice(0, 100),
+        currentDetail ? new Map([[currentDetail.item.id, currentDetail]]) : undefined));
+    } catch {
+      toast.error(text("Could not open the Code Review preview.", "无法打开代码审查预览。"));
+    } finally {
+      setPluginOpening(false);
+    }
+  };
   const selectedItem = detail.data?.item ?? listItems.find((item) => item.id === props.reviewId) ?? null;
   const selectedReviewIsAuthored = Boolean(selectedItem && (
     connection.data?.accountLogin?.toLocaleLowerCase() === selectedItem.author.login.toLocaleLowerCase()
@@ -992,7 +1044,7 @@ export function ReviewPage(props: ReviewPageProps) {
       data-testid="review-page"
       data-workspace-id={props.workspaceId}
     >
-      <AppNavigationRail
+      {!props.embeddedWorkbench && <AppNavigationRail
         workspaceId={props.workspaceId}
         reviewsActive
         onOpenAccount={props.onOpenAccount}
@@ -1003,16 +1055,24 @@ export function ReviewPage(props: ReviewPageProps) {
         onOpenSettings={props.onOpenSettings}
         onOpenTaskSearch={props.onOpenTaskSearch}
         onOpenCreateWorkspace={props.onOpenCreateWorkspace}
-      />
+      />}
       <AppSecondarySidebarTopControls
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
       />
       <AppInsetSurface className="relative" testId="review-inset-surface">
-        {workspace.loading || connection.isLoading ? <ConnectedState loading /> : connection.data?.state !== "ready" ? <ReviewGitHubConnection key={props.workspaceId} connectionId={connection.data?.connectionId} onConnected={() => { void connection.refetch(); }}>
+        {workspace.loading || connection.isLoading ? <ConnectedState loading /> : connection.data?.state !== "ready" ? props.embeddedWorkbench ? (
+          <ConnectedState connection={connection.data} error={workspace.error ?? (connection.error instanceof Error ? connection.error.message : null)}
+            onConnect={() => props.hostConnection?.({ connectionId: connection.data?.connectionId, refresh: () => { void connection.refetch(); } })}
+            onRetry={() => void connection.refetch()} />
+        ) : <ReviewGitHubConnection key={props.workspaceId} connectionId={connection.data?.connectionId} onConnected={() => { void connection.refetch(); }}>
           {(open) => <ConnectedState connection={connection.data} error={workspace.error ?? (connection.error instanceof Error ? connection.error.message : null)} onConnect={connection.data?.state === "disabled_in_workspace" ? props.onOpenConnect : open} onRetry={() => void connection.refetch()} />}
         </ReviewGitHubConnection> : (
           <ReviewWorkbench
+           pluginAction={canOfferPlugin && pluginAvailable ? <Button variant="ghost" size="icon-sm" disabled={pluginOpening}
+             aria-label={text("Open read-only Code Review preview", "打开只读代码审查预览")}
+             title={text("Open read-only Code Review preview", "打开只读代码审查预览")}
+             onClick={() => void openPlugin()}><ArrowUpRight /></Button> : undefined}
           endpoint={workspace.endpoint}
           operations={connection.data.operations}
           viewerLogin={connection.data.accountLogin ?? (selectedReviewIsAuthored ? review?.author : undefined)}
@@ -1026,10 +1086,11 @@ export function ReviewPage(props: ReviewPageProps) {
           }}
           actions={workspace.endpoint && review ? <ReviewWorkflowControls
             key={`${workspace.endpoint.baseUrl}:${workspace.endpoint.workspaceId}:${review.id}`}
-            endpoint={workspace.endpoint} review={review} isOwnPullRequest={selectedReviewIsAuthored} active={props.active}
+             endpoint={workspace.endpoint} review={review} isOwnPullRequest={selectedReviewIsAuthored} active={props.active}
+             embeddedWorkbench={props.embeddedWorkbench}
             operations={connection.data.operations}
             onOpenSession={(id) => props.onOpenReviewSession?.(id)}
-            onOpenReviewPanel={() => {
+             onOpenReviewPanel={props.embeddedWorkbench ? undefined : () => {
               setDismissedReviewPanels((current) => {
                 const next = new Set(current);
                 next.delete(review.id);
@@ -1040,7 +1101,7 @@ export function ReviewPage(props: ReviewPageProps) {
               setReviewRequestId(Date.now());
             }}
           /> : undefined}
-          reviewPanel={reviewPanelReviewId === review?.id && workspace.endpoint && review ? <ReviewConversationPanel
+           reviewPanel={!props.embeddedWorkbench && reviewPanelReviewId === review?.id && workspace.endpoint && review ? <ReviewConversationPanel
             endpoint={workspace.endpoint}
             review={review}
             active={props.active}
@@ -1090,6 +1151,7 @@ export function ReviewPage(props: ReviewPageProps) {
 }
 
 export function ReviewWorkbench(props: {
+  pluginAction?: ReactNode;
   actions?: ReactNode;
   reviewPanel?: ReactNode;
   reviewPanelPlacement?: ReviewConversationLayout;
@@ -1133,6 +1195,7 @@ export function ReviewWorkbench(props: {
         props.reviewId && "hidden md:block",
       )} data-app-secondary-sidebar-frame>
       {props.sidebarOpen !== false ? <ReviewInbox
+        pluginAction={props.pluginAction}
         sections={props.sections}
         expandedSections={props.expandedSections}
         pinnedReviews={props.pinnedReviews ?? []}
@@ -1176,7 +1239,7 @@ export function ConnectedState(props: { loading?: boolean; connection?: ReviewCo
         </div>
         <div className="relative m-auto flex w-full max-w-xl flex-col items-center text-center" data-testid="review-github-setup">
           <div aria-hidden="true" className="mb-7 flex size-14 items-center justify-center rounded-2xl bg-black text-white sm:mb-8 sm:size-16 sm:rounded-[18px]">
-            <GitPullRequestArrow className="size-9 sm:size-10" strokeWidth={2.25} />
+            {desktopPluginLogo("code-review", "size-9 sm:size-10")}
           </div>
           <h1 id="review-setup-title" className="text-2xl font-semibold tracking-tight text-dls-text sm:text-[28px] sm:leading-9">
             {text("Code review", "代码审查")}

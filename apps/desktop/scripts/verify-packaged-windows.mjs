@@ -16,7 +16,6 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { assertWindowsReleaseVersion, CDN_ORIGIN, RELEASE_CDN_ORIGIN, RELEASE_ROOT, usesNewReleaseOrigin } from "./qiniu-release/constants.mjs";
 import { inspectArtifact } from "./qiniu-release/metadata.mjs";
-import { verifyToonFactoryBundle } from "../electron/toonFactoryBundle.mjs";
 import { verifyMediaTools } from "../electron/mediaTools.mjs";
 import windowsInstaller from "./electron-verify-windows-installer.cjs";
 
@@ -425,7 +424,7 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
   const inspectSignatureDetails = dependencies.inspectSignatureDetails ?? signToolAuthenticodeSignatureDetails;
   const verifyInstaller = dependencies.verifyInstaller ?? windowsInstaller.verifyWindowsInstaller;
   const generateBlockmap = dependencies.generateBlockmap ?? regenerateBlockmap;
-  const verifyBundle = dependencies.verifyToonFactoryBundle ?? verifyToonFactoryBundle;
+  const { verifyNoBundledDesktopPlugins } = createRequire(import.meta.url)("./verify-no-bundled-desktop-plugins.cjs");
   const version = String(options.version ?? "").trim();
   if (!STABLE_VERSION.test(version)) fail(`A stable x.y.z release version is required, found ${version || "<empty>"}`);
   try {
@@ -449,18 +448,15 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
     if (!existsSync(blockmapPath) || !statSync(blockmapPath).isFile()) fail(`Missing published blockmap: ${blockmapPath}`);
     const latestPath = path.join(stagingDirectory, "latest.yml");
     if (!existsSync(latestPath)) fail(`Missing ${arch} staging latest.yml: ${latestPath}`);
-    const toonFactoryRoot = findSingle(
-      filesRecursively(stagingDirectory)
-        .filter((filePath) => path.basename(filePath) === "build-manifest.json" && path.basename(path.dirname(filePath)) === "toonFactoryV2")
-        .map((filePath) => path.dirname(filePath)),
-      `${arch} packaged toonFactoryV2 bundle`,
+    const updater = verifyPackagedUpdateConfiguration(stagingDirectory, publisherNames, version);
+    const resources = path.dirname(updater.path);
+    verifyNoBundledDesktopPlugins(resources);
+    const mediaTools = (dependencies.verifyMediaTools ?? verifyMediaTools)(
+      path.join(resources, "mediaTools"), { platform: "win32", arch },
     );
 
     // An NSIS bootstrapper can be x86 even when its installed application is ARM64.
     const pe = await verifyInstaller(executablePath, arch);
-    const toonFactory = verifyBundle(toonFactoryRoot, { platform: "win32", arch }, dependencies.trustedBunRelease);
-    // No approved Windows native recipe yet: fail closed, never accept a macOS/x64 fallback.
-    const mediaTools = (dependencies.verifyMediaTools ?? verifyMediaTools)(path.join(path.dirname(toonFactoryRoot), "mediaTools"), { platform: "win32", arch });
     const signature = verifyAuthenticodeSignature(
       executablePath,
       publisherNames,
@@ -472,7 +468,6 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
     const blockmapMetadata = await inspect(blockmapPath);
     await verifyPublishedBlockmap(executablePath, blockmapPath, generateBlockmap);
     const latest = verifyStagingManifest(latestPath, { arch, version, executableName, metadata });
-    const updater = verifyPackagedUpdateConfiguration(stagingDirectory, publisherNames, version);
     architectureResults.push({
       arch,
       stagingDirectory,
@@ -481,7 +476,6 @@ export async function verifyPackagedWindows(options, dependencies = {}) {
       updater,
       latest,
       latestPath,
-      toonFactory,
       mediaTools,
       executable: { path: executablePath, name: executableName, metadata },
       blockmap: { path: blockmapPath, name: path.basename(blockmapPath), metadata: blockmapMetadata },

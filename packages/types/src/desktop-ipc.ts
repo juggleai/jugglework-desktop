@@ -598,6 +598,7 @@ export type JuggleGameStatus = "draft" | "building" | "ready" | "failed";
 /** One row of the workshop's file panel: what the preview ships, by name and size, never bytes. */
 export type JuggleGameFileEntry = { name: string; bytes: number };
 export type JuggleGameTemplate = {
+  cached?: boolean;
   version?: string;
   genre?: string;
   coverSha256?: string;
@@ -627,6 +628,7 @@ export type JuggleGameChecks = {
   };
   cover?: { orientation: "landscape" | "portrait"; width: number; height: number; file: string; stale: boolean; at?: string };
 };
+export type JuggleGameInitialized = { workspaceId: string; sessionId: string; gameProjectId: string };
 export type JuggleGameProject = {
   gameWorkspaceId?: string;
   workspacePath?: string;
@@ -636,6 +638,9 @@ export type JuggleGameProject = {
   status: JuggleGameStatus;
   revision: string;
   speed: number;
+  /** Present only while the playable files still match the initial template. */
+  starterTitle?: string;
+  starterUnchanged?: boolean;
   remixOf?: string;
   sessionId?: string;
   brief?: string;
@@ -657,9 +662,10 @@ export type JuggleGameAction =
   | { kind: "create"; brief: string; templateId?: string }
   | { kind: "remix"; title: string; templateId?: string }
   | { kind: "templates" }
-  | { kind: "remote-catalog" }
+  | { kind: "remote-catalog"; cacheOnly?: boolean }
   | { kind: "remote-cover"; templateId: string; version: string }
-  | { kind: "create-workspace"; version?: string; draft: { kind: "remix"; title: string; templateId?: string } | { kind: "create"; brief: string; templateId?: string } }
+  | { kind: "pick-workspace-folder"; templateId: string }
+  | { kind: "create-workspace"; selectedFolder?: string; version?: string; draft: { kind: "remix"; title: string; templateId?: string } | { kind: "create"; brief: string; templateId?: string } }
   | { kind: "try-template"; templateId: string; version?: string }
   | { kind: "stop-template" }
   | { kind: "open"; id: string; revision?: string; confirmExternal?: boolean }

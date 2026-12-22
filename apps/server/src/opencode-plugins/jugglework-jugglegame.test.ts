@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,15 +60,57 @@ async function seeded(root: string, sessionId = SESSION): Promise<Project> {
 }
 
 describe("JuggleWork JuggleGame plugin", () => {
+  test("development tool calls follow installation changes without reloading the plugin", async () => {
+    const root = await workspace();
+    const previous = process.env.JUGGLEWORK_GAME_RUNTIME;
+    const oldDiscovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+    const discovery = join(root, "discovery.json");
+    let installed = false;
+    const calls: any[] = [];
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      if (request.headers.get("authorization") !== "Bearer fixture" || new URL(request.url).pathname !== "/jugglegame/request") {
+        return new Response(null, { status: 401 });
+      }
+      calls.push(await request.json());
+      return Response.json(installed ? { ok: true, result: { projects: [{ id: "downloaded" }] } }
+        : { ok: false, code: "GAME_PLUGIN_NOT_INSTALLED" });
+    } });
+    try {
+      await seeded(root);
+      process.env.JUGGLEWORK_GAME_RUNTIME = "downloaded";
+      process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+      const game = await tools({ directory: root, sessionId: SESSION }); // Also sets a valid bundled path.
+      const list = game.jugglegame_list_games;
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_BRIDGE_UNAVAILABLE");
+      await writeFile(discovery, JSON.stringify({ baseUrl: server.url.origin, token: "fixture" }));
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_PLUGIN_NOT_INSTALLED");
+      installed = true;
+      expect(JSON.parse(await list.execute({})).games[0].id).toBe("downloaded");
+      await game.jugglegame_get_game.execute({ id: "arcade-2d" });
+      expect(calls.at(-1)).toEqual({ root: await realpath(root), action: "service",
+        input: { operation: { kind: "open", id: "arcade-2d" }, sessionId: SESSION } });
+      installed = false;
+      expect(JSON.parse(await list.execute({})).code).toBe("GAME_PLUGIN_NOT_INSTALLED");
+    } finally {
+      await server.stop(true);
+      if (previous === undefined) delete process.env.JUGGLEWORK_GAME_RUNTIME;
+      else process.env.JUGGLEWORK_GAME_RUNTIME = previous;
+      if (oldDiscovery === undefined) delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      else process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = oldDiscovery;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   test("exposes exactly the authoring tools and nothing that ships or publishes", async () => {
     const exposed = Object.keys(await tools()).sort();
     expect(exposed).toEqual([
       "jugglegame_capture_cover",
       "jugglegame_export",
       "jugglegame_get_game",
+      "jugglegame_initialize",
       "jugglegame_list_games",
       "jugglegame_playtest",
       "jugglegame_read_file",
+      "jugglegame_search_templates",
       "jugglegame_set_status",
       "jugglegame_simulate",
       "jugglegame_update_meta",
@@ -297,6 +339,107 @@ describe("JuggleWork JuggleGame plugin", () => {
   });
 });
 
+describe("jugglegame_initialize", () => {
+  const brief = "做一个接苹果的小游戏";
+
+  test("only advertises explicit authoring and accepts no identity arguments", async () => {
+    const tool = (await tools()).jugglegame_initialize;
+    expect(Object.keys(tool.args)).toEqual(["brief", "templateId", "version"]);
+    expect(tool.description).toContain("explicitly asks to create or edit a game");
+    expect(tool.description).toContain("Never call for questions, advice, plugin selection alone, or ordinary chat");
+  });
+
+  test("bounds search and starter inputs before contacting the desktop", async () => {
+    const { jugglegame_initialize: init, jugglegame_search_templates: search } = await tools();
+    expect(Object.keys(search.args)).toEqual(["query", "limit"]);
+    for (const args of [{ query: " " }, { query: "x".repeat(201) }, { limit: 0 }, { limit: 21 }, { limit: 1.5 }]) {
+      await expect(search.execute({ query: brief, ...args })).rejects.toThrow();
+    }
+    for (const args of [{ templateId: "../bad" }, { templateId: "a".repeat(129) }, { version: "1".repeat(65) }]) {
+      await expect(init.execute({ brief, ...args })).rejects.toThrow();
+    }
+    for (const templateId of [undefined, "blank"]) {
+      expect(JSON.parse(await init.execute({ brief, templateId, version: "1.0" })).code).toBe("GAME_INVALID_TEMPLATE");
+    }
+  });
+
+  test.each(["jugglegame_initialize", "jugglegame_search_templates"])("%s refuses missing runtime identity, global roots and non-directories", async name => {
+    const tool = (await tools())[name];
+    const args = { brief, query: brief, root: PLUGIN_ROOT, directory: PLUGIN_ROOT, sessionId: SESSION };
+    for (const context of [{}, { worktree: "/" }, { directory: resolve("/") }, { directory: SERVICE }]) {
+      const answer = JSON.parse(await tool.execute(args, { ...context, sessionID: SESSION }));
+      expect(answer.code).toBe("GAME_WORKSPACE_UNAVAILABLE");
+    }
+    for (const sessionID of [" ", "../forged-session", "s".repeat(129)]) {
+      const missing = JSON.parse(await tool.execute(args, { directory: PLUGIN_ROOT, sessionID }));
+      expect(missing.code).toBe("GAME_SESSION_UNAVAILABLE");
+    }
+  });
+
+  test("uses authenticated desktop initialization in a fresh workspace and preserves reuse and refusal", async () => {
+    const root = await workspace();
+    const previous = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+    const seen: unknown[] = [];
+    const game = { id: "game-1", revision: "rev-1", workspaceId: "ws-1" };
+    const builtin = { id: "catch", title: "接苹果", description: "移动篮子", genre: "动作", orientation: "portrait" };
+    const cloud = { ...builtin, id: "fruit", version: "2.1.0" };
+    const starter = { starterTitle: builtin.title, templateId: builtin.id, fallbackReason: "Cloud unavailable" };
+    let refuse = false;
+    const server = createServer((request, response) => {
+      let raw = "";
+      request.on("data", chunk => { raw += chunk; });
+      request.on("end", () => {
+        const body = JSON.parse(raw);
+        seen.push({ auth: request.headers.authorization, path: request.url, body });
+        const result = body.action === "search-templates"
+          ? { templates: [{ ...cloud, files: ["private"] }, builtin, builtin] }
+          : { ...game, created: seen.length === 1, ...(seen.length === 1 ? starter : {}) };
+        response.end(JSON.stringify(refuse
+          ? { ok: false, code: "GAME_UNKNOWN_ACTION", error: "Unsupported" }
+          : { ok: true, result: { ...result, privateData: "omit" } }));
+      });
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing loopback port");
+      const discovery = join(root, "ui-control.json");
+      await writeFile(discovery, JSON.stringify({ baseUrl: `http://127.0.0.1:${address.port}`, token: "test-token" }));
+      process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = discovery;
+      const { jugglegame_initialize: tool, jugglegame_search_templates: search } = await tools({ directory: root, worktree: "/" });
+      const context = { context: { sessionID: SESSION } };
+      const forged = { root: PLUGIN_ROOT, sessionId: "forged", workspaceId: "other" };
+      const call = async (options = {}) => JSON.parse(await tool.execute(
+        { brief, ...options, ...forged }, context,
+      ));
+      expect(await call()).toEqual({ ok: true, ...game, created: true, ...starter });
+      expect(seen).toEqual([{
+        auth: "Bearer test-token", path: "/jugglegame/request",
+        body: { root: await realpath(root), action: "initialize", input: { sessionId: SESSION, brief } },
+      }]);
+      const searchArgs = { query: ` ${brief} `, limit: 2, ...forged };
+      expect(JSON.parse(await search.execute(searchArgs, context))).toEqual({ ok: true, templates: [cloud, builtin] });
+      expect(seen.at(-1)).toEqual({
+        auth: "Bearer test-token", path: "/jugglegame/request",
+        body: { root: await realpath(root), action: "search-templates", input: { query: brief, limit: 2, sessionId: SESSION } },
+      });
+      for (const options of [{ templateId: cloud.id, version: cloud.version }, { templateId: builtin.id }, { templateId: "blank" }]) {
+        expect(await call(options)).toEqual({ ok: true, ...game, created: false });
+        expect(seen.at(-1)).toMatchObject({ body: { action: "initialize", input: { sessionId: SESSION, brief, ...options } } });
+      }
+      refuse = true;
+      expect(JSON.parse(await search.execute(searchArgs, context)).code).toBe("GAME_UNKNOWN_ACTION");
+      expect(await call()).toMatchObject({ ok: false, code: "GAME_UNKNOWN_ACTION" });
+      expect(await stat(join(root, "JuggleGame")).catch(() => null)).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY;
+      else process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY = previous;
+      await new Promise<void>(done => server.close(() => done()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("observation tools", () => {
   test("refuse without a desktop bridge instead of pretending to observe", async () => {
     const root = await workspace();
@@ -343,7 +486,7 @@ describe("observation tools", () => {
         { directory: root, worktree: "/", sessionId: SESSION },
       ));
       expect(seen[0].auth).toBe("Bearer secret-token");
-      expect(seen[0].body).toMatchObject({ root: resolve(root), action: "playtest", input: { projectId: project.id } });
+      expect(seen[0].body).toMatchObject({ root: await realpath(root), action: "playtest", input: { projectId: project.id } });
       expect(seen[0].body.input.actions).toEqual([{ type: "wait", ms: 100 }]);
       // Pixels stay in the workshop: a tool result carries labels and paths only.
       expect(played.screenshots).toEqual([{ label: "start", size: { width: 1280, height: 720 } }]);

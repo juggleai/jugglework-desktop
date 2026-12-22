@@ -181,7 +181,7 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('!props.embedded && shellConfig.sidebar && "windows:max-md:pl-[var(--workspace-brand-end,76px)]"');
     expect(sessionPage).toContain('<SessionReadiness ');
     expect(sessionHeading).toContain('inline-flex size-2.5 shrink-0 rounded-full windows:max-md:hidden');
-    expect(sessionPage).toContain('sm:block windows:max-md:hidden" aria-hidden="true"');
+    expect(sessionPage).toContain('sm:block mac:hidden windows:max-md:hidden" aria-hidden="true"');
     expect(sessionPage).toContain('className="windows:max-md:size-8 windows:max-md:px-0 mac:titlebar-no-drag"');
     expect(sessionPage).toContain('<span className="windows:max-md:hidden">{t("den.signin_button")}</span>');
     expect(sessionPage).toContain('aria-label={t("den.signin_title")}');
@@ -209,46 +209,90 @@ describe("desktop session shell layout", () => {
     }
   });
 
-  test("fits the product name, Voice and optional sign-in alongside native Windows caption buttons", async () => {
+  test("hides the session toolbar divider on macOS", async () => {
+    const css = await compilePlatformClasses(["mac:hidden"]);
+    expect(css).toMatch(/\.mac\\:hidden\s*\{\s*html\.jugglework-electron\.jugglework-platform-mac &\s*\{\s*display: none;/);
+  });
+
+  test("keeps Windows workspace actions below the caption, outside the scrolling panels", () => {
     const title = controlClasses("data-session-topbar-title");
     const actions = controlClasses("data-session-topbar-actions");
     const header = sessionPage.slice(sessionPage.indexOf("const sessionTopBar"), sessionPage.indexOf("data-session-shell-topbar"));
     const button = readFileSync(new URL("../src/components/ui/button.tsx", import.meta.url), "utf8");
     const spacing = 4;
     const toggleWidth = Number(button.match(/"icon-sm": "size-(\d+)"/)![1]) * spacing;
-    const compactActionClass = controlTag("data-session-topbar-actions").match(/windows:max-md:\[&>button\]:size-\[(\d+)px\]/)!;
-    const buttonWidth = Number(compactActionClass[1]);
+    const buttonWidth = toggleWidth;
     const titleMinimum = Number(title.match(/windows:max-md:min-w-(\d+)/)![1]) * spacing;
     const titleGap = Number(title.match(/windows:max-md:gap-(\d+)/)![1]) * spacing;
     const actionGap = Number(actions.match(/windows:max-md:gap-(\d+)/)![1]) * spacing;
     const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
-    const rightPadding = Number(actions.match(/windows:mr-\[(\d+)px\]/)![1]);
+    const rightPadding = Number(header.match(/windows:pr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
-    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(6);
+    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(7);
     expect(header).toContain("px-4 md:px-6");
     expect(header).toContain("windows:pr-0");
     expect(rightPadding).toBe(138);
     expect(titleMinimum).toBeGreaterThanOrEqual(toggleWidth + titleGap);
     expect(leftInset).toBe(120);
-    const css = await compilePlatformClasses([compactActionClass[0]]);
-    expect(css).toMatch(/html\.jugglework-electron\.jugglework-platform-windows &\s*\{\s*@media \(width < 48rem\)\s*\{\s*&\s*>\s*button\s*\{\s*width: 26px;/);
+    expect(sessionPage).toContain('!props.embedded && isElectronRuntime() && desktopHostPlatform() === "windows"');
+    expect(header).toContain('useWorkspaceToolbar ? "windows:pr-[138px]" : "windows:pr-0"');
+    expect(sessionPage).toContain('{!useWorkspaceToolbar && sessionActions}');
+    const surface = sessionPage.slice(sessionPage.indexOf("data-session-work-surface"));
+    expect(surface.indexOf('orientation="horizontal"')).toBeLessThan(surface.indexOf("{workspaceActions}"));
+    expect(surface).toMatch(/<main [^>]+>\s*\{workspaceActions\}\s*<ResizablePanelGroup orientation="vertical"/);
+    expect(sessionPage).toContain('const workspaceActions = useWorkspaceToolbar &&');
+    expect(sessionPage).toContain('flex h-12 shrink-0 items-center justify-end');
+    expect(surface).toContain('useWorkspaceToolbar && "[--session-message-top:0px]"');
 
     for (const width of [480, 640, 767]) {
       for (const sidebarOpen of [false, true]) {
         for (const signIn of [false, true]) {
           // Below md the same flow toggle serves both persisted desktop states.
-          const count = 6 + Number(signIn);
+          const count = 3; // Optional sign-in is inside More on Windows.
           const actionsWidth = count * buttonWidth + (count - 1) * actionGap;
-          const actionsStart = width - rightPadding - actionsWidth;
+          const actionsStart = width - 6 - 16 - actionsWidth;
           const context = JSON.stringify({ width, sidebarOpen, signIn });
-          expect(leftInset + titleMinimum, context).toBeLessThanOrEqual(actionsStart);
-          expect(leftInset + toggleWidth + titleGap, context).toBeLessThanOrEqual(actionsStart);
-          expect(actionsStart + actionsWidth, context).toBe(width - rightPadding);
+          expect(leftInset + titleMinimum, context).toBeLessThanOrEqual(width - rightPadding);
+          expect(actionsStart, context).toBeGreaterThanOrEqual((sidebarOpen ? 6 : 52) + 16 + 2);
         }
       }
     }
-    // Reserve the native caption buttons instead of the former 16px padding.
-    expect(leftInset + titleMinimum + 7 * buttonWidth + 6 * actionGap + rightPadding).toBeLessThanOrEqual(480);
+  });
+
+  test("keeps the title menu in the title bar and scopes actions to its session", () => {
+    const title = sessionPage.slice(sessionPage.indexOf('data-session-topbar-title'), sessionPage.indexOf('const workspaceTools'));
+    expect(title).toMatch(/<SessionReadiness [^>]+>[\s\S]*<DropdownMenuTrigger[\s\S]*windows:titlebar-no-drag[\s\S]*<SessionWorkspaceLabel/);
+    expect(title).toContain('openRenameModal(titleSession.id)');
+    expect(title).toContain('openDeleteModal(titleSession.id)');
+    expect(title).toContain('onArchiveSession?.(titleSession.id, !archived)');
+    expect(title).toContain('openFind({ sessionId: titleSession.id })');
+  });
+
+  test("puts Find first in regular Windows sessions and Play first in game sessions", () => {
+    const actions = sessionPage.slice(sessionPage.indexOf('const workspaceTools'), sessionPage.indexOf('const sessionActions'));
+    const primary = actions.slice(0, actions.indexOf('const moreTools'));
+    expect(primary).toContain('gameKey ?');
+    expect(primary).not.toContain('terminalTool');
+    expect(primary).toMatch(/icon: Play[\s\S]*: findTools\)[\s\S]*icon: Folders/);
+    expect(actions).toContain('...(gameKey ? findTools : [])');
+    expect(primary).not.toMatch(/icon: (Globe|Mic2|TextSearch|Settings2)/);
+    expect(actions).toContain('...(actionSessionId ? [terminalTool] : [])');
+    expect(actions).toContain('moreTools.some(tool => tool.pressed)');
+    expect(actions).toContain('tool.pressed && <Check');
+    expect(actions).toContain('DropdownMenuContent side="bottom" align="end"');
+    expect(actions).toContain('TooltipTrigger delay={350}');
+    expect(actions).toContain('icon: Play, run: toggleGame, pressed: gameOpen');
+    expect(sessionPage).toContain('surfaceVisible && !!gameKey && expandedGame === gameKey');
+    expect(sessionPage).toContain('setExpandedGame(undefined); }, [gameKey, surfaceVisible]');
+    expect(actions).toContain('<TooltipContent side="bottom" sideOffset={8}>');
+    expect(actions.match(/onClick=\{tool.run\}/g)).toHaveLength(2);
+  });
+
+  test("shows Windows overflow tools inline only while the right side panel is open", () => {
+    const actions = sessionPage.slice(sessionPage.indexOf("const workspaceActions"), sessionPage.indexOf("const sessionActions"));
+    expect(actions).toContain("sidePanelOpen ? [...workspaceTools, ...moreTools] : workspaceTools");
+    expect(actions).toContain("!sidePanelOpen && <DropdownMenu>");
+    expect(actions).toContain("flex-wrap");
   });
 
   test("uses a full-height content divider and an inset top-chrome divider", () => {
@@ -372,5 +416,18 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('rounded-[18px] border border-dls-border');
     expect(sessionPage).toContain('left: `${APP_NAVIGATION_RAIL_WIDTH + 4}px`');
     expect(sessionPage).not.toContain('absolute bottom-0 right-0 top-0 z-40');
+  });
+
+  test("keeps new tab in the scrolling strip and expands the browser in the Files overlay", () => {
+    const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
+    const tabs = panel.slice(panel.indexOf("<PanelTabList"), panel.indexOf("</PanelTabList>"));
+    expect(tabs).toMatch(/<SidePanelTab[\s\S]*aria-label="New tab"/);
+    const trailing = panel.slice(panel.indexOf("</PanelTabList>"));
+    expect(trailing).toContain('activeTab?.type === "browser"');
+    expect(trailing).toMatch(/onClick=\{onToggleFullscreen\}[\s\S]*fullscreen \? <Minimize2[\s\S]*: <Maximize2/);
+    expect(sessionPage).toContain('!filesPanelExpanded && !browserPanelExpanded');
+    expect(sessionPage).toContain('browserPanelExpanded && "rounded-tl-none"');
+    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*browserPanelExpanded \? browserSidePanel : <FilesPanel/);
+    expect(sessionPage).toContain('if (browserPanelExpanded) setExpandedBrowserSession(undefined)');
   });
 });

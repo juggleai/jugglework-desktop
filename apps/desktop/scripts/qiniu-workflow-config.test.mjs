@@ -93,32 +93,39 @@ describe("Qiniu release workflow policy", () => {
     assert.match(source, /test "\$GITHUB_REF" = refs\/heads\/dev/);
     assert.match(source, /git rev-parse HEAD.*GITHUB_SHA/);
     assert.match(source, /git rev-parse origin\/dev.*GITHUB_SHA/);
-    for (const [name, value] of [["CHANNEL", "stable"], ["RELEASE_PLATFORM", "mac"], ["PROMOTE", "true"]]) {
+    for (const [name, value] of [["CHANNEL", "stable"], ["RELEASE_PLATFORM", "mac"]]) {
       assert.ok(source.includes(`test "$${name}" = ${value}`));
     }
     const gate = job.steps[0].run;
     for (const verification of [undefined, "false", "true", "TRUE", "", "1", "false:extra"]) {
       for (const promote of ["true", "false", "", "TRUE"]) {
         const result = spawnSync("bash", ["-c", gate], { env: {
-          GITHUB_REF: "refs/heads/dev", VERSION: "1.2.32", CHANNEL: "stable", RELEASE_PLATFORM: "mac", PROMOTE: promote,
+          GITHUB_REF: "refs/heads/dev", VERSION: "1.2.46", CHANNEL: "stable", RELEASE_PLATFORM: "mac", PROMOTE: promote,
           ...(verification === undefined ? {} : { VERIFICATION_ONLY: verification }),
-          CANDIDATE_RECORD: "apps/desktop/release-records/1.2.32-candidate.json",
+          CANDIDATE_RECORD: "apps/desktop/release-records/1.2.46-candidate.json",
+          STANDING_POLICY: "stable-mac-arm64-standing-policy",
         } });
         assert.equal(result.status === 0, ((verification ?? "false") === "false" && promote === "true") || (verification === "true" && promote === "false"));
       }
     }
     assert.match(source, /if \[ "\$VERIFICATION_ONLY" = true \]; then\s+node .*promotion-continuation\.mjs --verify-only/);
     assert.match(source, /test "\$VERIFICATION_ONLY" = false/);
-    for (const version of ["1.2.31", "1.2.32", "1.2.33", "1.2.34", "1.2.35", "1.2.36", "1.2.33-alpha.1", "v1.2.33", "1.2.330", "1.2.34-alpha.1", "v1.2.34", "1.2.340"]) {
-      for (const recordVersion of ["1.2.31", "1.2.32", "1.2.33", "1.2.34", "1.2.35", "1.2.36", "1.2.330", "1.2.340"]) {
+    for (const version of ["1.2.31", "1.2.32", "1.2.33", "1.2.34", "1.2.35", "1.2.36", "1.2.46", "1.2.47", "1.2.33-alpha.1", "v1.2.33", "1.2.330", "1.2.34-alpha.1", "v1.2.34", "1.2.340"]) {
+      for (const recordVersion of ["1.2.31", "1.2.32", "1.2.33", "1.2.34", "1.2.35", "1.2.36", "1.2.46", "1.2.47", "1.2.330", "1.2.340"]) {
         for (const standingPolicy of ["", "stable-mac-arm64-standing-policy", "wrong"]) {
-        const result = spawnSync("bash", ["-c", gate], { env: {
-          GITHUB_REF: "refs/heads/dev", VERSION: version, CHANNEL: "stable", RELEASE_PLATFORM: "mac", PROMOTE: "true",
-          CANDIDATE_RECORD: `apps/desktop/release-records/${recordVersion}-candidate.json`,
-          STANDING_POLICY: standingPolicy,
-        } });
-        const historical = ["1.2.31", "1.2.32", "1.2.33", "1.2.34"].includes(version);
-        assert.equal(result.status === 0, version === recordVersion && (historical ? standingPolicy === "" : /^1\.2\.\d+$/.test(version) && standingPolicy === "stable-mac-arm64-standing-policy"));
+          for (const [verification, promote] of [["false", "true"], ["true", "false"]]) {
+            const result = spawnSync("bash", ["-c", gate], { env: {
+              GITHUB_REF: "refs/heads/dev", VERSION: version, CHANNEL: "stable", RELEASE_PLATFORM: "mac", PROMOTE: promote,
+              VERIFICATION_ONLY: verification,
+              CANDIDATE_RECORD: `apps/desktop/release-records/${recordVersion}-candidate.json`,
+              STANDING_POLICY: standingPolicy,
+            } });
+            const historical = ["1.2.31", "1.2.32", "1.2.33", "1.2.34"].includes(version);
+            const matchingPolicy = historical ? standingPolicy === "" : standingPolicy === "stable-mac-arm64-standing-policy";
+            // This only exercises the shell preflight; committed record and source checks run before authentication.
+            assert.equal(result.status === 0, version === recordVersion && matchingPolicy && (verification === "true" || version === "1.2.46"),
+              `${version}, record ${recordVersion}, policy ${standingPolicy}, verification-only ${verification}`);
+          }
         }
       }
     }

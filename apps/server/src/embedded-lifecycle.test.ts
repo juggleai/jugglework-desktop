@@ -181,11 +181,15 @@ describe("embedded server lifecycle", () => {
       await server.publishGameWorkspace({ workspaceId, root: folderPath, gameProjectId: "project-2" });
       expect((await list())[2]).toMatchObject({ id: workspaceId, gameProjectId: "project-2" });
       expect((await register("local")).ok).toBe(true);
+      const conversion = { workspaceId: "ordinary", root: before[0].path, gameProjectId: "converted" };
+      await server.publishGameWorkspace(conversion);
+      await server.publishGameWorkspace({ ...conversion, gameProjectId: "conflict" });
+      expect((await list())[0]).toMatchObject({ id: "ordinary", path: conversion.root, projectType: "game", gameProjectId: "converted" });
       await server.stop();
       const restored = await startEmbeddedServer(options);
       fixture.handles.push(restored);
       expect(restored.config.workspaces.filter(w => w.hidden).map(w => w.id)).toEqual(["review", "home"]);
-      expect(restored.config.workspaces.filter(w => w.projectType === "game").map(w => w.gameProjectId)).toEqual(["project-1", "project-2"]);
+      expect(restored.config.workspaces.filter(w => w.projectType === "game").map(w => w.gameProjectId)).toEqual(["converted", "project-1", "project-2"]);
     } finally {
       spy.mockRestore();
       for (const handle of fixture.handles) await handle.stop();

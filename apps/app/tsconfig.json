@@ -21,6 +21,7 @@
   "include": [
     "globals.d.ts",
     "src/index.react.tsx",
+    "src/code-review-workbench.tsx",
     "src/pet/**/*",
     "src/whiteboard/**/*",
     "src/annotation/**/*",

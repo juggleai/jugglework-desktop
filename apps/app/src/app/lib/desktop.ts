@@ -66,6 +66,14 @@ export type BrowserProxyState = {
   proxy: { rules: string; authenticated: boolean } | null;
 };
 
+export type DesktopPluginCatalog = {
+  configured: boolean;
+  entries: { id: string; name: string; version: string; installedVersion: string | null }[];
+};
+
+export type CodeReviewWorkbenchBounds = { x: number; y: number; width: number; height: number };
+export type CodeReviewWorkbenchRequest = { mountId: string; requestId: string; input: unknown };
+
 // ---------------------------------------------------------------------------
 // Electron bridge surface
 // ---------------------------------------------------------------------------
@@ -73,6 +81,20 @@ export type BrowserProxyState = {
 declare global {
   interface Window {
     __JUGGLEWORK_ELECTRON__?: {
+      desktopPluginDevelopment?: true;
+      desktopPluginCatalog?: () => Promise<DesktopPluginCatalog>;
+      ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
+      ollamaInstall?: () => Promise<"installed" | "external">;
+      desktopPluginInstall?: (id: string, version: string) => Promise<void>;
+      desktopPluginUninstall?: (id: string) => Promise<void>;
+      codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;
+      codeReviewPluginOpen?: (workspaceId: string, snapshot: import("@jugglework/types/reviews").ReviewWorkbenchSnapshot) => Promise<void>;
+      codeReviewWorkbenchMount?: (scope: { mountId: string; workspaceId: string; reviewId: string | null; bounds: CodeReviewWorkbenchBounds }) => Promise<void>;
+      codeReviewWorkbenchBounds?: (mountId: string, bounds: CodeReviewWorkbenchBounds) => Promise<void>;
+      codeReviewWorkbenchClose?: (mountId: string) => Promise<void>;
+      codeReviewWorkbenchOnRequest?: (listener: (request: CodeReviewWorkbenchRequest) => void) => () => void;
+      codeReviewWorkbenchReply?: (reply: { mountId: string; requestId: string; result?: unknown; error?: string }) => Promise<void>;
+      onGameInitialized?: (callback: (event: import("@jugglework/types/desktop-ipc").JuggleGameInitialized) => void) => () => void;
       cloudDocs?: CloudDocsBridge;
       nativeActions?: import("../../react-app/domains/native-actions/types").NativeActionsBridge;
       desktopNotifications?: {
@@ -233,6 +255,7 @@ declare global {
         reload?: () => Promise<void>;
         setBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
         getState?: () => Promise<BrowserStatePayload | null>;
+        ensureTab?: () => Promise<BrowserStatePayload>;
         createTab?: (url?: string) => Promise<{ tabId: string }>;
         closeTab?: (tabId: string) => Promise<string | null>;
         closeAllTabs?: () => Promise<string[]>;

@@ -10,7 +10,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 // compatibility mapping. Everything else must use the jugglegame naming.
 const allowed = [
   "apps/app/src/app/legacy-names.ts",
-  "modules/juggleGame/legacy-names.mjs",
+  "apps/desktop/electron/jugglegame-legacy-names.mjs",
   "modules/juggleGame/NOTICE.txt",
   "modules/juggleGame/LICENSE",
   "docs/jugglegame-desktop-plugin.md",

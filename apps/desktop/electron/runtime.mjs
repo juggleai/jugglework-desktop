@@ -646,7 +646,7 @@ export function resolveOfficeEngineResourceDirectory({ isPackaged, desktopRoot, 
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -831,6 +831,17 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       env[pathKey] = pathEnv;
     }
     return env;
+  }
+
+  function gameRuntimeEnv() {
+    return {
+      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      JUGGLEWORK_GAME_RUNTIME: "downloaded",
+      // A long-lived engine discovers the current installation on each call. Never
+      // put a bundled (or a stale installed) service path in its environment.
+      JUGGLEWORK_JUGGLEGAME_SERVICE: "",
+      JUGGLEWORK_UI_CONTROL_DISCOVERY: path.join(userDataDir, "jugglework-ui-control.json"),
+    };
   }
 
   function resolveBinaryInfo(baseName, extraPaths = []) {
@@ -1140,16 +1151,9 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
       : path.resolve(__runtimeDir, "..", "resources", "skills", "public-skills", "presentation-generator", "generate-presentation.mjs");
-    // The agent tool bridge spawns this exact bundle; agents never choose a path.
-    const trustedJuggleGameService = app.isPackaged
-      ? path.join(process.resourcesPath, "juggleGame", "service.mjs")
-      : path.resolve(__runtimeDir, "..", "resources", "juggleGame", "service.mjs");
     const serverEnv = await buildChildEnv({
-      // The OpenCode plugin accepts only a fixed alias and resolves it through
-      // these host-owned absolute paths. User PATH contents are never required.
-      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      ...gameRuntimeEnv(),
       JUGGLEWORK_PRESENTATION_GENERATOR: trustedPresentationGenerator,
-      JUGGLEWORK_JUGGLEGAME_SERVICE: trustedJuggleGameService,
     });
     Object.assign(process.env, serverEnv);
 
@@ -1288,6 +1292,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const port = await findFreePort("127.0.0.1");
     const [username, password] = generateManagedCredentials();
     const env = await buildChildEnv({
+      ...gameRuntimeEnv(),
       OPENCODE_SERVER_USERNAME: username,
       OPENCODE_SERVER_PASSWORD: password,
     });
@@ -1628,6 +1633,10 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     juggleworkServerInfo,
     managedServerAccess,
     gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
+    localGameTarget(root) {
+      const entries = inProcessServer?.config.workspaces.filter(w => !w.hidden && !w.fileAssistantManaged && w.workspaceType === 'local' && w.path === root);
+      return entries?.length === 1 ? entries[0] : undefined;
+    },
     async publishGameWorkspace(game) {
       const handle = inProcessServer;
       if (!handle) throw new Error('游戏工作区服务不可用');

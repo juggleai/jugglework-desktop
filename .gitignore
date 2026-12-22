@@ -11,6 +11,7 @@ apps/*/node_modules/
 .next/
 out/
 dist/
+/plugins/code-review/dist-workbench/
 /apps/desktop/.dev-helpers/
 packages/*/dist/
 apps/*/dist/

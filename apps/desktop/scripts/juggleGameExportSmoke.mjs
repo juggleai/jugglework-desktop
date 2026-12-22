@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -52,7 +53,7 @@ async function run() {
   try {
     const lease = randomUUID();
     await runtime.open("local", lease);
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Export tidebreaker" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tidebreaker"));
     const leftOverTemps = () => readdirSync(out).filter(name => name.startsWith(".jugglegame-"));
 
     // 1. A runtime package is a complete artifact with a summary that matches its bytes.

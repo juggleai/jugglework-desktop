@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, webContents } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 import { createGameWorkspaceRouter } from "../electron/gameWorkspaceRouter.mjs";
 import { createGameTemplateCache } from "../electron/gameTemplateCache.mjs";
@@ -20,7 +21,8 @@ async function run() {
   // Never let a stuck renderer hang CI: fail loudly after the budget instead.
   const watchdog = setTimeout(() => { console.error("FAIL smoke timed out"); app.exit(1); }, 180_000);
   watchdog.unref();
-  const dir = mkdtempSync(path.join(tmpdir(), "jw-jugglegame-smoke-"));
+  // Match the native picker's canonical path (macOS /var is a symlink).
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), "jw-jugglegame-smoke-"));
   mkdirSync(path.join(dir, "profile", "Shared Dictionary", "cache"), { recursive: true });
   app.setPath("userData", path.join(dir, "profile"));
   await app.whenReady();
@@ -72,7 +74,7 @@ async function run() {
     console.log('PASS signed remote preview, offline creation and cache-independent reopen');
     let choice = null;
     const router = createGameWorkspaceRouter({ runtime, ensure: async () => "other", indexRoot: () => path.join(dir, "index"), chooseDirectory: async () => choice });
-    const create = { kind: "create-workspace", draft: { kind: "remix", templateId: "tidebreaker", title: "Directory smoke" } };
+    const create = { kind: "create-workspace", draft: { kind: "create", templateId: "blank", brief: "Directory smoke" } };
     await router.open("source", "local", lease);
     assert.equal((await router.act(lease, create)).canceled, true);
     choice = other;
@@ -93,13 +95,9 @@ async function run() {
     console.log("PASS workspace picker cancellation, game session binding and isolated reopen");
     assert.equal((await runtime.open("local", lease)).projects.length, 0);
     console.log("Cold service start (ms):", Math.round(performance.now() - started));
-    await runtime.act(lease, { kind: "try-template", templateId: "tidebreaker" });
-    const trial = webContents.getAllWebContents().find(wc => wc.getURL().includes(".jugglegame.invalid/"));
-    assert.ok(trial);
-    assert.equal(await trial.executeJavaScript("document.title"), "Tidebreaker");
+    await assert.rejects(runtime.act(lease, { kind: "try-template", templateId: "tidebreaker" }), /模板不存在/);
     assert.equal((await runtime.act(lease, { kind: "templates" })).projects.length, 0);
-    await runtime.act(lease, { kind: "stop-template" });
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Tidebreaker smoke" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tidebreaker"));
     runtime.layout(lease, { x: 0, y: 0, width: 800, height: 600 });
     const game = webContents.getAllWebContents().find(wc => wc.getURL().includes(".jugglegame.invalid/"));
     assert.ok(game);
@@ -153,16 +151,13 @@ async function run() {
     assert.equal((await runtime.open("other", otherLease)).projects.length, 0);
     await assert.rejects(runtime.act(otherLease, { kind: "open", id: project.id }));
 
-    // A second template proves the library is not hardcoded to a single game.
     // Opening another workspace replaced the current context, so reopen ours.
     const again = randomUUID();
     await runtime.open("local", again);
     console.log("step: template library");
     const library = await runtime.act(again, { kind: "templates" });
-    assert.deepEqual(library.templates.map(entry => entry.id).sort(), ["arcade-2d", "arkanoid-blocks", "tidebreaker", "tilt-temple"]);
-    assert.equal(library.templates.find(entry => entry.id === "arcade-2d").kind, "kit");
-    console.log("step: remix tilt-temple");
-    const temple = (await runtime.act(again, { kind: "remix", title: "Tilt Temple smoke", templateId: "tilt-temple" })).project;
+    assert.deepEqual(library.templates, []);
+    const temple = (await runtime.act(again, await legacyProject(dir, "tilt-temple"))).project;
     assert.equal(temple.remixOf, "tilt-temple");
     let templeView;
     for (let i = 0; i < 60 && !templeView; i++) {
@@ -179,10 +174,10 @@ async function run() {
     console.log("step: tilt-temple rendered");
     runtime.close(again);
 
-    // The 2D scaffold must run too: it is the basis for creative builds.
+    // Older projects based on the 2D scaffold must still run.
     const scaffoldLease = randomUUID();
     await runtime.open("local", scaffoldLease);
-    const scaffold = (await runtime.act(scaffoldLease, { kind: "remix", title: "2D 起点冒烟", templateId: "arcade-2d" })).project;
+    const scaffold = (await runtime.act(scaffoldLease, await legacyProject(dir, "arcade-2d"))).project;
     assert.equal(scaffold.remixOf, "arcade-2d");
     let scaffoldView;
     for (let i = 0; i < 60 && !scaffoldView; i++) {

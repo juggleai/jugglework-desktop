@@ -1508,6 +1508,7 @@ export default {
   "jugglegame.brief": "อยากให้เกมเป็นแบบไหน",
   "jugglegame.brief_hint": "เช่น เกมหลบสิ่งกีดขวาง 30 วินาที แนวตั้ง แตะเพื่อเริ่ม",
   "jugglegame.start": "เริ่มสร้าง",
+  "jugglegame.remix_template": "รีมิกซ์",
   "jugglegame.remix": "คัดลอกเทมเพลตแทน",
   "jugglegame.brief_label": "ไอเดีย",
   "jugglegame.kind_template": "เทมเพลต",

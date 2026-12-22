@@ -48,18 +48,12 @@ describe("Qiniu packaged updater configuration", () => {
     assert.ok(prepare.includes("`versions-${resolvedTargetTriple}.json`"));
   });
 
-  it("excludes only the exact upstream Bun executable from default mac signing", () => {
+  it("signs host media explicitly without installing a bundled Toon runtime", () => {
     assert.equal(config.mac.sign, "scripts/electron-sign-macos.cjs");
-    const ignores = config.mac.signIgnore.map((pattern) => new RegExp(pattern));
-    const ignored = (suffix) => ignores.some((pattern) => pattern.test(`/tmp/JuggleWork.app/Contents/Resources/${suffix}`));
-    assert.equal(ignored("toonFactoryV2/bun"), true);
-    for (const suffix of ["toonFactoryV2", "toonFactoryV2/", "toonFactoryV2/bun-helper", "toonFactoryV2/bun/child", "toonFactoryV2/server/native.node", "sidecars/opencode"]) {
-      assert.equal(ignored(suffix), false, suffix);
-    }
-  });
-
-  it("preserves the pinned upstream Windows Bun while signing other executables", () => {
-    assert.deepEqual(config.win.signExts, ["!bun.exe"]);
+    assert.deepEqual(config.mac.signIgnore, ["/Contents/Resources/office-engine/", "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$"]);
+    assert.equal(config.win.signExts, undefined);
+    assert.ok(config.extraResources.some(({ to }) => to === "mediaTools"));
+    assert.ok(config.extraResources.every(({ to }) => !["toonFactoryV2", "juggleGame", "code-review"].includes(to)));
   });
 
   it("ships the Windows runtime window icon in addition to the embedded executable icon", () => {

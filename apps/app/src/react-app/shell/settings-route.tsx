@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "@/components/ui/sonner";
 import { manualSessionCreation, manualSessionCreationKey } from "./manual-session-creation";
+import { queueGameBinding } from "../domains/session/chat/game-session-bindings";
 
 import { getMcpServerName, SUGGESTED_PLUGINS, type McpDirectoryInfo } from "@/app/constants";
 import type { EnablementContext } from "@/app/enablement";
@@ -82,6 +83,7 @@ import { AiSettingsView } from "@/react-app/domains/settings/pages/ai-view";
 import { buildModelGroupRows } from "@/react-app/domains/settings/model-group-rows";
 // Side-effect imports: register extension config components into the registry.
 import "@/react-app/domains/settings/ollama-config";
+import { useOllamaInstallation } from "@/react-app/domains/settings/pages/use-ollama-installation";
 import "@/react-app/domains/settings/computer-use-config";
 import "@/react-app/domains/settings/browser-extension-config";
 import "@/react-app/domains/settings/jugglework-voice-config";
@@ -1229,6 +1231,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         await opencodeClient.session.create({ directory: selectedWorkspaceRoot || undefined }),
       );
       createdSessionId = session.id;
+      queueGameBinding(selectedWorkspace, session.id);
       if (paletteCreationContextRef.current === paletteCreationContext) {
         navigate(workspaceSessionRoute(selectedWorkspaceId, session.id));
       }
@@ -1240,7 +1243,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       toast.dismiss(pendingToast);
     }
     });
-  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
+  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspace, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
   // Settings refreshes provider auth whenever the picker opens (the session
   // route does not need this; its provider state is kept fresh elsewhere).
   useEffect(() => {
@@ -2506,7 +2509,9 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     () => filterStandaloneCatalogSkills(globalSkills),
     [globalSkills],
   );
+  const { installed: ollamaInstalled } = useOllamaInstallation(Boolean(props.pluginCatalogOnly) && !builtInExtensionsDisabled, true);
   const customizationInstalledItems = useMemo(() => globalCustomizationInstalledItems({
+    ollamaInstalled,
     plugins: extensionsSnapshot.cloudOrgPlugins,
     hostInstallations: hostMarketplaceSnapshot.registry?.installations ?? [],
     skills: standaloneCatalogSkills,
@@ -2540,7 +2545,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         url: item.builtInEntry?.url,
       })),
     ],
-  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
+  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, ollamaInstalled, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
   usePublishAppNavigationPluginItems(props.pluginCatalogOnly ? customizationInstalledItems : null);
   const workspaceVisiblePlugins = useMemo<WorkspacePluginRow[]>(() => {
     const catalogPlugins = customizationInstalledItems.filter((item) => item.section === "plugins").flatMap((item) => {
@@ -3178,6 +3183,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
               builtInEntries={extensionItems.builtInItems.flatMap((item) => item.builtInEntry ? [item.builtInEntry] : [])}
               enablementContext={enablementContext}
               builtInExtensionsDisabled={builtInExtensionsDisabled}
+              desktopPluginManagementDisabled={checkDesktopRestriction({ restriction: "allowManageExtensions" })}
               builtInConnectingName={connectionsSnapshot.mcpConnectingName}
               configSlotForBuiltIn={extensionController.configSlotForEntry}
               isBuiltInConnected={extensionController.isConnected}

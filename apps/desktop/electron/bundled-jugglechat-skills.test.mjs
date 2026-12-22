@@ -70,6 +70,27 @@ test("managed bundled skills never overwrite an existing user-owned collision", 
   assert.equal(await readFile(path.join(destination, "skill-creator", "SKILL.md"), "utf8"), "# User owned\n");
 });
 
+test("excluded bundled skills are not copied and existing user skills are left alone", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "public-skills-excluded-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "collection");
+  const destination = path.join(root, "global-skills");
+  for (const name of ["jugglegame-authoring", "skill-creator"]) {
+    await mkdir(path.join(source, name), { recursive: true });
+    await writeFile(path.join(source, name, "SKILL.md"), "# Bundled\n");
+  }
+  const install = () => installBundledSkillCollection(source, destination, {
+    ownershipMode: "managed", exclude: ["jugglegame-authoring"],
+  });
+  assert.deepEqual((await install()).installed, ["skill-creator"]);
+  const excludedPath = path.join(destination, "jugglegame-authoring", "SKILL.md");
+  await assert.rejects(stat(excludedPath), { code: "ENOENT" });
+  await mkdir(path.dirname(excludedPath));
+  await writeFile(excludedPath, "# User-owned\n");
+  assert.deepEqual((await install()).conflicts, []);
+  assert.equal(await readFile(excludedPath, "utf8"), "# User-owned\n");
+});
+
 test("managed bundled skills update only an unmodified prior install", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "public-skills-update-"));
   t.after(() => rm(root, { recursive: true, force: true }));

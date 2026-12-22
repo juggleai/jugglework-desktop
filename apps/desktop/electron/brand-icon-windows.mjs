@@ -80,7 +80,7 @@ export function windowsInstalledShortcutFileName(appName) {
   return `${safeName}.lnk`;
 }
 
-export function windowsInstalledExecutablePath({ packaged, execPath, resourcesPath, shortcutPath }) {
+export function windowsInstalledExecutablePath({ packaged, execPath, resourcesPath = undefined, shortcutPath = undefined }) {
   // Preserve the real install directory, including custom and machine-wide installs.
   if (!packaged || !/\\System32\\config\\systemprofile\\AppData\\Local\\Programs\\/i.test(execPath)) return execPath;
   return [
@@ -93,7 +93,7 @@ export function windowsInstalledExecutablePath({ packaged, execPath, resourcesPa
   ].join("\\");
 }
 
-export function windowsStockIcon({ executable, packaged, iconPath, loadIcon, fallback }) {
+export function windowsStockIcon({ executable, packaged, iconPath, loadIcon, fallback = undefined }) {
   let image;
   if (iconPath) {
     try {

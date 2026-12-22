@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -14,7 +14,6 @@ import {
 } from "./verify-packaged-windows.mjs";
 import { assertLocalVerification } from "./qiniu-release/evidence.mjs";
 import { inspectArtifact } from "./qiniu-release/metadata.mjs";
-import { inventoryToonFactoryBundle, sha256File, trustedBunForTarget } from "../electron/toonFactoryBundle.mjs";
 
 const VERSION = "1.2.18";
 const PUBLISHER = "CN=Example Publisher, O=Example Corp, C=US";
@@ -38,21 +37,6 @@ function pe(machine, marker) {
   buffer.writeUInt16LE(machine, 0x84);
   return buffer;
 }
-
-const FIXTURE_BUN_RELEASE = {
-  version: "1.3.14",
-  repositoryUrl: "https://github.com/oven-sh/bun",
-  releaseUrl: "https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14",
-  shasumsUrl: "https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/SHASUMS256.txt",
-  targets: Object.fromEntries([
-    ["arm64", 0xaa64],
-    ["x64", 0x8664],
-  ].map(([arch, machine]) => [`win32-${arch}`, {
-    archiveName: `bun-windows-${arch}.zip`,
-    archiveSha256: "a".repeat(64),
-    binarySha256: createHash("sha256").update(pe(machine, 0x62)).digest("hex"),
-  }])),
-};
 
 function signature(subject = PUBLISHER) {
   return {
@@ -82,24 +66,6 @@ function writeManifest(filePath, value) {
   writeFileSync(filePath, stringifyYaml(value), "utf8");
 }
 
-function createToonFactoryBundle(resources, arch, machine) {
-  const root = path.join(resources, "toonFactoryV2");
-  for (const name of ["server", "web", "tools", "nodes", "skills"]) mkdirSync(path.join(root, name), { recursive: true });
-  writeFileSync(path.join(root, "server", "jugglework.js"), "server");
-  for (const name of ["web", "tools", "nodes", "skills"]) writeFileSync(path.join(root, name, "fixture.txt"), name);
-  const executablePath = path.join(root, "bun.exe");
-  writeFileSync(executablePath, pe(machine, 0x62));
-  const trusted = trustedBunForTarget("win32", arch, FIXTURE_BUN_RELEASE);
-  const files = inventoryToonFactoryBundle(root);
-  writeFileSync(path.join(root, "build-manifest.json"), JSON.stringify({
-    schemaVersion: 3,
-    target: { platform: "win32", arch, executableName: "bun.exe", format: "pe" },
-    bun: { version: "1.3.14", platform: "win32", arch, executableName: "bun.exe", format: "pe", bytes: statSync(executablePath).size, sha256: sha256File(executablePath), provenance: trusted.provenance },
-    inventorySha256: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
-    files,
-  }));
-}
-
 function createFixture(t, version = VERSION, origin = "https://downloads.jugglechat.cn") {
   const root = mkdtempSync(path.join(tmpdir(), "jugglework-verify-windows-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -125,8 +91,7 @@ function createFixture(t, version = VERSION, origin = "https://downloads.jugglec
       url: `${origin}/jugglework/releases/stable/windows`,
       publisherName: [PUBLISHER],
     });
-    createToonFactoryBundle(resources, arch, machine);
-    artifacts[arch] = { directory, name, executable, blockmap, executablePath };
+    artifacts[arch] = { directory, resources, name, executable, blockmap, executablePath };
   }
 
   const mergedManifestPath = path.join(root, `qiniu-v${version}-latest.yml`);
@@ -170,9 +135,8 @@ function dependencies(overrides = {}) {
       const arch = path.basename(executablePath).includes("arm64") ? "arm64" : "x64";
       writeFileSync(outputPath, `blockmap-${arch}`);
     },
-    trustedBunRelease: FIXTURE_BUN_RELEASE,
     // These fixtures exercise installer trust independently of media source fixtures.
-    verifyMediaTools: () => ({ fixture: true }),
+    verifyMediaTools: (root, target) => ({ root, target }),
     ...overrides,
   };
 }
@@ -295,10 +259,9 @@ describe("Windows packaged release verifier", () => {
     );
     const arm64 = result.localVerification.artifacts.find(({ arch, type }) => arch === "arm64" && type === "exe");
     assert.deepEqual(arm64.nsisPayload, { status: "verified", machine: "0xaa64", executableSha256: arm64.sha256 });
-    assert.deepEqual(result.architectureResults.map(({ arch, toonFactory }) => ({ arch, executable: toonFactory.executable })), [
-      { arch: "arm64", executable: { platform: "win32", arch: "arm64", format: "pe" } },
-      { arch: "x64", executable: { platform: "win32", arch: "x64", format: "pe" } },
-    ]);
+    for (const { arch, mediaTools } of result.architectureResults) {
+      assert.deepEqual(mediaTools, { root: path.join(fixture.artifacts[arch].resources, "mediaTools"), target: { platform: "win32", arch } });
+    }
     assert.equal(result.localVerification.artifacts.filter((artifact) => artifact.type === "exe").every((artifact) => (
       artifact.authenticode.status === "valid"
       && artifact.authenticode.digestAlgorithm === "SHA256"
@@ -333,6 +296,12 @@ describe("Windows packaged release verifier", () => {
   it("blocks Windows packages without a verified media source bundle", async (t) => {
     const fixture = createFixture(t);
     await assert.rejects(verifyPackagedWindows(options(fixture), dependencies({ verifyMediaTools: undefined })), /media-tools.*重新构建/);
+  });
+
+  it("blocks packages containing an old plugin runtime even if the installer trust checks pass", async (t) => {
+    const fixture = createFixture(t);
+    mkdirSync(path.join(fixture.artifacts.x64.resources, "toonFactoryV2"));
+    await assert.rejects(verifyPackagedWindows(options(fixture), dependencies()), /Unexpected bundled desktop plugin resource.*toonFactoryV2/);
   });
 
   it("blocks publication evidence when the final ARM64 installer fails its NSIS payload check", async (t) => {

@@ -12,8 +12,13 @@ The Windows desktop main window SHALL render the native minimize, maximize/resto
 #### Scenario: Main session window on Windows
 - **WHEN** the main desktop window is created on Windows
 - **THEN** Electron uses a native title-bar overlay with the same 44-pixel height as the application toolbar
-- **AND** the system controls appear at the top-right after the toolbar actions
-- **AND** the toolbar reserves the caption-button area so application actions remain visible and clickable
+- **AND** the title row reserves the top-right area for native caption buttons
+- **AND** the main workspace actions appear at the top-right of the chat pane, outside the scrolling transcript
+
+#### Scenario: Opening a side panel in the Windows workspace
+- **WHEN** a user opens a side panel alongside the conversation
+- **THEN** the panel and its divider extend to the top of the work surface beside the chat toolbar
+- **AND** the toolbar does not add a second row of spacing above the transcript
 
 #### Scenario: Native window behavior
 - **WHEN** a user invokes minimize, maximize/restore, close, or Windows Snap Layout from the integrated controls

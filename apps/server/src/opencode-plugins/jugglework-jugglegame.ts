@@ -2,9 +2,9 @@
  * JuggleWork JuggleGame Tool Bridge
  *
  * The workshop service runs inside the desktop app, but an agent runs inside the
- * OpenCode engine. This plugin is the only path between them: it speaks JSON
- * lines over stdio to the same service module the UI uses, so both sides share
- * one revision model, one witness record and one write queue.
+ * OpenCode engine. Desktop dev sends operations to the authenticated loopback
+ * host, which verifies and launches the installed service. Release tools keep
+ * the bundled JSON-lines service path.
  *
  * Everything the bridge exposes is authoring work. Publishing, uploading,
  * community and audit capabilities are deliberately absent: a tool that cannot
@@ -14,8 +14,8 @@
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, parse, resolve } from "node:path";
 import { z } from "zod";
 
 type ToolArgs = Record<string, unknown>;
@@ -48,6 +48,35 @@ const bridges = new Map<string, Bridge>();
 let sequence = 0;
 
 const metadata = z.object({ id: z.string().trim().min(1) });
+
+const templateId = z.string().trim().min(1).max(128).regex(/^[a-z0-9-]+$/);
+const templateVersion = z.string().trim().min(1).max(64).regex(/^[\w.+-]+$/);
+const searchTemplatesArgs = z.object({
+  query: z.string().trim().min(1).max(200).describe("Describe the core gameplay, controls and objective."),
+  limit: z.number().int().min(1).max(20).default(5),
+});
+const templateSummary = z.object({
+  id: templateId,
+  title: z.string().min(1).max(200),
+  description: z.string().max(1000),
+  genre: z.string().max(100),
+  version: templateVersion.optional(),
+  orientation: z.enum(["landscape", "portrait"]),
+});
+
+const initializeArgs = z.object({
+  brief: z.string().trim().min(1).max(4000).describe("Summarize the user's explicit game creation or editing request."),
+  templateId: templateId.optional().describe("Omit for automatic matching, use a matching search result id, or 'blank' to force a blank start."),
+  version: templateVersion.optional().describe("Required for cloud templates: copy the exact version from search. Omit for built-in templates, blank and automatic matching."),
+});
+const initializeResult = metadata.extend({
+  revision: z.string().min(1),
+  workspaceId: z.string().min(1),
+  created: z.boolean(),
+  starterTitle: z.string().max(200).optional(),
+  templateId: templateId.optional(),
+  fallbackReason: z.string().max(1000).optional(),
+});
 
 const playtestArgs = metadata.extend({
   actions: z.array(z.record(z.string(), z.unknown())).max(40).optional()
@@ -192,7 +221,7 @@ function touch(bridge: Bridge) {
   bridge.idle.unref?.();
 }
 
-function request(root: string, input: Record<string, unknown>): Promise<unknown> {
+function requestBundled(root: string, input: Record<string, unknown>): Promise<unknown> {
   const bridge = bridgeFor(root);
   touch(bridge);
   const id = ++sequence;
@@ -207,7 +236,8 @@ function request(root: string, input: Record<string, unknown>): Promise<unknown>
   });
 }
 
-type DesktopObservation = "playtest" | "simulate" | "cover" | "export";
+type DesktopAction = "initialize" | "search-templates" | "playtest" | "simulate" | "cover" | "export" | "service";
+type ServiceRequest = (root: string, input: Record<string, unknown>) => Promise<unknown>;
 
 const DESKTOP_TIMEOUT_MS = 120_000;
 
@@ -216,26 +246,33 @@ const DESKTOP_TIMEOUT_MS = 120_000;
  * cover all need the sandboxed renderer. The call travels over the loopback control channel the
  * app already exposes, keyed by the workspace path this session is bound to.
  */
-async function observe(root: string, action: DesktopObservation, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function observe(root: string, action: DesktopAction, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const discovery = process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY?.trim();
   if (!discovery) {
     throw Object.assign(new Error("当前会话未连接桌面端控制通道，请从 JuggleWork 桌面端发起游戏观测"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
   let bridge: { baseUrl?: unknown; token?: unknown };
+  let endpoint: URL;
   try {
     bridge = JSON.parse(await readFile(discovery, "utf8"));
+    if (typeof bridge?.baseUrl !== "string" || typeof bridge.token !== "string" || !bridge.token) throw new Error();
+    const base = new URL(bridge.baseUrl);
+    if (base.protocol !== "http:" || base.hostname !== "127.0.0.1" || base.username || base.password) throw new Error();
+    endpoint = new URL("/jugglegame/request", base);
   } catch {
     throw Object.assign(new Error("桌面端控制通道的发现文件不可读"), { code: "GAME_BRIDGE_UNAVAILABLE" });
   }
-  if (typeof bridge?.baseUrl !== "string" || typeof bridge?.token !== "string") {
-    throw Object.assign(new Error("桌面端控制通道不可用"), { code: "GAME_BRIDGE_UNAVAILABLE" });
-  }
   let response: Response;
+  const message = JSON.stringify({ root, action, input });
+  if (action === "service" && message.length > 128_000) {
+    throw Object.assign(new Error("The desktop bridge request is too large. Send fewer or smaller files."), { code: "GAME_REQUEST_TOO_LARGE" });
+  }
   try {
-    response = await fetch(`${bridge.baseUrl}/jugglegame/request`, {
+    response = await fetch(endpoint, {
       method: "POST",
+      redirect: "error",
       headers: { Authorization: `Bearer ${bridge.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ root, action, input }),
+      body: message,
       signal: AbortSignal.timeout(DESKTOP_TIMEOUT_MS),
     });
   } catch {
@@ -275,15 +312,22 @@ function compactObservation(result: Record<string, unknown>): Record<string, unk
   };
 }
 
-/** Resolves the workspace the call belongs to and refuses before reading anything. */
-async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+/** Initialization needs a real workspace, but only the desktop may create its workshop. */
+async function resolveWorkspace(context: OpenCodeContext): Promise<string> {
   // OpenCode uses "/" as the global project's worktree for non-Git directories.
   const base = context.directory?.trim() || context.worktree?.trim();
-  if (!base) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
-  let root: string;
-  try { root = await realpath(base); } catch {
+  if (!base || !isAbsolute(base)) throw Object.assign(new Error("The workspace for this call could not be resolved."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+  try {
+    const root = await realpath(base);
+    if (root !== parse(root).root && (await stat(root)).isDirectory()) return root;
+  } catch {
     throw Object.assign(new Error("The workspace directory is not readable."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   }
+  throw Object.assign(new Error("A non-root workspace directory is required."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
+}
+
+async function workspaceRoot(context: OpenCodeContext): Promise<string> {
+  const root = await resolveWorkspace(context);
   if (!existsSync(join(root, "JuggleGame"))) {
     throw Object.assign(new Error("This workspace has no game workshop yet."), { code: "GAME_WORKSPACE_UNAVAILABLE" });
   }
@@ -296,16 +340,20 @@ function payload(result: unknown, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ ok: true, ...rest, ...extra }, null, 2);
 }
 
+function requireSession(context: OpenCodeContext): string {
+  const sessionId = context.sessionId?.trim();
+  if (!sessionId) {
+    throw Object.assign(new Error("This call has no session identity, so it cannot touch a game project."), { code: "GAME_SESSION_UNAVAILABLE" });
+  }
+  return sessionId;
+}
+
 /**
  * A call may only touch the project this conversation owns. The check reads cards only, and it
  * runs before any project file is opened, so a guessed id from another conversation or another
  * workspace gets a refusal instead of a read.
  */
-async function assertBound(root: string, context: OpenCodeContext, id: string): Promise<void> {
-  const sessionId = context.sessionId?.trim();
-  if (!sessionId) {
-    throw Object.assign(new Error("This call has no session identity, so it cannot touch a game project."), { code: "GAME_SESSION_UNAVAILABLE" });
-  }
+async function assertBound(request: ServiceRequest, root: string, sessionId: string, id: string): Promise<void> {
   const binding = await request(root, { kind: "bound", sessionId }) as { projectId?: unknown };
   const boundId = typeof binding.projectId === "string" ? binding.projectId : undefined;
   if (!boundId) {
@@ -331,6 +379,11 @@ const summarize = (project: unknown) => {
 };
 
 export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
+  const mode = process.env.JUGGLEWORK_GAME_RUNTIME;
+  const downloadedOnly = mode === "downloaded" || (mode !== "bundled" && process.env.JUGGLEWORK_DEV_MODE === "1");
+  const serviceRequest = (sessionId?: string): ServiceRequest => downloadedOnly
+    ? (root, operation) => observe(root, "service", { operation, sessionId })
+    : requestBundled;
   const factoryContext = contextFrom(factoryInput);
   const callContext = (input: unknown): OpenCodeContext => {
     const call = contextFrom(input);
@@ -341,22 +394,37 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
     };
   };
 
-  const run = async <T>(executeContext: unknown, work: (root: string) => Promise<T>) => {
+  const run = async <T>(executeContext: unknown, work: (root: string, request: ServiceRequest) => Promise<T>) => {
     try {
       const root = await workspaceRoot(callContext(executeContext));
-      return await work(root);
+      return await work(root, serviceRequest());
     } catch (error) {
       return report(error);
     }
   };
 
   /** Same as run, but the call is bound to this conversation's project before anything is read. */
-  const runBound = async <T>(executeContext: unknown, id: string, work: (root: string) => Promise<T>) => {
+  const runBound = async <T>(executeContext: unknown, id: string, work: (root: string, request: ServiceRequest) => Promise<T>, desktopAction = false) => {
     const context = callContext(executeContext);
     try {
       const root = await workspaceRoot(context);
-      await assertBound(root, context, id);
-      return await work(root);
+      const sessionId = requireSession(context);
+      const request = serviceRequest(sessionId);
+      if (!downloadedOnly || desktopAction) await assertBound(request, root, sessionId, id);
+      return await work(root, request);
+    } catch (error) {
+      return report(error);
+    }
+  };
+
+  // Both calls can precede workshop creation. Only runtime context supplies identity.
+  const runInSession = async (executeContext: unknown, work: (root: string, sessionId: string) => Promise<string>) => {
+    const context = callContext(executeContext);
+    try {
+      const root = await resolveWorkspace(context);
+      const sessionId = requireSession(context);
+      if (!/^[\w-]{8,128}$/.test(sessionId)) return failure("GAME_SESSION_UNAVAILABLE", "Invalid session identity.");
+      return await work(root, sessionId);
     } catch (error) {
       return report(error);
     }
@@ -364,11 +432,41 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
 
   return {
     tool: {
+      jugglegame_search_templates: {
+        description: "Search starters before initializing a new game only for an explicit creation request. Match core gameplay, not just theme or title. Avoid unrelated templates; use 'blank' if none fits. Search does not create or change a project.",
+        args: searchTemplatesArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const { query, limit } = searchTemplatesArgs.parse(rawArgs);
+          return runInSession(executeContext, async (root, sessionId) => {
+            const { templates } = await observe(root, "search-templates", { query, limit, sessionId });
+            if (!Array.isArray(templates)) return failure("GAME_FAILED", "Invalid template search response.");
+            const summaries = z.array(templateSummary).safeParse(templates.slice(0, limit));
+            if (!summaries.success) return failure("GAME_FAILED", "Invalid template summary.");
+            return payload({ templates: summaries.data });
+          });
+        },
+      },
+
+      jugglegame_initialize: {
+        description: "Call ONLY when the user explicitly asks to create or edit a game. Never call for questions, advice, plugin selection alone, or ordinary chat. For new games omit templateId and version to auto-match, or use jugglegame_search_templates and select only a core gameplay match (cloud: id and exact version; built-in: id only). Use templateId='blank' rather than an unrelated starter. Existing projects are reused unchanged; omit template options for edits. Use the returned id with jugglegame_get_game before writing.",
+        args: initializeArgs.shape,
+        async execute(rawArgs: unknown, executeContext?: unknown) {
+          const args = initializeArgs.parse(rawArgs);
+          if (args.version && (!args.templateId || args.templateId === "blank")) {
+            return failure("GAME_INVALID_TEMPLATE", "A version requires a cloud template id.");
+          }
+          return runInSession(executeContext, async (root, sessionId) => {
+            const result = await observe(root, "initialize", { ...args, sessionId });
+            return payload(initializeResult.parse(result));
+          });
+        },
+      },
+
       jugglegame_list_games: {
         description: "List the games in this workspace's game workshop, newest metadata first by title. Use it to find the id to work on; it never reads game sources.",
         args: z.object({}).shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
-          return run(executeContext, async (root) => {
+          return run(executeContext, async (root, request) => {
             const result = await request(root, { kind: "list" }) as { projects?: unknown[] };
             return JSON.stringify({ ok: true, games: (result.projects ?? []).map(summarize) }, null, 2);
           });
@@ -380,7 +478,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "open", id: args.id }) as { project?: unknown; issues?: unknown };
             return payload(result, { game: summarize(result.project), issues: result.issues ?? [] });
           });
@@ -392,7 +490,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: readFileArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = readFileArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "file", id: args.id, path: args.path }) as Record<string, unknown>;
             if (result.binary === true) {
               const base64 = String(result.base64 ?? "");
@@ -418,7 +516,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: writeFilesArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = writeFilesArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, {
               kind: "write", id: args.id, revision: args.expectedRevision,
               files: args.files, deletePaths: args.deletePaths, replaceAll: args.replaceAll === true,
@@ -433,7 +531,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: updateMetaArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = updateMetaArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, {
               kind: "meta", id: args.id, revision: args.expectedRevision, title: args.title, brief: args.brief,
             }) as { project?: unknown };
@@ -447,7 +545,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: metadata.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = metadata.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "validate", id: args.id }) as { ok?: unknown; issues?: unknown; revision?: unknown };
             return JSON.stringify({ ok: result.ok === true, revision: result.revision, issues: result.issues ?? [] }, null, 2);
           });
@@ -467,7 +565,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.waitForReadyMs !== undefined ? { waitForReadyMs: args.waitForReadyMs } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -484,7 +582,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.maxTicks !== undefined ? { maxTicks: args.maxTicks } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -501,7 +599,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               ...(args.height !== undefined ? { height: args.height } : {}),
             });
             return JSON.stringify(compactObservation(result), null, 2);
-          });
+          }, true);
         },
       },
 
@@ -528,7 +626,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
               revisionChanged: result.revisionChanged === true,
               issues: Array.isArray(result.issues) ? result.issues : [],
             }, null, 2);
-          });
+          }, true);
         },
       },
 
@@ -537,7 +635,7 @@ export const JuggleWorkJuggleGame = async (factoryInput?: unknown) => {
         args: setStatusArgs.shape,
         async execute(rawArgs: unknown, executeContext?: unknown) {
           const args = setStatusArgs.parse(rawArgs);
-          return runBound(executeContext, args.id, async (root) => {
+          return runBound(executeContext, args.id, async (root, request) => {
             const result = await request(root, { kind: "status", id: args.id, status: args.status }) as { project?: unknown };
             return payload(result, { game: summarize(result.project) });
           });

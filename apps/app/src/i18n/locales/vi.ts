@@ -1508,6 +1508,7 @@ export default {
   "jugglegame.brief": "Trò chơi nên như thế nào?",
   "jugglegame.brief_hint": "ví dụ: game né vật cản 30 giây, dọc, chạm để bắt đầu",
   "jugglegame.start": "Bắt đầu tạo",
+  "jugglegame.remix_template": "Tạo bản phối lại",
   "jugglegame.remix": "Sao chép mẫu thay vì vậy",
   "jugglegame.brief_label": "Ý tưởng",
   "jugglegame.kind_template": "Mẫu",

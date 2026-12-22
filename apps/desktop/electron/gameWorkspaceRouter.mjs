@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export async function indexedGames(userData) {
@@ -23,14 +23,14 @@ export async function indexedGames(userData) {
 
 // The renderer can choose a project ID, never a workspace path. Keep the directory
 // index outside the game trees so editing a game cannot grant access to another root.
-export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot, chooseDirectory, templateCache = () => null }) {
+export function createGameWorkspaceRouter({ runtime, ensure, publish = undefined, indexRoot, chooseDirectory, templateCache = () => null }) {
   let current;
   function check(ctx) {
     if (!ctx || ctx !== current) throw new Error('游戏工坊已切换');
   }
   async function open(source, home, lease, direct) {
     const file = direct?.file ?? path.join(indexRoot(), createHash('sha256').update(source).digest('hex') + '.json');
-    const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [] };
+    const ctx = current = { source, home, lease, file, active: home, records: new Map(), homeProjects: [], direct: undefined };
     if (direct) {
       if (await realpath(direct.path) !== direct.path) throw new Error('游戏目录已变更');
       check(ctx);
@@ -73,7 +73,7 @@ export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot,
     // Browsing covers must not acquire the mutable project/preview lock.
     if (input.kind === 'remote-catalog' || input.kind === 'remote-cover') {
       const cache = templateCache();
-      const result = input.kind === 'remote-catalog' ? { templates: cache ? await cache.catalog() : [] }
+      const result = input.kind === 'remote-catalog' ? { templates: cache ? await cache.catalog(input.cacheOnly === true) : [] }
         : { coverUrl: await cache?.cover(input.templateId, input.version) };
       check(ctx);
       return result;
@@ -82,6 +82,13 @@ export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot,
     ctx.busy = true;
     const previous = ctx.active;
     try {
+      if (input.kind === 'pick-workspace-folder') {
+        const workspaceRoot = await chooseDirectory(input.templateId);
+        check(ctx);
+        if (!workspaceRoot) return { canceled: true };
+        ctx.selection = { workspaceRoot, templateId: input.templateId };
+        return { workspaceRoot };
+      }
       let action = input;
       let root;
       let target = ctx.active;
@@ -90,7 +97,15 @@ export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot,
       if (creating) {
         action = input.draft;
         if (!['create', 'remix'].includes(action.kind) || !/^[a-z0-9-]+$/.test(action.templateId ?? '')) throw new Error('无效的游戏模板');
-        root = await chooseDirectory(action.templateId);
+        if (input.selectedFolder !== undefined) {
+          // Only accept a folder chosen by the native picker in this workshop lease.
+          if (!ctx.selection || ctx.selection.templateId !== action.templateId || ctx.selection.workspaceRoot !== input.selectedFolder) {
+            throw new Error('请重新选择游戏工作区文件夹');
+          }
+          root = ctx.selection.workspaceRoot;
+        } else {
+          root = await chooseDirectory(action.templateId);
+        }
         if (!root) return { canceled: true };
       } else if (input.kind === 'open') {
         if (ctx.direct && !list(ctx).some(p => p.id === input.id)) throw new Error('找不到游戏项目');
@@ -108,6 +123,13 @@ export function createGameWorkspaceRouter({ runtime, ensure, publish, indexRoot,
       }
       if (root) {
         if (await realpath(root) !== root) throw new Error('游戏目录已变更');
+        if (creating && input.selectedFolder !== undefined) {
+          const existing = await lstat(path.join(root, 'JuggleGame')).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          if (existing) throw new Error('请选择新的游戏工作区文件夹');
+          ctx.selection = undefined;
+        }
         check(ctx);
         target = ctx.direct && input.id === ctx.direct.gameProjectId && !creating
           ? ctx.home : await ensure(ctx.source, root, creating ? undefined : input.id);

@@ -22,11 +22,11 @@ function SessionProbe() {
 }
 mock.module("../src/components/ui/sonner", () => ({ toast: { info, success, warning, error: mock(() => {}) } }));
 mock.module("../src/react-app/design-system/extension-card", () => ({
-  ExtensionCard: (props: { name: string; onClick: () => void; disabled?: boolean }) => <button disabled={props.disabled} onClick={props.onClick}>{props.name}</button>,
+  ExtensionCard: (props: { name: string; icon?: ReactNode; onClick: () => void; disabled?: boolean }) => <button disabled={props.disabled} onClick={props.onClick}>{props.icon}{props.name}</button>,
 }));
 mock.module("@/react-app/domains/settings/pages/catalog-detail-page", () => ({
-  CatalogDetailPage: ({ name, description, onBack, actions, children }: { name: string; description?: string; onBack: () => void; actions?: ReactNode; children: ReactNode }) => (
-    <section data-testid="detail-page"><button onClick={onBack}>Back</button><h1>{name}</h1>{description ? <p>{description}</p> : null}{actions}{children}</section>
+  CatalogDetailPage: ({ name, description, onBack, actions, icon, children }: { name: string; description?: string; onBack: () => void; actions?: ReactNode; icon?: ReactNode; children: ReactNode }) => (
+    <section data-testid="detail-page"><button onClick={onBack}>Back</button>{icon}<h1>{name}</h1>{description ? <p>{description}</p> : null}{actions}{children}</section>
   ),
 }));
 const box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -127,8 +127,111 @@ async function render(next: Partial<CloudMarketplacesViewProps> = {}) {
     renderer!.update(<CloudSessionProvider><SessionProbe /><CloudMarketplacesView {...props} /></CloudSessionProvider>);
   });
 }
+
+test("lists Ollama as not installed in the public catalog and keeps its configuration accessible", async () => {
+  await render({
+    builtInEntries: [...props.builtInEntries!, { id: "ollama", name: "Ollama", oauth: false }],
+    isBuiltInConnected: () => true,
+  });
+  const card = renderer!.root.findAllByType(ExtensionCard).find((node) => node.props.name === "Ollama")!;
+  expect(card.props.actionLabel).toBeUndefined();
+  expect(card.props.connected).toBe(false);
+  await act(async () => card.props.onClick());
+  const detail = renderer!.root.findByType(ExtensionDetailModal);
+  expect(detail.props.name).toBe("Ollama");
+  expect(detail.props.disconnectedLabel).toBe(t("marketplace.lifecycle_not_installed"));
+});
+
+test("installs Ollama from the public card without opening its setup", async () => {
+  let installed = false;
+  const install = mock(async () => { installed = true; return "installed" as const; });
+  window.__JUGGLEWORK_ELECTRON__ = {
+    ollamaStatus: async () => ({ installed, automatic: true, managedLinux: installed }),
+    ollamaInstall: install,
+  } as typeof window.__JUGGLEWORK_ELECTRON__;
+  await render({ desktopPluginManagementDisabled: false,
+    builtInEntries: [{ id: "ollama", name: "Ollama", oauth: false }],
+  });
+  const button = renderer!.root.findByProps({ "aria-label": t("marketplace.install_plugin") });
+  await act(async () => button.props.onClick());
+  expect(install).toHaveBeenCalledTimes(1);
+  expect(renderer!.root.findByType(ExtensionCard).props.actionLabel).toBeUndefined();
+  expect(renderer!.root.findAllByProps({ "aria-label": t("marketplace.install_plugin") })).toHaveLength(0);
+  expect(renderer!.root.findAllByType(ExtensionDetailModal)).toHaveLength(0);
+  await act(async () => renderer!.root.findByType(ExtensionCard).props.onClick());
+  expect(text()).toContain(".local/share/JuggleWork/ollama/bin/ollama");
+});
 const text = () => JSON.stringify(renderer!.toJSON());
+
+test("only the development catalog manages Game Workshop in desktop development mode", async () => {
+  const builtInEntries = [...props.builtInEntries!, { id: "jugglegame", name: "JuggleGame", oauth: false }];
+  await render({ builtInEntries, desktopPluginManagementDisabled: false });
+  expect(text()).toContain('"JuggleGame"');
+  expect(renderer!.root.findByProps({ "data-desktop-plugin-logo": "jugglegame" }).findByType("svg")).toBeDefined();
+
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: true,
+    desktopPluginInstall: async () => {},
+    desktopPluginUninstall: async () => {},
+    desktopPluginCatalog: async () => ({ configured: true, entries: [
+      { id: "jugglegame", name: "游戏工坊 / Game Workshop", version: "0.0.0-dev", installedVersion: null },
+    ] }),
+  } });
+  await render();
+  expect(text()).toContain(t("navigation.jugglegame"));
+  expect(text()).not.toContain('"JuggleGame"');
+  expect(text()).toContain("Public built-in");
+});
+
+test("downloadable desktop plugins share the Computer Use cards and detail workflow", async () => {
+  const entries = ["code-review", "toon-factory", "jugglegame"].map(id => ({
+    id, name: id, version: "1.0.0", installedVersion: null as string | null,
+  }));
+  const install = mock(async (id: string, version: string) => { entries.find(entry => entry.id === id)!.installedVersion = version; });
+  const uninstall = mock(async (id: string) => { entries.find(entry => entry.id === id)!.installedVersion = null; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: true,
+    desktopPluginCatalog: async () => ({ configured: true, entries: entries.map(entry => ({ ...entry })) }),
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
+  } });
+  await render({ desktopPluginManagementDisabled: false, plainCards: true, uniformCardHeight: true,
+    builtInEntries: [{ id: "computer-use", name: "Computer Use", description: "Computer Use", oauth: false }] });
+  const cards = () => renderer!.root.findAllByType(ExtensionCard);
+  const actions = (label: string) => renderer!.root.findAllByType("button").filter(button => button.props["aria-label"] === label || button.children.includes(label));
+  expect(cards().map(card => card.props.name)).toEqual(["Computer Use", t("desktop_plugins.code_review"), t("desktop_plugins.toon_factory"), t("navigation.jugglegame")]);
+  entries.forEach(({ id }, index) => {
+    const logo = cards()[index + 1].findByProps({ "data-desktop-plugin-logo": id });
+    if (id === "toon-factory") expect(logo.findByType("img").props.src).toContain("toon.png");
+    else expect(logo.findByType("svg")).toBeDefined();
+  });
+  expect(cards().every(card => card.props.plain && card.props.statusBadge === "icon-only")).toBe(true);
+  expect(actions(t("marketplace.install_plugin"))).toHaveLength(3);
+  await act(async () => actions(t("marketplace.install_plugin"))[0].props.onClick());
+  expect(install).toHaveBeenCalledWith("code-review", "1.0.0");
+  expect(cards()[1].props.connected).toBe(true);
+  await act(async () => cards()[1].props.onClick());
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.presentation).toBe("page");
+  expect(renderer!.root.findByProps({ "data-testid": "detail-page" }).findByProps({ "data-desktop-plugin-logo": "code-review" })).toBeDefined();
+  expect(text()).toContain(t("desktop_plugins.dev_description"));
+  await act(async () => actions(t("marketplace.uninstall_plugin"))[0].props.onClick());
+  expect(uninstall).toHaveBeenCalledWith("code-review");
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
+  expect(actions(t("marketplace.install_plugin"))).toHaveLength(1);
+});
+
 const header = () => renderer!.root.findByType(CatalogHeader);
+test.each([
+  ["jugglework-browser", "lucide-app-window"],
+  ["computer-use", "lucide-monitor-cog"],
+  ["jugglework-voice", "lucide-mic"],
+])("%s has the same functional icon on the public card and details", async (id, icon) => {
+  await render({ builtInEntries: [{ id, name: id, oauth: false, iconSrc: "/jugglework-logo.png" }] });
+  const card = renderer!.root.findByType(ExtensionCard);
+  expect(card.findByProps({ "data-desktop-plugin-logo": id }).findByType("svg").props.className).toContain(icon);
+  await act(async () => card.props.onClick());
+  expect(renderer!.root.findByProps({ "data-testid": "detail-page" }).findByProps({ "data-desktop-plugin-logo": id }).findByType("svg").props.className).toContain(icon);
+});
+
 function deferred() {
   let resolve!: () => void;
   let reject!: (error: Error) => void;
@@ -787,6 +890,30 @@ describe("Standalone plugin inline details", () => {
     await act(async () => enable.props.onClick());
     expect(setEnabled).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["jugglework-voice", "marketplace.configuration_enabled"],
+    ["google-workspace", "marketplace.configuration_connected"],
+  ] as const)("%s uses an icon-only status and opens details without enabling", async (id, readyLabel) => {
+    const entry = JUGGLEWORK_EXTENSION_CATALOG.find((candidate) => candidate.id === id)!;
+    const setEnabled = mock(() => {});
+    const configSlotForBuiltIn = () => <div>Setup panel</div>;
+    await render({ builtInEntries: [entry], setBuiltInEnabled: setEnabled, configSlotForBuiltIn });
+    const findCard = () => renderer!.root.findByType(ExtensionCard);
+    expect(findCard().props.actionLabel).toBeUndefined();
+    expect(findCard().props.statusBadge).toBe("icon-only");
+    expect(findCard().props.connected).toBe(false);
+    expect(renderer!.root.findAllByProps({ "aria-label": t("marketplace.plugin_actions") })).toHaveLength(0);
+
+    await render({ isBuiltInConnected: () => true,
+      enablementContext: { configuredEnvKeys: new Set(["OPENAI_API_KEY"]), isToggleEnabled: () => true } });
+    expect(findCard().props.actionLabel).toBeUndefined();
+    expect(findCard().props.connected).toBe(true);
+    await act(async () => findCard().props.onClick());
+    expect(renderer!.root.findByType(ExtensionDetailModal).props.connectedLabel).toBe(t(readyLabel));
+    expect(text()).toContain("Setup panel");
+    expect(setEnabled).not.toHaveBeenCalled();
   });
 
   test("Voice Mode enables from the page header only after its API key is configured", async () => {

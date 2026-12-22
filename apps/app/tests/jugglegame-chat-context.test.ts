@@ -51,6 +51,8 @@ test("long briefs are clipped", () => {
 test("the registered tool set is advertised by default, and only it", () => {
   const bare = juggleGameChatContext(base) ?? "";
   for (const name of juggleGameToolNames) expect(bare).toContain(name);
+  expect(bare).toContain("jugglegame_search_templates");
+  expect(bare).toContain("templateId:'blank'");
   // Nothing that ships, publishes or audits a game may appear here.
   expect(bare).not.toMatch(/publish|upload|community|audit/);
   expect(bare).not.toContain("OpenGame");
@@ -63,6 +65,7 @@ test("the registered tool set is advertised by default, and only it", () => {
   const withRefs = juggleGameChatContext(base, { tools: ["jugglegame_validate"], skills: ["jugglegame-authoring"] }) ?? "";
   expect(withRefs).toContain("game tools available in this session: jugglegame_validate");
   expect(withRefs).not.toContain("jugglegame_list_games");
+  expect(withRefs).not.toContain("jugglegame_search_templates");
   expect(withRefs).toContain("authoring skills to follow: jugglegame-authoring");
 });
 

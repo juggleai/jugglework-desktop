@@ -1,7 +1,7 @@
 # 漫剧工厂打包与发版检查
 
 本文是 workspace-local `release-jugglework-desktop` Skill 的 Git 内配套检查表。
-适用于内嵌 Toonflow sidecar、视频操作按钮、逐帧拉片和 Agent 剪辑导出。
+适用于独立下载的 Toonflow sidecar 插件、视频操作按钮、逐帧拉片和 Agent 剪辑导出。
 这里只描述发版要求，不表示所有平台或真实安装包验收已完成。
 
 ## 1. 编译顺序
@@ -17,7 +17,7 @@
    执行 `bun run routes` 并审查生成的 `src/router.ts`，不能在发布时静默修复。
 5. 正常执行 `pnpm --filter @jugglework/desktop build:electron`，或确认会执行它的
    `pnpm --dir apps/desktop package:mac-release -- --arch <arch>` 包装脚本。
-   `build:electron` 已调用漫剧工厂构建；不能只直接运行 electron-builder。
+    `build:electron` 构建宿主的共享媒体工具，不再构建随主程序分发的漫剧工厂兜底；不能只直接运行 electron-builder。
 
 只调试/重建漫剧工厂时，从仓库根目录执行：
 
@@ -29,9 +29,9 @@ BUN_BINARY="/absolute/path/to/verified/bun" pnpm build:toon-factory
 `apps/desktop/resources/toonFactoryV2/build-manifest.json`。
 通常无需单独手动编译 frameAnalysisNode。构建会先校验/构建独立媒体工具；首次或源码/recipe 变化时从源码编译 FFmpeg/x264，完整有效的 staging 可复用。
 
-## 2. 必须打包的文件
+## 2. 独立插件与桌面主包
 
-`resources/toonFactoryV2` 通过 electron-builder 的 extraResources 进入包：
+`resources/toonFactoryV2` 仅作插件构建暂存，不再通过 electron-builder 进入桌面主包。独立插件包含：
 
 - `server/jugglework.js`、`web/`、`tools/`、`skills/`、`mcp/`、`LICENSE`；
 - 可信且匹配目标的 Bun 可执行程序；
@@ -45,12 +45,12 @@ BUN_BINARY="/absolute/path/to/verified/bun" pnpm build:toon-factory
 Dev 测试需重启；发布测试必须使用新安装包，而不是已启动的旧实例。
 
 用仓库 `verifyToonFactoryBundle` 检查目标、Bun 来源/哈希/架构、完整 inventory。
-在最终 app、macOS ZIP/DMG、Windows 最终包中重复检查，不能只检查 staging。
+在签名发布的插件包中重复检查，不能只检查 staging。最终 app、macOS ZIP/DMG、Windows 最终包应拒绝发现旧的内置运行资源；安装后必须实际从签名插件启动。
 不要在生成 manifest 后手工替换资源，不要跨架构复用 bundle。
 
 ## 3. FFmpeg/FFprobe：独立随包资源，bundled-only
 
-`build:electron → buildToonFactory.mjs → buildMediaTools.mjs` 在 native Mac 上编译或
+`build:electron → buildMediaTools.mjs` 编译或
 校验 `resources/mediaTools`，electron-builder 通过独立 extraResources 复制。
 开发和安装包 runtime 均只接受此目录；子进程 PATH 为空。缺失/校验失败提示重建或重装，
 没有系统 FFmpeg、Homebrew、项目内程序或模型指定命令回退。

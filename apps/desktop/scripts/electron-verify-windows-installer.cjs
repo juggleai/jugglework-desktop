@@ -3,13 +3,14 @@ const { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync } = require
 const { createRequire } = require("node:module");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
+const { isBundledDesktopPluginResource } = require("./verify-no-bundled-desktop-plugins.cjs");
 
 // Keep this allowlist aligned with the bundled NSIS decoder, not the host 7za.
 const compatibleMethods = new Set(["COPY", "LZMA", "LZMA2", "BCJ", "BCJ2"]);
 const arm64Required = [
   "JuggleWork.exe", "resources/app.asar", "resources/mediaTools/ffmpeg.exe",
   "resources/mediaTools/ffprobe.exe", "resources/sidecars/opencode.exe",
-  "resources/toonFactoryV2/bun.exe", "resources/helpers/MeetingWindowDisplayWindows.exe",
+  "resources/helpers/MeetingWindowDisplayWindows.exe",
 ];
 
 function readPeMachine(file) {
@@ -43,6 +44,9 @@ function verifyArchiveListing(listing, arch) {
   for (const block of inventory.split(/\r?\n\s*\r?\n/)) {
     const file = /^Path = (.+)\r?$/m.exec(block)?.[1].replaceAll("\\", "/");
     const size = /^Size = (\d+)\r?$/m.exec(block)?.[1];
+    if (/^resources\//i.test(file) && isBundledDesktopPluginResource(file.slice("resources/".length))) {
+      throw new Error(`Unexpected bundled desktop plugin resource: ${file}`);
+    }
     if (file && size !== undefined) {
       if (files.has(file)) throw new Error(`Duplicate embedded NSIS entry: ${file}`);
       files.set(file, Number(size));

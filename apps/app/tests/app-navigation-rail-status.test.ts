@@ -45,14 +45,14 @@ describe("Code Review navigation", () => {
     expect(source).toContain('data-testid="app-rail-more"');
     expect(source).toContain('data-testid="app-navigation-more-reviews"');
     expect(source).toContain('data-testid="app-navigation-pin-reviews"');
-    expect(source).toContain("setAppNavigationItemPinned(\"reviews\", !reviewsPinned)");
+    expect(source).toContain('togglePluginPin("reviews", reviewsPinned)');
     expect(source).toContain("props.onOpenReviews()");
   });
 
   test("shares the pinned separator while keeping the Review entry conditional", () => {
     const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
     const pinnedSection = source.slice(
-      source.indexOf("{tasksPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned ? ("),
+      source.indexOf("data-app-navigation-pinned-items"),
       source.indexOf("</nav>"),
     );
     const pinnedBlock = source.slice(source.indexOf("{reviewsPinned ? ("), source.indexOf(") : null}", source.indexOf("{reviewsPinned ? (")));
@@ -172,7 +172,7 @@ describe("Toon Factory navigation", () => {
     expect(railSource).toContain('data-testid="app-navigation-pin-toon-factory"');
     expect(railSource).toContain('testId="app-rail-pinned-toon-factory"');
     expect(railSource).toContain('appPreviewTarget={toonFactoryActive ? "toon-factory" : undefined}');
-    expect(railSource).toContain('setAppNavigationItemPinned("toon-factory", !toonFactoryPinned)');
+    expect(railSource).toContain('togglePluginPin("toon-factory", toonFactoryPinned)');
   });
 
   test("opens and activates only the current encoded workspace route", () => {
@@ -327,12 +327,11 @@ describe("navigation rail visual proportions", () => {
     expect(automation).toContain('tooltipLabel={t("automation.tabs.tasks")}');
   });
 
-  test("keeps selected Automation, Tasks, Calendar, and Toon Factory icon details visible", () => {
+  test("keeps selected Automation, Tasks, and Calendar icon details visible", () => {
     const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
     const automationIcon = source.slice(source.indexOf("function AutomationRailIcon"), source.indexOf("function TaskRailIcon"));
     const taskIcon = source.slice(source.indexOf("function TaskRailIcon"), source.indexOf("function CalendarRailIcon"));
-    const calendarIcon = source.slice(source.indexOf("function CalendarRailIcon"), source.indexOf("function ToonFactoryRailIcon"));
-    const toonFactoryIcon = source.slice(source.indexOf("function ToonFactoryRailIcon"), source.indexOf("function RailButton"));
+    const calendarIcon = source.slice(source.indexOf("function CalendarRailIcon"), source.indexOf("function CloudDocsRailIcon"));
     expect(automationIcon).toContain('stroke={detailColor} data-automation-clock-hands');
     expect(taskIcon).toContain('active ? "var(--dls-active)" : "currentColor"');
     expect(taskIcon).toContain('stroke={detailColor}');
@@ -341,10 +340,17 @@ describe("navigation rail visual proportions", () => {
     expect(calendarIcon).toContain('stroke={detailColor} data-calendar-rail-header');
     expect(calendarIcon).toContain('stroke={detailColor} strokeWidth="2.4" data-calendar-rail-dates');
     expect(source).toContain('<CalendarRailIcon active={calendarActive} />');
-    expect(toonFactoryIcon.match(/data-toon-factory-clapper-detail/g)).toHaveLength(2);
-    expect(toonFactoryIcon).toContain('active ? "var(--dls-active)" : "currentColor"');
-    expect(toonFactoryIcon).toContain('const bodyStroke = active ? "none" : "currentColor"');
-    expect(toonFactoryIcon.match(/stroke=\{bodyStroke\}/g)).toHaveLength(2);
+  });
+
+  test("reuses the plugin logos in More Apps and pinned navigation", () => {
+    const source = readFileSync(new URL("../src/react-app/shell/app-navigation-rail.tsx", import.meta.url), "utf8");
+    for (const id of ["code-review", "jugglegame"]) {
+      expect(source).toContain(`desktopPluginLogo("${id}", "size-4")`);
+      expect(source).toContain(`desktopPluginLogo("${id}", "size-5"`);
+    }
+    for (const size of ["size-4", "size-5"]) {
+      expect(source).toContain(`desktopPluginLogo("toon-factory", "${size} [&>img]:grayscale dark:[&>img]:invert")`);
+    }
   });
 
   test("routes hover previews only for Rail destinations with workspace menus", () => {

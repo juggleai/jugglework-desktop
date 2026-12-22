@@ -6,6 +6,7 @@ import type { DenOrgPlugin } from "@/app/lib/den";
 import type { JuggleWorkHostMarketplaceInstallation } from "@/app/lib/jugglework-server";
 import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { SkillAvatar } from "../pages/project-extensions/skill-avatar";
@@ -34,6 +35,7 @@ export function globalCustomizationInstalledItems(input: {
   hostInstallations?: JuggleWorkHostMarketplaceInstallation[];
   organization?: { id: string; name: string; skills: Array<{ id?: string; name: string }>; connectors: Array<{ id: string; name: string; url?: string }> };
   includeOrganization?: boolean;
+  ollamaInstalled?: boolean;
 }): CustomizationInstalledItem[] {
   const installedPluginIds = new Set(input.installedPluginIds ?? []);
   const plugins = input.includeOrganization === false ? [] : input.hostInstallations ? input.hostInstallations.map((installation) => {
@@ -64,7 +66,10 @@ export function globalCustomizationInstalledItems(input: {
   });
   return [
     ...plugins,
-    ...(input.localPlugins ?? []).map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
+    ...(input.localPlugins ?? [])
+      // Game Workshop's built-in record is not a separate install. Ollama needs a detected local app.
+      .filter((plugin) => !(plugin.source === "public" && (plugin.id === "builtin:jugglegame" || (plugin.id === "builtin:ollama" && !input.ollamaInstalled))))
+      .map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,
       name: skill.name,
@@ -89,6 +94,10 @@ const CATALOG_SECTIONS: Array<{
 
 function InstalledItemIcon({ item }: { item: CustomizationInstalledItem }) {
   if (item.section === "skills") return <SkillAvatar name={item.name} sizeClass="size-4" className="rounded" />;
+  if (item.section === "plugins" && item.source === "public" && item.id.startsWith("builtin:")) {
+    const logo = desktopPluginLogo(item.id.slice("builtin:".length), "size-4 text-current");
+    if (logo) return logo;
+  }
   const iconUrl = resolveExtensionIconUrl({ iconSrc: item.iconSrc, iconSlug: item.iconSlug, serviceUrl: item.url });
   if (iconUrl) {
     return (

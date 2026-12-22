@@ -189,7 +189,7 @@ class FakeView {
   removeChildView(view) { this.children = (this.children ?? []).filter((candidate) => candidate !== view); }
 }
 
-async function createHarness(onReady, pageFailed = false, platform = process.platform, verifyBundle) {
+async function createHarness(onReady, pageFailed = false, platform = process.platform, verifyBundle, runtimeOptions) {
   const root = await mkdtemp(path.join(os.tmpdir(), "toon-factory-runtime-"));
   const moduleRoot = path.join(root, "module");
   const userData = path.join(root, "user-data");
@@ -298,7 +298,9 @@ async function createHarness(onReady, pageFailed = false, platform = process.pla
     getWindow: () => window,
     getAccess: async () => null,
     moduleRoot,
+    mediaToolsRoot: path.join(root, "mediaTools"),
     dependencies,
+    ...runtimeOptions,
   });
   return { children, clipViews, contentView, dialog: dependencies.dialog, idleTimers, integrity, partitions, processKills, root, runtime, selectedDirectory, sessions, spawns, userData, views, window };
 }
@@ -641,6 +643,32 @@ describe("toon factory workspace isolation", () => {
     } finally {
       await harness.runtime.dispose();
       await rm(harness.root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the installed path in a packaged app and never falls back after verification fails", async () => {
+    let installedRoot;
+    let resolveCalls = 0;
+    const h = await createHarness(undefined, false, process.platform, undefined, {
+      packaged: true,
+      async resolveInstalledBundle() {
+        if (++resolveCalls > 1) throw new Error("installed release failed verification");
+        return { root: installedRoot, executablePath: path.join(installedRoot, process.platform === "win32" ? "bun.exe" : "bun") };
+      },
+    });
+    try {
+      installedRoot = path.join(h.root, "installed");
+      await mkdir(path.join(installedRoot, "server"), { recursive: true });
+      await writeFile(path.join(installedRoot, "server", "jugglework.js"), "");
+      assert.equal((await h.runtime.open("installed-workspace")).running, true);
+      assert.equal(h.spawns[0].options.cwd, installedRoot);
+      await assert.rejects(h.runtime.restart("installed-workspace"), /installed release failed verification/);
+      assert.equal(resolveCalls, 2);
+      assert.equal(h.spawns.length, 1);
+      assert.equal(h.integrity.verifications, 0);
+    } finally {
+      await h.runtime.dispose();
+      await rm(h.root, { recursive: true, force: true });
     }
   });
 

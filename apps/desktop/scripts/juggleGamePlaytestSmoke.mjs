@@ -7,6 +7,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, nativeImage, webContents } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -34,7 +35,7 @@ async function run() {
   const lease = randomUUID();
   try {
     await runtime.open("local", lease);
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Playtest tilt-temple", templateId: "tilt-temple" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
     runtime.layout(lease, { x: 0, y: 0, width: 800, height: 600 });
 
     // Invalid scripts are rejected before a runner exists.

@@ -12,7 +12,7 @@ import type { OpenCreateWorkspace } from "@/react-app/domains/workspace/types";
 
 export type WorkspaceShellActions = {
   refreshGames?: () => Promise<void>;
-  openGameSession?: (workspaceId: string, sessionId: string) => void;
+  navigateToGameSession?: (workspaceId: string, sessionId: string) => void;
   selectGameWorkspace?: (workspaceId: string) => void;
   gameWorkspaces?: () => { id: string; project: string; title: string }[];
   openTaskSearch: () => void;
@@ -40,7 +40,7 @@ export function WorkspaceShellActionsProvider({ children }: { children: ReactNod
 
   const actions = useMemo<WorkspaceShellActions>(() => ({
     refreshGames: async () => { await registeredActionsRef.current?.refreshGames?.(); },
-    openGameSession: (workspaceId, sessionId) => registeredActionsRef.current?.openGameSession?.(workspaceId, sessionId),
+    navigateToGameSession: (workspaceId, sessionId) => registeredActionsRef.current?.navigateToGameSession?.(workspaceId, sessionId),
     selectGameWorkspace: workspaceId => registeredActionsRef.current?.selectGameWorkspace?.(workspaceId),
     gameWorkspaces: () => registeredActionsRef.current?.gameWorkspaces?.() ?? [],
     openTaskSearch: () => registeredActionsRef.current?.openTaskSearch(),

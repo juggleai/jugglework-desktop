@@ -6,12 +6,18 @@
  * 这样 tag 内始终是干净完整的能力名，而不是把一整段半截的散文塞进输入框。
  */
 
+import { gameTemplateGuidance } from "../../../../shell/juggleGameHandoff";
+
 /** 能力标签的种类：本地技能、云端（未安装）技能、扩展、MCP 服务。 */
 export type ComposerCapabilityKind = "skill" | "cloud-skill" | "extension" | "mcp" | "cloud-mcp";
 
+function isGameExtension(kind: ComposerCapabilityKind, name: string) {
+  return kind === "extension" && name.trim().toLowerCase() === "jugglegame";
+}
+
 /** JuggleGame runs through the local project service, not Cloud MCP. */
 export function needsCloudPreflight(kind: ComposerCapabilityKind, name: string) {
-  if (kind === "extension") return name.trim().toLowerCase() !== "jugglegame";
+  if (kind === "extension") return !isGameExtension(kind, name);
   return kind === "cloud-skill" || kind === "cloud-mcp";
 }
 
@@ -129,7 +135,9 @@ export function buildCapabilityInstruction(
     ? "and follow its instructions"
     : "for this request";
   const verb = kind === "skill" || kind === "cloud-skill" ? "Load" : "Use";
-  const trimmed = detail?.replace(/[).]+$/g, "").trim();
+  const trimmed = isGameExtension(kind, name)
+    ? gameTemplateGuidance
+    : detail?.replace(/[).]+$/g, "").trim();
   return trimmed
     ? `${verb} ${token} ${suffix} (${trimmed}).`
     : `${verb} ${token} ${suffix}.`;
@@ -138,12 +146,11 @@ export function buildCapabilityInstruction(
 /**
  * 匹配一整句能力指令，或裸 token。
  *
- * TIPS: 用于会话记录里把整句折叠成 tag。括号内细节用 `[^)]*` 兜住，
- * 因此 buildCapabilityInstruction 的 detail 里不能出现右括号。
+ * 允许细节里包含一层工具调用括号，确保整句仍可折叠成 tag。
  */
 export const CAPABILITY_INSTRUCTION_RE = new RegExp(
   "((?:Load |Use )\\[(?:cloud-skill|cloud-mcp|skill|extension|mcp) [^\\]]+\\]"
-  + "(?: and follow its instructions| for this request)(?: \\([^)]*\\))?\\."
+  + "(?: and follow its instructions| for this request)(?: \\((?:[^()]|\\([^()]*\\))*\\))?\\."
   + "|\\[(?:cloud-skill|cloud-mcp|skill|extension|mcp) [^\\]]+\\])",
 );
 
@@ -154,7 +161,7 @@ export const CAPABILITY_INSTRUCTION_RE = new RegExp(
  */
 export function parseCapabilityInstruction(segment: string) {
   const match = segment.match(
-    /^(?:(?:Load|Use) )?\[(cloud-skill|cloud-mcp|skill|extension|mcp) ([^\]]+)\](?:(?: and follow its instructions| for this request)(?: \([^)]*\))?\.)?$/,
+    /^(?:(?:Load|Use) )?\[(cloud-skill|cloud-mcp|skill|extension|mcp) ([^\]]+)\](?:(?: and follow its instructions| for this request)(?: \((?:[^()]|\([^()]*\))*\))?\.)?$/,
   );
   if (!match) return null;
   return { kind: match[1] as ComposerCapabilityKind, name: match[2]!.trim() };

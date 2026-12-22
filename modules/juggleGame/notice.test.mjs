@@ -43,8 +43,7 @@ test("NOTICE explains the rename and the legacy directory", () => {
 
 test("the runtime package carries the same licence and notice it cites", async () => {
   const packaging = await readFile(path.join(repo, "apps/desktop/scripts/juggleGamePackage.mjs"), "utf8");
-  assert.match(packaging, /const copied = \["templates", "LICENSE", "NOTICE\.txt"\]/, "the build copies both files into the package");
-  assert.match(packaging, /verifyTemplates\(/, "the build verifies the manifest before packaging");
+  assert.match(packaging, /const copied = \["LICENSE", "NOTICE\.txt"\]/, "the build copies both files into the package");
 
   const { zip } = await import("./zip.mjs");
   const archive = zip([

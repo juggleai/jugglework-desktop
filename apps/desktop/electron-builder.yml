@@ -21,16 +21,15 @@ files:
   - "!node_modules/.pnpm/@jugglework+types*/node_modules/@jugglework/types/src/**"
   - package.json
 extraResources:
-  - from: resources/juggleGame
-    to: juggleGame
-  - from: resources/toonFactoryV2
-    to: toonFactoryV2
   - from: resources/mediaTools
     to: mediaTools
   - from: ../app/dist
     to: app-dist
   - from: resources/skills
     to: skills
+    filter:
+      - "**/*"
+      - "!public-skills/jugglegame-authoring{,/**}"
   - from: server/dist/opencode-plugins
     to: opencode-plugins
     filter:
@@ -80,8 +79,6 @@ mac:
   sign: scripts/electron-sign-macos.cjs
   signIgnore:
     - "/Contents/Resources/office-engine/"
-    # Preserve the pinned upstream Developer ID signature and byte inventory.
-    - "/Contents/Resources/toonFactoryV2/bun$"
     # Explicitly signed by our hook before recording post-sign hashes and sealing the app.
     - "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$"
   icon: resources/icons/icon.icns
@@ -155,9 +152,6 @@ linux:
       url: https://downloads.jugglechat.cn/jugglework/releases/stable/linux
 win:
   icon: resources/icons/icon.ico
-  # Preserve the pinned upstream Bun bytes and signature; its manifest binds SHA-256.
-  signExts:
-    - "!bun.exe"
   extraResources:
     # Native Windows window icon and a PNG fallback for the tray/notifications.
     - from: resources/icons

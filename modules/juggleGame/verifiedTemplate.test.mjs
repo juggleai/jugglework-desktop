@@ -32,6 +32,8 @@ for (const kind of ["create", "remix"]) test(kind + " persists an independent li
   assert.equal(project.title, kind === "create" ? "New game" : "Copy");
   assert.equal(project.sessionId, undefined);
   assert.equal(project.remixOf, entry.id);
+  assert.equal(project.starterTitle, entry.title);
+  assert.equal(project.starterUnchanged, true);
   const store = await createProjectStore(root);
   assert.equal((await store({ kind: "open", id })).project.revision, revision);
   assert.equal((await store({ kind: "validate", id })).ok, true);
@@ -39,6 +41,8 @@ for (const kind of ["create", "remix"]) test(kind + " persists an independent li
   await store({ kind: "write", id, revision, replaceAll: true, files: [{ name: "index.html", content: "<canvas></canvas>" }] });
   const edited = (await store({ kind: "open", id })).project;
   assert.notEqual(edited.revision, revision);
+  assert.equal(edited.starterUnchanged, undefined);
+  assert.equal(edited.starterTitle, entry.title);
   for (const format of ["zip", "playable"]) {
     const { payload } = await store({ kind: "export", id, revision: edited.revision, format });
     assert.ok(payload.includes("Synthetic copyright"));

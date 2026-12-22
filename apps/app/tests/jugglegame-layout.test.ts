@@ -27,7 +27,7 @@ describe("workshop shell", () => {
     expect(sidebar()).toContain('data-testid="jugglegame-library"');
     expect(sidebar()).not.toContain("jugglegame.my_games");
     expect(sidebar()).not.toContain("workspaceSessionGroups");
-    expect(source).toContain("shell.openGameSession(target, sessionId)");
+    expect(source).toContain("shell.navigateToGameSession(target, sessionId)");
     expect(sidebar()).not.toContain("jugglegame-project-");
     expect(sidebar()).not.toContain("jugglegame-template-");
   });

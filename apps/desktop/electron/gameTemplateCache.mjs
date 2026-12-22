@@ -151,6 +151,7 @@ function unpack(zip) {
 async function statFile(file) {
   const stat = await lstat(file).catch(error => {
     if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
   check(!stat || (stat.isFile() && stat.nlink === 1), "Unsafe template cache file");
   return stat;
@@ -158,8 +159,8 @@ async function statFile(file) {
 
 // The main process owns one instance per private cache directory. Serialize
 // reservations and atomic replacements, not network transfers.
-/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>}} options */
-export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog }) {
+/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>, excludedTemplateId?: string}} options */
+export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog, excludedTemplateId }) {
   function readCatalog(raw) {
     const catalog = signedCatalog(raw, key);
     for (const entry of catalog.entries.values()) {
@@ -228,7 +229,8 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
     return job;
   }
 
-  async function refresh() {
+  async function restore() {
+    if (current) return;
     await mkdir(root, { recursive: true, mode: 0o700 });
     check((await lstat(root)).isDirectory(), "Unsafe cache directory");
     if (!current) {
@@ -236,9 +238,14 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
       const stat = await statFile(catalogFile);
       if (stat) {
         check(stat.size <= MAX_CATALOG, "Cached catalog too large");
-        current = readCatalog(await readFile(catalogFile));
+        const saved = readCatalog(await readFile(catalogFile));
+        current ??= saved;
       }
     }
+  }
+
+  async function refresh() {
+    await restore();
     let raw;
     try {
       raw = loadCatalog ? await loadCatalog() : await downloadTemplateData(new URL("catalog", base), MAX_CATALOG);
@@ -312,7 +319,8 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
 
   async function get(id, version, cover) {
     check(text(id) && text(version), "Expected template id and version");
-    if (!current || refreshing) await update();
+    check(id !== excludedTemplateId, "Unknown template version");
+    if (!current || (refreshing && !cover)) await update();
     const entry = lookup(id, version, cover);
     const hash = cover ? entry.coverSha256 : entry.sha256;
     const name = hash + (cover ? ".webp" : ".zip");
@@ -320,7 +328,7 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
       pending.set(name, schedule(name, hash, cover ? MAX_COVER : entry.bytes, cover));
     }
     const result = await pending.get(name);
-    if (refreshing) await refreshing;
+    if (refreshing && !cover) await refreshing;
     const latest = lookup(id, version, cover);
     check(entry.sha256 === latest.sha256 && (!cover || hash === latest.coverSha256), "Template changed during download");
     if (cover) return `data:image/webp;base64,${result.toString("base64")}`;
@@ -331,9 +339,23 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
   }
 
   return {
-    async catalog() {
-      const { entries, revoked } = await update();
-      return [...entries.values()].filter(entry => !revoked.has(entry.sha256)).map(entry => ({ ...entry }));
+    async catalog(cacheOnly = false) {
+      if (cacheOnly) await restore();
+      else await update();
+      if (!current) return [];
+      const { entries, revoked } = current;
+      const list = [...entries.values()].filter(entry => entry.id !== excludedTemplateId && !revoked.has(entry.sha256)).map(entry => ({ ...entry }));
+      // Only inspect cached packs, without downloading or touching their LRU timestamps.
+      const names = new Set(await readdir(root));
+      for (const entry of list) {
+        const name = entry.sha256 + '.zip';
+        if (!names.has(name)) continue;
+        const file = path.join(root, name);
+        try {
+          if ((await statFile(file))?.size === entry.bytes && (cacheOnly || sha256(await readFile(file)) === entry.sha256)) entry.cached = true;
+        } catch { /* Eviction or an unreadable file is a cache miss. */ }
+      }
+      return list;
     },
     resolve: (id, version) => get(id, version, false),
     cover: (id, version) => get(id, version, true),

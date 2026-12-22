@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, webContents } from "electron";
+import { legacyProject } from "../../../modules/juggleGame/legacyProject.fixture.mjs";
 import { createJuggleGameRuntime } from "../electron/juggleGameRuntime.mjs";
 
 /**
@@ -33,7 +34,7 @@ async function run() {
   const lease = randomUUID();
   try {
     await runtime.open("local", lease);
-    const { project } = await runtime.act(lease, { kind: "remix", title: "Cover tilt-temple", templateId: "tilt-temple" });
+    const { project } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
     runtime.layout(lease, { x: 0, y: 0, width: 800, height: 600 });
 
     // Invalid requests are refused before a renderer exists.
@@ -73,7 +74,7 @@ async function run() {
     assert.equal(after.checks.simulate, undefined, "a cover must not be recorded as rules evidence");
 
     // A page that renders nothing but a colour has no cover, and none is written.
-    const { project: planar } = await runtime.act(lease, { kind: "remix", title: "Flat layout", templateId: "tilt-temple" });
+    const { project: planar } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
     await runtime.act(lease, {
       kind: "write", id: planar.id, revision: planar.revision,
       files: [{ name: "index.html", content: "<!doctype html><meta charset=\"utf-8\"><style>html,body{margin:0;height:100%;background:#123456}</style><body data-state=\"ready\"></body>" }],
@@ -86,7 +87,7 @@ async function run() {
     assert.ok(!existsSync(path.join(covers, planar.id)), "a refused cover must leave no file behind");
 
     // A page that never leaves loading is refused too: its cover would be a spinner.
-    const { project: stuck } = await runtime.act(lease, { kind: "remix", title: "Stuck layout", templateId: "tilt-temple" });
+    const { project: stuck } = await runtime.act(lease, await legacyProject(dir, "tilt-temple"));
     await runtime.act(lease, {
       kind: "write", id: stuck.id, revision: stuck.revision,
       files: [{ name: "index.html", content: "<!doctype html><meta charset=\"utf-8\"><style>html,body{margin:0;height:100%;background:#0a0}</style><body data-state=\"loading\"></body>" }],

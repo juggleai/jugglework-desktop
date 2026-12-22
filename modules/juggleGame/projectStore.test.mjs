@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { legacyProject } from "./legacyProject.fixture.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -42,10 +43,11 @@ test("creates the project root with a marker and an empty list", async () => {
   assert.equal(await readFile(path.join(root, "JuggleGame", ".jugglework-jugglegame-v1"), "utf8"), "1\n");
 });
 
-test("remix copies the template and reports a draft project", async () => {
+test("remix without a template starts a blank draft", async () => {
   const { project } = await seeded();
   assert.equal(project.status, "draft");
-  assert.equal(project.remixOf, "tidebreaker");
+  assert.equal(project.remixOf, undefined);
+  assert.equal(project.starterTitle, "空白工程");
   assert.match(project.revision, /^[\da-f]{64}$/);
 });
 
@@ -242,24 +244,27 @@ test("an existing root deletes the marked legacy directory instead of merging", 
   await rm(root, { recursive: true, force: true });
 });
 
-test("lists the curated template library", async () => {
+test("no bundled starter is listed or available for creation", async () => {
   const root = await workspace();
   const store = await createProjectStore(root);
   const { templates } = await store({ kind: "templates" });
-  assert.deepEqual(templates.map(entry => entry.id).sort(), ["arcade-2d", "arkanoid-blocks", "tidebreaker", "tilt-temple"]);
-  const tilt = templates.find(entry => entry.id === "tilt-temple");
-  assert.equal(tilt.logic, true);
-  assert.equal(tilt.license, "Apache-2.0");
-  assert.equal(tilt.orientation, "portrait");
-  assert.equal(templates.find(entry => entry.id === "tidebreaker").logic, false);
+  assert.deepEqual(templates, []);
+  for (const templateId of ["tidebreaker", "arkanoid-blocks", "tilt-temple", "arcade-2d"]) {
+    await assert.rejects(store({ kind: "remix", title: templateId, templateId }), { code: "GAME_TEMPLATE_NOT_FOUND" });
+  }
+  assert.deepEqual((await store({ kind: "list" })).projects, []);
   await rm(root, { recursive: true, force: true });
 });
 
-test("every curated template copies, validates and exports", async () => {
+async function legacyCopy(root, store, remixOf) {
+  return store(await legacyProject(root, remixOf));
+}
+
+test("existing copies from all four retired starters open, validate and export", async () => {
   const root = await workspace();
   const store = await createProjectStore(root);
   for (const id of ["tidebreaker", "arkanoid-blocks", "tilt-temple", "arcade-2d"]) {
-    const { project } = await store({ kind: "remix", title: id, templateId: id });
+    const { project } = await legacyCopy(root, store, id);
     assert.equal(project.remixOf, id);
     const validation = await store({ kind: "validate", id: project.id });
     assert.equal(validation.ok, true, id + " validation: " + JSON.stringify(validation.issues));
@@ -285,14 +290,14 @@ test("editing a copy never touches the template or the next copy", async () => {
 
   const root = await workspace();
   const store = await createProjectStore(root);
-  const { project } = await store({ kind: "remix", title: "改规则", templateId: "tilt-temple" });
+  const { project } = await legacyCopy(root, store, "tilt-temple");
   await store({ kind: "write", id: project.id, revision: project.revision,
     files: [{ name: "logic.js", content: "export const hacked = true;\n" }] });
 
   assert.equal(await readFile(path.join(templates, "tilt-temple", "logic.js"), "utf8"), before);
   await verifyTemplates(templates, manifest);
 
-  const second = await store({ kind: "remix", title: "再复制", templateId: "tilt-temple" });
+  const second = await legacyCopy(root, store, "tilt-temple");
   const copied = await readFile(path.join(root, "JuggleGame", "games", second.project.id, "logic.js"), "utf8");
   assert.equal(copied, before);
   const edited = await readFile(path.join(root, "JuggleGame", "games", project.id, "logic.js"), "utf8");
@@ -321,20 +326,25 @@ async function stagingDirs(root) {
   return entries.filter(entry => entry.name.startsWith(".")).map(entry => entry.name);
 }
 
-test("a brief opens a starter project with the arcade-2d chassis", async () => {
+test("a brief alone opens a blank project with escaped instructions and no self-test", async () => {
   const root = await workspace();
   const store = await createProjectStore(root);
-  const brief = "做一个 30 秒躲障碍的小游戏\n竖屏，点击开始。";
+  const brief = `做一个 30 秒躲障碍的小游戏\n</p><script>alert('x')</script> & "`;
   const created = await store({ kind: "create", brief });
 
   assert.equal(created.project.status, "draft");
-  assert.equal(created.project.remixOf, "arcade-2d");
+  assert.equal(created.project.remixOf, undefined);
+  assert.equal(created.project.starterTitle, "空白工程");
+  assert.equal(created.projects[0].starterUnchanged, true);
   assert.equal(created.project.title, "做一个 30 秒躲障碍的小游戏");
   assert.equal(created.project.brief, brief);
   assert.match(created.project.revision, /^[\da-f]{64}$/);
   assert.deepEqual(created.issues.filter(issue => issue.level === "error"), []);
-  assert.ok(created.files.map(file => file.name).includes("index.html"));
-  assert.ok(!created.files.map(file => file.name).includes("game.json"));
+  const files = Object.fromEntries(created.files.map(file => [file.name, file.data.toString()]));
+  assert.deepEqual(Object.keys(files).sort(), ["client.js", "index.html", "logic.js", "style.css"]);
+  assert.match(files["index.html"], /等待创作/);
+  assert.ok(files["index.html"].includes("做一个 30 秒躲障碍的小游戏\n&lt;/p&gt;&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;"));
+  assert.doesNotMatch(Object.values(files).join(""), /<script>alert|runSelfTests|arcade-2d/);
   assert.deepEqual(created.projects.map(project => project.id), [created.project.id]);
   assert.deepEqual(await stagingDirs(root), []);
 
@@ -370,14 +380,16 @@ test("failed creates leave neither a directory nor a list entry", async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-test("a 3D brief still opens the 2D chassis and says so", async () => {
+test("a 3D brief can select blank but not the retired chassis", async () => {
   const root = await workspace();
   const store = await createProjectStore(root);
-  const created = await store({ kind: "create", brief: "做一个第一人称迷宫" });
-  const warning = created.issues.find(issue => issue.code === "GAME_3D_SKELETON_UNAVAILABLE");
-  assert.equal(warning?.level, "warning");
-  assert.equal(created.project.remixOf, "arcade-2d");
-  assert.equal(created.issues.filter(issue => issue.level === "error").length, 0);
+  const brief = "做一个第一人称迷宫";
+  const blank = await store({ kind: "create", brief });
+  assert.ok(!blank.issues.some(issue => issue.code === "GAME_3D_SKELETON_UNAVAILABLE"));
+  const created = await store({ kind: "create", brief, templateId: "blank" });
+  assert.equal(created.project.starterTitle, "空白工程");
+  assert.equal(created.project.remixOf, undefined);
+  await assert.rejects(store({ kind: "create", brief, templateId: "arcade-2d" }), /模板不存在/);
   const flat = await store({ kind: "create", brief: "做一个跑酷" });
   assert.equal(flat.issues.find(issue => issue.code === "GAME_3D_SKELETON_UNAVAILABLE"), undefined);
   await rm(root, { recursive: true, force: true });
@@ -387,11 +399,15 @@ test("a starter project is immediately editable and exportable", async () => {
   const root = await workspace();
   const store = await createProjectStore(root);
   const { project } = await store({ kind: "create", brief: "做一个接球游戏" });
+  const bound = await store({ kind: "bind", id: project.id, revision: project.revision, sessionId: "test-blank" });
+  assert.equal(bound.project.starterUnchanged, true);
   const written = await store({
-    kind: "write", id: project.id, revision: project.revision,
+    kind: "write", id: project.id, revision: bound.project.revision,
     files: [{ name: "logic.js", content: "export const speed = 2;\n" }],
   });
   assert.equal(written.project.status, "draft");
+  assert.equal(written.project.starterUnchanged, undefined);
+  assert.equal((await store({ kind: "list" })).projects[0].starterUnchanged, undefined);
   assert.notEqual(written.project.revision, project.revision);
   const card = JSON.parse(await readFile(path.join(root, "JuggleGame", "games", project.id, "game.json"), "utf8"));
   assert.equal(card.brief, "做一个接球游戏");
@@ -587,20 +603,15 @@ test("the binding lookup answers only for its own conversation", async () => {
 
 test("a project reports whether it ships a rules module", async () => {
   const { root, store } = await seeded();
-  const templates = (await store({ kind: "templates" })).templates;
-  const withLogic = templates.find(entry => entry.logic === true)?.id;
-  const withoutLogic = templates.find(entry => entry.logic === false)?.id;
-  assert.ok(withLogic, "the template library must keep at least one rules-driven template");
-  assert.ok(withoutLogic, "and at least one page-only template");
 
   // The starter chassis carries both halves, so a brief always starts rules-driven.
   const plain = (await store({ kind: "create", brief: "做一个接苹果的小游戏" })).project;
   assert.equal(plain.logic, true);
 
-  const pageOnly = (await store({ kind: "remix", title: "纯页面模板", templateId: withoutLogic })).project;
+  const pageOnly = (await legacyCopy(root, store, "tidebreaker")).project;
   assert.equal(pageOnly.logic, false);
 
-  const rules = (await store({ kind: "remix", title: "规则模板", templateId: withLogic })).project;
+  const rules = (await legacyCopy(root, store, "tilt-temple")).project;
   assert.equal(rules.logic, true);
   await rm(root, { recursive: true, force: true });
 });
@@ -796,6 +807,7 @@ test("a runtime package ships what runs, never the card or the plan", async () =
 
 test("a backup carries the card and the plan, and says it is not a release", async () => {
   const { root, store, project } = await seeded();
+  await writeFile(path.join(root, "JuggleGame", "games", project.id, "DESIGN.md"), "# Plan");
   const opened = (await store({ kind: "open", id: project.id })).project;
   const exported = await store({ kind: "export", id: project.id, revision: opened.revision, artifact: "backup" });
   const archive = Buffer.from(exported.payload);

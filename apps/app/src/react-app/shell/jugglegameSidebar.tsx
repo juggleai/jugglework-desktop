@@ -5,7 +5,7 @@ import { ListPanelHeader } from "./list-panel-header";
 
 export type JuggleGameSidebarProps = {
   catalogActive: boolean;
-  templateCount: number;
+  templateCount: number | undefined;
   busy: boolean;
   connected: boolean;
   onOpenCatalog: () => void;
@@ -26,7 +26,9 @@ export function JuggleGameSidebar(props: JuggleGameSidebarProps & { preview?: bo
               onClick={() => { props.onOpenCatalog(); props.onNavigate?.(); }}>
               <LayoutGrid className="size-4.5 shrink-0" aria-hidden />
               <span className="truncate">{t("jugglegame.catalog")}</span>
-              <span className="ml-auto text-xs tabular-nums text-dls-secondary">{props.templateCount}</span>
+              {props.templateCount !== undefined && (
+                <span className="ml-auto text-xs tabular-nums text-dls-secondary">{props.templateCount}</span>
+              )}
             </button>
           </div>
         </div>

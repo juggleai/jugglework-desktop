@@ -22,6 +22,25 @@ function endpointKey(endpoint: ResolvedWorkspaceEndpoint | null) {
   return endpoint ? [endpoint.baseUrl, endpoint.workspaceId] as const : ["unavailable", ""] as const;
 }
 
+// Snapshot export can only reuse successful reads from the current account and
+// endpoint. Keep provenance out of query payloads and out of the plugin IPC.
+const snapshotScopes = new WeakMap<object, string>();
+function snapshotScope(endpoint: ResolvedWorkspaceEndpoint) {
+  const { baseUrl, activeOrgId, authToken } = readDenSettings();
+  return JSON.stringify([baseUrl, activeOrgId, authToken, endpoint.baseUrl, endpoint.workspaceId, endpoint.token, endpoint.hostToken]);
+}
+
+export function isCurrentReviewSnapshotData(endpoint: ResolvedWorkspaceEndpoint, data: object) {
+  return snapshotScopes.get(data) === snapshotScope(endpoint);
+}
+
+async function readSnapshotData<T extends object>(endpoint: ResolvedWorkspaceEndpoint, read: () => Promise<T>) {
+  const scope = snapshotScope(endpoint);
+  const data = await read();
+  snapshotScopes.set(data, scope);
+  return data;
+}
+
 export const reviewQueryKeys = {
   connection: (endpoint: ResolvedWorkspaceEndpoint | null) => ["reviews", ...endpointKey(endpoint), "connection"] as const,
   inbox: (endpoint: ResolvedWorkspaceEndpoint | null, relationship: ReviewRelationship, query: string) => ["reviews", ...endpointKey(endpoint), "inbox", relationship, query] as const,
@@ -74,7 +93,9 @@ export function useReviewInbox(endpoint: ResolvedWorkspaceEndpoint | null, input
     queryKey: reviewQueryKeys.inbox(endpoint, input.relationship, input.query),
     enabled: input.active && input.ready && Boolean(endpoint),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) => endpoint!.client.listReviews(endpoint!.workspaceId, { relationship: input.relationship, query: input.query, cursor: pageParam, limit: 30 }, { signal }),
+    // Preserve the response identity used for snapshot provenance.
+    structuralSharing: false,
+    queryFn: ({ signal, pageParam }) => readSnapshotData(endpoint!, () => endpoint!.client.listReviews(endpoint!.workspaceId, { relationship: input.relationship, query: input.query, cursor: pageParam, limit: 30 }, { signal })),
     getNextPageParam: (page: ReviewListResponse) => page.nextCursor ?? undefined,
     staleTime: 30_000,
     refetchInterval: reviewVisiblePollInterval(input.active, 60_000),
@@ -83,7 +104,7 @@ export function useReviewInbox(endpoint: ResolvedWorkspaceEndpoint | null, input
 }
 
 export function useReviewDetail(endpoint: ResolvedWorkspaceEndpoint | null, reviewId: string | null, active: boolean): UseQueryResult<ReviewDetail> {
-  return useQuery({ queryKey: reviewQueryKeys.detail(endpoint, reviewId), enabled: active && Boolean(endpoint && reviewId), queryFn: ({ signal }) => endpoint!.client.getReview(endpoint!.workspaceId, reviewId!, { signal }), staleTime: 20_000 });
+  return useQuery({ queryKey: reviewQueryKeys.detail(endpoint, reviewId), enabled: active && Boolean(endpoint && reviewId), structuralSharing: false, queryFn: ({ signal }) => readSnapshotData(endpoint!, () => endpoint!.client.getReview(endpoint!.workspaceId, reviewId!, { signal })), staleTime: 20_000 });
 }
 
 export function useReviewFiles(endpoint: ResolvedWorkspaceEndpoint | null, reviewId: string | null, active: boolean): UseQueryResult<ReviewFilesResponse> {

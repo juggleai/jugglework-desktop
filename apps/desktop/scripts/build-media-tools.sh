@@ -16,6 +16,9 @@ case "$arch" in
 esac
 test "$(uname -s)" = Darwin
 test "$(uname -m)" = "$cpu"
+SDKROOT=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
+sdk_version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 for directory in "$sources" "$work" "$output"; do
   case "$directory" in /*) ;; *) printf '%s\n' 'Absolute source/work/output paths required' >&2; exit 1 ;; esac
 done
@@ -56,6 +59,6 @@ cp ffbuild/config.mak "$output/build-info/ffmpeg-config.mak"
 cp config.h "$output/build-info/ffmpeg-config.h"
 cp COPYING.GPLv2 COPYING.LGPLv2.1 LICENSE.md "$output/licenses/"
 /usr/bin/clang --version > "$output/build-info/compiler.txt"
-/usr/bin/xcrun --show-sdk-version > "$output/build-info/sdk.txt"
+printf '%s\n' "$sdk_version" > "$output/build-info/sdk.txt"
 "$output/ffmpeg" -version > "$output/build-info/ffmpeg-version.txt"
 "$output/ffprobe" -version > "$output/build-info/ffprobe-version.txt"

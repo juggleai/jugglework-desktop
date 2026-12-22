@@ -3,7 +3,6 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } fr
 import path from "node:path";
 import { build } from "esbuild";
 
-import { readTemplateManifest, verifyTemplates } from "../../../modules/juggleGame/templateLibrary.mjs";
 
 /**
  * The resource package at resources/juggleGame is what the desktop app and the
@@ -11,14 +10,15 @@ import { readTemplateManifest, verifyTemplates } from "../../../modules/juggleGa
  * version below is the shape of manifest.json, so a package built by an older
  * script is recognised as stale instead of silently half-verified.
  */
-export const JUGGLEGAME_PACKAGE_VERSION = 2;
+export const JUGGLEGAME_PACKAGE_VERSION = 3;
 export const JUGGLEGAME_PACKAGE_NAME = "juggleGame";
 
-const copied = ["templates", "LICENSE", "NOTICE.txt"];
+const copied = ["LICENSE", "NOTICE.txt"];
 
 // A package is source plus assets, never build leftovers. A sourcemap or a
 // node_modules directory in here means the bundling step leaked the repo.
 const forbidden = [
+  { test: name => /^templates\//i.test(name), reason: "预装模板不得打包" },
   { test: name => name.endsWith(".map"), reason: "source maps must not ship" },
   { test: name => name.endsWith(".test.mjs") || name.endsWith(".test.ts"), reason: "tests must not ship" },
   { test: name => /(^|\/)node_modules(\/|$)/.test(name), reason: "dependencies must be bundled, not copied" },
@@ -53,14 +53,10 @@ export async function inventoryJuggleGamePackage(directory) {
 
 /**
  * Builds the resource package. The staging directory is only renamed into place
- * after template verification and bundling both succeed, so a failed build
+ * after bundling succeeds, so a failed build
  * never leaves a half-written package behind.
  */
 export async function packageJuggleGame({ source, output, esbuild = build }) {
-  const templatesDir = path.join(source, "templates");
-  await verifyTemplates(templatesDir, await readTemplateManifest(templatesDir));
-  const templates = await readTemplateManifest(templatesDir);
-
   await mkdir(path.dirname(output), { recursive: true });
   const stage = await mkdtemp(path.join(path.dirname(output), "." + JUGGLEGAME_PACKAGE_NAME + "-build-"));
   try {
@@ -76,7 +72,7 @@ export async function packageJuggleGame({ source, output, esbuild = build }) {
       version: JUGGLEGAME_PACKAGE_VERSION,
       name: JUGGLEGAME_PACKAGE_NAME,
       entry: "service.mjs",
-      templates: templates.templates.map(entry => entry.id),
+      templates: [],
       licences: ["LICENSE", "NOTICE.txt"],
       files,
     }, null, 2) + "\n");
@@ -95,7 +91,7 @@ export async function packageJuggleGame({ source, output, esbuild = build }) {
  * whether a problem is fatal (the build) or a warning (a developer machine
  * whose package predates this script).
  */
-export async function verifyJuggleGamePackage(directory, { templates, skill } = {}) {
+export async function verifyJuggleGamePackage(directory, { skill } = {}) {
   const problems = [];
   const manifestFile = path.join(directory, "manifest.json");
   let manifest = null;
@@ -128,19 +124,7 @@ export async function verifyJuggleGamePackage(directory, { templates, skill } = 
   for (const name of ["service.mjs", "LICENSE", "NOTICE.txt"]) {
     if (!(name in actual)) problems.push(`包内缺少 ${name}`);
   }
-  if (!Object.keys(actual).some(name => name.startsWith("templates/"))) problems.push("包内缺少模板");
-
-  if (templates) {
-    for (const entry of templates.templates) {
-      if (!Object.keys(actual).some(name => name.startsWith("templates/" + entry.id + "/"))) {
-        problems.push(`包内缺少模板 ${entry.id}`);
-      }
-    }
-    const scaffold = templates.templates.find(entry => entry.kind === "kit");
-    if (scaffold && !(`templates/${scaffold.id}/game.json` in actual)) {
-      problems.push(`包内缺少骨架 ${scaffold.id} 的 game.json`);
-    }
-  }
+  if (!Array.isArray(manifest?.templates) || manifest.templates.length) problems.push("预装模板列表必须为空");
 
   if (skill && !(await stat(skill).then(() => true, () => false))) problems.push("包外缺少 jugglegame-authoring 技能");
   return problems;
