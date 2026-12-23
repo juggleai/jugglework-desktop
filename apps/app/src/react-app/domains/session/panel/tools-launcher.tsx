@@ -4,8 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 
-export function parseToolUrl(value: string) {
+export function parseToolUrl(value: string, allowLocalHtml = false) {
   const input = value.trim();
+  if (allowLocalHtml && /^file:\/\/\//i.test(input) && !/[\x00-\x1f\\]/.test(input)) {
+    try {
+      const url = new URL(input);
+      if (!url.host && /\.html?$/i.test(decodeURIComponent(url.pathname))) return url.href;
+    } catch { return null; }
+  }
   if (!input || /[\s\\]/.test(input) || /^\//.test(input)) return null;
   const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(input);
   if (!hasScheme && /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(input)) return null;
@@ -17,6 +23,7 @@ export function parseToolUrl(value: string) {
 
 type Props = {
   onOpenUrl?: (url: string) => Promise<void>;
+  allowLocalHtml?: boolean;
   onFiles?: () => void;
   onTerminal?: () => void;
   onExtensions: () => void;
@@ -24,13 +31,13 @@ type Props = {
   onGame?: () => void;
 };
 
-export function ToolsLauncher({ onOpenUrl, onFiles, onTerminal, onExtensions, onMotion, onGame }: Props) {
+export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame }: Props) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const submit = async () => {
     if (!onOpenUrl || busy) return;
-    const url = parseToolUrl(input);
+    const url = parseToolUrl(input, allowLocalHtml);
     if (!url) { setError(true); return; }
     setError(false);
     setBusy(true);
@@ -56,7 +63,7 @@ export function ToolsLauncher({ onOpenUrl, onFiles, onTerminal, onExtensions, on
               <ArrowRight className="size-4" aria-hidden />
             </Button>
           </div>
-          {error && <p className="px-2 text-sm text-muted-foreground" role="alert">{t("session.tools_url_error")}</p>}
+          {error && <p className="px-2 text-sm text-muted-foreground" role="alert">{t(/^file:/i.test(input.trim()) ? "browser.navigation_failed" : "session.tools_url_error")}</p>}
         </form>}
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-muted-foreground">{t("session.tools_open")}</h2>

@@ -5,7 +5,11 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { app, WebContentsView, clipboard, session, shell } from "electron";
+import { app, WebContentsView, clipboard, session, shell, protocol } from "electron";
+import { randomUUID } from "node:crypto";
+import { createLocalPreview, isPreviewUrl, previewScheme } from "./local-browser-preview.mjs";
+
+protocol.registerSchemesAsPrivileged([{ scheme: previewScheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BROWSER_SESSION_PARTITION = "persist:jugglework-browser";
@@ -21,11 +25,13 @@ const MENU_OVERLAY_WIDTH = 196;
 const MENU_OVERLAY_HEIGHT = 176;
 const MENU_OVERLAY_READY_TIMEOUT_MS = 2000;
 
-export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
+export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink, resolvePreviewRoots }) {
   const browserTabs = new Map();
   let browserTabOrder = [];
   let activeBrowserTabId = null;
   let browserViewVisible = false;
+  let visibleContext = null;
+  let navigationRevision = 0;
   // Last browser panel bounds reported by the renderer, in renderer CSS pixels.
   // Converted to window device-independent pixels at every setBounds call.
   let lastBrowserBounds = null;
@@ -87,6 +93,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   function normalizeBrowserUrl(url, fallback = BROWSER_DEFAULT_URL) {
     const target = typeof url === "string" && url.trim() ? url.trim() : fallback;
     if (!target || target === "about:blank") return "about:blank";
+    if (/^(?:file|jugglework-preview):/i.test(target)) throw new Error("Use the local HTML preview entry point");
     return /^https?:\/\//i.test(target) ? target : `https://${target}`;
   }
 
@@ -196,7 +203,68 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   }
 
   function getActiveBrowserView() {
-    return getBrowserTab()?.view ?? null;
+    const tab = getBrowserTab();
+    if (tab?.preview) return visibleContext && samePreviewContext(tab.preview.context, visibleContext) ? tab.preview.view : tab.view;
+    return tab?.view ?? null;
+  }
+
+  function samePreviewContext(a, b) {
+    return a?.workspaceId === b?.workspaceId && a?.sessionId === b?.sessionId && a?.tabId === b?.tabId && b?.local === true;
+  }
+
+  function disposePreview(tab) {
+    const preview = tab.preview;
+    if (!preview) return;
+    tab.preview = null;
+    detachBrowserView(preview.view);
+    preview.partition.protocol.unhandle(previewScheme);
+    if (!preview.view.webContents.isDestroyed()) preview.view.webContents.close();
+  }
+
+  async function openLocalPreview(event, url, context, launcherTab = null) {
+    const sender = window()?.webContents;
+    const tab = launcherTab ?? getBrowserTab();
+    const revision = launcherTab ? navigationRevision : ++navigationRevision;
+    const canInstall = () => Boolean(sender && !sender.isDestroyed() && window()?.webContents === sender && event?.sender === sender && event.senderFrame === sender.mainFrame && tab && context?.local === true && tab.tabId === context.tabId && (launcherTab ? getBrowserTab(tab.tabId) === tab : revision === navigationRevision && getBrowserTab() === tab && samePreviewContext(context, visibleContext)));
+    if (!resolvePreviewRoots || !canInstall()) throw new Error("Local preview is unavailable");
+    const preview = await createLocalPreview(url, await resolvePreviewRoots(context));
+    if (!canInstall()) throw new Error("Local preview context changed");
+    const partition = session.fromPartition(`local-browser-preview:${randomUUID()}`);
+    // A preview does not inherit the browser's persistent cookies or proxy credentials.
+    await partition.setProxy({ mode: "direct" });
+    if (!canInstall()) throw new Error("Local preview context changed");
+    partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    partition.setPermissionCheckHandler(() => false);
+    partition.on("will-download", event => event.preventDefault());
+    partition.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !isPreviewUrl(details.url) && !details.url.startsWith("data:") }));
+    const isCurrent = () => tab.preview?.partition === partition && getBrowserTab() === tab && samePreviewContext(context, visibleContext);
+    partition.protocol.handle(previewScheme, async request => {
+      if (!isCurrent()) return new Response(null, { status: 403 });
+      const response = await preview.read(request.url, request.method);
+      return isCurrent() ? response : new Response(null, { status: 403 });
+    });
+    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const contents = view.webContents;
+    contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-frame-navigate", (navigation) => { if (!isPreviewUrl(navigation.url)) navigation.preventDefault(); });
+    contents.on("did-navigate", sendBrowserState);
+    contents.on("did-navigate-in-page", sendBrowserState);
+    contents.on("page-title-updated", sendBrowserState);
+    contents.on("did-start-loading", sendBrowserState);
+    contents.on("did-stop-loading", sendBrowserState);
+    disposePreview(tab);
+    detachBrowserView(tab.view);
+    tab.preview = { ...preview, context, partition, view };
+    attachActiveBrowserView();
+    // A launcher prepares the view but does not read or render the page until
+    // the matching session actually shows the tab.
+    if (launcherTab) { tab.preview.pending = true; sendBrowserState(); return; }
+    try { await contents.loadURL(preview.start); }
+    catch (error) {
+      if (tab.preview?.view === view) { disposePreview(tab); attachActiveBrowserView(); sendBrowserState(); }
+      throw error;
+    }
   }
 
   function getActiveWebContents() {
@@ -216,8 +284,9 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   }
 
   function browserTabToPanelTab(tabId, tab) {
-    const webContents = tab.view.webContents;
-    const url = webContents.getURL();
+    const preview = tab.preview && samePreviewContext(tab.preview.context, visibleContext) ? tab.preview : null;
+    const webContents = (preview?.view ?? tab.view).webContents;
+    const url = preview ? preview.display(webContents.getURL()) : webContents.getURL();
     const title = webContents.getTitle();
     const isLoading = webContents.isLoading();
 
@@ -226,7 +295,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       type: "browser",
       label: getBrowserTabLabel(title, url),
       url,
-      favicon: tab.favicon ?? null,
+      favicon: preview ? null : tab.favicon ?? null,
       status: isLoading ? "loading" : "ready",
       canGoBack: webContents.canGoBack(),
       canGoForward: webContents.canGoForward(),
@@ -251,6 +320,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   }
 
   function browserTabUrl(tab) {
+    if (tab?.preview && samePreviewContext(tab.preview.context, visibleContext)) return tab.preview.display(tab.preview.view.webContents.getURL());
     const url = tab?.view?.webContents?.getURL?.();
     return typeof url === "string" && url && url !== "about:blank" ? url : null;
   }
@@ -519,9 +589,10 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     // Cookies live on the session object, not the document — they survive this.
     view.webContents.loadURL("about:blank");
     view.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-      void shell.openExternal(targetUrl);
+      if (!/^(?:file|jugglework-preview):/i.test(targetUrl)) void shell.openExternal(targetUrl);
       return { action: "deny" };
     });
+    view.webContents.on("will-frame-navigate", (navigation) => { if (/^(?:file|jugglework-preview):/i.test(navigation.url)) navigation.preventDefault(); });
     let launcherNavigationPending = Boolean(launcherId);
     view.webContents.on("did-start-navigation", (_event, targetUrl, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return;
@@ -573,6 +644,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     view.webContents.on("did-start-loading", () => sendBrowserState());
     view.webContents.on("did-stop-loading", () => sendBrowserState());
     view.webContents.once("destroyed", () => {
+      disposePreview(tab);
       browserTabs.delete(tabId);
       browserTabOrder = browserTabOrder.filter((id) => id !== tabId);
       if (activeBrowserTabId === tabId) activeBrowserTabId = browserTabOrder[0] ?? null;
@@ -637,15 +709,24 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     const mainWindow = window();
     if (!mainWindow || !browserViewVisible) return;
     const view = getActiveBrowserView();
-    if (!view) return;
     for (const tab of browserTabs.values()) {
       if (tab.view !== view) detachBrowserView(tab.view);
+      if (tab.preview && tab.preview.view !== view) detachBrowserView(tab.preview.view);
     }
+    if (!view) return;
     if (!mainWindow.contentView.children.includes(view)) {
       mainWindow.contentView.addChildView(view);
     }
     if (lastBrowserBounds && lastBrowserBounds.width > 0 && lastBrowserBounds.height > 0) {
       view.setBounds(scaleRendererBounds(lastBrowserBounds));
+    }
+    const tab = getBrowserTab();
+    const preview = tab?.preview;
+    if (preview?.pending && view === preview.view) {
+      preview.pending = false;
+      void view.webContents.loadURL(preview.start).catch(() => {
+        if (tab.preview === preview) { disposePreview(tab); attachActiveBrowserView(); sendBrowserState(); }
+      });
     }
   }
 
@@ -669,6 +750,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     const closingIndex = browserTabOrder.indexOf(tabId);
     const wasActive = activeBrowserTabId === tabId;
     detachBrowserView(tab.view);
+    disposePreview(tab);
     browserTabs.delete(tabId);
     browserTabOrder = browserTabOrder.filter((id) => id !== tabId);
     if (wasActive) {
@@ -701,6 +783,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     browserTabOrder = [];
     activeBrowserTabId = null;
     for (const tab of tabsToClose) {
+      disposePreview(tab);
       try { tab.view.webContents.close(); } catch { /* already destroyed */ }
     }
     sendToRenderer("jugglework:browser:panel-closed");
@@ -735,11 +818,13 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
    * @param {object} [opts]
    * @param {boolean} [opts.preloadDefault=false] - load default URL if the view has no URL
    * @param {boolean} [opts.ensureTab=false] - create a blank tab if needed
+   * @param {{ tabId: string, workspaceId: string | null, sessionId: string, local: boolean } | null} [opts.context] - visible session binding
    */
-  function attachBrowserView(bounds, { preloadDefault = false, ensureTab = false } = {}) {
+  function attachBrowserView(bounds, { preloadDefault = false, ensureTab = false, context = null } = {}) {
     if (!window()) return;
     lastBrowserBounds = bounds;
     browserViewVisible = true;
+    visibleContext = context;
     if (ensureTab && !activeBrowserTabId) createBrowserTab("about:blank");
     const view = getActiveBrowserView();
     attachActiveBrowserView();
@@ -756,9 +841,12 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   function hideBrowserView() {
     hideMenuOverlay();
     browserViewVisible = false;
+    visibleContext = null;
+    navigationRevision++;
     if (!window()) return;
     for (const tab of browserTabs.values()) {
       detachBrowserView(tab.view);
+      if (tab.preview) detachBrowserView(tab.preview.view);
     }
   }
 
@@ -769,6 +857,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     menuOverlayRequest = null;
     try { overlayView?.webContents.close(); } catch { /* already destroyed */ }
     for (const tab of browserTabs.values()) {
+      disposePreview(tab);
       try { tab.view.webContents.close(); } catch { /* already destroyed */ }
     }
     browserTabs.clear();
@@ -779,16 +868,23 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
   }
 
   function registerIpc(ipcMain) {
-    ipcMain.handle("jugglework:browser:show", (_event, bounds) => attachBrowserView(bounds));
+    ipcMain.handle("jugglework:browser:show", (event, bounds, context) => {
+      const sender = window()?.webContents;
+      return attachBrowserView(bounds, { context: sender && event.sender === sender && event.senderFrame === sender.mainFrame ? context : null });
+    });
     ipcMain.handle("jugglework:browser:hide", () => hideBrowserView());
     ipcMain.handle("jugglework:browser:openUrl", async (_event, url, provider) => {
       const opened = await openBrowserUrlForAutomation(url, provider);
       await waitForBrowserViewport(opened.tab_id);
       return opened;
     });
-    ipcMain.handle("jugglework:browser:navigate", (_event, url) => {
+    ipcMain.handle("jugglework:browser:navigate", async (_event, url) => {
+      const target = normalizeBrowserUrl(url);
+      navigationRevision++;
+      const tab = getBrowserTab();
+      if (tab?.preview) { disposePreview(tab); attachActiveBrowserView(); }
       const view = getActiveBrowserView() ?? createBrowserTab("about:blank", { select: true }).view;
-      view.webContents.loadURL(normalizeBrowserUrl(url));
+      await view.webContents.loadURL(target);
     });
     ipcMain.handle("jugglework:browser:back", () => {
       const webContents = getActiveWebContents();
@@ -812,14 +908,33 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       if (!getBrowserTab()) createBrowserTab(BROWSER_NEW_TAB_URL, { select: true });
       return browserStatePayload();
     });
+    ipcMain.handle("jugglework:browser:openLocalPreview", async (event, url, context, fromLauncher) => {
+      if (typeof url !== "string" || !/^file:\/\/\//i.test(url.trim())) throw new Error("Expected a local file URL");
+      if (fromLauncher !== true) {
+        await openLocalPreview(event, url.trim(), context);
+        return { tabId: context.tabId };
+      }
+      const launcherId = context?.tabId;
+      const sender = window()?.webContents;
+      if (!sender || event?.sender !== sender || event.senderFrame !== sender.mainFrame || context?.local !== true || typeof launcherId !== "string" || !/^launcher:[0-9a-f-]{36}$/.test(launcherId) || browserTabs.has(launcherId)) throw new Error("Local preview is unavailable");
+      const tab = createBrowserTab("about:blank", { select: false, launcherId });
+      try {
+        await openLocalPreview(event, url.trim(), context, tab);
+        return { tabId: tab.tabId };
+      } catch (error) {
+        if (getBrowserTab(tab.tabId) === tab) closeBrowserTab(tab.tabId);
+        throw error;
+      }
+    });
     ipcMain.handle("jugglework:browser:createTab", (_event, url, launcherId) => {
       const target = typeof url === "string" && url.trim() ? url : BROWSER_NEW_TAB_URL;
+      const normalized = normalizeBrowserUrl(target);
       if (launcherId !== undefined) {
         if (typeof launcherId !== "string" || !/^launcher:[0-9a-f-]{36}$/.test(launcherId) || browserTabs.has(launcherId)) throw new Error("Invalid launcher tab");
-        const tab = createBrowserTab(target, { select: false, launcherId });
+        const tab = createBrowserTab(normalized, { select: false, launcherId });
         return { tabId: tab.tabId };
       }
-      const tab = createBrowserTab(target, { select: true });
+      const tab = createBrowserTab(normalized, { select: true });
       return { tabId: tab.tabId };
     });
     ipcMain.handle("jugglework:browser:closeTab", (_event, tabId) => closeBrowserTab(tabId == null ? undefined : String(tabId)));

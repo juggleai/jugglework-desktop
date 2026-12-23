@@ -10,6 +10,9 @@ describe("session tools launcher", () => {
     expect(parseToolUrl(" example.com/docs ")).toBe("https://example.com/docs");
     expect(parseToolUrl("http://localhost:5173")).toBe("http://localhost:5173/");
     expect(parseToolUrl("localhost:5173/docs")).toBe("https://localhost:5173/docs");
+    expect(parseToolUrl("file:///project/index.html")).toBeNull();
+    expect(parseToolUrl(" file:///project/my page/index.html ", true)).toBe("file:///project/my%20page/index.html");
+    expect(parseToolUrl("file://otherhost/project/index.html", true)).toBeNull();
     for (const input of ["", "search text", "javascript:alert(1)", "file:///tmp/file", "ftp://example.com", "https://user:pass@example.com", "/tmp/file", "http:example.com"]) {
       expect(parseToolUrl(input)).toBeNull();
     }
@@ -47,6 +50,7 @@ describe("session tools launcher", () => {
     try {
       await act(async () => {
         view = create(<ToolsLauncher
+          allowLocalHtml
           onOpenUrl={async (url) => { opens.push(url); }}
           onFiles={() => opens.push("files")}
           onTerminal={() => opens.push("terminal")}
@@ -66,10 +70,12 @@ describe("session tools launcher", () => {
       await change("example.com/docs");
       await submit();
       expect(root.findAllByProps({ role: "alert" })).toHaveLength(0);
+      await change("file:///project/index.html");
+      await submit();
       for (const button of root.findAllByType("button").filter(item => item.props.type === "button")) {
         await act(async () => button.props.onClick({ defaultPrevented: false }));
       }
-      expect(opens).toEqual(["https://example.com/docs", "files", "terminal", "extensions", "motion", "game"]);
+      expect(opens).toEqual(["https://example.com/docs", "file:///project/index.html", "files", "terminal", "extensions", "motion", "game"]);
     } finally {
       await act(async () => view?.unmount());
       env.IS_REACT_ACT_ENVIRONMENT = previous;

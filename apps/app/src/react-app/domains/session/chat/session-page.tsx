@@ -803,7 +803,13 @@ export function SessionPage(props: SessionPageProps) {
     if (!actionSessionId) throw new Error("No active session");
     const revision = browserOpenRevision.current;
     const browser = window.__JUGGLEWORK_ELECTRON__?.browser;
-    const created = await browser?.createTab?.(url, launcherId);
+    const context = {
+      tabId: launcherId, workspaceId: props.runtimeWorkspaceId, sessionId: actionSessionId,
+      local: isLocalWorkspace && props.surface?.isRemoteWorkspace !== true,
+    };
+    const created = /^file:/i.test(url)
+      ? await browser?.openLocalPreview?.(url, context, true)
+      : await browser?.createTab?.(url, launcherId);
     if (!created) throw new Error("Browser tab unavailable");
     try {
       const state = await browser?.getState?.();
@@ -1468,6 +1474,7 @@ export function SessionPage(props: SessionPageProps) {
         const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game", label: string, projectKey?: string) => usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tab.id, { id: tab.id, type, label, projectKey });
         return <ToolsLauncher
           onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => openBrowserFromLauncher(tab.id, url) : undefined}
+          allowLocalHtml={Boolean(props.runtimeWorkspaceId) && isLocalWorkspace && props.surface?.isRemoteWorkspace !== true}
           onFiles={isLocalWorkspace ? () => replace("files", t("session_files.entry")) : undefined}
           onTerminal={canOpenTerminal ? () => replace("terminal", t("terminal.title")) : undefined}
           onExtensions={props.settingsSlot && actionSessionId ? () => replace("extensions", t("extensions.title")) : props.onOpenSettings}

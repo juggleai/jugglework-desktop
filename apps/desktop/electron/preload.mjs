@@ -482,10 +482,11 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
     },
   },
   browser: {
-    show(bounds) { return ipcRenderer.invoke("jugglework:browser:show", bounds); },
+    show(bounds, context) { return ipcRenderer.invoke("jugglework:browser:show", bounds, context); },
     hide() { return ipcRenderer.invoke("jugglework:browser:hide"); },
     openUrl(url, provider) { return ipcRenderer.invoke("jugglework:browser:openUrl", url, provider); },
     navigate(url) { return ipcRenderer.invoke("jugglework:browser:navigate", url); },
+    openLocalPreview(url, context, fromLauncher) { return ipcRenderer.invoke("jugglework:browser:openLocalPreview", url, context, fromLauncher); },
     back() { return ipcRenderer.invoke("jugglework:browser:back"); },
     forward() { return ipcRenderer.invoke("jugglework:browser:forward"); },
     reload() { return ipcRenderer.invoke("jugglework:browser:reload"); },

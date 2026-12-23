@@ -1,16 +1,28 @@
 import { expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 class TestView {
   url = "";
   webContents = Object.assign(new EventEmitter(), {
-    loadURL: (url: string) => { this.url = url; this.webContents.emit("did-start-navigation", {}, url, false, true); },
+    loadURL: async (url: string) => { this.url = url; this.webContents.emit("did-start-navigation", {}, url, false, true); },
     getURL: () => this.url, getTitle: () => "", isDestroyed: () => false,
     isLoading: () => false, canGoBack: () => false, canGoForward: () => false,
-    setWindowOpenHandler() {}, close: () => this.webContents.emit("destroyed"),
+    setWindowOpenHandler() {}, setWebRTCIPHandlingPolicy() {}, close: () => this.webContents.emit("destroyed"),
   });
+  setBounds() {}
 }
-mock.module("electron", () => ({ app: new EventEmitter(), WebContentsView: TestView, clipboard: {}, session: {}, shell: {} }));
+let readPreview: ((request: Request) => Promise<Response>) | undefined;
+mock.module("electron", () => ({ app: new EventEmitter(), WebContentsView: TestView, clipboard: {},
+  protocol: { registerSchemesAsPrivileged() {} }, shell: {},
+  session: { fromPartition: () => ({
+    on() {}, async setProxy() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, webRequest: { onBeforeRequest() {} },
+    protocol: { handle(_scheme: string, handler: typeof readPreview) { readPreview = handler; }, unhandle() { readPreview = undefined; } },
+  }) },
+}));
 
 test("opening restores the active tab or creates exactly one Google tab after the last close", async () => {
   const { createBrowserPanel } = await import("../electron/browser-panel.mjs");
@@ -51,4 +63,56 @@ test("a launcher submission keeps its ID without selecting over an existing page
     [existing, "https://example.org/"], [launcherId, "https://example.com/"],
   ]);
   expect(() => invoke("createTab", "https://example.net/", launcherId)).toThrow();
+});
+
+test("address bar preview is bound to the visible local tab and leaves HTTP navigation intact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "browser-preview-tab-"));
+  try {
+    const file = join(root, "index.html");
+    await writeFile(file, "<title>Local preview</title>");
+    await writeFile(join(root, "style.css"), "body { color: green }");
+    const { createBrowserPanel } = await import("../electron/browser-panel.mjs");
+    const children: TestView[] = [];
+    const sender = { mainFrame: {}, isDestroyed: () => false, send() {}, getZoomFactor: () => 1 };
+    const window = { webContents: sender, isDestroyed: () => false, contentView: { children, addChildView: (v: TestView) => children.push(v), removeChildView: (v: TestView) => children.splice(children.indexOf(v), 1) } };
+    const handlers = new Map();
+    const panel = createBrowserPanel({ getWindow: () => window, remoteDebugPort: 0, onDeepLink() {}, resolvePreviewRoots: async () => [root] });
+    panel.registerIpc({ handle: (name: string, handler: Function) => handlers.set(name, handler), on() {} });
+    const event = { sender, senderFrame: sender.mainFrame };
+    const invoke = (name: string, ...args: unknown[]) => handlers.get(`jugglework:browser:${name}`)(event, ...args);
+    const tabId = invoke("createTab", "https://example.org/").tabId;
+    const context = { workspaceId: "ws", sessionId: "ses", tabId, local: true };
+    const bounds = { x: 0, y: 0, width: 800, height: 500 };
+    const url = pathToFileURL(file).href;
+    invoke("show", bounds, { ...context, local: false });
+    await expect(invoke("openLocalPreview", url, context)).rejects.toThrow();
+    invoke("show", bounds, context);
+    await expect(handlers.get("jugglework:browser:openLocalPreview")({ sender, senderFrame: {} }, url, context)).rejects.toThrow();
+    await expect(invoke("navigate", url)).rejects.toThrow();
+    expect(() => invoke("createTab", url)).toThrow();
+    expect(children[0]?.url).toBe("https://example.org/");
+    await invoke("openLocalPreview", url, context);
+    expect(children[0]?.url).toStartWith("jugglework-preview://local/");
+    expect(invoke("state").tabs[0].url).toBe(url);
+    expect(await (await readPreview!(new Request("jugglework-preview://local/style.css"))).text()).toContain("green");
+    invoke("hide");
+    expect((await readPreview!(new Request("jugglework-preview://local/style.css"))).status).toBe(403);
+    invoke("show", bounds, { ...context, sessionId: "other" });
+    expect(children[0]?.url).toBe("https://example.org/");
+    await invoke("navigate", "https://example.net/");
+    expect(children[0]?.url).toBe("https://example.net/");
+    expect(readPreview).toBeUndefined();
+    const launcherId = `launcher:${crypto.randomUUID()}`;
+    const launcherContext = { ...context, tabId: launcherId };
+    await expect(invoke("openLocalPreview", url, { ...launcherContext, local: false }, true)).rejects.toThrow();
+    expect(invoke("state").tabs).toHaveLength(1);
+    expect(await invoke("openLocalPreview", url, launcherContext, true)).toEqual({ tabId: launcherId });
+    expect(children[0]?.url).toBe("https://example.net/");
+    expect((await readPreview!(new Request("jugglework-preview://local/style.css"))).status).toBe(403);
+    invoke("selectTab", launcherId);
+    invoke("show", bounds, launcherContext);
+    expect(children[0]?.url).toStartWith("jugglework-preview://local/");
+    expect(invoke("state").tabs.find(item => item.id === launcherId)?.url).toBe(url);
+    panel.destroy();
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

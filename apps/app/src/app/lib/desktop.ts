@@ -248,7 +248,7 @@ declare global {
         onLocation?: (callback: (input: { documentId: string; here: boolean }) => void) => () => void;
       };
       browser?: {
-        show?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+        show?: (bounds: { x: number; y: number; width: number; height: number }, context?: { tabId: string; workspaceId: string | null; sessionId: string; local: boolean }) => Promise<void>;
         hide?: () => Promise<void>;
         openUrl?: (url: string, provider?: "auto" | "builtin" | "external") => Promise<{
           provider: "builtin";
@@ -258,6 +258,7 @@ declare global {
           url: string;
         }>;
         navigate?: (url: string) => Promise<void>;
+        openLocalPreview?: (url: string, context: { tabId: string; workspaceId: string | null; sessionId: string; local: boolean }, fromLauncher?: boolean) => Promise<{ tabId: string }>;
         back?: () => Promise<void>;
         forward?: () => Promise<void>;
         reload?: () => Promise<void>;

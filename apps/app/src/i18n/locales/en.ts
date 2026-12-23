@@ -3917,6 +3917,7 @@ export default {
   "voice.key_detected": "OpenAI key detected",
   "voice.test_realtime": "Test Realtime",
   "browser_ext.ready_title": "Ready by default",
+  "browser.navigation_failed": "Could not open this address. If local HTML preview was just updated, quit and restart the desktop app. The file must be in a local workspace or an authorized folder.",
   "browser_ext.ready_desc": "The JuggleWork Browser runs inside the app, opens visibly for browser tasks, and is the supported browser automation path in JuggleWork.",
   "extension_items.org_shared_desc": "One org account managed by your organization — the AI acts as it.",
   "extension_items.reconnect_desc": "Reconnect your account to grant newly requested permissions.",

@@ -3920,6 +3920,7 @@ export default {
   "voice.key_detected": "已检测到 OpenAI 密钥",
   "voice.test_realtime": "测试 Realtime",
   "browser_ext.ready_title": "开箱即用",
+  "browser.navigation_failed": "无法打开此地址。若刚更新本地 HTML 预览，请完全退出并重启桌面版；文件须位于本地工作区或已授权目录。",
   "browser_ext.ready_desc": "JuggleWork 浏览器在应用内运行，执行浏览器任务时会可见地打开，是 JuggleWork 官方支持的浏览器自动化方案。",
   "extension_items.org_shared_desc": "由你所在组织统一管理的一个组织账户——AI 将以该身份操作。",
   "extension_items.reconnect_desc": "重新连接你的账户以授予新申请的权限。",

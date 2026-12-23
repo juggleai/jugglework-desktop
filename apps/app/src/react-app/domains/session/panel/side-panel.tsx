@@ -160,11 +160,16 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
 
 type BrowserPanelContentProps = {
   tab: BrowserPanelTab;
+  workspaceId: string | null;
+  sessionId: string;
+  isRemoteWorkspace: boolean;
 };
 
-function BrowserPanelContent({ tab }: BrowserPanelContentProps) {
+function BrowserPanelContent({ tab, workspaceId, sessionId, isRemoteWorkspace }: BrowserPanelContentProps) {
   const isAvailable = Boolean(getElectronBrowser());
+  const context = React.useMemo(() => ({ tabId: tab.id, workspaceId, sessionId, local: !isRemoteWorkspace }), [tab.id, workspaceId, sessionId, isRemoteWorkspace]);
   const [urlInput, setUrlInput] = React.useState(tab.url);
+  const [navigationFailed, setNavigationFailed] = React.useState(false);
   const urlFocusedRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const urlInputRef = React.useRef<HTMLInputElement>(null);
@@ -179,8 +184,12 @@ function BrowserPanelContent({ tab }: BrowserPanelContentProps) {
   }, [tab.id, tab.url]);
 
   const navigate = React.useCallback(() => {
-    void getElectronBrowser()?.navigate?.(urlInput);
-  }, [urlInput]);
+    setNavigationFailed(false);
+    const browser = getElectronBrowser();
+    const request = /^file:/i.test(urlInput.trim()) ? browser?.openLocalPreview?.(urlInput, context) : browser?.navigate?.(urlInput);
+    if (!request) { setNavigationFailed(true); return; }
+    void request.catch(() => setNavigationFailed(true));
+  }, [urlInput, context]);
 
   const back = React.useCallback(() => {
     void getElectronBrowser()?.back?.();
@@ -268,7 +277,7 @@ function BrowserPanelContent({ tab }: BrowserPanelContentProps) {
       }
 
       if (!shownRef.current) {
-        browser.show?.(bounds);
+        browser.show?.(bounds, context);
         shownRef.current = true;
         lastBoundsRef.current = bounds;
         return;
@@ -308,10 +317,11 @@ function BrowserPanelContent({ tab }: BrowserPanelContentProps) {
       shownRef.current = false;
       lastBoundsRef.current = null;
     };
-  }, [isAvailable, tab.id]);
+  }, [isAvailable, tab.id, context]);
 
   return (
     <>
+      {navigationFailed ? <div role="alert" className="shrink-0 border-b border-border px-3 py-1 text-xs text-destructive">{t("browser.navigation_failed")}</div> : null}
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-background px-2 mac:bg-background/80 mac:backdrop-blur-2xl mac:backdrop-saturate-150">
         {isAvailable ? (
           <>
@@ -650,7 +660,7 @@ export function SidePanel({
           </div>
         </div>
         {activeTab?.type === "browser" ? (
-          <BrowserPanelContent tab={activeTab} />
+          <BrowserPanelContent key={`${workspaceId}:${sessionId}:${activeTab.id}`} tab={activeTab} workspaceId={workspaceId} sessionId={sessionId} isRemoteWorkspace={isRemoteWorkspace} />
         ) : activeTab?.type === "artifact" ? (
           <div className="min-h-0 flex-1 overflow-hidden">
             <ArtifactPanel

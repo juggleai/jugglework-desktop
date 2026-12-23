@@ -1209,6 +1209,13 @@ const browserPanel = createBrowserPanel({
   remoteDebugPort,
   getWindow: () => mainWindow,
   onDeepLink: (urls) => queueDeepLinks(urls),
+  resolvePreviewRoots: async (target) => {
+    const client = createManagedRuntimeClient({ getAccess: () => runtimeManager.managedServerAccess(), fetcher: mainProcessFetch });
+    const { workspaceId, initialCwd } = await createTerminalTargetResolver({ workspaceStore, client })(target);
+    const settings = /** @type {{hiddenCount?: number, folders?: unknown[]}} */ (await client.getJson(`/workspace/${encodeURIComponent(workspaceId)}/authorized-folders`));
+    return [initialCwd, ...(settings.hiddenCount === 0 && Array.isArray(settings.folders)
+      ? settings.folders.filter(folder => typeof folder === "string" && path.isAbsolute(folder)) : [])];
+  },
 });
 
 const workspaceStore = createWorkspaceStore({
