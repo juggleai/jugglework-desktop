@@ -228,11 +228,8 @@ describe("desktop session shell layout", () => {
     const leftInset = Number(workspaceAppRoute.match(/windows:\[--workspace-brand-end:(\d+)px\]/)![1]);
     const rightPadding = Number(header.match(/windows:pr-\[(\d+)px\]/)![1]);
     const toolbar = sessionPage.slice(sessionPage.indexOf("data-session-topbar-actions"), sessionPage.indexOf("</header>"));
-    const motionLabel = 'aria-label={t("jugglemotion.editor")}';
-    const motionButton = toolbar.slice(toolbar.indexOf(motionLabel), toolbar.indexOf('{showCloudSignIn'));
-    expect(toolbar.indexOf('aria-label="Find in conversation"')).toBeLessThan(toolbar.indexOf(motionLabel));
-    expect(motionButton).toContain('aria-pressed={motionOpen}');
-    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(8);
+    expect(toolbar.match(/size="icon-sm"/g)).toHaveLength(2);
+    expect(toolbar).toContain('{sidePanelSessionId && toolsToggle}');
     expect(header).toContain("px-4 md:px-6");
     expect(header).toContain("windows:pr-0");
     expect(rightPadding).toBe(138);
@@ -272,22 +269,21 @@ describe("desktop session shell layout", () => {
     expect(title).toContain('openFind({ sessionId: titleSession.id })');
   });
 
-  test("puts Find first in regular Windows sessions and Play first in game sessions", () => {
+  test("keeps Find in Windows primary actions and moves video editing and game trial into tabs", () => {
     const actions = sessionPage.slice(sessionPage.indexOf('const workspaceTools'), sessionPage.indexOf('const sessionActions'));
     const primary = actions.slice(0, actions.indexOf('const moreTools'));
-    expect(primary).toContain('gameKey ?');
-    expect(primary).not.toContain('terminalTool');
-    expect(primary).toMatch(/icon: Play[\s\S]*: findTools\)[\s\S]*icon: Folders/);
-    expect(actions).toContain('...(gameKey ? findTools : [])');
-    expect(primary).not.toMatch(/icon: (Globe|Mic2|TextSearch|Settings2)/);
-    expect(actions).toContain('...(actionSessionId ? [terminalTool] : [])');
+    expect(primary).toContain('...findTools');
+    expect(actions).not.toContain('icon: Play');
+    expect(actions).not.toMatch(/terminalTool|icon: (Globe|Folders|Settings2)/);
     expect(actions).toContain('moreTools.some(tool => tool.pressed)');
     expect(actions).toContain('tool.pressed && <Check');
     expect(actions).toContain('DropdownMenuContent side="bottom" align="end"');
     expect(actions).toContain('TooltipTrigger delay={350}');
-    expect(actions).toContain('icon: Play, run: toggleGame, pressed: gameOpen');
-    expect(sessionPage).toContain('surfaceVisible && !!gameKey && expandedGame === gameKey');
-    expect(sessionPage).toContain('setExpandedGame(undefined); }, [gameKey, surfaceVisible]');
+    expect(actions).toContain('onMotion={motionKey ? () => replace("motion"');
+    expect(actions).toContain('onGame={gameKey ? () => replace("game"');
+    expect(sessionPage).toContain('activePanelTab.projectKey === gameKey');
+    expect(sessionPage).toContain('activePanelTab.projectKey === motionKey');
+    expect(sessionPage).not.toMatch(/id="session-(game|motion)"|<Film size=|<Play size=/);
     expect(actions).toContain('<TooltipContent side="bottom" sideOffset={8}>');
     expect(actions.match(/onClick=\{tool.run\}/g)).toHaveLength(2);
   });
@@ -295,7 +291,7 @@ describe("desktop session shell layout", () => {
   test("shows Windows overflow tools inline only while the right side panel is open", () => {
     const actions = sessionPage.slice(sessionPage.indexOf("const workspaceActions"), sessionPage.indexOf("const sessionActions"));
     expect(actions).toContain("sidePanelOpen ? [...workspaceTools, ...moreTools] : workspaceTools");
-    expect(actions).toContain("!sidePanelOpen && <DropdownMenu>");
+    expect(actions).toContain("!sidePanelOpen && moreTools.length > 0 && <DropdownMenu>");
     expect(actions).toContain("flex-wrap");
   });
 
@@ -394,21 +390,30 @@ describe("desktop session shell layout", () => {
     expect(quickNavigation).toContain('style={{ left: `${leftOffset}px` }}');
   });
 
-  test("places side-panel actions horizontally in the top bar", () => {
+  test("shares one tools toggle across both top bars without moving Voice", () => {
     const topbar = sessionPage.slice(sessionPage.indexOf('data-session-topbar-actions'), sessionPage.indexOf('data-session-shell-chrome'));
-    expect(topbar).toContain('aria-label="Browser"');
-    expect(topbar).toContain('aria-label={t("session_files.entry")}');
-    expect(topbar).toContain('aria-label="Extensions"');
+    const windowsBar = sessionPage.slice(sessionPage.indexOf('const workspaceActions'), sessionPage.indexOf('const browserSidePanel'));
+    expect(topbar.match(/sidePanelSessionId && toolsToggle/g)).toHaveLength(1);
+    expect(windowsBar.match(/sidePanelSessionId && toolsToggle/g)).toHaveLength(1);
+    expect(topbar).not.toMatch(/aria-label="(Browser|Extensions)"|aria-label=\{t\("(session_files.entry|terminal.title)"\)\}/);
     expect(topbar).toContain('aria-label="Voice Mode"');
-    expect(topbar).toContain('aria-pressed={panelRailActive}');
-    expect(topbar).toContain('aria-pressed={filesRailActive}');
-    expect(topbar).toContain('aria-pressed={extensionsRailActive}');
     expect(topbar).toContain('mac:titlebar-no-drag');
-    expect(topbar).toContain('isElectronRuntime() && actionSessionId');
-    expect(topbar).toContain('isLocalWorkspace && sidePanelSessionId');
-    expect(topbar).toContain('props.settingsSlot && actionSessionId ? openExtensionsRailPane : props.onOpenSettings');
+    expect(sessionPage).toContain('onClick={toolsPanelActive ? closeRightPane : openToolsPane}');
+    expect(sessionPage).toContain('if (activePanelTab) setCurrentSidePanel("panel")');
     expect(sessionPage).toContain('windows:mr-[138px]');
     expect(sessionPage).toContain('windows:pr-0');
+  });
+
+  test("reuses the same right-side dock for launcher and shortcut terminal opens", () => {
+    const toolbar = sessionPage.slice(sessionPage.indexOf('const browserSidePanel'), sessionPage.indexOf('const sessionActions'));
+    expect(toolbar).toContain('onTerminal={canOpenTerminal ? () => replace("terminal"');
+    expect(toolbar).toMatch(/if \(tab.type === "terminal"\)[\s\S]*<TerminalDock/);
+    expect(sessionPage).toContain('if (!props.terminalOpen) return;');
+    expect(sessionPage.match(/<TerminalDock/g)).toHaveLength(1);
+    const dock = readFileSync(new URL("../src/react-app/domains/session/terminal/terminal-dock.tsx", import.meta.url), "utf8");
+    expect(dock).not.toContain("<header");
+    expect(dock).not.toContain("onClose");
+    expect(dock).toContain('aria-label={t("terminal.title")}');
   });
 
   test("removes the permanent right rail and constrains expanded Files to the rounded surface", () => {
@@ -422,16 +427,43 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).not.toContain('absolute bottom-0 right-0 top-0 z-40');
   });
 
+  test("opens tools at half of the work surface without using an old pixel width", () => {
+    expect(sessionPage).toMatch(/<ResizablePanel\s+id="session-tools"\s+defaultSize="50%"/);
+    expect(sessionPage).not.toContain("browserPanelDefaultWidth");
+  });
+
+  test("puts the Files fullscreen control beside the outer tabs, not in the file toolbar", () => {
+    const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
+    const files = readFileSync(new URL("../src/react-app/domains/session/files/files-panel.tsx", import.meta.url), "utf8");
+    expect(panel).toMatch(/<PanelTabList[\s\S]*?<\/PanelTabList>\s*<\/div>\s*\{activeTab\?\.type === "files"[^\n]*[\s\S]*?onClick=\{onToggleFullscreen\}/);
+    expect(files).toMatch(/showFullscreenButton && <Button[\s\S]*?toggleFullscreen\(sessionId\)/);
+    expect(sessionPage).toContain("showFullscreenButton={false}");
+    expect(sessionPage).toContain("fullscreen={filesPanelExpanded || browserPanelExpanded}");
+    expect(sessionPage).toContain("setFilesPanelFullscreen(sidePanelSessionId, !filesPanelExpanded)");
+  });
+
   test("keeps new tab in the scrolling strip and expands the browser in the Files overlay", () => {
     const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
     const tabs = panel.slice(panel.indexOf("<PanelTabList"), panel.indexOf("</PanelTabList>"));
-    expect(tabs).toMatch(/<SidePanelTab[\s\S]*aria-label="New tab"/);
+    expect(tabs).toMatch(/<SidePanelTab[\s\S]*onClick=\{onNewTab\}[\s\S]*aria-label=\{t\("session.tools_new_tab"\)\}/);
+    expect(panel).toContain('const activeTab = useActivePanelTab(sessionId)');
     const trailing = panel.slice(panel.indexOf("</PanelTabList>"));
     expect(trailing).toContain('activeTab?.type === "browser"');
     expect(trailing).toMatch(/onClick=\{onToggleFullscreen\}[\s\S]*fullscreen \? <Minimize2[\s\S]*: <Maximize2/);
+    expect(panel).not.toContain('<PanelRight');
     expect(sessionPage).toContain('!filesPanelExpanded && !browserPanelExpanded');
     expect(sessionPage).toContain('browserPanelExpanded && "rounded-tl-none"');
-    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*data-motion-fullscreen-surface[\s\S]*browserPanelExpanded \? browserSidePanel : sidePanelSessionId && <FilesPanel/);
+    expect(sessionPage).toMatch(/data-files-fullscreen-surface[\s\S]*data-browser-fullscreen-surface[\s\S]*\{browserSidePanel\}/);
     expect(sessionPage).toContain('if (browserPanelExpanded) setExpandedBrowserSession(undefined)');
+  });
+
+  test("offers working fullscreen controls for terminal and extension tabs", () => {
+    const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
+    const trailing = panel.slice(panel.indexOf("</PanelTabList>"), panel.indexOf("onClick={onToggleFullscreen}"));
+    const expanded = sessionPage.slice(sessionPage.indexOf("const browserPanelExpanded"), sessionPage.indexOf("const selectedSessionBusy"));
+    for (const type of ["terminal", "extensions"]) {
+      expect(trailing).toContain(`activeTab?.type === "${type}"`);
+      expect(expanded).toContain(`activePanelTab?.type === "${type}"`);
+    }
   });
 });

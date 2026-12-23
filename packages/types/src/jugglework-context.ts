@@ -58,7 +58,7 @@ export type JuggleWorkConversationLayout = z.infer<typeof juggleworkConversation
 
 export const juggleworkPanelTabSchema = z.object({
   id: z.string(),
-  kind: z.enum(["browser", "artifact"]),
+  kind: z.enum(["browser", "artifact", "launcher", "files", "extensions", "terminal", "motion", "game"]),
   label: z.string(),
   url: z.string().optional(),
   status: z.enum(["loading", "ready"]).optional(),
@@ -97,7 +97,7 @@ export const juggleworkContextSnapshotSchema = z.object({
   sidePanel: z.object({
     open: z.boolean(),
     ownerSessionId: z.string().nullable(),
-    kind: z.enum(["panel", "files", "extensions", "voice", "motion"]).nullable(),
+    kind: z.enum(["launcher", "panel", "files", "extensions", "voice", "motion"]).nullable(),
     tabs: z.array(juggleworkPanelTabSchema),
     activeTabId: z.string().nullable(),
   }),

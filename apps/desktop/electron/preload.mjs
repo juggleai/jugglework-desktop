@@ -491,7 +491,7 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
     reload() { return ipcRenderer.invoke("jugglework:browser:reload"); },
     setBounds(bounds) { return ipcRenderer.invoke("jugglework:browser:bounds", bounds); },
     getState() { return ipcRenderer.invoke("jugglework:browser:state"); },
-    createTab(url) { return ipcRenderer.invoke("jugglework:browser:createTab", url); },
+    createTab(url, launcherId) { return ipcRenderer.invoke("jugglework:browser:createTab", url, launcherId); },
     ensureTab() { return ipcRenderer.invoke("jugglework:browser:ensureTab"); },
     closeTab(tabId) { return ipcRenderer.invoke("jugglework:browser:closeTab", tabId); },
     closeAllTabs() { return ipcRenderer.invoke("jugglework:browser:closeAllTabs"); },

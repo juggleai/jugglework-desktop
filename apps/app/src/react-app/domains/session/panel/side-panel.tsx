@@ -3,12 +3,17 @@ import * as React from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  Film,
+  Folders,
   Globe,
   Loader2,
   Maximize2,
   Minimize2,
+  Play,
   Plus,
   RotateCw,
+  Settings2,
+  Terminal,
 } from "lucide-react";
 import { useDragControls } from "motion/react";
 
@@ -52,6 +57,8 @@ type SidePanelProps = {
   onClose: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+  renderTool: (tab: Exclude<PanelTabEntry, BrowserPanelTab | { type: "artifact" }>) => React.ReactNode;
+  onNewTab: () => void;
 };
 
 // HMR can remount this module without unmounting BrowserPanelContent, leaving
@@ -136,9 +143,9 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             ) : (
               <Globe />
             )
-          ) : (
+          ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
-          )}
+           ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "game" ? <Play /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose
@@ -153,23 +160,14 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
 
 type BrowserPanelContentProps = {
   tab: BrowserPanelTab;
-  focusAddress: boolean;
 };
 
-function BrowserPanelContent({
-  tab,
-  focusAddress,
-}: BrowserPanelContentProps) {
+function BrowserPanelContent({ tab }: BrowserPanelContentProps) {
   const isAvailable = Boolean(getElectronBrowser());
   const [urlInput, setUrlInput] = React.useState(tab.url);
   const urlFocusedRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const urlInputRef = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => {
-    if (!focusAddress) return;
-    urlInputRef.current?.focus();
-    urlInputRef.current?.select();
-  }, [focusAddress]);
   const shownRef = React.useRef(false);
   const boundsFrameRef = React.useRef<number | null>(null);
   const lastBoundsRef = React.useRef<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -246,6 +244,11 @@ function BrowserPanelContent({
         return;
       }
 
+      // A tool tab can be closed in favor of a neighboring browser tab while
+      // Electron still has a different browser tab selected.
+      try { await browser.selectTab?.(tab.id); } catch { if (disposed) return; }
+      if (disposed) return;
+
       shownRef.current = false;
       lastBoundsRef.current = null;
       boundsFrameRef.current = window.requestAnimationFrame(watchBounds);
@@ -305,7 +308,7 @@ function BrowserPanelContent({
       shownRef.current = false;
       lastBoundsRef.current = null;
     };
-  }, [isAvailable]);
+  }, [isAvailable, tab.id]);
 
   return (
     <>
@@ -405,21 +408,17 @@ export function SidePanel({
   onClose,
   fullscreen,
   onToggleFullscreen,
+  renderTool,
+  onNewTab,
 }: SidePanelProps) {
   const { tabs } = useSessionPanelState(sessionId);
   const activeTab = useActivePanelTab(sessionId);
   const isBrowserAvailable = Boolean(getElectronBrowser());
 
-  const { createTab, closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
-  const [newTabId, setNewTabId] = React.useState<string>();
-  React.useEffect(() => {
-    if (newTabId && activeTab?.id === newTabId) setNewTabId(undefined);
-  }, [activeTab?.id, newTabId]);
-  const addBrowserTab = async () => {
-    const created = await createTab();
-    if (!created) return;
-    usePanelTabStore.getState().selectTab(sessionId, created.tabId);
-    setNewTabId(created.tabId);
+  const { closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
+  const closePanelTab = (tab: PanelTabEntry) => {
+    closeTab(tab);
+    if (tab.type !== "browser" && !usePanelTabStore.getState().sessions[sessionId]?.tabs.length) onClose();
   };
 
   const seedArtifactOverflowControlAction = React.useMemo<JuggleWorkControlAction | null>(() => {
@@ -611,12 +610,11 @@ export function SidePanel({
                   <SidePanelTab
                     key={tab.id}
                     tab={tab}
-                    active={tab.id === activeTab?.id}
+                  active={tab.id === activeTab?.id}
                     onSelect={selectTab}
-                    onClose={closeTab}
+                    onClose={closePanelTab}
                   />
                 ))}
-                {isBrowserAvailable ? (
                   <Tooltip>
                     <TooltipTrigger
                       render={(
@@ -624,19 +622,20 @@ export function SidePanel({
                           variant="ghost"
                           size="icon-sm"
                           className="shrink-0"
-                          onClick={() => void addBrowserTab()}
-                          aria-label="New tab"
+                          onClick={onNewTab}
+                          aria-label={t("session.tools_new_tab")}
                         >
                           <Plus />
                         </Button>
                       )}
                     />
-                    <TooltipContent>New tab</TooltipContent>
+                    <TooltipContent>{t("session.tools_new_tab")}</TooltipContent>
                   </Tooltip>
-                ) : null}
               </PanelTabList>
             </div>
-            {isBrowserAvailable && activeTab?.type === "browser" ? (
+            {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
+              || activeTab?.type === "motion" || activeTab?.type === "game"
+              || (isBrowserAvailable && activeTab?.type === "browser") ? (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -650,11 +649,8 @@ export function SidePanel({
             ) : null}
           </div>
         </div>
-        {!activeTab ? (
-          <PanelEmpty />
-        ) : null}
         {activeTab?.type === "browser" ? (
-          <BrowserPanelContent tab={activeTab} focusAddress={activeTab.id === newTabId} />
+          <BrowserPanelContent tab={activeTab} />
         ) : activeTab?.type === "artifact" ? (
           <div className="min-h-0 flex-1 overflow-hidden">
             <ArtifactPanel
@@ -667,7 +663,7 @@ export function SidePanel({
               onClose={onClose}
             />
           </div>
-        ) : null}
+        ) : activeTab ? <React.Fragment key={activeTab.id}>{renderTool(activeTab)}</React.Fragment> : <PanelEmpty />}
       </div>
     </TooltipProvider>
   );

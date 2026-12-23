@@ -100,7 +100,7 @@ function panelTab(tab: PanelTabStore["sessions"][string]["tabs"][number]): Juggl
   }
   return {
     id: tab.id,
-    kind: "artifact",
+    kind: tab.type,
     label: tab.label,
   };
 }

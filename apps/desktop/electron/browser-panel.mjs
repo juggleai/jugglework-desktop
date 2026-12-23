@@ -499,8 +499,9 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
     callback(browserProxy.username, browserProxy.password);
   });
 
-  function createBrowserTab(url = "about:blank", { select = true } = {}) {
-    const tabId = createBrowserTabId();
+  /** @param {string} url @param {{ select?: boolean, launcherId?: string }} options */
+  function createBrowserTab(url = "about:blank", { select = true, launcherId } = {}) {
+    const tabId = launcherId ?? createBrowserTabId();
     const view = new WebContentsView({
       webPreferences: {
         backgroundThrottling: false,
@@ -521,12 +522,15 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       void shell.openExternal(targetUrl);
       return { action: "deny" };
     });
+    let launcherNavigationPending = Boolean(launcherId);
     view.webContents.on("did-start-navigation", (_event, targetUrl, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return;
       const target = String(targetUrl ?? "");
       // data: loads are internal plumbing (CDP target-marker pages), not
       // user-visible navigations — don't surface the panel for them.
       if (target === "about:blank" || target.startsWith("data:")) return;
+      const fromLauncher = launcherNavigationPending;
+      launcherNavigationPending = false;
       // Intercept jugglework:// deep links (e.g. den-auth handoff grants) so
       // in-app browser auth works without the system protocol handler.
       if (target.startsWith("jugglework://") || target.startsWith("jugglework-dev://")) {
@@ -546,6 +550,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
         }, 200);
         return;
       }
+      if (fromLauncher) return;
       // Agent-driven CDP navigation can target a background tab whose view is
       // detached. Bring that tab on screen, otherwise navigation "succeeds"
       // while the visible tab stays on about:blank (#2015).
@@ -807,8 +812,13 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink }) {
       if (!getBrowserTab()) createBrowserTab(BROWSER_NEW_TAB_URL, { select: true });
       return browserStatePayload();
     });
-    ipcMain.handle("jugglework:browser:createTab", (_event, url) => {
+    ipcMain.handle("jugglework:browser:createTab", (_event, url, launcherId) => {
       const target = typeof url === "string" && url.trim() ? url : BROWSER_NEW_TAB_URL;
+      if (launcherId !== undefined) {
+        if (typeof launcherId !== "string" || !/^launcher:[0-9a-f-]{36}$/.test(launcherId) || browserTabs.has(launcherId)) throw new Error("Invalid launcher tab");
+        const tab = createBrowserTab(target, { select: false, launcherId });
+        return { tabId: tab.tabId };
+      }
       const tab = createBrowserTab(target, { select: true });
       return { tabId: tab.tabId };
     });

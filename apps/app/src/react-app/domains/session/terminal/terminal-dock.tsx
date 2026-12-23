@@ -2,20 +2,17 @@
 import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { X } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { captureTerminalTarget, consumeTerminalOutput } from "./terminal-state";
 import { readTerminalTheme, observeTerminalTheme } from "./terminal-theme";
 
-type Props = { workspaceId: string; sessionId: string; isRemoteWorkspace: boolean; onClose: () => void };
+type Props = { workspaceId: string; sessionId: string; isRemoteWorkspace: boolean };
 
 export function TerminalDock(props: Props) {
   // Capture the action pane at open time; subsequent focus/tab changes do not
   // silently spawn another shell or relabel this one.
   const [{ workspaceId, sessionId, isRemoteWorkspace }] = useState(() => captureTerminalTarget(props));
-  const { onClose } = props;
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -75,13 +72,7 @@ export function TerminalDock(props: Props) {
       terminal.dispose();
     };
   }, [workspaceId, sessionId, isRemoteWorkspace]);
-  return <section className="flex h-full min-h-0 flex-col border-t border-border bg-background text-foreground" aria-label={t("terminal.title")}>
-    <header className="flex h-7 shrink-0 items-center justify-between border-b border-border bg-muted pl-3 pr-1 text-muted-foreground">
-      <span className="text-xs font-medium">{t("terminal.title")}</span>
-      <Button variant="ghost" size="icon-sm" className="size-6" aria-label={t("terminal.hide")} title={t("terminal.hide")} onClick={onClose}>
-        <X size={14} aria-hidden="true" />
-      </Button>
-    </header>
+  return <section className="flex h-full min-h-0 flex-col bg-background text-foreground" aria-label={t("terminal.title")}>
     {error ? <div role="status" className="px-3 text-xs text-warning">{error}</div> : null}
     <div ref={container} className="min-h-0 flex-1 px-2 py-1 [&_.xterm]:h-full" />
   </section>;

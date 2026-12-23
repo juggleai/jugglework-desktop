@@ -33,8 +33,8 @@ function GameStage({ lease, device }: { lease: string; device: Device }) {
       const x = area.left + (area.width - width) / 2;
       const y = area.top + (area.height - height) / 2;
       const rect = new DOMRect(x, y, width, height);
-      const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast], [data-files-fullscreen-surface], [data-browser-fullscreen-surface], [role=tooltip]"),
-        node => node.getBoundingClientRect());
+      const overlays = Array.from(document.querySelectorAll("[data-app-rail-tooltip], [data-jugglework-toast], [data-files-fullscreen-surface], [data-browser-fullscreen-surface], [role=tooltip]"))
+        .filter(node => !node.contains(element)).map(node => node.getBoundingClientRect());
       const covered = document.hidden || !width || !height || hasCloudDocsOccluder(rect) || juggleGameOccluded(rect, overlays);
       const bounds = covered ? null : { x, y, width, height };
       const key = JSON.stringify(bounds);
@@ -62,7 +62,7 @@ function GameStage({ lease, device }: { lease: string; device: Device }) {
 }
 
 const button = "inline-flex items-center justify-center rounded-md px-2 py-1 text-xs hover:bg-dls-hover aria-pressed:bg-dls-active disabled:opacity-50";
-type Props = { workspaceId: string; projectId: string; sessionBusy?: boolean; onClose: () => void };
+type Props = { workspaceId: string; projectId: string; sessionBusy?: boolean; onClose?: () => void };
 
 // Explicitly created sessions still need a card binding when no preview is mounted.
 export function PendingGameBinding({ workspaceId, projectId }: Pick<Props, "workspaceId" | "projectId">) {
@@ -234,7 +234,7 @@ export function SessionGamePanel({ workspaceId, projectId, sessionBusy = false, 
       <header className="flex items-center border-b border-dls-border px-2 py-2">
         <span className="flex-1 truncate px-1 text-sm font-medium">{project?.title || t("jugglegame.game_preview")}</span>
         <button type="button" className={button} disabled={busy} onClick={() => setAttempt(n => n + 1)} title={refresh} aria-label={refresh}><RotateCw size={15} /></button>
-        <button type="button" className={button} onClick={onClose} title={t("jugglegame.close")} aria-label={t("jugglegame.close")}><X size={16} /></button>
+        {onClose && <button type="button" className={button} onClick={onClose} title={t("jugglegame.close")} aria-label={t("jugglegame.close")}><X size={16} /></button>}
       </header>
       <div className="max-h-[50%] overflow-y-auto">
         {project && <>

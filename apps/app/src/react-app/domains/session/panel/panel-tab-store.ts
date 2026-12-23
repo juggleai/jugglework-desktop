@@ -5,7 +5,8 @@ import { isCollectibleArtifactTarget, type OpenTarget, type OpenTargetPreview } 
 
 export const PERSISTED_PANEL_TAB_STORE_KEY = "jugglework:panel-tabs:v1";
 
-export type PanelTabType = "artifact" | "browser";
+export type ToolPanelTab = { id: string; type: "launcher" | "files" | "extensions" | "terminal" | "motion" | "game"; label: string; projectKey?: string };
+export type PanelTabType = PanelTab["type"];
 
 export type { BrowserPanelTab } from "../../../../app/lib/desktop-types";
 import type { BrowserPanelTab } from "../../../../app/lib/desktop-types";
@@ -17,7 +18,7 @@ export type ArtifactPanelTab = {
   preview: OpenTargetPreview;
 }
 
-export type PanelTab = BrowserPanelTab | ArtifactPanelTab;
+export type PanelTab = BrowserPanelTab | ArtifactPanelTab | ToolPanelTab;
 
 export type SessionPanelState = {
   tabs: PanelTab[];
@@ -42,6 +43,7 @@ export type PanelTabStore = {
   sessions: Record<string, SessionPanelState>;
   transcriptArtifactTargets: Record<string, OpenTarget[]>;
   openTab: (sessionId: string, tab: PanelTab) => void;
+  replaceLauncher: (sessionId: string, launcherId: string, tab: PanelTab) => void;
   closeTab: (sessionId: string, tabId: string) => void;
   selectTab: (sessionId: string, tabId: string) => void;
   reorderTabs: (sessionId: string, tabIds: string[]) => void;
@@ -149,7 +151,7 @@ function isSameTab(left: PanelTab, right: PanelTab) {
     );
   }
 
-  return false;
+  return left.label === right.label && ("projectKey" in left ? left.projectKey : undefined) === ("projectKey" in right ? right.projectKey : undefined);
 }
 
 function isSameSessionPanelState(
@@ -226,6 +228,13 @@ export const usePanelTabStore = create<PanelTabStore>()(
           activeTabId: tab.id,
         });
       }),
+      replaceLauncher: (sessionId, launcherId, tab) => set((state) => {
+        const session = getWritableSession(state, sessionId);
+        if (!session.tabs.some((entry) => entry.id === launcherId && entry.type === "launcher")) return state;
+        const tabs = session.tabs.filter((entry) => entry.id !== tab.id || entry.id === launcherId)
+          .map((entry) => entry.id === launcherId ? tab : entry);
+        return updateSession(state, sessionId, { tabs, activeTabId: session.activeTabId === launcherId ? tab.id : session.activeTabId });
+      }),
       closeTab: (sessionId, tabId) => set((state) => {
         const session = getWritableSession(state, sessionId);
         const index = session.tabs.findIndex((tab) => tab.id === tabId);
@@ -278,8 +287,9 @@ export const usePanelTabStore = create<PanelTabStore>()(
         const mergedTabs: PanelTab[] = [];
 
         for (const tab of session.tabs) {
-          if (tab.type === "artifact") {
+          if (tab.type !== "browser") {
             mergedTabs.push(tab);
+            browserTabsById.delete(tab.id);
             continue;
           }
 

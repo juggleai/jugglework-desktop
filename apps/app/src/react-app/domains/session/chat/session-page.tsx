@@ -5,8 +5,7 @@ import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icon
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { usePanelRef } from "react-resizable-panels";
-import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Film, Folders, Globe, Mic2, PanelLeftIcon, Pencil, Play, Settings2, Terminal, TextSearch, Trash2, X, Zap } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Mic2, PanelLeftIcon, PanelRight, Pencil, TextSearch, Trash2, X, Zap } from "lucide-react";
 import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
 import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
@@ -82,6 +81,7 @@ import { isCollectibleArtifactTarget, isLocalhostBrowserTarget, isOpenableFileTa
 import { allowsAutomaticFileOpen, type OpenTargetOptions } from "@/lib/target-provider";
 import { VoicePanel } from "../voice/voice-panel";
 import { SidePanel } from "../panel/side-panel";
+import { ToolsLauncher } from "../panel/tools-launcher";
 import { FilesPanel } from "../files/files-panel";
 import { useFilesPanelStore } from "../files/files-panel-store";
 import { TerminalDock } from "../terminal/terminal-dock";
@@ -109,8 +109,6 @@ const STARTUP_SKELETON_ROWS = [
 const GLOBAL_VOICE_SIDE_PANEL_KEY = "__jugglework_voice__";
 // TIPS: 「项目设置」面板只放分组卡片（连接器/技能等明细都在弹窗里），
 // 用独立的窄宽度，不跟随浏览器面板记忆的宽度，避免默认打开过宽。
-const EXTENSIONS_PANEL_DEFAULT_WIDTH = 380;
-const EXTENSIONS_PANEL_MIN_WIDTH = 320;
 const EMPTY_TRANSCRIPT_TARGETS: OpenTarget[] = [];
 const EMPTY_SESSION_TABS: WorkbenchSessionTab[] = [];
 
@@ -394,8 +392,7 @@ export function SessionPage(props: SessionPageProps) {
     actionSessionId ? state.transcriptArtifactTargets[actionSessionId] ?? EMPTY_TRANSCRIPT_TARGETS : EMPTY_TRANSCRIPT_TARGETS
   ));
   const browserOpenRevision = useRef(0);
-  useEffect(() => () => { browserOpenRevision.current++; }, [actionSessionId]);
-  const activePanelTab = useActivePanelTab(actionSessionId ?? "");
+  useLayoutEffect(() => () => { browserOpenRevision.current++; }, [actionSessionId, props.selectedWorkspaceId]);
   const [hiddenTargetRevision, setHiddenTargetRevision] = useState(0);
   const [, setExtensionStateVersion] = useState(0);
   const hiddenAccessibleTargetIds = useMemo(
@@ -416,10 +413,6 @@ export function SessionPage(props: SessionPageProps) {
     : undefined;
   const surfaceVisible = useSessionSurfaceVisible();
   const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
-  const [expandedGame, setExpandedGame] = useState<string>();
-  useEffect(() => { setExpandedGame(undefined); }, [gameKey, surfaceVisible]);
-  const gameOpen = surfaceVisible && !!gameKey && expandedGame === gameKey;
-  const toggleGame = () => setExpandedGame(gameOpen ? undefined : gameKey || undefined);
   const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion");
   const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
     ? sessionMotionProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
@@ -427,22 +420,27 @@ export function SessionPage(props: SessionPageProps) {
     : undefined;
   const motionKey = motionId && JSON.stringify([props.selectedWorkspaceId, motionId]);
   const sidePanelSessionId = actionSessionId ?? (motionKey ? `motion:${motionKey}` : null);
+  const activePanelTab = useActivePanelTab(sidePanelSessionId ?? "");
   const sessionSidePanel = useUiStateStore((state) => sidePanelSessionId ? state.sidePanelState[sidePanelSessionId] ?? null : null);
+  const canOpenTerminal = isLocalWorkspace && Boolean(actionSessionId && props.runtimeWorkspaceId) && isElectronRuntime();
   const activeSidePanel = voiceSidePanelOpen ? "voice" : sessionSidePanel;
   const panelRailActive = activeSidePanel === "panel";
-  const filesRailActive = activeSidePanel === "files";
-  const extensionsRailActive = activeSidePanel === "extensions";
+  const filesRailActive = panelRailActive && activePanelTab?.type === "files";
   const voiceRailActive = activeSidePanel === "voice";
-  const motionOpen = surfaceVisible && !!motionKey && activeSidePanel === "motion";
-  const [motionFullscreen, setMotionFullscreen] = useState(false);
-  const motionPanelExpanded = motionOpen && motionFullscreen;
+  const motionOpen = surfaceVisible && panelRailActive && activePanelTab?.type === "motion" && Boolean(motionKey && activePanelTab.projectKey === motionKey);
+  const gameOpen = surfaceVisible && panelRailActive && activePanelTab?.type === "game" && Boolean(gameKey && activePanelTab.projectKey === gameKey);
   const [motionHost] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const mountMotionHost = useCallback((slot: HTMLDivElement | null) => {
     if (!slot || !motionHost) return;
     motionHost.className = "h-full min-h-0";
     slot.appendChild(motionHost);
   }, [motionHost]);
-  useEffect(() => { setMotionFullscreen(false); }, [motionOpen, motionKey, sidePanelSessionId]);
+  const [gameHost] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
+  const mountGameHost = useCallback((slot: HTMLDivElement | null) => {
+    if (!slot || !gameHost) return;
+    gameHost.className = "h-full min-h-0";
+    slot.appendChild(gameHost);
+  }, [gameHost]);
   const openFileInPanel = useFilesPanelStore((state) => state.openFile);
   const setFilesPanelFullscreen = useFilesPanelStore((state) => state.setFullscreen);
   const filesPanelFullscreen = useFilesPanelStore((state) => (
@@ -450,16 +448,17 @@ export function SessionPage(props: SessionPageProps) {
   ));
   const filesPanelExpanded = filesRailActive && filesPanelFullscreen && Boolean(sidePanelSessionId);
   const [expandedBrowserSession, setExpandedBrowserSession] = useState<string>();
-  const browserPanelExpanded = panelRailActive && activePanelTab?.type === "browser"
-    && !!actionSessionId && expandedBrowserSession === actionSessionId;
+  const browserPanelExpanded = panelRailActive && (activePanelTab?.type === "launcher" || activePanelTab?.type === "browser"
+    || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen)
+    && !!sidePanelSessionId && expandedBrowserSession === sidePanelSessionId;
   useEffect(() => {
     if (!browserPanelExpanded) setExpandedBrowserSession(undefined);
-  }, [browserPanelExpanded, actionSessionId]);
+  }, [browserPanelExpanded, sidePanelSessionId]);
   const selectedSessionBusy = actionSessionId
     ? ACTIVE_SESSION_STATUSES.has(props.sidebar.sessionStatusById[actionSessionId] ?? "")
     : false;
   // 全屏时面板改为覆盖层渲染，右侧分栏不再占位
-  const sidePanelOpen = activeSidePanel !== null && activeSidePanel !== "motion" && !filesPanelExpanded && !browserPanelExpanded;
+  const sidePanelOpen = activeSidePanel !== null && !filesPanelExpanded && !browserPanelExpanded;
   const voiceExtension = useMemo(
     () => JUGGLEWORK_EXTENSION_CATALOG.find((entry) => getExtensionId(entry) === "jugglework-voice") ?? null,
     [],
@@ -536,21 +535,48 @@ export function SessionPage(props: SessionPageProps) {
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [createGroupLabel, setCreateGroupLabel] = useState("");
   const [createGroupWorkspaceId, setCreateGroupWorkspaceId] = useState<string | null>(null);
-  const browserPanelRef = usePanelRef();
   const preserveSidePanelOnPanelOpenRef = useRef(false);
+  const changeTerminalOpen = props.onTerminalOpenChange;
+  useLayoutEffect(() => { changeTerminalOpen?.(false); }, [actionSessionId, props.runtimeWorkspaceId, changeTerminalOpen]);
 
   const setCurrentSidePanel = useCallback((panel: SidePanelItem | null) => {
+    changeTerminalOpen?.(false);
     setSidePanelState(GLOBAL_VOICE_SIDE_PANEL_KEY, panel === "voice" ? "voice" : null);
     if (panel === "voice") return;
     setSidePanelState(sidePanelSessionId, panel);
-  }, [sidePanelSessionId, setSidePanelState]);
+  }, [sidePanelSessionId, setSidePanelState, changeTerminalOpen]);
+
+  // Existing file entry points (including cloud documents) request the Files surface.
+  // Route those requests to one Files tab without replacing any other tab.
+  useLayoutEffect(() => {
+    if (sessionSidePanel !== "files" || !sidePanelSessionId) return;
+    const existing = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.find(tab => tab.type === "files");
+    openTab(sidePanelSessionId, existing ?? { id: `files:${crypto.randomUUID()}`, type: "files", label: t("session_files.entry") });
+    setCurrentSidePanel("panel");
+  }, [sessionSidePanel, sidePanelSessionId, openTab, setCurrentSidePanel]);
+
+  useLayoutEffect(() => {
+    if (!props.terminalOpen) return;
+    changeTerminalOpen?.(false);
+    if (!canOpenTerminal || !actionSessionId) return;
+    if (panelRailActive && activePanelTab?.type === "terminal") {
+      closeTab(actionSessionId, activePanelTab.id);
+      if (!usePanelTabStore.getState().sessions[actionSessionId]?.tabs.length) setCurrentSidePanel(null);
+      return;
+    }
+    const existing = usePanelTabStore.getState().sessions[actionSessionId]?.tabs.find(tab => tab.type === "terminal");
+    openTab(actionSessionId, existing ?? { id: `terminal:${crypto.randomUUID()}`, type: "terminal", label: t("terminal.title") });
+    setCurrentSidePanel("panel");
+  }, [props.terminalOpen, changeTerminalOpen, canOpenTerminal, actionSessionId, panelRailActive, activePanelTab, closeTab, openTab, setCurrentSidePanel]);
 
   useLayoutEffect(() => {
     const target = props.motionEditorTarget;
-    if (!surfaceVisible || !target || target.workspaceId !== props.selectedWorkspaceId || target.projectId !== motionId || !sidePanelSessionId) return;
-    setCurrentSidePanel("motion");
+    if (!surfaceVisible || !target || target.workspaceId !== props.selectedWorkspaceId || target.projectId !== motionId || !motionKey || !sidePanelSessionId) return;
+    const existing = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.find(tab => tab.type === "motion" && tab.projectKey === motionKey);
+    openTab(sidePanelSessionId, existing ?? { id: `motion:${crypto.randomUUID()}`, type: "motion", label: t("jugglemotion.editor"), projectKey: motionKey });
+    setCurrentSidePanel("panel");
     props.onMotionEditorTargetConsumed?.();
-  }, [motionId, props.motionEditorTarget, props.onMotionEditorTargetConsumed, props.selectedWorkspaceId, setCurrentSidePanel, sidePanelSessionId, surfaceVisible]);
+  }, [motionId, motionKey, openTab, props.motionEditorTarget, props.onMotionEditorTargetConsumed, props.selectedWorkspaceId, setCurrentSidePanel, sidePanelSessionId, surfaceVisible]);
 
   useEffect(() => window.__JUGGLEWORK_ELECTRON__?.fileWindow?.onOpenInPanel?.((file) => {
     props.sidebar.onOpenSession(file.workspaceId, file.sessionId);
@@ -559,13 +585,14 @@ export function SessionPage(props: SessionPageProps) {
   }), [props.sidebar.onOpenSession, openFileInPanel, setSidePanelState]);
 
   const toggleCurrentSidePanel = useCallback((panel: SidePanelItem) => {
+    changeTerminalOpen?.(false);
     if (panel === "voice") {
       toggleSidePanelState(GLOBAL_VOICE_SIDE_PANEL_KEY, "voice");
       return;
     }
     setSidePanelState(GLOBAL_VOICE_SIDE_PANEL_KEY, null);
     toggleSidePanelState(sidePanelSessionId, panel);
-  }, [sidePanelSessionId, setSidePanelState, toggleSidePanelState]);
+  }, [sidePanelSessionId, setSidePanelState, toggleSidePanelState, changeTerminalOpen]);
 
   // When the agent calls a built-in browser tool, the main process opens
   // the WebContentsView and sends panel-opened; when hide_browser is called
@@ -583,7 +610,6 @@ export function SessionPage(props: SessionPageProps) {
       setCurrentSidePanel("panel");
     });
     const unsubClose = browser.onPanelClosed?.(() => {
-      browserOpenRevision.current++;
       if (!actionSessionId) return;
       const store = usePanelTabStore.getState();
       store.syncBrowserTabs(actionSessionId, [], null);
@@ -596,14 +622,8 @@ export function SessionPage(props: SessionPageProps) {
   const {
     leftSidebarResizing,
     leftSidebarWidth,
-    rightSidebarExpandedWidth: browserPanelWidth,
-    setRightSidebarExpandedWidth: setBrowserPanelWidth,
     startLeftSidebarResize,
-  } = useWorkspaceShellLayout({
-    expandedRightWidth: 520,
-    minRightWidth: 320,
-  });
-  const [browserPanelDefaultWidth, setBrowserPanelDefaultWidth] = useState(browserPanelWidth);
+  } = useWorkspaceShellLayout({ expandedRightWidth: 520 });
   const sidebarProviderStyle: CSSProperties & Record<"--sidebar-width", string> = {
     "--sidebar-width": `${leftSidebarWidth + APP_NAVIGATION_RAIL_WIDTH}px`,
     "--session-shell-top-inset": "44px",
@@ -682,16 +702,8 @@ export function SessionPage(props: SessionPageProps) {
     setSidebarPreviewScope(null);
   }, [sidebarOpen, cancelSidebarPreviewClose]);
   useEffect(() => {
-    if (sidePanelOpen) return;
-    setBrowserPanelDefaultWidth(browserPanelWidth);
-  }, [sidePanelOpen, browserPanelWidth]);
-  useEffect(() => {
     props.onAccessibleTargetsChange?.(accessibleTargets);
   }, [accessibleTargets, props.onAccessibleTargetsChange]);
-  const commitBrowserPanelWidth = useCallback(() => {
-    const size = browserPanelRef.current?.getSize();
-    if (size?.inPixels) setBrowserPanelWidth(Math.round(size.inPixels));
-  }, [browserPanelRef, setBrowserPanelWidth]);
   const browserUrlForTarget = useCallback((target: OpenTarget) => {
     if (/^wss?:\/\//i.test(target.value)) return target.value.replace(/^ws:/i, "http:").replace(/^wss:/i, "https:");
     return target.value;
@@ -787,29 +799,28 @@ export function SessionPage(props: SessionPageProps) {
   const closeRightPane = useCallback(() => {
     setCurrentSidePanel(null);
   }, [setCurrentSidePanel]);
-  const openBrowserRailPane = useCallback(() => {
-    if (!actionSessionId) return;
-    const revision = ++browserOpenRevision.current;
+  const openBrowserFromLauncher = async (launcherId: string, url: string) => {
+    if (!actionSessionId) throw new Error("No active session");
+    const revision = browserOpenRevision.current;
     const browser = window.__JUGGLEWORK_ELECTRON__?.browser;
-    if (panelRailActive && activePanelTab?.type === "browser") {
-      setCurrentSidePanel(null);
-      return;
-    }
-    if (!browser?.ensureTab) {
-      void browser?.getState?.().then(state => {
-        if (revision === browserOpenRevision.current && !state?.tabs?.length) void browser.createTab?.();
-      });
-      setCurrentSidePanel("panel");
-      return;
-    }
-    void browser.ensureTab().then(({ tabs, activeTabId }) => {
-      if (revision !== browserOpenRevision.current || !tabs?.length) return;
+    const created = await browser?.createTab?.(url, launcherId);
+    if (!created) throw new Error("Browser tab unavailable");
+    try {
+      const state = await browser?.getState?.();
+      const tab = state?.tabs?.find(tab => tab.id === created.tabId);
+      if (!tab) throw new Error("Browser tab unavailable");
       const store = usePanelTabStore.getState();
-      store.syncBrowserTabs(actionSessionId, tabs, activeTabId ?? tabs[0].id);
-      store.selectTab(actionSessionId, activeTabId ?? tabs[0].id);
-      setCurrentSidePanel("panel");
-    }).catch(() => toast.error(t("common.error")));
-  }, [actionSessionId, activePanelTab?.type, panelRailActive, setCurrentSidePanel]);
+      if (revision !== browserOpenRevision.current || !store.sessions[actionSessionId]?.tabs.some(entry => entry.id === launcherId && entry.type === "launcher")) {
+        void browser?.closeTab?.(created.tabId);
+        return;
+      }
+      store.replaceLauncher(actionSessionId, launcherId, tab);
+      if (usePanelTabStore.getState().sessions[actionSessionId]?.activeTabId === tab.id) await browser?.selectTab?.(tab.id);
+    } catch (error) {
+      void browser?.closeTab?.(created.tabId);
+      throw error;
+    }
+  };
   const openBrowserUrlControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "browser.open_url",
     label: "Open URL in built-in browser",
@@ -852,13 +863,10 @@ export function SessionPage(props: SessionPageProps) {
     },
   }), []);
   useControlAction(setBrowserProxyControlAction);
-  const openFilesRailPane = useCallback(() => {
-    toggleCurrentSidePanel("files");
-  }, [toggleCurrentSidePanel]);
-  const toggleBrowserFullscreen = () => setExpandedBrowserSession(browserPanelExpanded ? undefined : actionSessionId ?? undefined);
+  const toggleBrowserFullscreen = () => setExpandedBrowserSession(browserPanelExpanded ? undefined : sidePanelSessionId ?? undefined);
   // TIPS: 全屏是覆盖层，没有系统级 Esc 行为可用；输入控件内的 Esc 留给编辑器自己处理。
   useEffect(() => {
-    if (!filesPanelExpanded && !browserPanelExpanded && !motionPanelExpanded) return;
+    if (!filesPanelExpanded && !browserPanelExpanded) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -869,18 +877,14 @@ export function SessionPage(props: SessionPageProps) {
       if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
 
       event.preventDefault();
-      if (motionPanelExpanded) setMotionFullscreen(false);
-      else if (browserPanelExpanded) setExpandedBrowserSession(undefined);
+      if (browserPanelExpanded) setExpandedBrowserSession(undefined);
       else if (sidePanelSessionId) setFilesPanelFullscreen(sidePanelSessionId, false);
     };
 
     window.addEventListener("keydown", handleKeyDown);
 
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [sidePanelSessionId, browserPanelExpanded, filesPanelExpanded, motionPanelExpanded, setFilesPanelFullscreen]);
-  const openExtensionsRailPane = useCallback(() => {
-    toggleCurrentSidePanel("extensions");
-  }, [toggleCurrentSidePanel]);
+  }, [sidePanelSessionId, browserPanelExpanded, filesPanelExpanded, setFilesPanelFullscreen]);
   const openVoiceRailPane = useCallback(() => {
     toggleCurrentSidePanel("voice");
   }, [toggleCurrentSidePanel]);
@@ -1362,17 +1366,24 @@ export function SessionPage(props: SessionPageProps) {
   );
 
   const findActive = useSessionFindStore(state => useWorkspaceToolbar && state.open && state.sessionId === findButtonSessionId);
-  const terminalTool = { label: t("terminal.title"), icon: Terminal, run: () => props.onTerminalOpenChange?.(!props.terminalOpen), pressed: Boolean(props.terminalOpen) };
+  const addToolsTab = () => {
+    if (!sidePanelSessionId) return;
+    openTab(sidePanelSessionId, { id: `launcher:${crypto.randomUUID()}`, type: "launcher", label: t("session.tools_new_tab") });
+    if (!panelRailActive) setCurrentSidePanel("panel");
+  };
+  const openToolsPane = () => {
+    if (activePanelTab) setCurrentSidePanel("panel");
+    else addToolsTab();
+  };
+  const toolsPanelActive = panelRailActive;
+  const toolsToggle = <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl mac:titlebar-no-drag aria-pressed:bg-primary/10"
+    aria-label={t("session.tools_panel")} title={t("session.tools_panel")} aria-pressed={toolsPanelActive}
+    onClick={toolsPanelActive ? closeRightPane : openToolsPane} data-session-tools-toggle><PanelRight size={17} aria-hidden /></Button>;
   const findTools = findButtonSessionId ? [{ label: t("session.find_in_conversation"), icon: TextSearch, run: () => useSessionFindStore.getState().openFind({ sessionId: findButtonSessionId }), shortcut: "Ctrl+F", pressed: findActive }] : [];
   const workspaceTools = [
-    ...(gameKey ? [{ label: t("jugglegame.try_template"), icon: Play, run: toggleGame, pressed: gameOpen }] : findTools),
-    ...(isLocalWorkspace && actionSessionId ? [{ label: t("session_files.entry"), icon: Folders, run: openFilesRailPane, pressed: filesRailActive }] : []),
+    ...findTools,
   ];
   const moreTools = [
-    ...(gameKey ? findTools : []),
-    ...(actionSessionId ? [terminalTool] : []),
-    ...(actionSessionId ? [{ label: t("session.browser_tool"), icon: Globe, run: openBrowserRailPane, pressed: panelRailActive }] : []),
-    { label: t("extensions.title"), icon: Settings2, run: props.settingsSlot && actionSessionId ? openExtensionsRailPane : props.onOpenSettings, pressed: extensionsRailActive },
     ...(voiceExtensionEnabled ? [{ label: t("session.voice_tool"), icon: Mic2, run: openVoiceRailPane, pressed: voiceRailActive }] : []),
     ...(showCloudSignIn ? [{ label: t("den.signin_title"), icon: Cloud, run: openCloudSignIn, pressed: false }] : []),
   ];
@@ -1390,7 +1401,7 @@ export function SessionPage(props: SessionPageProps) {
           <TooltipContent side="bottom" sideOffset={8}>{tool.label}{"shortcut" in tool && typeof tool.shortcut === "string" && ` (${tool.shortcut})`}</TooltipContent>
         </Tooltip>
       ))}
-      {!sidePanelOpen && <DropdownMenu>
+      {!sidePanelOpen && moreTools.length > 0 && <DropdownMenu>
         <Tooltip>
           <TooltipTrigger delay={350} render={
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}
@@ -1412,19 +1423,58 @@ export function SessionPage(props: SessionPageProps) {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>}
+      {sidePanelSessionId && toolsToggle}
     </div>
   );
 
-  const browserSidePanel = actionSessionId ? (
+  const filesContent = sidePanelSessionId ? <FilesPanel
+    sessionId={sidePanelSessionId}
+    showFullscreenButton={false}
+    client={props.juggleworkServerClient}
+    workspaceId={props.runtimeWorkspaceId}
+    workspaceRoot={props.selectedWorkspaceRoot}
+    opencodeBaseUrl={reactSessionBaseUrl}
+    opencodeToken={reactSessionToken}
+    busy={selectedSessionBusy}
+    isRemoteWorkspace={!isLocalWorkspace}
+  /> : null;
+  const browserSidePanel = sidePanelSessionId ? (
     <SidePanel
-      sessionId={actionSessionId}
+      sessionId={sidePanelSessionId}
       client={props.juggleworkServerClient}
       workspaceId={props.runtimeWorkspaceId}
       workspaceRoot={props.selectedWorkspaceRoot}
       isRemoteWorkspace={props.surface?.isRemoteWorkspace ?? false}
       onClose={closeRightPane}
-      fullscreen={browserPanelExpanded}
-      onToggleFullscreen={toggleBrowserFullscreen}
+      fullscreen={filesPanelExpanded || browserPanelExpanded}
+      onToggleFullscreen={filesRailActive
+        ? () => setFilesPanelFullscreen(sidePanelSessionId, !filesPanelExpanded)
+        : toggleBrowserFullscreen}
+      onNewTab={addToolsTab}
+      renderTool={(tab) => {
+        const closeTool = () => {
+          closeTab(sidePanelSessionId, tab.id);
+          if (!usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.length) closeRightPane();
+        };
+        if (tab.type === "files") return <div className="min-h-0 flex-1 overflow-hidden">{filesContent}</div>;
+        if (tab.type === "terminal") return canOpenTerminal && actionSessionId && <div className="min-h-0 flex-1 overflow-hidden"><TerminalDock
+          workspaceId={props.runtimeWorkspaceId ?? ""}
+          sessionId={actionSessionId}
+          isRemoteWorkspace={false}
+        /></div>;
+        if (tab.type === "extensions") return <div className="min-h-0 flex-1 overflow-y-auto">{actionSessionId && props.settingsSlot?.(actionSessionId, closeTool)}</div>;
+        if (tab.type === "motion") return motionOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountMotionHost} /> : null;
+        if (tab.type === "game") return gameOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountGameHost} /> : null;
+        const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game", label: string, projectKey?: string) => usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tab.id, { id: tab.id, type, label, projectKey });
+        return <ToolsLauncher
+          onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => openBrowserFromLauncher(tab.id, url) : undefined}
+          onFiles={isLocalWorkspace ? () => replace("files", t("session_files.entry")) : undefined}
+          onTerminal={canOpenTerminal ? () => replace("terminal", t("terminal.title")) : undefined}
+          onExtensions={props.settingsSlot && actionSessionId ? () => replace("extensions", t("extensions.title")) : props.onOpenSettings}
+          onMotion={motionKey ? () => replace("motion", t("jugglemotion.editor"), motionKey) : undefined}
+          onGame={gameKey ? () => replace("game", t("jugglegame.try_template"), gameKey) : undefined}
+        />;
+      }}
     />
   ) : null;
 
@@ -1437,12 +1487,6 @@ export function SessionPage(props: SessionPageProps) {
         style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         data-session-topbar-actions
       >
-        {gameKey && (
-          <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl aria-pressed:bg-primary/10 aria-pressed:text-primary mac:titlebar-no-drag"
-            title={t("jugglegame.try_template")} aria-label={t("jugglegame.try_template")} aria-pressed={gameOpen} onClick={toggleGame}>
-            <Play size={17} aria-hidden />
-          </Button>
-        )}
         {findButtonSessionId ? (
           <Tooltip>
             <TooltipTrigger
@@ -1461,12 +1505,6 @@ export function SessionPage(props: SessionPageProps) {
             <TooltipContent>Find in conversation ({useWorkspaceToolbar ? "Ctrl+F" : "⌘F"})</TooltipContent>
           </Tooltip>
         ) : null}
-        {motionKey && (
-          <Button variant="ghost" size="icon-sm" aria-label={t("jugglemotion.editor")} title={t("jugglemotion.editor")} aria-pressed={motionOpen}
-            className={cn("rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
-              motionOpen && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
-            onClick={() => toggleCurrentSidePanel("motion")}><Film size={17} aria-hidden /></Button>
-        )}
         {showCloudSignIn ? (
           <Button
             variant="secondary"
@@ -1481,38 +1519,6 @@ export function SessionPage(props: SessionPageProps) {
           </Button>
         ) : null}
         <div className="mx-0.5 hidden h-4 w-px bg-border sm:block mac:hidden windows:max-md:hidden" aria-hidden="true" />
-        {isElectronRuntime() && actionSessionId ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={cn(
-              "rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
-              props.terminalOpen && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-            )}
-            aria-label={t("terminal.title")}
-            aria-pressed={Boolean(props.terminalOpen)}
-            title={t("terminal.shortcut_title")}
-            onClick={() => props.onTerminalOpenChange?.(!props.terminalOpen)}
-          >
-            <Terminal size={17} aria-hidden="true" />
-          </Button>
-        ) : null}
-        {isElectronRuntime() && actionSessionId ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={cn(
-              "rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
-              panelRailActive && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-            )}
-            onClick={openBrowserRailPane}
-            title="Browser"
-            aria-label="Browser"
-            aria-pressed={panelRailActive}
-          >
-            <Globe size={17} />
-          </Button>
-        ) : null}
         {voiceExtensionEnabled ? (
           <Button
             variant="ghost"
@@ -1529,36 +1535,7 @@ export function SessionPage(props: SessionPageProps) {
             <Mic2 size={17} />
           </Button>
         ) : null}
-        {isLocalWorkspace && sidePanelSessionId ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={cn(
-              "rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
-              filesRailActive && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-            )}
-            onClick={openFilesRailPane}
-            title={t("session_files.entry")}
-            aria-label={t("session_files.entry")}
-            aria-pressed={filesRailActive}
-          >
-            <Folders size={17} />
-          </Button>
-        ) : null}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={cn(
-            "rounded-xl transition-colors hover:bg-muted hover:text-foreground mac:titlebar-no-drag",
-            extensionsRailActive && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-          )}
-          onClick={props.settingsSlot && actionSessionId ? openExtensionsRailPane : props.onOpenSettings}
-          title="Extensions"
-          aria-label="Extensions"
-          aria-pressed={extensionsRailActive}
-        >
-          <Settings2 size={17} />
-        </Button>
+        {sidePanelSessionId && toolsToggle}
       </div>
   );
 
@@ -1717,10 +1694,9 @@ export function SessionPage(props: SessionPageProps) {
           ) : null}
           <ResizablePanelGroup
             orientation="horizontal"
-            onLayoutChanged={sidePanelOpen ? commitBrowserPanelWidth : undefined}
             className="min-h-0 flex-1"
           >
-            <ResizablePanel minSize={gameOpen || motionOpen ? "30%" : "360px"} className="min-w-0">
+             <ResizablePanel minSize={sidePanelOpen ? "30%" : "360px"} className="min-w-0">
               <main className={cn("flex h-full min-w-0 flex-col overflow-hidden", useWorkspaceToolbar && "[--session-message-top:0px]")}>
                 {workspaceActions}
           <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1 overflow-hidden">
@@ -2091,81 +2067,35 @@ export function SessionPage(props: SessionPageProps) {
               ) : null}
             </div>
             </ResizablePanel>
-            {props.terminalOpen ? (
-              <>
-                <ResizableHandle withHandle />
-                <ResizablePanel defaultSize="280px" minSize="160px" maxSize="55%" className="min-h-0">
-                  <TerminalDock
-                    workspaceId={props.runtimeWorkspaceId ?? ""}
-                    sessionId={actionSessionId ?? ""}
-                    isRemoteWorkspace={props.selectedWorkspaceDisplay.workspaceType === "remote"}
-                    onClose={() => props.onTerminalOpenChange?.(false)}
-                  />
-                </ResizablePanel>
-              </>
-            ) : null}
           </ResizablePanelGroup>
 
               </main>
             </ResizablePanel>
-            {motionOpen && !motionPanelExpanded ? (
-              <>
-                <ResizableHandle withHandle />
-                <ResizablePanel id="session-motion" defaultSize="45%" minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
-                  <div className="h-full" ref={mountMotionHost} />
-                </ResizablePanel>
-              </>
-            ) : null}
-            {gameOpen && gameProjectId ? (
-              <>
-                <ResizableHandle withHandle />
-                <ResizablePanel id="session-game" defaultSize={sidePanelOpen ? "30%" : "45%"} minSize="22%" maxSize="70%" className="min-h-0 overflow-hidden">
-                  <SessionGamePanel key={gameKey} workspaceId={props.selectedWorkspaceId} projectId={gameProjectId}
-                    sessionBusy={selectedSessionBusy}
-                    onClose={() => setExpandedGame(undefined)} />
-                </ResizablePanel>
-              </>
-            ) : null}
               {sidePanelOpen ? (
               <>
-                <ResizableHandle withHandle className="hidden lg:flex" />
-                <ResizablePanel
-                  panelRef={browserPanelRef}
-                  defaultSize={`${activeSidePanel === "extensions" ? EXTENSIONS_PANEL_DEFAULT_WIDTH : browserPanelDefaultWidth}px`}
-                  minSize={activeSidePanel === "extensions" ? `${EXTENSIONS_PANEL_MIN_WIDTH}px` : "320px"}
+                 <ResizableHandle withHandle className="hidden lg:flex" />
+                 <ResizablePanel
+                   id="session-tools"
+                   defaultSize="50%"
+                   minSize="25%"
                   maxSize="70%"
                   className="min-h-0 overflow-hidden lg:flex lg:flex-col"
                 >
-                  {activeSidePanel === "extensions" && props.settingsSlot ? (
-                    <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-background">
-                      {actionSessionId && props.settingsSlot(actionSessionId, closeRightPane)}
-                    </div>
-                  ) : activeSidePanel === "voice" ? (
+                   {activeSidePanel === "voice" ? (
                     <VoicePanel
                       client={props.juggleworkServerClient}
                       workspaceId={props.runtimeWorkspaceId}
                       sessionId={actionSessionId}
                       onClose={closeRightPane}
                     />
-                   ) : activeSidePanel === "files" && sidePanelSessionId ? (
-                    <FilesPanel
-                       sessionId={sidePanelSessionId}
-                      client={props.juggleworkServerClient}
-                      workspaceId={props.runtimeWorkspaceId}
-                      workspaceRoot={props.selectedWorkspaceRoot}
-                      opencodeBaseUrl={reactSessionBaseUrl}
-                      opencodeToken={reactSessionToken}
-                      busy={selectedSessionBusy}
-                      isRemoteWorkspace={props.selectedWorkspaceDisplay.workspaceType === "remote"}
-                    />
-                   ) : activeSidePanel === "panel" ? browserSidePanel : null}
+                    ) : panelRailActive ? browserSidePanel : null}
                 </ResizablePanel>
               </>
             ) : null}
           </ResizablePanelGroup>
           </div>
         </SidebarInset>
-        {motionPanelExpanded || filesPanelExpanded || browserPanelExpanded ? (
+         {filesPanelExpanded || browserPanelExpanded ? (
           // TIPS: 全屏是圆角工作区内的覆盖层而不是真窗口全屏。侧栏展开时，
           // 覆盖层从完整的本地工作区侧栏右边开始；侧栏收起时才从应用导航栏
           // 右边开始，避免展开文件时遮住用户当前可见的工作区和会话列表。
@@ -2183,29 +2113,24 @@ export function SessionPage(props: SessionPageProps) {
                 : { left: `${APP_NAVIGATION_RAIL_WIDTH + 4}px` }}
             data-files-fullscreen-surface={filesPanelExpanded ? "" : undefined}
             data-browser-fullscreen-surface={browserPanelExpanded ? "" : undefined}
-            data-motion-fullscreen-surface={motionPanelExpanded ? "" : undefined}
           >
             <div className="flex min-h-0 flex-1 flex-col">
-             {motionPanelExpanded ? <div className="h-full" ref={mountMotionHost} /> : browserPanelExpanded ? browserSidePanel : sidePanelSessionId && <FilesPanel
-               sessionId={sidePanelSessionId}
-              client={props.juggleworkServerClient}
-              workspaceId={props.runtimeWorkspaceId}
-              workspaceRoot={props.selectedWorkspaceRoot}
-              opencodeBaseUrl={reactSessionBaseUrl}
-              opencodeToken={reactSessionToken}
-              busy={selectedSessionBusy}
-              isRemoteWorkspace={props.selectedWorkspaceDisplay.workspaceType === "remote"}
-            />}
+               {browserSidePanel}
             </div>
           </div>
         ) : null}
         {motionOpen && motionId && motionHost && createPortal(
-          <WorkspaceMotionPanel key={JSON.stringify([motionKey, props.runtimeWorkspaceId, sidePanelSessionId])}
-            sessionBusy={selectedSessionBusy} expanded={motionPanelExpanded} onToggleExpanded={() => setMotionFullscreen(value => !value)}
+           <WorkspaceMotionPanel key={JSON.stringify([activePanelTab?.id, motionKey, props.runtimeWorkspaceId, sidePanelSessionId])}
+             sessionBusy={selectedSessionBusy} expanded={browserPanelExpanded}
             client={props.juggleworkServerClient} workspaceId={props.runtimeWorkspaceId} projectId={motionId}
             download={path => downloadOpenTarget({kind: 'file', value: path, name: path.split('/').pop()!})} />,
           motionHost,
-        )}
+         )}
+         {gameOpen && gameProjectId && gameHost && createPortal(
+           <SessionGamePanel key={JSON.stringify([activePanelTab?.id, gameKey])} workspaceId={props.selectedWorkspaceId}
+             projectId={gameProjectId} sessionBusy={selectedSessionBusy} />,
+           gameHost,
+         )}
       </SidebarProvider>
 
       {props.providerAuthModal ? <ProviderAuthModal {...props.providerAuthModal} /> : null}
