@@ -5,11 +5,11 @@ import {
   ArrowRight,
   Film,
   Folders,
+  Gamepad2,
   Globe,
   Loader2,
   Maximize2,
   Minimize2,
-  Play,
   Plus,
   RotateCw,
   Settings2,
@@ -145,7 +145,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             )
           ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
-           ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "game" ? <Play /> : <Plus />}
+          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose

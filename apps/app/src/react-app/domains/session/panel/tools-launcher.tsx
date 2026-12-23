@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Film, Folders, Globe, Play, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -41,7 +41,7 @@ export function ToolsLauncher({ onOpenUrl, onFiles, onTerminal, onExtensions, on
     { label: t("terminal.title"), icon: Terminal, open: onTerminal },
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),
-    ...(onGame ? [{ label: t("jugglegame.try_template"), icon: Play, open: onGame }] : []),
+    ...(onGame ? [{ label: t("jugglegame.try_template"), icon: Gamepad2, open: onGame }] : []),
   ];
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8" data-session-tools-launcher>

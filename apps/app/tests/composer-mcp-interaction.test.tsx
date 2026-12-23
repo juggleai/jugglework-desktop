@@ -149,14 +149,14 @@ test("Motion is an opt-in plugin with a clearable selection and no dialog", asyn
   const section = renderer.root.findAllByType("section").find((node) => node.findAllByType("div").some((div) => div.children.includes(t("composer.plus_menu_section_plugins"))));
   expect(section?.findAllByProps({ role: "menuitemcheckbox" })).toContain(entry);
   expect(entry.props["aria-checked"]).toBe(false);
-  expect(entry.findByProps({ "data-jugglemotion-rail-icon": "outline" }).props.className).toBe("size-[18px]");
+  expect(entry.findByProps({ "data-jugglemotion-rail-icon": "outline" }).props.className).toContain("size-[18px]");
   await act(async () => entry.props.onClick());
   expect(renderer.root.findAllByProps({ role: "menu" })).toHaveLength(0);
   expect(renderer.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
   expect(props.onDraftChange).not.toHaveBeenCalled();
   await act(async () => { renderer.root.findByProps({ "aria-haspopup": "menu" }).props.onClick(); });
   expect(motionRow()?.props["aria-checked"]).toBe(true);
-  expect(motionRow()?.findByProps({ "data-jugglemotion-rail-icon": "filled" })).toBeDefined();
+  expect(motionRow()?.findByProps({ "data-jugglemotion-rail-icon": "active" })).toBeDefined();
   await key("Escape");
   await act(async () => motionChipClear().props.onClick());
   expect(motionChipClear()).toBeUndefined();

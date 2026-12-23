@@ -52,7 +52,7 @@ test("RailButton 保留可访问名称，悬停预览和点击不会要求云文
   await act(async () => renderer.unmount());
 });
 
-test("视频工坊两态图形一致，继承侧栏颜色并在选中时反色", async () => {
+test("视频工坊保留胶片轮廓并在选中时按主题反色", async () => {
   let renderer!: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(<>
@@ -63,14 +63,15 @@ test("视频工坊两态图形一致，继承侧栏颜色并在选中时反色",
   const [outline, filled] = renderer.root.findAllByType("button");
   expect(outline.findByType("svg").props["data-jugglemotion-rail-icon"]).toBe("outline");
   expect(outline.props.className).toContain("text-dls-secondary/80");
-  expect(outline.findByType("svg").props.className).toBeUndefined();
-  const outlineBody = outline.findByType("rect").props;
-  expect(outlineBody).toMatchObject({ fill: "none", stroke: "currentColor", strokeWidth: "1.65" });
+  expect(outline.findByType("svg").props.className).toContain("lucide-film");
+  expect(outline.findByType("svg").props.className).not.toContain("bg-black");
+  expect(outline.findByType("svg").props.className).not.toContain("dark:bg-white");
+  expect(outline.findByType("svg").props).toMatchObject({ fill: "none", stroke: "currentColor" });
   expect(filled.props["data-active"]).toBe("true");
-  expect(filled.findByType("svg").props["data-jugglemotion-rail-icon"]).toBe("filled");
-  expect(filled.findByType("rect").props).toEqual({ ...outlineBody, fill: "currentColor" });
-  const outlineDetail = outline.findByType("path").props;
-  expect(outlineDetail.fill).toBe("currentColor");
-  expect(filled.findByType("path").props).toEqual({ ...outlineDetail, fill: "var(--dls-active)" });
+  expect(filled.findByType("svg").props["data-jugglemotion-rail-icon"]).toBe("active");
+  const activeIcon = filled.findByType("svg").props;
+  expect(activeIcon.className).toContain("lucide-film");
+  expect(activeIcon.className).toContain("bg-black text-white dark:bg-white dark:text-black");
+  expect(activeIcon).toMatchObject({ fill: "none", stroke: "currentColor", style: { fill: "none" } });
   await act(async () => renderer.unmount());
 });

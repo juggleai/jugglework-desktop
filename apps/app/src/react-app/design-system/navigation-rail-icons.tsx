@@ -1,15 +1,15 @@
 /** @jsxImportSource react */
+import { Film } from "lucide-react";
 
 type RailIconProps = { active: boolean };
 
-/** 视频工坊：两态共用同一胶片轮廓和细节，仅切换填充与反色。 */
+/** 视频工坊与右侧工具面板共用胶片轮廓；选中时按主题反色。 */
 export function JuggleMotionRailIcon({ active, className }: RailIconProps & { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" className={className} data-jugglemotion-rail-icon={active ? "filled" : "outline"}>
-      <rect x="3.8" y="3.8" width="16.4" height="16.4" rx="1.7" stroke="currentColor" strokeWidth="1.65" fill={active ? "currentColor" : "none"} />
-      <path fill={active ? "var(--dls-active)" : "currentColor"} d="M5.5 6h2v2h-2zm0 5h2v2h-2zm0 5h2v2h-2zm11-10h2v2h-2zm0 5h2v2h-2zm0 5h2v2h-2zM10.5 8.5l5 3.5-5 3.5z" />
-    </svg>
-  );
+  // 导航按钮选中时会给直接子 SVG 加 fill-current，胶片需要保持镂空。
+  const iconClassName = active
+    ? [className, "rounded-[3px] bg-black text-white dark:bg-white dark:text-black"].filter(Boolean).join(" ")
+    : className;
+  return <Film aria-hidden="true" className={iconClassName} style={{ fill: "none" }} data-jugglemotion-rail-icon={active ? "active" : "outline"} />;
 }
 
 // 房屋与评审矢量来源：Codex 26.1111.21308 的 home-light-20、home-fill-light-20、pull-request-open-light-20。
