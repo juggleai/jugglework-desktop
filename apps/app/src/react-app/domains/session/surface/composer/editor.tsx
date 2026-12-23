@@ -44,6 +44,7 @@ import { parseCloudDocToken, type CloudDocReference } from "@/app/lib/cloud-doc-
 import { openCloudDocTab } from "@/app/lib/cloud-doc-tabs";
 import { toast } from "@/components/ui/sonner";
 import { t } from "@/i18n";
+import { useLocale } from "@/i18n/use-locale";
 import { officePluginFromTokenName } from "./office-plugin";
 import type { InitialConfigType } from "@lexical/react/LexicalComposer.js";
 import { decodeComposerMentionValue, encodeComposerMentionValue, type ComposerMentionKind } from "./mention-encoding";
@@ -52,6 +53,7 @@ import {
   composerCapabilityTagClassName,
   composerCapabilityTagTitlePrefix,
   composerCapabilityToken,
+  localizedCapabilityLabel,
   parseComposerCapabilityToken,
   type ComposerCapabilityKind,
 } from "./capability-tags";
@@ -338,7 +340,8 @@ class ComposerSkillNode extends TextNode {
     const dom = document.createElement("span");
     dom.className = composerCapabilityTagClassName(this.__capabilityKind);
     const office = this.__capabilityKind === "extension" ? officePluginFromTokenName(this.__skillName) : undefined;
-    const displayName = office ? t(`composer.office_${office}`) : this.__label?.displayName || this.__skillName;
+    const localized = office ? t(`composer.office_${office}`) : localizedCapabilityLabel(this.__capabilityKind, this.__skillName);
+    const displayName = localized ?? (this.__label?.displayName || this.__skillName);
     dom.textContent = displayName;
     const icon = this.__label?.icon;
     if (icon && /^(https:\/\/|data:image\/)/i.test(icon)) {
@@ -352,7 +355,7 @@ class ComposerSkillNode extends TextNode {
     }
     dom.contentEditable = "false";
     dom.setAttribute("spellcheck", "false");
-    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${office ? displayName : this.__skillName}`;
+    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${localized ?? this.__skillName}`;
     return dom;
   }
 
@@ -1232,6 +1235,26 @@ function MentionChipNavigationPlugin() {
   return null;
 }
 
+function LocalizedCapabilityLabelsPlugin() {
+  const [editor] = useLexicalComposerContext();
+  const locale = useLocale();
+  useEffect(() => {
+    editor.getEditorState().read(() => {
+      for (const node of $nodesOfType(ComposerSkillNode)) {
+        const label = localizedCapabilityLabel(node.__capabilityKind, node.__skillName);
+        const dom = label && editor.getElementByKey(node.getKey());
+        if (dom) {
+          // Preserve the optional icon, editor selection and draft token.
+          const text = dom.lastChild;
+          if (text?.nodeType === 3) text.nodeValue = label;
+          dom.title = `${composerCapabilityTagTitlePrefix(node.__capabilityKind)}: ${label}`;
+        }
+      }
+    });
+  }, [editor, locale]);
+  return null;
+}
+
 function ImperativeHandlePlugin(props: { editorRef: ForwardedRef<LexicalPromptEditorHandle>; canAcceptPromptSuggestion: boolean }) {
   const [editor] = useLexicalComposerContext();
 
@@ -1461,6 +1484,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         <AttachmentRemovePlugin onRemoveAttachment={props.onRemoveAttachment} />
         <CloudDocClickPlugin sessionId={props.officeSessionId} />
         <MentionChipNavigationPlugin />
+        <LocalizedCapabilityLabelsPlugin />
         <ImperativeHandlePlugin editorRef={ref} canAcceptPromptSuggestion={draftEmpty} />
       </div>
     </LexicalComposer>

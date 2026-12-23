@@ -39,6 +39,7 @@ import type { ComposerMentionKind } from "./mention-encoding";
 import {
   buildCapabilityInstruction,
   composerCapabilityToken,
+  localizedCapabilityLabel,
   resolveMcpCapabilitySelection,
   type ComposerCapabilityKind,
 } from "./capability-tags";
@@ -1242,8 +1243,8 @@ export function ReactSessionComposer(props: ComposerProps) {
     options?: { replaceSkillDraft?: boolean },
   ) => {
     if (prompt !== null) {
-      const displayName = kind === "skill" && name === "web-clone" ? t("web_clone.title")
-        : kind === "skill" && name === "workflow-creator" ? "生成工作流" : undefined;
+      const displayName = localizedCapabilityLabel(kind, name)
+        ?? (kind === "skill" && name === "workflow-creator" ? "生成工作流" : undefined);
       props.onRegisterCapability?.({ kind, name, prompt, ...(displayName ? { displayName } : {}) });
     }
     const token = composerCapabilityToken(kind, name);

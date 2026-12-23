@@ -1161,7 +1161,7 @@ async function installBundledSkills() {
       }
     }
   }
-  await syncWebCloneSkill();
+  await syncWebCloneSkill(installedPluginOptions());
   return results;
 }
 
@@ -1174,9 +1174,9 @@ function webCloneInstallation() {
   return createWebCloneInstallation(webCloneSkillsDirectory());
 }
 
-async function syncWebCloneSkill() {
+async function syncWebCloneSkill(options) {
   let skill;
-  try { skill = await readInstalledWebClone(installedPluginOptions()); }
+  try { skill = await readInstalledWebClone(options); }
   catch (error) { await webCloneInstallation().uninstall(); throw error; }
   if (skill) await webCloneInstallation().install(skill);
   else await webCloneInstallation().uninstall();
@@ -1691,9 +1691,14 @@ const runtimeManager = createRuntimeManager({
   },
 });
 let pluginMutation = false;
+function pluginRegistryOptions() {
+  // Internal reconciliation already runs under mutateDownloadedPlugin's lock.
+  // Runtime consumers must continue to use the guarded installedPluginOptions.
+  return { registry: desktopPluginRegistry, target: desktopPluginTarget, trustedPublicKey: getDesktopPluginTrustKey() };
+}
 function installedPluginOptions() {
   if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
-  return { registry: desktopPluginRegistry, target: desktopPluginTarget, trustedPublicKey: getDesktopPluginTrustKey() };
+  return pluginRegistryOptions();
 }
 const resolveInstalledService = () => resolveInstalledJuggleGame(installedPluginOptions());
 const toonFactoryRuntime = createToonFactoryRuntime({
@@ -4280,7 +4285,7 @@ ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) =
   await mutateDownloadedPlugin(id, async () => {
     if (id === WEB_CLONE_ID) await webCloneInstallation().assertInstallable();
     await getDesktopPluginCatalog().install(id, version, authorize);
-    if (id === WEB_CLONE_ID) await syncWebCloneSkill();
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
   });
 });
 ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
@@ -4288,7 +4293,7 @@ ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
   await authorize();
   await mutateDownloadedPlugin(id, async () => {
     await getDesktopPluginCatalog().uninstall(id, authorize);
-    if (id === WEB_CLONE_ID) await syncWebCloneSkill();
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
   });
 });
 ipcMain.handle("jugglework:shell:openExternal", async (_event, url) => {

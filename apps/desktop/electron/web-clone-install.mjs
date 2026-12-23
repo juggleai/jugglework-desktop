@@ -48,10 +48,12 @@ export function createWebCloneInstallation(skillsDir) {
   const status = () => managedSkillStatus(destination, OWNER);
   return {
     async assertInstallable() {
-      if (await status() === "conflict") throw new Error("DESKTOP_PLUGIN_SKILL_CONFLICT");
+      // An untouched bundled copy is eligible for migration. Do not remove it
+      // during preflight: fetching or verifying the new release may still fail.
+      if (await status() === "conflict" && await managedSkillStatus(destination) !== "installed") throw new Error("DESKTOP_PLUGIN_SKILL_CONFLICT");
     },
     async install(skill) {
-      if (await status() === "conflict") throw new Error("DESKTOP_PLUGIN_SKILL_CONFLICT");
+      if (await status() === "conflict" && !await removeManagedSkill(destination)) throw new Error("DESKTOP_PLUGIN_SKILL_CONFLICT");
       await mkdir(skillsDir, { recursive: true });
       const source = await mkdtemp(path.join(skillsDir, ".web-clone-source-"));
       try {

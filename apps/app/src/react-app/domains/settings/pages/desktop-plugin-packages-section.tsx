@@ -8,15 +8,25 @@ import { isVerifiedVideoWorkshop, readDesktopPluginBridge, useDesktopPluginCatal
 
 export type CatalogEntry = DesktopPluginCatalog["entries"][number];
 
+export function desktopPluginActionError(action: "refresh" | "install" | "uninstall", error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (/\bDESKTOP_PLUGIN_POLICY_DENIED\b/.test(message)) return "management_disabled";
+  if (/\bDESKTOP_PLUGIN_SKILL_CONFLICT\b/.test(message)) return "skill_conflict";
+  if (/\bDESKTOP_PLUGIN_BUSY\b/.test(message)) return "operation_busy";
+  if (message.includes("Official desktop plugin release changed")) return "release_changed";
+  if (message.includes("Official desktop package download failed")) return "download_failed";
+  return action === "refresh" ? "catalog_failed" : action === "install" ? "install_failed" : "uninstall_failed";
+}
+
 export function useDesktopPluginPackages(managementDisabled: boolean | undefined) {
   const bridge = readDesktopPluginBridge();
   const development = bridge?.desktopPluginDevelopment === true;
   const canManage = managementDisabled !== undefined && typeof bridge?.desktopPluginInstall === "function" && typeof bridge?.desktopPluginUninstall === "function";
   const { catalog, status, refresh } = useDesktopPluginCatalog(canManage ? bridge : undefined);
-  const [actionError, setError] = useState<"install_failed" | "uninstall_failed" | null>(null);
+  const [actionError, setError] = useState<ReturnType<typeof desktopPluginActionError> | null>(null);
   const [operation, setOperation] = useState<{ action: "refresh" | "install" | "uninstall"; id?: string } | null>(null);
   const inFlight = useRef(false);
-  const error = status === "failed" ? "catalog_failed" : actionError;
+  const error = actionError ?? (status === "failed" ? "catalog_failed" : null);
 
   const run = async (action: "refresh" | "install" | "uninstall", entry?: CatalogEntry) => {
     if (!bridge?.desktopPluginInstall || !bridge.desktopPluginUninstall || !refresh || inFlight.current) return;
@@ -30,8 +40,8 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
       if (entry && action === "uninstall") await bridge.desktopPluginUninstall(entry.id);
       if (entry?.id === "web-clone" && action !== "refresh") window.dispatchEvent(new CustomEvent("jugglework-reload-required", { detail: { reason: "skills" } }));
       await refresh();
-    } catch {
-      setError(action === "install" ? "install_failed" : "uninstall_failed");
+    } catch (error) {
+      setError(desktopPluginActionError(action, error));
       // A failed IPC can still have changed installation state before returning.
       if (development || entry?.id === "web-clone" || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
     } finally {

@@ -130,7 +130,9 @@ import {
   composerCapabilityTagClassName,
   composerCapabilityTagTitlePrefix,
   type ComposerCapabilityKind,
+  localizedCapabilityLabel,
 } from "@/react-app/domains/session/surface/composer/capability-tags"
+import { useLocale } from "@/i18n/use-locale"
 import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
 import { HistoryMessageEditor } from "@/react-app/domains/session/surface/history-message-editor"
@@ -782,7 +784,9 @@ type UserMessageProps = {
 }
 
 function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean }) {
-  const label = props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name
+  useLocale()
+  const label = localizedCapabilityLabel(props.kind, props.name)
+    ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
     <span
       className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.pluginStyle ? "extension" : props.kind)}`}

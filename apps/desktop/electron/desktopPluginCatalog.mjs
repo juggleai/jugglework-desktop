@@ -127,7 +127,9 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
       await authorize();
       await registry.unregister(PUBLISHER, id);
       onChanged(id);
-      await registry.collectPreviewOrphans();
+      // Unregister is the committed uninstall. Cleanup is best-effort and must
+      // not prevent host-side teardown or report the completed mutation as failed.
+      await registry.collectPreviewOrphans().catch(() => {});
     }),
   };
 }

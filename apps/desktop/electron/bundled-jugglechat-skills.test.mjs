@@ -12,6 +12,19 @@ import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
 import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 import { createSignedDesktopPluginRelease } from "../scripts/signDesktopPlugin.mjs";
 
+test("Website Clone IPC reconciles under the mutation lock without using the guarded runtime accessor", async () => {
+  const main = await readFile(new URL("./main.mjs", import.meta.url), "utf8");
+  for (const action of ["install", "uninstall"]) {
+    const start = main.indexOf(`ipcMain.handle("jugglework:desktop-plugin:${action}"`);
+    assert.notEqual(start, -1);
+    const handler = main.slice(start, main.indexOf("\nipcMain.handle", start + 1));
+    assert.match(handler, /mutateDownloadedPlugin\(id, async \(\) =>/);
+    assert.match(handler, /await syncWebCloneSkill\(pluginRegistryOptions\(\)\)/);
+  }
+  assert.match(main, /async function syncWebCloneSkill\(options\) \{\s*let skill;\s*try \{ skill = await readInstalledWebClone\(options\); \}/);
+  assert.match(main, /function installedPluginOptions\(\) \{\s*if \(pluginMutation\) throw new Error\("DESKTOP_PLUGIN_BUSY"\)/);
+});
+
 test("Website Clone is opt-in, migrates legacy copies and preserves user edits", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "web-clone-skill-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -29,7 +42,7 @@ test("Website Clone is opt-in, migrates legacy copies and preserves user edits",
   const entry = { id: "web-clone", version: "1.0.0", target, name: "Website Clone", archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
   const catalogUrl = "https://catalog.example.test/plugins";
   const objects = new Map([[entry.archive, release.archive], [entry.manifest, release.manifestBytes], [entry.signature, release.signature]]);
-  const catalog = createDesktopPluginCatalog({ ...options, catalogUrl, downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN, requiresRuntimeProof: () => true,
+  const catalog = createDesktopPluginCatalog({ ...options, registry: { ...registry, collectPreviewOrphans: async () => { throw new Error("cleanup unavailable"); } }, catalogUrl, downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN, requiresRuntimeProof: () => true,
     fetcher: async url => url.href === catalogUrl ? Response.json({ schemaVersion: 1, entries: [entry] }) : new Response(objects.get(url.href), { status: objects.has(url.href) ? 200 : 404 }) });
   const authorize = async () => {};
   const startup = async () => {
@@ -47,8 +60,14 @@ test("Website Clone is opt-in, migrates legacy copies and preserves user edits",
   await installBundledSkillCollection(collection, skills, { ownershipMode: "managed" });
   await startup();
   await assert.rejects(stat(installedPath), { code: "ENOENT" });
+  // A legacy managed copy can reappear after startup, e.g. an older instance
+  // is still running. Keep it until the replacement package is verified.
+  await installBundledSkillCollection(collection, skills, { ownershipMode: "managed" });
+  await plugin.assertInstallable();
+  assert.equal(await plugin.isInstalled(), false);
+  assert.deepEqual(await readFile(installedPath), source);
   await catalog.install("web-clone", "1.0.0", authorize);
-  await startup();
+  await plugin.install(await readInstalledWebClone(options));
   assert.equal((await catalog.list()).entries[0].installedVersion, "1.0.0");
   assert.equal(await plugin.isInstalled(), true);
   const skill = await readFile(installedPath, "utf8");
@@ -63,6 +82,8 @@ test("Website Clone is opt-in, migrates legacy copies and preserves user edits",
   await registry.install(release);
   await startup();
   await writeFile(installedPath, "user edit");
+  await assert.rejects(plugin.assertInstallable(), /DESKTOP_PLUGIN_SKILL_CONFLICT/);
+  await assert.rejects(plugin.install(source), /DESKTOP_PLUGIN_SKILL_CONFLICT/);
   await registry.unregister("jugglework", "web-clone");
   await startup();
   assert.equal(await readFile(installedPath, "utf8"), "user edit");

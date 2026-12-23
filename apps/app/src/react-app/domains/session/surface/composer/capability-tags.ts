@@ -7,9 +7,14 @@
  */
 
 import { gameTemplateGuidance } from "../../../../shell/juggleGameHandoff";
+import { t } from "@/i18n";
 
 /** 能力标签的种类：本地技能、云端（未安装）技能、扩展、MCP 服务。 */
 export type ComposerCapabilityKind = "skill" | "cloud-skill" | "extension" | "mcp" | "cloud-mcp";
+
+export function localizedCapabilityLabel(kind: ComposerCapabilityKind, name: string) {
+  return kind === "skill" && name === "web-clone" ? t("web_clone.title") : undefined;
+}
 
 function isGameExtension(kind: ComposerCapabilityKind, name: string) {
   return kind === "extension" && name.trim().toLowerCase() === "jugglegame";
