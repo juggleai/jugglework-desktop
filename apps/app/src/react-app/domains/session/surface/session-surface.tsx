@@ -166,11 +166,8 @@ import { OpenTargetProvider, type OpenTargetOptions } from "@/lib/target-provide
 import { getArtifactsFromMessages } from "@/lib/artifacts";
 import { ArtifactActionsProvider } from "../artifacts/artifact-actions-provider";
 import { FileDeliveriesProvider } from "../artifacts/file-deliveries-provider";
-import { useFilesPanelStore } from "../files/files-panel-store";
 import { PresentationDeliveryCoordinator } from "../presentation/presentation-delivery-coordinator";
-import { usePresentationPendingStore } from "../presentation/presentation-pending-store";
-import { presentationSourcePath, type PresentationRequest } from "../presentation/presentation-request";
-import { submitPresentationCreation } from "../presentation/presentation-submit";
+import { officePluginInstruction, stripOfficePluginTokens, type OfficePluginKind } from "./composer/office-plugin";
 import { createMotionChatTurnId, motionChatInstruction, motionChatSources, type MotionChatSource } from "@/app/lib/motion-chat-plan";
 import type { ThreadStatus } from "@/lib/messages";
 import {
@@ -601,8 +598,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     (state) => state.recordsByWorkspaceId[props.workspaceId]?.[props.sessionId]?.providerRetry ?? null,
   );
   const draft = useComposerStateStore((state) => getComposerDraft(state, props.sessionId));
-  const currentFile = useFilesPanelStore((state) => presentationSourcePath(state.sessions[props.sessionId]?.activePath));
-  const addPendingPresentation = usePresentationPendingStore((state) => state.add);
+  const officePluginsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
   const attachments = useComposerStateStore((state) => getComposerAttachments(state, props.sessionId));
   const mentions = useComposerStateStore((state) => getComposerMentions(state, props.sessionId));
   const pasteParts = useComposerStateStore((state) => getComposerPasteParts(state, props.sessionId));
@@ -1284,7 +1280,8 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const capabilityByToken = new Map(
       capabilities.map((item) => [composerCapabilityToken(item.kind, item.name), item]),
     );
-    const parts: ComposerPart[] = text.split(COMPOSER_TOKEN_SPLIT_RE).flatMap((segment) => {
+    const promptText = stripOfficePluginTokens(text);
+    const parts: ComposerPart[] = promptText.split(COMPOSER_TOKEN_SPLIT_RE).flatMap((segment) => {
       if (!segment) return [] as ComposerDraft["parts"];
       const officeMatch = /^\[office-instruction ([\w-]+)\]$/.exec(segment);
       const officeGroup = officeMatch ? officeGroups.find((group) => group.instruction.instructionId === officeMatch[1]) : undefined;
@@ -1327,7 +1324,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     });
     // Expand paste placeholders in resolvedText so the model receives
     // the actual pasted content instead of "[pasted text <label>]".
-    let resolved = text;
+    let resolved = promptText;
     for (const group of officeGroups) resolved = resolved.replaceAll(`[office-instruction ${group.instruction.instructionId}]`, officeGroupText(group));
     for (const part of pasteParts) {
       resolved = resolved.replace(`[pasted text ${part.label}]`, () => part.text);
@@ -1511,16 +1508,24 @@ export function SessionSurface(props: SessionSurfaceProps) {
   const submitComposerDraft = useCallback(async (
     submission: ComposerSubmissionOptions = { delivery: "start" },
     motionChat = false,
+    officePlugin?: OfficePluginKind,
   ) => {
+    if (officePlugin && (props.taskSubmissionDisabled || !officePluginsAvailable || chatStreaming || imageGeneration || videoGeneration || props.selectedAgent?.trim().toLowerCase() === "plan")) {
+      throw new Error(t("composer.office_plugin_unavailable"));
+    }
     if (!motionChat && (props.taskSubmissionDisabled || (imageGeneration && !effectiveImageGeneration.selection) || (videoGeneration && !effectiveVideoGeneration.selection))) return;
     const surfaceIdentity = `${props.workspaceId}:${props.sessionId}`;
     const originalDraft = draft;
-    const text = originalDraft.trim();
+    const text = stripOfficePluginTokens(originalDraft).trim();
     if (!motionChat && !text && attachments.length === 0) return;
     const nextDraft = buildDraft(text, attachments);
     const sentAttachments = attachments;
     try {
       let startMotionDelivery: (() => void) | undefined;
+      if (officePlugin) {
+        if (!text || nextDraft.command || nextDraft.mode === "shell") throw new Error(t("composer.office_plugin_unavailable"));
+        submission = { delivery: "start", syntheticText: officePluginInstruction(officePlugin) };
+      }
       if (motionChat) {
         if (!props.prepareMotionChat || props.taskSubmissionDisabled || chatStreaming || fileHost || props.isRemoteWorkspace || props.isSandboxWorkspace) {
           throw new Error("当前会话暂不能发送 JuggleMotion 请求。");
@@ -1574,6 +1579,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       }
       const result = await pendingSend;
       if (result.outcome === "blocked" || result.outcome === "cancelled") {
+        if (officePlugin) throw new Error(t("composer.office_plugin_unavailable"));
         if (motionChat) throw new Error("JuggleMotion 消息未发送，请检查会话状态后重试。");
         return;
       }
@@ -1600,6 +1606,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         toast.error(nextError instanceof Error ? nextError.message : "JuggleMotion 消息发送失败。");
         throw nextError;
       }
+      if (officePlugin) throw nextError;
     } finally {
       setSubmissionPendingIdentity((current) => current === surfaceIdentity ? null : current);
       recordInspectorEvent("task_submission.preparation", {
@@ -1609,7 +1616,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         phase: "finished",
       });
     }
-  }, [fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareMotionChat, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
+  }, [fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
 
   // Goals are a local-workspace feature in the first release.
   const goalsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
@@ -1719,10 +1726,15 @@ export function SessionSurface(props: SessionSurfaceProps) {
     />
   ) : null;
 
-  const handleCreatePresentation = useCallback(async (request: PresentationRequest) => {
-    const turnId = await submitPresentationCreation(request, sendDraft);
-    if (turnId) addPendingPresentation(props.workspaceId, props.sessionId, turnId);
-  }, [addPendingPresentation, props.sessionId, props.workspaceId, sendDraft]);
+  const handleSendOffice = useCallback(async (kind: OfficePluginKind) => {
+    try {
+      if (goalMode) throw new Error(t("composer.office_plugin_unavailable"));
+      await submitComposerDraft({ delivery: "start" }, false, kind);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("composer.office_plugin_unavailable"));
+      throw error;
+    }
+  }, [goalMode, submitComposerDraft]);
 
   const handleSteer = useCallback(async () => {
     if (fileHost) return;
@@ -2980,8 +2992,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
           getVoiceRealtimeStatus={fileHost ? null : props.client.getVoiceRealtimeStatus}
           onOpenVoiceSettings={props.onOpenSettingsSection ? () => props.onOpenSettingsSection?.("providers") : undefined}
           onOpenSettings={props.onOpenSettingsSection ? () => props.onOpenSettingsSection?.("mcps") : undefined}
-          currentFile={currentFile}
-          onCreatePresentation={fileHost || props.isRemoteWorkspace ? undefined : handleCreatePresentation}
+           onSendOffice={officePluginsAvailable ? handleSendOffice : undefined}
           onOpenGoal={goalsAvailable ? openGoal : undefined}
           goalMode={goalMode}
           onCloseGoalMode={() => setGoalMode(false)}

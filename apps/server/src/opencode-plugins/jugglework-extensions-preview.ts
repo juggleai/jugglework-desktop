@@ -7,6 +7,7 @@ import { hasMotionChanges, motionChanges, motionProjectSettings, motionStructure
 import { responseLanguageInstruction } from "@jugglework/types/response-language";
 import { sessionPlan } from "../workflows/session-plan.js";
 import { generateArtifactFiles } from "./artifact-generate.js";
+import { createOfficeArtifact, officeCreateSchemas, officeCreateTurnPolicy } from "./office-create.js";
 import { CLOUD_DOCS_INSTRUCTION } from "./cloud-docs-context.js";
 import { NATIVE_ACTIONS_INSTRUCTION } from "./native-actions-context.js";
 import { OFFICE_EDITING_INSTRUCTION, renderOfficeEditingContext } from "./office-editing-context.js";
@@ -1414,6 +1415,32 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   const factoryContext = normalizeOpenCodeContext(factoryInput);
   const engineMcpStatusClient = readEngineMcpStatusClient(factoryInput);
   const engineMcpStatusDirectory = factoryContext.directory ?? factoryContext.worktree;
+  const officeTurns = officeCreateTurnPolicy();
+  const generationHost = async (context: unknown): Promise<Parameters<typeof generateArtifactFiles>[2]> => {
+    const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
+    if (!caller.sessionID || !caller.messageID) throw new Error("File generation requires a session and tool message");
+    const workspace = await resolveContextWorkspace(caller.workspaceId ?? caller.workspaceID, caller);
+    const base = `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(caller.sessionID)}/file-deliveries/generations`;
+    return {
+      prepare: async (outputs) => {
+        const response = await postJson(`${base}/prepare`, { messageId: caller.messageID, outputs });
+        if (!isRecord(response) || typeof response.generationId !== "string" || typeof response.outputDirectory !== "string") throw new Error("Invalid generation allocation");
+        return { generationId: response.generationId, outputDirectory: response.outputDirectory };
+      },
+      complete: async (generationId, exitCode) => {
+        const response = await postJson(`${base}/complete`, { generationId, exitCode });
+        return summarizeFileDelivery(response, key => key === generationId || key.startsWith(`${generationId}:`));
+      },
+    };
+  };
+  const officeTool = (kind: keyof typeof officeCreateSchemas) => ({
+    description: `Create one editable local .${kind} artifact from structured data. Requires an explicit creation request. Never edits or overwrites an existing file.`,
+    args: officeCreateSchemas[kind].shape,
+    async execute(args: unknown, context: unknown) {
+      const result = await createOfficeArtifact(kind, args, context as Parameters<typeof generateArtifactFiles>[1], await generationHost(context));
+      return JSON.stringify(result, null, 2);
+    },
+  });
   const workflowRequest = async (context: unknown, plan?: unknown) => {
     const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
     if (!caller.sessionID || !caller.messageID) throw Error("请在项目会话中生成工作流");
@@ -1422,6 +1449,15 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
     return JSON.stringify(await postJson(path, { messageId: caller.messageID, plan }));
   };
   return {
+  "chat.message": async (input: { sessionID: string }, output: { parts: Parameters<typeof officeTurns.observe>[1] }) => {
+    officeTurns.observe(input.sessionID, output.parts);
+  },
+  "tool.execute.before": async (input: { sessionID: string; tool: string }) => {
+    officeTurns.check(input.sessionID, input.tool);
+  },
+  event: async ({ event }: { event: { type: string; properties?: unknown } }) => {
+    if (event.type === "session.idle" && isRecord(event.properties) && typeof event.properties.sessionID === "string") officeTurns.clear(event.properties.sessionID);
+  },
   "experimental.chat.system.transform": async (input: unknown, output: { system: string[] }) => {
     const mergedInput = mergeTransformInputWithFactoryContext(input, factoryContext);
     const hookContext = normalizeOpenCodeContext(input);
@@ -1469,6 +1505,9 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
     output.system.push(...composeAgentInstructions(sections));
   },
   tool: {
+    jugglework_office_create_document: officeTool("docx"),
+    jugglework_office_create_spreadsheet: officeTool("xlsx"),
+    jugglework_office_create_presentation: officeTool("pptx"),
     jugglework_workflow_context: {
       description: "Load workflow templates and current project chat attachment IDs for workflow-creator. No file contents.",
       args: {},
@@ -1488,21 +1527,7 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
         timeoutMs: z.number().int().min(1000).max(600000).optional(),
       },
       async execute(args: { program: string; args: string[]; outputs?: string[]; timeoutMs?: number }, context: unknown) {
-        const merged = { ...factoryContext, ...normalizeOpenCodeContext(context) };
-        if (!merged.sessionID || !merged.messageID) throw new Error("File generation requires a session and tool message");
-        const workspace = await resolveContextWorkspace(merged.workspaceId ?? merged.workspaceID, merged);
-        const base = `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(merged.sessionID)}/file-deliveries/generations`;
-        const result = await generateArtifactFiles(args, context as Parameters<typeof generateArtifactFiles>[1], {
-          prepare: async (outputs) => {
-            const response = await postJson(`${base}/prepare`, { messageId: merged.messageID, outputs });
-            if (!isRecord(response) || typeof response.generationId !== "string" || typeof response.outputDirectory !== "string") throw new Error("Invalid generation allocation");
-            return { generationId: response.generationId, outputDirectory: response.outputDirectory };
-          },
-          complete: async (generationId, exitCode) => {
-            const response = await postJson(`${base}/complete`, { generationId, exitCode });
-            return summarizeFileDelivery(response, (key) => key === generationId || key.startsWith(`${generationId}:`));
-          },
-        });
+        const result = await generateArtifactFiles(args, context as Parameters<typeof generateArtifactFiles>[1], await generationHost(context));
         return JSON.stringify(result, null, 2);
       },
     },

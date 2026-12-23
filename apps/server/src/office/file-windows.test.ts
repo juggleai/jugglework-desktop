@@ -3265,9 +3265,12 @@ test("运行任务时关闭 Word 不销毁模型、原生视图或标签，任�
   await f.show(host);
   const view = [...host.children][0];
   f.preparation.closeError = "office_run_active";
-  await expect(f.call("jugglework:office:close", host, {
+  expect(await f.call("jugglework:office:close", host, {
     workspaceId: "ws", documentId: f.document.documentId,
-  })).rejects.toThrow("请等待文档相关任务结束及交付完成后重试");
+  })).toBe(false);
+  expect(answers.messages.at(-1)).toMatchObject({
+    type: "info", title: "暂不能关闭文档", message: "文档相关任务仍在运行或交付，文档保持打开。",
+  });
   expect(f.document.state).toBe("ready");
   expect(view.webContents.destroyed).toBe(false);
   expect((await f.state(host)).tabs).toHaveLength(1);

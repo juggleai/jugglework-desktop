@@ -1,0 +1,49 @@
+/** @jsxImportSource react */
+import { expect, mock, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MessageListProvider } from "../src/components/chat/message-list-provider";
+import { t } from "../src/i18n";
+import { motionChatInstruction } from "../src/app/lib/motion-chat-plan";
+import { officePluginInstruction } from "../src/react-app/domains/session/surface/composer/office-plugin";
+import { officePluginDisplayPart } from "../src/react-app/domains/session/sync/office-plugin-display";
+
+mock.module("../src/react-app/domains/session/surface/history-message-editor", () => ({ HistoryMessageEditor: () => null }));
+mock.module("../src/components/chat/user-message-text", () => ({ UserMessageText: ({ text }: { text: string }) => <span>{text}</span> }));
+const { MessageList } = await import("../src/components/chat/message-list");
+
+test("sent plugin labels share one bubble and precede its body", () => {
+  const noop = () => {};
+  const html = renderToStaticMarkup(
+    <MessageListProvider workspaceId="ws" sessionId="ses" showThinking={false} developerMode={false} displaySuggestions={false}
+      providerConnectedCount={1} dispatchAction={noop} setPrompt={noop} onRevertToUserMessage={noop} onForkAtMessage={noop}
+      onEditUserMessage={noop} onMcpReconnect={async () => "connected" as const} onMcpReopenAuthorization={async () => {}} onMcpRetry={noop}>
+      <MessageList status="ready" messages={[
+        { id: "first", role: "user", parts: [
+          { type: "text", text: "Use this wording. Use [extension JuggleWork Browser] for this request. Load [skill Research] and follow its instructions." },
+          { type: "text", text: "[extension JuggleWork Browser]" },
+          officePluginDisplayPart({ id: "office", synthetic: true, text: officePluginInstruction("docx") })!,
+        ] },
+        { id: "second", role: "user", parts: [
+          { type: "text", text: "Create this storyboard." },
+          officePluginDisplayPart({ id: "motion", synthetic: true, text: motionChatInstruction([]) })!,
+        ] },
+      ]} />
+    </MessageListProvider>,
+  );
+  expect(html.match(/data-message-role="user"/g)).toHaveLength(2);
+  expect(html.match(/data-testid="sent-message-plugin-labels"/g)).toHaveLength(2);
+  expect(html.match(/<span class="inline" data-testid="sent-message-plugin-labels"/g)).toHaveLength(2);
+  // The label row must be a child of the gray bubble, not a sibling above it.
+  expect(html.match(/<div\b[^>]*data-testid="sent-message-bubble"[^>]*><span\b[^>]*data-testid="sent-message-plugin-labels"/g)).toHaveLength(2);
+  const first = html.slice(html.indexOf('data-message-id="first"'), html.indexOf('data-message-id="second"'));
+  expect(first.match(/>JuggleWork Browser<\/span>/g)).toHaveLength(1);
+  for (const label of ["JuggleWork Browser", "Research", t("composer.office_docx")]) {
+    expect(first.indexOf(`>${label}</span>`)).toBeGreaterThan(first.indexOf('data-testid="sent-message-plugin-labels"'));
+    expect(first.indexOf(`>${label}</span>`)).toBeLessThan(first.indexOf("Use this wording."));
+  }
+  const second = html.slice(html.indexOf('data-message-id="second"'));
+  expect(second.indexOf(`>${t("navigation.jugglemotion")}</span>`)).toBeGreaterThan(-1);
+  expect(second.indexOf(`>${t("navigation.jugglemotion")}</span>`)).toBeLessThan(second.indexOf("Create this storyboard."));
+  expect(html).not.toContain("for this request");
+  expect(html).not.toContain("This user selected JuggleMotion");
+});

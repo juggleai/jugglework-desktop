@@ -704,6 +704,20 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
 });
 
 describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
+  test("Office chat marker gates the actual tool hook without persisting session permissions", async () => {
+    const plugin = await JuggleWorkExtensionsPreview();
+    const sessionID = "ses_office";
+    await plugin["chat.message"]({ sessionID }, { parts: [
+      { type: "text", text: "Create a spreadsheet" },
+      { type: "text", text: "[jugglework:office-plugin:xlsx]\nUse the selected Office tool", synthetic: true },
+    ] });
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "jugglework_office_create_spreadsheet" })).resolves.toBeUndefined();
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "jugglework_artifact_generate" })).rejects.toThrow("No script fallback");
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "bash" })).rejects.toThrow("No script fallback");
+    await plugin.event({ event: { type: "session.idle", properties: { sessionID } } });
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "bash" })).resolves.toBeUndefined();
+  });
+
   test("exposes semantic UI tools and direct configured media tools", async () => {
     const plugin = await JuggleWorkExtensionsPreview();
     const tools = Object.keys(plugin.tool).sort();
@@ -719,6 +733,9 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_motion_edit_scene",
       "jugglework_motion_read",
       "jugglework_motion_undo",
+      "jugglework_office_create_document",
+      "jugglework_office_create_presentation",
+      "jugglework_office_create_spreadsheet",
       "jugglework_query",
       "jugglework_video_generate",
       "jugglework_video_job_cancel",

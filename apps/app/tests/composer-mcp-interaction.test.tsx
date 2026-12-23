@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 import type { McpServerEntry, McpStatusMap } from "../src/app/types";
-import { t } from "../src/i18n";
+import { getLocaleSnapshot, setLocale, t } from "../src/i18n";
 import { selectComposerInstalledMcpEntries } from "../src/react-app/domains/connections/workspace-mcp-inventory";
 
 // Keep the actual composer handlers while isolating editor, policy and model services.
@@ -30,7 +30,10 @@ const { ReactSessionComposer } = await import("../src/react-app/domains/session/
 const { useDesktopPluginCatalog } = await import("../src/react-app/shell/desktop-plugin-catalog");
 type Props = ComponentProps<typeof ReactSessionComposer>;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+Object.defineProperty(globalThis, "window", {
+  configurable: true,
+  value: Object.assign(new EventTarget(), { localStorage: { setItem: () => {} } }),
+});
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => {
   if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
@@ -139,6 +142,63 @@ async function updateComposer(overrides: Partial<Props>) {
   props = { ...props, ...overrides };
   await act(async () => { renderer.update(<ReactSessionComposer {...props} />); });
 }
+
+test("Office plugins are local opt-in entries that send only the selected format", async () => {
+  const onSend = mock(noop), onQueue = mock(noop), onSendOffice = mock(async (_kind: string) => {});
+  await render({ draft: "Create a budget workbook", onSend, onQueue, onSendOffice });
+  const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))));
+  const officeRow = (kind: "docx" | "xlsx" | "pptx") => plugins?.findAllByProps({ role: "menuitemcheckbox" }).find(item => item.findAllByType("span").some(span => span.children.includes(t(`composer.office_${kind}`))));
+  for (const kind of ["docx", "xlsx", "pptx"] as const) expect(officeRow(kind)?.props["aria-checked"]).toBe(false);
+  expect(row("Create presentation")).toBeUndefined();
+  await act(async () => officeRow("xlsx")!.props.onClick());
+  expect(onSendOffice).not.toHaveBeenCalled();
+  expect(renderer.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+  expect(props.onDraftChange).toHaveBeenCalledWith("Create a budget workbook [extension jw-office:xlsx] ");
+  expect(props.onRegisterCapability).not.toHaveBeenCalled();
+  await updateComposer({ draft: "Create a budget workbook [extension jw-office:xlsx] " });
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSendOffice).toHaveBeenCalledWith("xlsx");
+  expect(onSend).not.toHaveBeenCalled();
+  expect(onQueue).not.toHaveBeenCalled();
+});
+
+test("Office plugin menu names follow a live language change", async () => {
+  const original = getLocaleSnapshot();
+  try {
+    setLocale("en");
+    await render({ onSendOffice: async () => {} });
+    const labels = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).flatMap(row => row.findAllByType("span").flatMap(span => span.children));
+    expect(labels()).toEqual(expect.arrayContaining(["Documents", "Spreadsheets", "Presentations"]));
+    await act(async () => { setLocale("zh"); });
+    expect(labels()).toEqual(expect.arrayContaining(["文档", "电子表格", "演示文稿"]));
+    expect(labels()).not.toContain("Documents");
+  } finally {
+    await act(async () => { setLocale(original); });
+  }
+});
+
+test("removing an Office inline tag restores normal send and switching format preserves draft text", async () => {
+  const onSend = mock(noop), onSendOffice = mock(async () => {});
+  await render({ draft: "Write [extension jw-office:docx] a report", onSend, onSendOffice });
+  const officeRow = (kind: string) => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(item => item.findAllByType("span").some(span => span.children.includes(t(`composer.office_${kind}`))));
+  expect(officeRow("docx")?.props["aria-checked"]).toBe(true);
+  await act(async () => officeRow("pptx")!.props.onClick());
+  expect(props.onDraftChange).toHaveBeenCalledWith("Write [extension jw-office:pptx] a report");
+  await updateComposer({ draft: "[extension jw-office:pptx] " });
+  expect(sendButton().props.disabled).toBe(true);
+  await updateComposer({ draft: "Write a report" });
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSendOffice).not.toHaveBeenCalled();
+});
+
+test("Office entries are absent without a local handler and in the restricted host", async () => {
+  await render({ restrictedHost: true, onSendOffice: async () => {} });
+  const mentionsOffice = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).some(item => item.findAllByType("span").some(span => span.children.includes(t("composer.office_docx"))));
+  expect(mentionsOffice()).toBe(false);
+  await updateComposer({ restrictedHost: false, onSendOffice: undefined });
+  expect(mentionsOffice()).toBe(false);
+});
 
 test("Motion is an opt-in plugin with a clearable selection and no dialog", async () => {
   const onSend = mock(noop), onSendMotionChat = mock(noop);

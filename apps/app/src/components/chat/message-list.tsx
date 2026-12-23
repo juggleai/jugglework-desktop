@@ -127,12 +127,11 @@ import { formatToolProgressSummary, getToolActivityLabel, getToolActivitySummary
 import { cn } from "@/lib/utils"
 import { getLiveActivityKind, liveActivityLabel } from "@/lib/live-activity"
 import {
-  CAPABILITY_INSTRUCTION_RE,
   composerCapabilityTagClassName,
   composerCapabilityTagTitlePrefix,
-  parseCapabilityInstruction,
   type ComposerCapabilityKind,
 } from "@/react-app/domains/session/surface/composer/capability-tags"
+import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
 import { HistoryMessageEditor } from "@/react-app/domains/session/surface/history-message-editor"
 import { groupMessages, isMessageGroup, getLastTextPart, getAssistantRenderGroups, getFileTitle, getMediaBadge, getMessageCreated, formatMessageTimestamp, formatTaskDuration, getTaskTiming, splitAssistantTaskMessages, mergeAssistantProcessItems, type UIMessageWithIndex, getMessagesText, getSafeFileDownloadUrl, isTaskStoppedMessage, wasTaskStopped, loadingTaskUserMessageIndex } from "./utils"
@@ -782,11 +781,11 @@ type UserMessageProps = {
   isStreaming: boolean
 }
 
-function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string }) {
+function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean }) {
   const label = props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name
   return (
     <span
-      className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.kind)}`}
+      className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.pluginStyle ? "extension" : props.kind)}`}
       title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${label}`}
     >
       {label}
@@ -835,27 +834,13 @@ function UserCloudDocChip({ reference }: { reference: CloudDocReference }) {
   return <Badge variant="secondary" render={<button type="button" />} title={reference.title} onClick={() => openCloudDocTab(sessionId, reference)}><Cloud aria-hidden />{t("cloud_docs.reference_label")} · {reference.title}{reference.blockIds?.length ? ` · ${t("cloud_docs.reference_blocks", { count: String(reference.blockIds.length) })}` : ""}</Badge>;
 }
 
-/**
- * 把用户消息里的能力指令整句折叠成一枚 tag
- *
- * TIPS: 展示与提交是同一套语法（capability-tags）。此前这里只认 `[skill x]`，
- * 云端技能/扩展/MCP 因此在会话记录里裸露成一整句文本。
- */
-function renderUserTextWithSkillChips(text: string, highlightQuery: string | undefined) {
+function renderUserText(text: string, highlightQuery: string | undefined) {
   const cloudParts = text.split(/(\[cloud-doc [^\]\s]+\])/);
   if (cloudParts.length > 1) return cloudParts.map((part, index) => {
     const ref = parseCloudDocToken(part);
-    return ref ? <UserCloudDocChip key={index} reference={ref} /> : <React.Fragment key={index}>{part.startsWith("[cloud-doc ") ? renderPlainTextWithSearchHighlights(part, highlightQuery, String(index)) : renderUserTextWithSkillChips(part, highlightQuery)}</React.Fragment>;
+    return ref ? <UserCloudDocChip key={index} reference={ref} /> : <React.Fragment key={index}>{renderPlainTextWithSearchHighlights(part, highlightQuery, String(index))}</React.Fragment>;
   });
-  if (!CAPABILITY_INSTRUCTION_RE.test(text)) return renderPlainTextWithSearchHighlights(text, highlightQuery, "text")
-  let offset = 0
-  return text.split(CAPABILITY_INSTRUCTION_RE).map((segment) => {
-    const key = `${offset}:${segment}`
-    offset += segment.length
-    const capability = segment ? parseCapabilityInstruction(segment) : null
-    if (capability) return <UserSkillChip key={key} kind={capability.kind} name={capability.name} />
-    return <React.Fragment key={key}>{renderPlainTextWithSearchHighlights(segment, highlightQuery, key)}</React.Fragment>
-  })
+  return renderPlainTextWithSearchHighlights(text, highlightQuery, "text")
 }
 
 const UserMessage = React.memo(
@@ -863,11 +848,27 @@ const UserMessage = React.memo(
     const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, onEditUserMessage, editDisabled, historyEditor, highlightQuery } = useMessageList()
     const deliveries = useFileDeliveries()
     const officeHistory = deliveries?.data?.turns.find((turn) => turn.turnId === message.id)?.officeSelection
+    const officePlugin = officePluginDisplayKind(message.parts)
     const messageText = React.useMemo(() => getMessagesText([message]), [message])
     const inlineParts = React.useMemo(
       () => message.parts.filter((part) => (part.type === "text" && Boolean(part.text)) || isFileUIPart(part)),
       [message.parts],
     )
+    const motionPlugin = message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.motionPlugin === true)
+    const displayParts = inlineParts.map(part => {
+      if (part.type !== "text") return { part, plugins: [], selection: undefined, body: undefined };
+      const metadata = part.providerMetadata?.opencode;
+      const selection = metadata?.officeSelection as { text: string; selections: Array<{ label: string; name: string; range: string; text: string }> } | undefined;
+      const validSelection = selection && typeof selection.text === "string" && Array.isArray(selection.selections) ? selection : undefined;
+      const text = validSelection?.text ?? (typeof metadata?.cloudDocSourceText === "string" ? metadata.cloudDocSourceText : part.text);
+      return { part, ...splitMessagePluginText(text), selection: validSelection };
+    });
+    const pluginChips = new Map<string, { kind: ComposerCapabilityKind; name: string }>();
+    for (const item of displayParts) {
+      for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
+    }
+    if (officePlugin) pluginChips.set(`office:${officePlugin}`, { kind: "extension", name: t(`composer.office_${officePlugin}`) });
+    if (motionPlugin) pluginChips.set("motion", { kind: "extension", name: t("navigation.jugglemotion") });
     const hasContent = inlineParts.length > 0
 
     if (!hasContent) return null
@@ -896,18 +897,21 @@ const UserMessage = React.memo(
                 {hasContent ? (
                   /* 发送消息气泡背景统一 token --app-msg-sent-bg（定义于 app/index.css，消息页同源） */
                   <MessageContent
+                    data-testid="sent-message-bubble"
                     className="bg-[var(--app-msg-sent-bg)] text-foreground max-w-[85%] rounded-3xl px-4 py-2.5 text-[15px] leading-6 tracking-normal sm:max-w-[75%] !select-text not-prose"
                     style={{ userSelect: "text" }}
                   >
+                    {pluginChips.size > 0 ? <span className="inline" data-testid="sent-message-plugin-labels">
+                      {[...pluginChips].map(([key, plugin]) => <React.Fragment key={key}><UserSkillChip {...plugin} pluginStyle />{" "}</React.Fragment>)}
+                    </span> : null}
                     {officeHistory && !inlineParts.some((part) => part.type === "text" && part.providerMetadata?.opencode?.officeSelection) ? <span className="mb-1 flex flex-wrap gap-1">
                       {officeHistory.references.map((ref) => <span key={ref.referenceId} tabIndex={0} className="inline-flex items-center gap-1 rounded-lg bg-foreground/5 px-2 py-0.5 text-sm" title={`${ref.preview.name}\n${ref.preview.range}\n${ref.preview.text}`}>
                         <FileIcon size={14} aria-hidden />{ref.kind.startsWith("sheet-") ? "表格选区" : ref.kind.startsWith("slide-") ? "幻灯片选区" : "文档选区"}
                       </span>)}
                     </span> : null}
-                    {inlineParts.map((part, index) => {
+                    {displayParts.map(({ part, selection, body }, index) => {
                       if (part.type === "text") {
-                        const selection = part.providerMetadata?.opencode?.officeSelection as { text: string; selections: Array<{ label: string; name: string; range: string; text: string }> } | undefined;
-                        if (selection && typeof selection.text === "string" && Array.isArray(selection.selections)) return (
+                        if (selection) return (
                           <div key={`office-${index}`} className="my-0.5 inline-flex w-full flex-wrap items-start gap-1.5">
                             {selection.selections.map((item, position) => <span key={position} tabIndex={0} className="group/selection relative inline-flex items-center gap-1 rounded-lg bg-foreground/5 px-2 py-0.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
                               <FileIcon size={14} aria-hidden />{item.label}
@@ -915,14 +919,15 @@ const UserMessage = React.memo(
                                 <span className="mb-1 block font-medium">{item.name}</span><span className="block">{item.range}</span>{item.text ? <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-muted-foreground">{item.text}</span> : null}
                               </span>
                             </span>)}
-                            <UserMessageText text={selection.text} highlightQuery={highlightQuery} renderText={renderUserTextWithSkillChips} />
+                            <UserMessageText text={body ?? ""} highlightQuery={highlightQuery} renderText={renderUserText} />
                           </div>
                         );
-                        return (
+                        return body?.trim() ? (
                           <UserMessageText key={`text-${index}`}
-                            text={typeof part.providerMetadata?.opencode?.cloudDocSourceText === "string" ? part.providerMetadata.opencode.cloudDocSourceText : part.text}
-                            highlightQuery={highlightQuery} renderText={renderUserTextWithSkillChips} />
-                        )
+                            text={body}
+                            inlineStart={pluginChips.size > 0}
+                            highlightQuery={highlightQuery} renderText={renderUserText} />
+                        ) : null
                       }
                       if (isFileUIPart(part)) {
                         return (

@@ -8,7 +8,7 @@ import { useVoiceService } from "./use-voice-service";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@opencode-ai/sdk/v2/client";
 import type { UIMessage } from "ai";
-import { AppWindowMac, ArrowUp, Check, FileCog, FileText, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
+import { AppWindowMac, ArrowUp, Check, FileCog, FileSpreadsheet, FileText, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
 import { JuggleMotionRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { GoalIcon } from "@/components/icons/goal-icon";
 import fuzzysort from "fuzzysort";
@@ -22,6 +22,7 @@ import type { ComposerAttachment, ComposerImageGenerationOptions, ComposerVideoG
 import { composerMcpStatus } from "@/react-app/domains/connections/workspace-mcp-inventory";
 import { connectorReadiness } from "@/react-app/domains/connections/connector-readiness";
 import { t } from "@/i18n";
+import { useLocale } from "@/i18n/use-locale";
 import { isJuggleWorkExtensionEnabled, isJuggleWorkExtensionHidden, JUGGLEWORK_EXTENSION_STATE_CHANGED } from "@/react-app/domains/settings/extension-state";
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
@@ -49,8 +50,12 @@ import {
   type ComposerSlashCommandOption,
 } from "./slash-command";
 import { resolveComposerSubmitAction } from "../queued-draft-policy";
-import { PresentationDialog } from "../../presentation/presentation-dialog";
-import type { PresentationRequest } from "../../presentation/presentation-request";
+import { officePluginInDraft, officePluginKinds, officePluginTokenName, stripOfficePluginTokens, type OfficePluginKind } from "./office-plugin";
+
+function OfficePluginIcon({ kind, size }: { kind: OfficePluginKind; size: number }) {
+  const Icon = kind === "docx" ? FileText : kind === "xlsx" ? FileSpreadsheet : Presentation;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden className={kind === "docx" ? "text-blue-600 dark:text-blue-400" : kind === "xlsx" ? "text-green-600 dark:text-green-400" : "text-amber-600 dark:text-amber-400"} />;
+}
 import { ContextUsage } from "./context-usage";
 import { ImageGenerationControls } from "./image-generation-controls";
 import type { ComposerImageModelOption } from "./image-generation";
@@ -86,7 +91,7 @@ type MentionItem = {
  */
 type PlusMenuEntry =
   | { kind: "file"; id: "file"; label: string; description: string }
-  | { kind: "presentation"; id: "presentation"; label: string; description: string }
+  | { kind: "office-plugin"; id: OfficePluginKind; label: string; description: string }
   | { kind: "sketch"; id: "sketch"; label: string; description: string }
   | { kind: "image-generation"; id: "image-generation"; label: string; description: string }
   | { kind: "video-generation"; id: "video-generation"; label: string; description: string }
@@ -163,8 +168,7 @@ export type ComposerProps = {
   getVoiceRealtimeStatus: JuggleWorkServerClient["getVoiceRealtimeStatus"] | null;
   onOpenVoiceSettings?: () => void;
   onOpenSettings?: () => void;
-  currentFile?: string | null;
-  onCreatePresentation?: (request: PresentationRequest) => void | Promise<void>;
+  onSendOffice?: (kind: OfficePluginKind) => Promise<void>;
   /**
    * Turns on goal mode for the next message. The Goal plus-menu entry is shown
    * only when this is set (local workspaces).
@@ -440,6 +444,7 @@ function pluginSlashCommandName(file: CloudImportedPluginFile) {
 }
 
 export function ReactSessionComposer(props: ComposerProps) {
+  useLocale();
   const builtInExtensionsDisabled = useDesktopRestriction("allowBuiltInExtensions");
   const desktopPlugins = useDesktopPluginAvailability();
   let fileInput: HTMLInputElement | undefined;
@@ -463,7 +468,10 @@ export function ReactSessionComposer(props: ComposerProps) {
     ? motionSelection
     : null;
   const [sketchOpen, setSketchOpen] = useState(false);
-  const [presentationOpen, setPresentationOpen] = useState(false);
+  const pendingOffice = useRef<{ sessionId: string } | null>(null);
+  const officeConflict = motionModeConflict || props.restrictedHost || props.selectedAgent?.trim().toLowerCase() === "plan";
+  const draftOffice = officePluginInDraft(props.draft);
+  const activeOffice = props.onSendOffice && !officeConflict ? draftOffice : undefined;
   const [openingAttachment, setOpeningAttachment] = useState(false);
   const plusItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [cloudDocItems, setCloudDocItems] = useState<MentionItem[]>([]);
@@ -657,9 +665,24 @@ export function ReactSessionComposer(props: ComposerProps) {
     }
   }, [motionAvailable, motionModeConflict, props.sessionId]);
 
-  const canSend = props.draft.trim().length > 0 || props.attachments.length > 0;
+  useEffect(() => {
+    if (draftOffice && !activeOffice) props.onDraftChange(stripOfficePluginTokens(props.draft));
+  }, [activeOffice, draftOffice, props.draft, props.onDraftChange]);
+
+  const canSend = stripOfficePluginTokens(props.draft).trim().length > 0 || props.attachments.length > 0;
   const handleSubmit = useCallback(async () => {
     if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled) return;
+    if (activeOffice && props.onSendOffice) {
+      if (props.busy) { toast.info(t("composer.office_plugin_busy")); return; }
+      if (pendingOffice.current?.sessionId === props.sessionId) return;
+      const pending = { sessionId: props.sessionId };
+      pendingOffice.current = pending;
+      try {
+        await props.onSendOffice(activeOffice);
+      } catch { /* Keep the choice for retry; the session reports failures. */ }
+      finally { if (pendingOffice.current === pending) pendingOffice.current = null; }
+      return;
+    }
     if (activeMotionSelection && props.onSendMotionChat) {
       // The normal FIFO queue cannot preserve the Motion selection.
       if (props.busy) {
@@ -683,7 +706,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       return;
     }
     void props.onSend();
-  }, [activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendMotionChat, props.onQueue, props.submissionDisabled, props.submissionPreparing]);
+  }, [activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
@@ -735,7 +758,6 @@ export function ReactSessionComposer(props: ComposerProps) {
 
   const plusMenuAddEntries = useMemo<PlusMenuEntry[]>(() => [
     ...(!props.restrictedHost ? [{ kind: "file" as const, id: "file" as const, label: t("composer.plus_menu_file"), description: t("composer.plus_menu_file_description") }] : []),
-    ...(props.onCreatePresentation ? [{ kind: "presentation" as const, id: "presentation" as const, label: "Create presentation", description: "Build an editable PowerPoint from this session" }] : []),
     ...(!props.restrictedHost ? [{ kind: "sketch" as const, id: "sketch" as const, label: t("composer.plus_menu_draw"), description: t("composer.plus_menu_draw_description") }] : []),
     ...(props.imageGenerationModels.length > 0
       ? [{ kind: "image-generation" as const, id: "image-generation" as const, label: t("composer.image_generation"), description: t("composer.plus_menu_image_description") }]
@@ -755,8 +777,9 @@ export function ReactSessionComposer(props: ComposerProps) {
     ...(props.onOpenGoal && !props.restrictedHost
       ? [{ kind: "goal" as const, id: "goal" as const, label: t("composer.plus_menu_goal"), description: t("composer.plus_menu_goal_description") }]
       : []),
-  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGenerationModels.length, props.onCreatePresentation, props.onOpenGoal, props.videoGenerationModels.length]);
+  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
   const plusMenuPluginEntries: PlusMenuEntry[] = [
+    ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
     ...(motionAvailable ? [{
       kind: "motion-chat" as const,
       id: "motion-chat" as const,
@@ -1214,10 +1237,10 @@ export function ReactSessionComposer(props: ComposerProps) {
   const insertCapabilityTag = (
     kind: ComposerCapabilityKind,
     name: string,
-    prompt: string,
+    prompt: string | null,
     options?: { replaceSkillDraft?: boolean },
   ) => {
-    props.onRegisterCapability?.({ kind, name, prompt, ...(kind === "skill" && name === "workflow-creator" ? { displayName: "生成工作流" } : {}) });
+    if (prompt !== null) props.onRegisterCapability?.({ kind, name, prompt, ...(kind === "skill" && name === "workflow-creator" ? { displayName: "生成工作流" } : {}) });
     const token = composerCapabilityToken(kind, name);
     if (options?.replaceSkillDraft) {
       props.onDraftChange(`${token} `);
@@ -1304,10 +1327,14 @@ export function ReactSessionComposer(props: ComposerProps) {
       fileInput?.click();
       return;
     }
-    if (entry.kind === "presentation") {
-      if (props.busy) return;
+    if (entry.kind === "office-plugin") {
+      if (officeConflict || !props.onSendOffice) return;
       setPlusMenuOpen(false);
-      setPresentationOpen(true);
+      setMotionSelection(null);
+      const name = officePluginTokenName(entry.id);
+      if (!activeOffice) insertCapabilityTag("extension", name, null);
+      else if (activeOffice === entry.id) props.onDraftChange(stripOfficePluginTokens(props.draft));
+      else props.onDraftChange(props.draft.replace(composerCapabilityToken("extension", officePluginTokenName(activeOffice)), composerCapabilityToken("extension", name)));
       return;
     }
     if (entry.kind === "sketch") {
@@ -1345,6 +1372,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (entry.kind === "motion-chat") {
       if (!motionAvailable || motionModeConflict) return;
       setPlusMenuOpen(false);
+      if (draftOffice) props.onDraftChange(stripOfficePluginTokens(props.draft));
       setMotionSelection((current) => current?.sessionId === props.sessionId ? null : { sessionId: props.sessionId });
       return;
     }
@@ -1631,7 +1659,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                       : attachmentAction
                         ? !props.attachmentsEnabled
                         : entry.kind === "motion-chat" ? motionModeConflict
-                          : (entry.kind === "agent" || entry.kind === "presentation") && props.busy
+                           : entry.kind === "office-plugin" ? officeConflict : entry.kind === "agent" && props.busy
                   );
                   const selected = entry.kind === "agent"
                     ? entry.name === null ? !props.selectedAgent : props.selectedAgent === entry.name
@@ -1641,7 +1669,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                       ? Boolean(props.imageGeneration)
                        : entry.kind === "video-generation"
                          ? Boolean(props.videoGeneration)
-                         : entry.kind === "motion-chat" && Boolean(activeMotionSelection);
+                          : entry.kind === "office-plugin" ? activeOffice === entry.id : entry.kind === "motion-chat" && Boolean(activeMotionSelection);
                   const disabledTitle = attachmentAction && disabled
                     ? props.attachmentsDisabledReason ?? t("composer.attachments_unavailable")
                     : entry.kind === "mcp" && disabled
@@ -1654,8 +1682,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                         plusItemRefs.current[index] = element;
                       }}
                       type="button"
-                       role={entry.kind === "motion-chat" ? "menuitemcheckbox" : "menuitem"}
-                       aria-checked={entry.kind === "motion-chat" ? selected : undefined}
+                        role={entry.kind === "motion-chat" || entry.kind === "office-plugin" ? "menuitemcheckbox" : "menuitem"}
+                        aria-checked={entry.kind === "motion-chat" || entry.kind === "office-plugin" ? selected : undefined}
                       disabled={disabled}
                       title={disabledTitle ?? entry.description}
                       className={`flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-[13px] px-1.5 py-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gray-7 ${selected || plusMenuIndex === index ? "bg-gray-3 text-gray-12" : "text-gray-11 hover:bg-gray-2/80"} ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
@@ -1664,7 +1692,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                     >
                       <span className="flex size-5 shrink-0 items-center justify-center text-gray-10">
                         {entry.kind === "file" ? <Paperclip size={18} strokeWidth={1.8} /> : null}
-                        {entry.kind === "presentation" ? <Presentation size={18} strokeWidth={1.8} /> : null}
+                         {entry.kind === "office-plugin" ? <OfficePluginIcon kind={entry.id} size={18} /> : null}
                         {entry.kind === "sketch" ? <PenLine size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "image-generation" ? <ImagePlus size={18} strokeWidth={1.8} /> : null}
                          {entry.kind === "video-generation" ? <SquarePlay size={18} strokeWidth={1.8} /> : null}
@@ -1876,7 +1904,7 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>
           ) : null}
 
-          {activeMotionSelection ? (
+           {activeMotionSelection ? (
             <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
               <div className="flex h-8 items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11">
                 <JuggleMotionRailIcon active={false} className="size-[15px]" />
@@ -2293,15 +2321,6 @@ export function ReactSessionComposer(props: ComposerProps) {
           </div>
         </div>
 
-        {props.onCreatePresentation ? (
-          <PresentationDialog
-            open={presentationOpen}
-            currentFile={props.currentFile ?? null}
-            busy={props.busy || props.submissionPreparing}
-            onOpenChange={setPresentationOpen}
-            onSubmit={props.onCreatePresentation}
-          />
-        ) : null}
         {sketchOpen ? (
           <Suspense fallback={null}>
             <SketchDialog

@@ -1,5 +1,6 @@
 import { isToolUIPart, type UIMessage } from "ai";
 import { officeSelectionDisplay } from "./office-selection-display";
+import { officePluginDisplayPart } from "./office-plugin-display";
 import { promptSuggestionsStore } from "../surface/prompt-suggestions-store";
 import type { FilePart, Part, PermissionRequest, PermissionV2Request, QuestionRequest, Session, SessionStatus, Todo } from "@opencode-ai/sdk/v2/client";
 
@@ -966,7 +967,7 @@ function toFileUIParts(part: FilePart): UIMessage["parts"] {
 
 function toUIPart(part: Part): UIMessage["parts"][number] | null {
   if (part.type === "text") {
-    if (part.synthetic || part.ignored) return null;
+    if (part.synthetic || part.ignored) return officePluginDisplayPart(part);
     const officeSelection = officeSelectionDisplay(part.metadata);
     return {
       type: "text",
@@ -1063,6 +1064,7 @@ function inferStubRole(
   messages: UIMessage[],
   part?: UIMessage["parts"][number],
 ): UIMessage["role"] {
+  if (part?.type === "text" && (part.providerMetadata?.opencode?.officePlugin || part.providerMetadata?.opencode?.motionPlugin)) return "user";
   // Reasoning, tool calls, and step boundaries can only belong to assistant
   // output. Multi-step tool runs legitimately create consecutive assistant
   // messages, so the generic user/assistant alternation heuristic is wrong

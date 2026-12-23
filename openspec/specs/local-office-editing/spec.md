@@ -7,7 +7,7 @@ Define the local Office editing runtime, native document lifecycle, content tool
 ## Requirements
 
 ### Requirement: Agent 多格式编辑上下文
-系统 SHALL 按真实调用聊天提供当前 Office 文档的路径、类型、状态与模型身份。没有显式引用且没有待重新选择指令的普通请求 SHALL 保留当前文档查询语义；选区轮次由 Server 在接收时确定，相关工具与保存 MUST 解析本轮固定文档，漏传引用 MUST 拒绝而非回退当前活动 tab。DOCX 使用 doc 内容工具，CSV、XLSX 使用 sheet 内容工具，PPTX 使用 slide 内容工具；未就绪或查询失败 MUST 明确报告，不得沿用历史身份。系统 SHALL NOT 提供 Agent 新建文档动作。
+系统 SHALL 按真实调用聊天提供当前 Office 文档的路径、类型、状态与模型身份。没有显式引用且没有待重新选择指令的普通请求 SHALL 保留当前文档查询语义；选区轮次由 Server 在接收时确定，相关工具与保存 MUST 解析本轮固定文档，漏传引用 MUST 拒绝而非回退当前活动 tab。DOCX 使用 doc 内容工具，CSV、XLSX 使用 sheet 内容工具，PPTX 使用 slide 内容工具；未就绪或查询失败 MUST 明确报告，不得沿用历史身份。原生编辑通道 SHALL NOT 提供 Agent 新建文档动作。
 
 #### Scenario: 本轮聊天身份与插件初始化不同
 - **WHEN** 系统提示转换接收到本轮 sessionID，插件初始化包含其他聊天身份
@@ -116,6 +116,25 @@ Define the local Office editing runtime, native document lifecycle, content tool
 #### Scenario: 无标签当前文档编辑
 - **WHEN** 用户直接要求修改当前打开文档，且没有因清理选区而待重新绑定的指令
 - **THEN** 沿用原有按聊天查询当前模型及实时选区的行为，不复用历史标签作为本轮选区
+
+### Requirement: 会话插件专用 Office 文件创建
+本地受支持的会话 SHALL 在输入框「＋ → 插件」提供 Documents、Spreadsheets、Presentations，菜单名称跟随界面语言。选择插件只添加与 JuggleWork Browser 一致的可移除内联标签，不发送消息或创建文件。发送带标签的显式创建请求 SHALL 使用所选格式的专用工具，将新的可编辑 `.docx`、`.xlsx` 或 `.pptx` 交付到对应会话轮次；不含图表的 PPTX SHALL 复用宿主打包的生成器。创建不得覆盖原件；已有文件的编辑与保存仍走原生编辑通道及其选区绑定。
+
+#### Scenario: 专用创建能力不可用
+- **WHEN** 指定格式的专用创建能力缺失、被拒绝或失败
+- **THEN** 报告实际状态，不用脚本、通用产物生成、手动登记或其他格式的工具替代，也不把未确认的写入报告为成功
+
+#### Scenario: 插件随本轮提交
+- **WHEN** 用户选择某个 Office 插件后发送一条新建请求
+- **THEN** 只允许该格式的专用创建工具；不修改其他会话或后续普通轮次的工具权限
+
+#### Scenario: 从消息气泡识别 Office 插件
+- **WHEN** 用户发送带 Office 插件标签的消息，或重新打开含该消息的会话
+- **THEN** 插件标签和正文在同一个用户消息气泡内流式排列，标签在正文左侧，空间不足时自然换行；不单独创建气泡，不显示内部生成指令
+
+#### Scenario: 创建带原生图表的 Word 和 PowerPoint 文件
+- **WHEN** 通过 Documents 或 Presentations 创建含柱状图、条形图、折线图、面积图、饼图或环形图的新文件
+- **THEN** 文件 SHALL 包含原生图表及其内嵌数据工作簿，不依赖外部数据链接；不支持的图表类型或无效数据 MUST 拒绝，不得替换为图片或绘图形状
 
 ### Requirement: 本地引擎及格式能力
 Server SHALL 管理唯一的本地 Office 引擎，按实际平台和配套版本读取本地资源，不自动下载。系统 MUST 分别验收 Word、Excel、PPT 与各平台，资源缺失时保留通用文件操作。

@@ -44,6 +44,7 @@ import { parseCloudDocToken, type CloudDocReference } from "@/app/lib/cloud-doc-
 import { openCloudDocTab } from "@/app/lib/cloud-doc-tabs";
 import { toast } from "@/components/ui/sonner";
 import { t } from "@/i18n";
+import { officePluginFromTokenName } from "./office-plugin";
 import type { InitialConfigType } from "@lexical/react/LexicalComposer.js";
 import { decodeComposerMentionValue, encodeComposerMentionValue, type ComposerMentionKind } from "./mention-encoding";
 import {
@@ -336,7 +337,9 @@ class ComposerSkillNode extends TextNode {
   override createDOM(_config: EditorConfig) {
     const dom = document.createElement("span");
     dom.className = composerCapabilityTagClassName(this.__capabilityKind);
-    dom.textContent = this.__label?.displayName || this.__skillName;
+    const office = this.__capabilityKind === "extension" ? officePluginFromTokenName(this.__skillName) : undefined;
+    const displayName = office ? t(`composer.office_${office}`) : this.__label?.displayName || this.__skillName;
+    dom.textContent = displayName;
     const icon = this.__label?.icon;
     if (icon && /^(https:\/\/|data:image\/)/i.test(icon)) {
       const image = document.createElement("img");
@@ -349,7 +352,7 @@ class ComposerSkillNode extends TextNode {
     }
     dom.contentEditable = "false";
     dom.setAttribute("spellcheck", "false");
-    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${this.__skillName}`;
+    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${office ? displayName : this.__skillName}`;
     return dom;
   }
 

@@ -709,11 +709,19 @@ export function createOfficePanel({
       if (reopenTarget && result.document?.state !== "closed")
         throw new Error("未确认原文档会话已关闭，已停止重新打开");
     } catch (error) {
-      // A running agent may still use the model. Keep its view and tab intact,
-      // but surface the server's actionable 409 instead of a generic IPC error.
-      if (error?.status === 409 && error?.serverCode === "office_run_active")
-        throw new Error("请等待文档相关任务结束及交付完成后重试");
-      throw error;
+      if (reopenTarget || error?.status !== 409 || error?.serverCode !== "office_run_active") throw error;
+      // This is a refused close, not an IPC failure. Keep the model, native view and tab.
+      verify();
+      const options = {
+        type: /** @type {const} */ ("info"),
+        title: "暂不能关闭文档",
+        message: "文档相关任务仍在运行或交付，文档保持打开。",
+        detail: "请在任务和交付完成后再次关闭。",
+        buttons: ["知道了"],
+        noLink: true,
+      };
+      if (sourceWindow && !sourceWindow.isDestroyed()) await dialog.showMessageBox(sourceWindow, options);
+      return false;
     }
     destroy(documentId);
     // TIPS: 模型已关闭是不可回退的事实，草稿桥退出不能阻止宿主同步移除该标签。
