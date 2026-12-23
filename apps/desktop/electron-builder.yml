@@ -21,6 +21,8 @@ files:
   - "!node_modules/.pnpm/@jugglework+types*/node_modules/@jugglework/types/src/**"
   - package.json
 extraResources:
+  - from: electron/web-clone-collector.mjs
+    to: host-tools/web-clone-collector.mjs
   - from: resources/mediaTools
     to: mediaTools
   - from: ../app/dist
@@ -30,6 +32,7 @@ extraResources:
     filter:
       - "**/*"
       - "!public-skills/jugglegame-authoring{,/**}"
+      - "!public-skills/web-clone{,/**}"
   - from: server/dist/opencode-plugins
     to: opencode-plugins
     filter:

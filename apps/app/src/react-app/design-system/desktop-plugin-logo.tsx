@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { AppWindow, Mic, MonitorCog } from "lucide-react";
+import { AppWindow, Globe, Mic, MonitorCog } from "lucide-react";
 import { CodeReviewRailIcon, JuggleGameRailIcon, JuggleMotionRailIcon } from "./navigation-rail-icons";
 
 const toonFactoryLogo = new URL("../../../../../modules/toonflowV2/apps/web/src/assets/toon.png", import.meta.url).href;
@@ -11,6 +11,7 @@ export function desktopPluginLogo(id: string, className: string, active = false)
     : id === "jugglegame" ? <JuggleGameRailIcon active={active} />
     : id === "jugglemotion" ? <JuggleMotionRailIcon active={active} />
     : id === "jugglework-browser" ? <AppWindow strokeWidth={1.8} />
+    : id === "web-clone" ? <Globe />
     : id === "computer-use" ? <MonitorCog strokeWidth={1.8} />
     : id === "jugglework-voice" ? <Mic strokeWidth={1.8} />
     : null;

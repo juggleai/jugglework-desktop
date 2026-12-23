@@ -36,6 +36,7 @@ export type EmbeddedServerOptions = CliArgs & {
   /** In-process host only: verified bundled paths, or null to forbid the development fallback. */
   referenceMediaTools?: ReferenceMediaTools | null;
   videoWorkshopAvailable?: () => Promise<boolean>;
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   /** Historical local-host token hashes used for a bounded upgrade migration. */
   trustedLegacyHostTokenHashes?: string[];
   /** When true, spawn a managed OpenCode child process. */
@@ -189,6 +190,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
     logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot,
     referenceMediaTools: options.referenceMediaTools,
     videoWorkshopAvailable: options.videoWorkshopAvailable,
+    renderWebClone: options.renderWebClone,
   }));
   config.port = server.port;
   const serverUrl = `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`;

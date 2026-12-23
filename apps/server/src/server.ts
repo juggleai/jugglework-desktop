@@ -1017,6 +1017,7 @@ export async function startServer(config: ServerConfig, options: {
   referenceMediaTools?: ReferenceMediaTools | null;
   /** Desktop supplies an authoritative local installation check; direct server callers retain existing behavior. */
   videoWorkshopAvailable?: () => Promise<boolean>;
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   interactionResolutions?: InteractionResolutionCoordinator;
   logger?: ServerLogger;
   reviewService?: ReviewReadService;
@@ -1787,6 +1788,7 @@ export async function startServer(config: ServerConfig, options: {
     referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
     motionReferenceJobs,
     requireVideoWorkshop,
+    options.renderWebClone,
   );
   if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
 
@@ -3521,6 +3523,7 @@ function createRoutes(
   motionExportFfmpeg: string | null | undefined,
   motionReferenceJobs: ReferenceJobs | undefined,
   requireVideoWorkshop: () => Promise<void>,
+  renderWebClone: ((url: string, signal: AbortSignal) => Promise<unknown>) | undefined,
 ): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
@@ -4701,6 +4704,7 @@ function createRoutes(
   registerFileDeliveryRoutes({
     routes, config, service: fileDeliveries, jsonResponse, readJsonBody, ensureWritable,
     requireClientScope, resolveWorkspace,
+    renderWebClone,
     async isIdle(workspace, sessionId) {
       if (sessionMutations.getActive(workspace.id, sessionId)) return false;
       return await readSessionActivity(config, workspace, sessionId) === "idle";

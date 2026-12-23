@@ -9,7 +9,7 @@ import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWork
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const ids = new Set(["code-review", "toon-factory", "jugglegame", videoWorkshopPluginId]);
+const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId]);
 
 async function main() {
   const { values: args } = parseArgs({ options: Object.fromEntries(

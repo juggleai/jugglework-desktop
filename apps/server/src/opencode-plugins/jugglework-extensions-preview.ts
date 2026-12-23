@@ -1375,10 +1375,11 @@ async function createJuggleWorkSessions(rawArgs: unknown, context: OpenCodeConte
   };
 }
 
-async function postJson(path: string, body: ExtensionActionPayload | Record<string, unknown>): Promise<unknown> {
+async function postJson(path: string, body: ExtensionActionPayload | Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const { url, token } = requireJuggleWorkServer();
   const response = await fetch(url + path, {
     method: "POST",
+    signal,
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -1422,6 +1423,11 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
     const workspace = await resolveContextWorkspace(caller.workspaceId ?? caller.workspaceID, caller);
     const base = `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(caller.sessionID)}/file-deliveries/generations`;
     return {
+      renderWebClone: async (url, signal) => {
+        const response = await postJson(`${base}/web-clone-render`, { messageId: caller.messageID, url }, signal);
+        if (!isRecord(response) || !isRecord(response.evidence) || response.evidence.kind !== "public-rendered-layout") throw new Error("无效的渲染采集结果");
+        return response.evidence;
+      },
       prepare: async (outputs) => {
         const response = await postJson(`${base}/prepare`, { messageId: caller.messageID, outputs });
         if (!isRecord(response) || typeof response.generationId !== "string" || typeof response.outputDirectory !== "string") throw new Error("Invalid generation allocation");

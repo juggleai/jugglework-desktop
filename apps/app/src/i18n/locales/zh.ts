@@ -1332,6 +1332,8 @@ export default {
   "navigation.pin_item": "置顶",
   "navigation.reviews": "代码审查",
   "navigation.jugglegame": "游戏工坊",
+  "web_clone.title": "网站复刻",
+  "web_clone.description": "根据公开页面网址或截图，生成可编辑的本地 HTML 预览",
   "navigation.jugglemotion": "视频工坊",
   "jugglemotion.editor": "视频工坊编辑器",
   "jugglemotion.unavailable": "视频工坊不可用，请在插件页检查安装状态。",

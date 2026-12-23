@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { FileDeliveryService } from "./delivery.js";
@@ -168,6 +168,71 @@ test("内置演示文稿别名不依赖 PATH 中的 node，并且只能执行宿
     else process.env.JUGGLEWORK_NODE_RUNTIME = previous.runtime;
     if (previous.generator === undefined) delete process.env.JUGGLEWORK_PRESENTATION_GENERATOR;
     else process.env.JUGGLEWORK_PRESENTATION_GENERATOR = previous.generator;
+  }
+});
+
+test("公开页面别名严格限制参数，采集器拒绝非公网地址且不登记产物", async () => {
+  const { root, service, host } = await harness();
+  const previousSkill = process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR;
+  const { JUGGLEWORK_NODE_RUNTIME: runtime, JUGGLEWORK_WEB_CLONE_COLLECTOR: collector } = process.env;
+  const ask = async () => {};
+  const input = { program: "jugglework:web-clone-collect", args: ["--url", "https://127.0.0.1/"], outputs: ["website-evidence.json"] };
+  try {
+    process.env.JUGGLEWORK_NODE_RUNTIME = process.execPath;
+    process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR = join(import.meta.dir, "../../../desktop/electron/web-clone-collector.mjs");
+    await expect(generateArtifactFiles({ ...input, outputs: ["wrong.json"] }, { ask }, host)).rejects.toThrow("参数无效");
+    await expect(generateArtifactFiles({ ...input, args: ["--url", "https://example.com/?token=sample"] }, { ask }, host)).rejects.toThrow("参数无效");
+    process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR = root;
+    await expect(generateArtifactFiles(input, { ask }, host)).rejects.toThrow("插件未安装");
+    await writeFile(join(root, ".jugglework-managed-skill.json"), JSON.stringify({ owner: "jugglework-desktop:plugin:web-clone" }));
+    await writeFile(join(root, "SKILL.md"), "fixture");
+    await expect(generateArtifactFiles(input, { ask }, host)).resolves.toMatchObject({ ok: false, exitCode: 1 });
+    expect((await service.list("ws_1", "ses_1")).files).toEqual([]);
+  } finally {
+    if (previousSkill === undefined) delete process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR;
+    else process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR = previousSkill;
+    if (runtime === undefined) delete process.env.JUGGLEWORK_NODE_RUNTIME;
+    else process.env.JUGGLEWORK_NODE_RUNTIME = runtime;
+    if (collector === undefined) delete process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR;
+    else process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR = collector;
+  }
+});
+
+test("仅 SPA 空壳退出码进入宿主渲染并登记结构化证据", async () => {
+  const { host } = await harness();
+  const fixture = await mkdtemp(join(tmpdir(), "jugglework-web-clone-fixture-"));
+  roots.push(fixture);
+  const directory = join(fixture, "electron");
+  const script = join(directory, "web-clone-collector.mjs");
+  await mkdir(directory);
+  const previousSkill = process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR;
+  const previous = { runtime: process.env.JUGGLEWORK_NODE_RUNTIME, collector: process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR };
+  const input = { program: "jugglework:web-clone-collect", args: ["--url", "https://example.com/home"], outputs: ["website-evidence.json"] };
+  let calls = 0;
+  const renderWebClone = async (url: string) => {
+    calls++;
+    expect(url).toBe(input.args[1]);
+    return { kind: "public-rendered-layout", title: "Synthetic fixture" };
+  };
+  try {
+    process.env.JUGGLEWORK_NODE_RUNTIME = process.execPath;
+    process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR = script;
+    process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR = directory;
+    await writeFile(join(directory, ".jugglework-managed-skill.json"), JSON.stringify({ owner: "jugglework-desktop:plugin:web-clone" }));
+    await writeFile(join(directory, "SKILL.md"), "fixture");
+    await writeFile(script, "process.exitCode = 1;");
+    await expect(generateArtifactFiles(input, { ask: async () => {} }, { ...host, renderWebClone })).resolves.toMatchObject({ ok: false, exitCode: 1 });
+    expect(calls).toBe(0);
+    await writeFile(script, "process.exitCode = 42;");
+    await expect(generateArtifactFiles(input, { ask: async () => {} }, { ...host, renderWebClone })).resolves.toMatchObject({ ok: true, exitCode: 0, output: "已完成隔离浏览器渲染采集" });
+    expect(calls).toBe(1);
+  } finally {
+    if (previousSkill === undefined) delete process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR;
+    else process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR = previousSkill;
+    if (previous.runtime === undefined) delete process.env.JUGGLEWORK_NODE_RUNTIME;
+    else process.env.JUGGLEWORK_NODE_RUNTIME = previous.runtime;
+    if (previous.collector === undefined) delete process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR;
+    else process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR = previous.collector;
   }
 });
 

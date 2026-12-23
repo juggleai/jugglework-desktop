@@ -1329,6 +1329,8 @@ export default {
   "navigation.pin_item": "Pin",
   "navigation.reviews": "Code Review",
   "navigation.jugglegame": "Game Workshop",
+  "web_clone.title": "Website Clone",
+  "web_clone.description": "Create an editable local HTML preview from a public webpage URL or screenshot",
   "navigation.jugglemotion": "Video Workshop",
   "jugglemotion.editor": "Video Workshop Editor",
   "jugglemotion.unavailable": "Video Workshop is unavailable. Check your installation in Plugins.",

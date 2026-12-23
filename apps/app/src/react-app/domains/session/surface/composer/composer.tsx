@@ -746,6 +746,7 @@ export function ReactSessionComposer(props: ComposerProps) {
 
   const composerExtensions = JUGGLEWORK_EXTENSION_CATALOG.filter((entry) => {
     if (props.restrictedHost || builtInExtensionsDisabled) return false;
+    if (entry.id === "web-clone") return !props.isRemoteWorkspace && !props.isSandboxWorkspace && desktopPlugins.allows("web-clone");
     if (desktopPlugins.development && entry.id === "jugglegame") {
       return !props.isRemoteWorkspace && !props.isSandboxWorkspace && desktopPlugins.allows("jugglegame");
     }
@@ -1240,7 +1241,11 @@ export function ReactSessionComposer(props: ComposerProps) {
     prompt: string | null,
     options?: { replaceSkillDraft?: boolean },
   ) => {
-    if (prompt !== null) props.onRegisterCapability?.({ kind, name, prompt, ...(kind === "skill" && name === "workflow-creator" ? { displayName: "生成工作流" } : {}) });
+    if (prompt !== null) {
+      const displayName = kind === "skill" && name === "web-clone" ? t("web_clone.title")
+        : kind === "skill" && name === "workflow-creator" ? "生成工作流" : undefined;
+      props.onRegisterCapability?.({ kind, name, prompt, ...(displayName ? { displayName } : {}) });
+    }
     const token = composerCapabilityToken(kind, name);
     if (options?.replaceSkillDraft) {
       props.onDraftChange(`${token} `);
@@ -1295,6 +1300,11 @@ export function ReactSessionComposer(props: ComposerProps) {
   };
 
   const applyExtensionSelection = (entry: McpDirectoryInfo) => {
+    if (entry.id === "web-clone") {
+      // The visible plugin hands off to a local skill, never Cloud MCP.
+      applySkillSelection("web-clone");
+      return;
+    }
     // TIPS: 目录里的 composerPrompt（如 "Use Computer Use to "）是给草稿起手用的半截文案，
     // 不能直接当指令发送，这里统一改用能力指令模板。
     insertCapabilityTag("extension", entry.name, buildCapabilityInstruction("extension", entry.name));

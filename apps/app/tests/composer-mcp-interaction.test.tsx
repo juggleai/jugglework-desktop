@@ -15,7 +15,7 @@ mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({ .
 mock.module("../src/react-app/domains/settings/extension-state", () => ({
   ...extensionState,
   isJuggleWorkExtensionEnabled: () => false,
-  isJuggleWorkExtensionHidden: () => true,
+  isJuggleWorkExtensionHidden: (entry: { id?: string }) => entry.id !== "web-clone",
   JUGGLEWORK_EXTENSION_STATE_CHANGED: "test:extensions",
 }));
 mock.module("../src/components/model-select", () => ({ ModelSelect: () => null }));
@@ -298,6 +298,64 @@ test("the open composer plugin menu follows Game Workshop installation and remov
     Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
   }
 });
+test("Website Clone contributes a local skill draft without sending", async () => {
+  const previousLocale = getLocaleSnapshot();
+  const onSend = mock();
+  const bridge = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ id: "web-clone", name: "Website Clone", version: "1.0.0", installedVersion: "1.0.0" }] }),
+  } });
+  try {
+    setLocale("zh");
+    await render({ onSend });
+    // react-test-renderer does not mount a Lexical editor ref; the composer uses its draft fallback.
+    await act(async () => row("网站复刻").props.onClick());
+    expect(props.onDraftChange).toHaveBeenCalledWith("[skill web-clone] ");
+    expect(props.onRegisterCapability).toHaveBeenCalledWith({
+      kind: "skill", name: "web-clone", displayName: "网站复刻", prompt: "Load [skill web-clone] and follow its instructions.",
+    });
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    setLocale(previousLocale);
+    if (bridge) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", bridge);
+    else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
+  }
+});
+
+test("Website Clone follows install and uninstall and stays hidden in unsupported contexts", async () => {
+  const bridge = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
+  let installedVersion: string | null = null;
+  let refresh: (() => Promise<void>) | undefined;
+  let probe: TestRenderer.ReactTestRenderer | undefined;
+  function Probe() {
+    refresh = useDesktopPluginCatalog(window.__JUGGLEWORK_ELECTRON__).refresh;
+    return null;
+  }
+  try {
+    Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: {
+      desktopPluginCatalog: async () => ({ configured: true, entries: [{ id: "web-clone", name: "Website Clone", version: "1.0.0", installedVersion }] }),
+    } });
+    await render();
+    await act(async () => { probe = TestRenderer.create(<Probe />); });
+    expect(row(t("web_clone.title"))).toBeUndefined();
+    installedVersion = "1.0.0";
+    await act(async () => refresh!());
+    expect(row(t("web_clone.title"))).toBeDefined();
+    for (const flags of [{ isRemoteWorkspace: true }, { isSandboxWorkspace: true }, { restrictedHost: true }]) {
+      await act(async () => renderer.update(<ReactSessionComposer {...props} {...flags} />));
+      expect(row(t("web_clone.title"))).toBeUndefined();
+    }
+    await act(async () => renderer.update(<ReactSessionComposer {...props} />));
+    installedVersion = null;
+    await act(async () => refresh!());
+    expect(row(t("web_clone.title"))).toBeUndefined();
+  } finally {
+    await act(async () => probe?.unmount());
+    if (bridge) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", bridge);
+    else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
+  }
+});
+
 async function key(key: string) {
   await act(async () => {
     renderer.root.findAllByType("div").find((node) => node.props.onKeyDownCapture)!.props.onKeyDownCapture({

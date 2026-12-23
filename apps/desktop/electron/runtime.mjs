@@ -665,7 +665,7 @@ export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.r
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -1172,9 +1172,14 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
       : path.resolve(__runtimeDir, "..", "resources", "skills", "public-skills", "presentation-generator", "generate-presentation.mjs");
+    const trustedWebCloneCollector = app.isPackaged
+      ? path.join(process.resourcesPath, "host-tools", "web-clone-collector.mjs")
+      : path.join(__runtimeDir, "web-clone-collector.mjs");
     const serverEnv = await buildChildEnv({
       ...gameRuntimeEnv(),
       JUGGLEWORK_PRESENTATION_GENERATOR: trustedPresentationGenerator,
+      JUGGLEWORK_WEB_CLONE_COLLECTOR: trustedWebCloneCollector,
+      JUGGLEWORK_WEB_CLONE_SKILL_DIR: webCloneSkillDirectory?.() ?? "",
     });
     Object.assign(process.env, serverEnv);
 
@@ -1218,6 +1223,8 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
       referenceMediaTools,
       videoWorkshopAvailable,
+      renderWebClone: options.remoteAccessEnabled || !renderWebClone ? undefined : async (url, signal) =>
+        renderWebClone(url, await import(pathToFileURL(trustedWebCloneCollector).href), signal),
       host,
       port: portSelection.port,
       corsOrigins: ["*"],

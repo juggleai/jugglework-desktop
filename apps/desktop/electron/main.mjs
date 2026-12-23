@@ -24,6 +24,7 @@ import { createNativeActionsApi } from "./native-actions-api.mjs";
 import { createOllamaInstaller } from "./ollama-installer.mjs";
 import "./socket-tos-compat.mjs";
 import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
+import { renderPublicSpa } from "./web-clone-render.mjs";
 import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
 import { createGameInitializer } from "./gameInitialize.mjs";
 import { createStarterPicker } from "./gameStarter.mjs";
@@ -72,6 +73,7 @@ import {
   installBundledUiControlMcp,
 } from "./ui-control-mcp.mjs";
 import { installBundledSkillCollection } from "./bundled-jugglechat-skills.mjs";
+import { createWebCloneInstallation, prepareWebCloneInstallation, readInstalledWebClone, WEB_CLONE_ID } from "./web-clone-install.mjs";
 import { createJuggleChatSkillBridge } from "./jugglechat-skill-bridge.mjs";
 import { startRouterServer, stopRouterServer } from "./router-server.mjs";
 import { createApplicationMenu } from "./app-menu.mjs";
@@ -1144,10 +1146,11 @@ async function installBundledSkills() {
   }
   const results = [];
   for (const destination of destinations) {
+    await createWebCloneInstallation(destination).removeLegacy();
     for (const collection of ["jugglechat-skills", "public-skills"]) {
       const result = await installBundledSkillCollection(bundledSkillsPath(collection), destination, {
         ownershipMode: collection === "public-skills" ? "managed" : "force",
-        exclude: ["jugglegame-authoring"],
+        exclude: ["jugglegame-authoring", WEB_CLONE_ID],
       });
       results.push({ collection, destination, ...result });
       if (!result.skipped) {
@@ -1158,7 +1161,25 @@ async function installBundledSkills() {
       }
     }
   }
+  await syncWebCloneSkill();
   return results;
+}
+
+function webCloneSkillsDirectory() {
+  const root = isDevMode ? path.join(app.getPath("userData"), "jugglework-dev-data", "config", "opencode") : globalOpencodeRoot();
+  return path.join(root, "skills");
+}
+
+function webCloneInstallation() {
+  return createWebCloneInstallation(webCloneSkillsDirectory());
+}
+
+async function syncWebCloneSkill() {
+  let skill;
+  try { skill = await readInstalledWebClone(installedPluginOptions()); }
+  catch (error) { await webCloneInstallation().uninstall(); throw error; }
+  if (skill) await webCloneInstallation().install(skill);
+  else await webCloneInstallation().uninstall();
 }
 
 const cloudDocAttachments = createCloudDocAttachments({
@@ -1630,12 +1651,30 @@ function validateSkillName(raw) {
   return trimmed;
 }
 
+let webCloneRenderBusy = false;
 const runtimeManager = createRuntimeManager({
   app,
   desktopRoot: path.resolve(__dirname, ".."),
   listLocalWorkspacePaths: () => workspaceStore.listLocalWorkspacePaths(),
   syncGameWorkspaces: entries => workspaceActivityWatcher.mutate(() => workspaceStore.syncGameWorkspaces(entries)),
   videoWorkshopAvailable: async () => (await getVideoWorkshopStatus()).verifiedInstalled,
+  webCloneSkillDirectory: () => path.join(webCloneSkillsDirectory(), WEB_CLONE_ID),
+  renderWebClone: async (raw, collector, signal) => {
+    if (pluginMutation || !await readInstalledWebClone(installedPluginOptions()) || !await webCloneInstallation().isInstalled()) throw new Error("网站复刻插件未安装");
+    if (!mainWindow || mainWindow.isDestroyed() || webCloneRenderBusy) throw new Error("网站复刻渲染暂不可用");
+    webCloneRenderBusy = true;
+    try {
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+      return await renderPublicSpa({ raw, collector, signal: bounded, electron: { session, BrowserWindow }, confirm: async (url) => {
+        if (!mainWindow || mainWindow.isDestroyed() || bounded.aborted) return false;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: "question", message: "在隔离浏览器中采集公开页面？", detail: url,
+          buttons: ["取消", "渲染并采集"], defaultId: 0, cancelId: 0, signal: bounded,
+        });
+        return response === 1;
+      } });
+    } finally { webCloneRenderBusy = false; }
+  },
   // Lets the engine read its provider catalog from the connected private
   // cloud instead of the public mirror.
   readDenBaseUrl: () => workspaceStore.readDesktopBootstrapConfigSync()?.baseUrl ?? null,
@@ -4113,6 +4152,7 @@ const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath(
   prepareInstallation: (directory, input) => {
     switch (input.expected.id) {
       case "jugglegame": return prepareJuggleGameInstallation(directory, input);
+      case WEB_CLONE_ID: return prepareWebCloneInstallation(directory, input);
       case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
       case "toon-factory": return prepareToonFactoryInstallation(directory, input);
       case codeReviewPluginId: return prepareFullCodeReviewInstallation(directory, input);
@@ -4230,12 +4270,19 @@ ipcMain.handle("jugglework:ollama:install", event =>
 ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) => {
   const authorize = () => authorizeDesktopPlugins(event, true);
   await authorize();
-  await mutateDownloadedPlugin(id, () => getDesktopPluginCatalog().install(id, version, authorize));
+  await mutateDownloadedPlugin(id, async () => {
+    if (id === WEB_CLONE_ID) await webCloneInstallation().assertInstallable();
+    await getDesktopPluginCatalog().install(id, version, authorize);
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill();
+  });
 });
 ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
   const authorize = () => authorizeDesktopPlugins(event, true);
   await authorize();
-  await mutateDownloadedPlugin(id, () => getDesktopPluginCatalog().uninstall(id, authorize));
+  await mutateDownloadedPlugin(id, async () => {
+    await getDesktopPluginCatalog().uninstall(id, authorize);
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill();
+  });
 });
 ipcMain.handle("jugglework:shell:openExternal", async (_event, url) => {
   if (typeof url !== "string" || url.trim().length === 0) {

@@ -152,6 +152,18 @@ export function isTrustedBuiltInExtension(manifest: JuggleWorkExtensionManifest 
 export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifest[] = [
   {
     schemaVersion: 1,
+    id: "web-clone",
+    name: "Website Clone",
+    icon: { src: "/ext-web-clone.svg" },
+    description: "Recreate a public website as a local, editable HTML preview from a URL or screenshot.",
+    source: { format: "jugglework-builtin", origin: "builtin", trusted: true },
+    resources: [{ type: "skill", id: "web-clone", label: "web-clone", required: true }],
+    contributions: [{ type: "composer-prompt", ref: "jugglework.web-clone", location: "composer" }],
+    defaultEnabled: false,
+    platform: ["darwin", "linux", "windows"],
+  },
+  {
+    schemaVersion: 1,
     id: "jugglegame",
     name: "JuggleGame",
     description: "Find templates by gameplay, build local HTML5 games from a template or from scratch, play and export them.",

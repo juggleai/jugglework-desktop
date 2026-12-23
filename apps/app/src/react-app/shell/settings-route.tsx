@@ -2492,7 +2492,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   }, [connectionsStore]);
   const extensionItems = useMemo(
     () => buildExtensionItems({
-      quickConnect: connectionsStore.quickConnect,
+      quickConnect: connectionsStore.quickConnect.filter((entry) => entry.id !== "web-clone"),
       mcpServers: connectionsSnapshot.mcpServers,
       installedSkills: extensionsStore.skills(),
       importedCloudPlugins: extensionsSnapshot.importedCloudPlugins,

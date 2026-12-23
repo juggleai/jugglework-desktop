@@ -3,8 +3,70 @@ import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { generateKeyPairSync } from "node:crypto";
+import { zipSync } from "fflate";
 
 import { installBundledJuggleChatSkills, installBundledSkillCollection } from "./bundled-jugglechat-skills.mjs";
+import { createWebCloneInstallation, prepareWebCloneInstallation, readInstalledWebClone } from "./web-clone-install.mjs";
+import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
+import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
+import { createSignedDesktopPluginRelease } from "../scripts/signDesktopPlugin.mjs";
+
+test("Website Clone is opt-in, migrates legacy copies and preserves user edits", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "web-clone-skill-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const collection = path.join(root, "legacy");
+  const skills = path.join(root, "skills");
+  const plugin = createWebCloneInstallation(skills);
+  const source = await readFile(new URL("../plugins/web-clone/SKILL.md", import.meta.url));
+  const { privateKey: key, publicKey: trustedPublicKey } = generateKeyPairSync("ed25519");
+  const target = "darwin-arm64";
+  const expected = { publisher: "jugglework", id: "web-clone", version: "1.0.0", target };
+  const release = createSignedDesktopPluginRelease({ archive: Buffer.from(zipSync({ "SKILL.md": source })), expected, key, trustedPublicKey });
+  const registry = createDesktopPluginRegistry(path.join(root, "registry"), { prepareInstallation: prepareWebCloneInstallation });
+  const options = { registry, target, trustedPublicKey };
+  const base = `${OFFICIAL_DESKTOP_PLUGIN_CDN}/desktop-plugins/v1/jugglework/web-clone/1.0.0/${target}`;
+  const entry = { id: "web-clone", version: "1.0.0", target, name: "Website Clone", archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
+  const catalogUrl = "https://catalog.example.test/plugins";
+  const objects = new Map([[entry.archive, release.archive], [entry.manifest, release.manifestBytes], [entry.signature, release.signature]]);
+  const catalog = createDesktopPluginCatalog({ ...options, catalogUrl, downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN, requiresRuntimeProof: () => true,
+    fetcher: async url => url.href === catalogUrl ? Response.json({ schemaVersion: 1, entries: [entry] }) : new Response(objects.get(url.href), { status: objects.has(url.href) ? 200 : 404 }) });
+  const authorize = async () => {};
+  const startup = async () => {
+    await plugin.removeLegacy();
+    const skill = await readInstalledWebClone(options);
+    if (skill) await plugin.install(skill);
+    else await plugin.uninstall();
+  };
+  await startup();
+  assert.equal((await catalog.list()).entries[0].installedVersion, null);
+  const installedPath = path.join(skills, "web-clone", "SKILL.md");
+  await assert.rejects(stat(installedPath), { code: "ENOENT" });
+  await mkdir(path.join(collection, "web-clone"), { recursive: true });
+  await writeFile(path.join(collection, "web-clone", "SKILL.md"), source);
+  await installBundledSkillCollection(collection, skills, { ownershipMode: "managed" });
+  await startup();
+  await assert.rejects(stat(installedPath), { code: "ENOENT" });
+  await catalog.install("web-clone", "1.0.0", authorize);
+  await startup();
+  assert.equal((await catalog.list()).entries[0].installedVersion, "1.0.0");
+  assert.equal(await plugin.isInstalled(), true);
+  const skill = await readFile(installedPath, "utf8");
+  assert.match(skill, /^name: web-clone$/m);
+  assert.match(skill, /jugglework:web-clone-collect/);
+  const installed = await registry.resolve("jugglework", "web-clone");
+  await writeFile(path.join(installed.directory, "SKILL.md"), "tampered");
+  await assert.rejects(readInstalledWebClone(options), /WEB_CLONE_ASSET_MISMATCH/);
+  await catalog.uninstall("web-clone", authorize);
+  await startup();
+  await assert.rejects(stat(installedPath), { code: "ENOENT" });
+  await registry.install(release);
+  await startup();
+  await writeFile(installedPath, "user edit");
+  await registry.unregister("jugglework", "web-clone");
+  await startup();
+  assert.equal(await readFile(installedPath, "utf8"), "user edit");
+});
 
 test("bundled JuggleChat skills install as flat global OpenCode skills", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jugglechat-skills-"));

@@ -283,6 +283,7 @@ type DesktopPackageRow = {
 type MarketplaceRow = MarketplacePackageRow | HostRegistryMarketplaceRow | BuiltInMarketplaceRow | OrgMcpMarketplaceRow | PersonalMarketplaceRow | DesktopPackageRow;
 
 const desktopPackageLabels = {
+  "web-clone": ["web_clone.title", "web_clone.description"],
   "code-review": ["desktop_plugins.code_review", "desktop_plugins.code_review_description"],
   "toon-factory": ["desktop_plugins.toon_factory", "desktop_plugins.toon_factory_description"],
   jugglegame: ["navigation.jugglegame", "desktop_plugins.jugglegame_description"],
@@ -1421,7 +1422,7 @@ export function CloudMarketplacesView({
           <ExtensionDetailModal presentation={inlineDetails ? "page" : "modal"} open
             onClose={() => setDetailSelection(null)} name={detailRow.name} description={detailRow.description}
             icon={desktopPluginLogo(detailRow.entry.id, "size-7")}
-            kind="extension" preview={!developmentPlugins && detailRow.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID} connected={detailRow.status !== "available"}
+             kind="extension" preview={detailRow.entry.id !== "web-clone" && !developmentPlugins && detailRow.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID} connected={detailRow.status !== "available"}
            connectedLabel={t("marketplace.lifecycle_current")} disconnectedLabel={t("mcp.friendly_status_not_installed")}
            connecting={desktopPackages.operation?.id === detailRow.entry.id} showEnablementCard={false}
            configSlot={<div className="space-y-2 text-sm text-dls-secondary">
@@ -1577,7 +1578,7 @@ export function CloudMarketplacesView({
 
 function DesktopPackageActions({ row, packages }: { row: DesktopPackageRow; packages: ReturnType<typeof useDesktopPluginPackages> }) {
   const busy = packages.operation?.id === row.entry.id;
-  const preview = !packages.development && row.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID;
+  const preview = row.entry.id !== "web-clone" && !packages.development && row.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID;
   return <>
     {row.status !== "installed" ? <Button size="sm" disabled={packages.disabled} onClick={() => void packages.run("install", row.entry)}>
       {busy && packages.operation?.action === "install" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}

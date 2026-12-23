@@ -16,6 +16,7 @@ interface FileDeliveryRouteOptions {
     id: string,
   ) => Promise<WorkspaceInfo>;
   isIdle: (workspace: WorkspaceInfo, sessionId: string) => Promise<boolean>;
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
 }
 
 function identifier(value: unknown, name: string): string {
@@ -77,6 +78,19 @@ export function registerFileDeliveryRoutes(
       sessionId: identifier(ctx.params.sessionId, "sessionId"),
     };
   };
+  if (options.renderWebClone) addRoute(routes, "POST", `${base}/web-clone-render`, "client", async (ctx) => {
+    options.ensureWritable(config);
+    options.requireClientScope(ctx, "collaborator");
+    const { workspace, sessionId } = await resolve(ctx);
+    if (workspace.workspaceType !== "local" || workspace.sandboxBackend) throw new ApiError(403, "local_workspace_required", "普通本地工作区才能渲染采集");
+    const body = await options.readJsonBody(ctx.request);
+    const url = identifier(body.url, "url");
+    if (url.length > 2048 || !await service.messageOrigin(workspace.id, sessionId, identifier(body.messageId, "messageId"))) {
+      throw new ApiError(400, "invalid_web_clone_request", "缺少有效的采集网址或会话消息");
+    }
+    try { return jsonResponse({ evidence: await options.renderWebClone!(url, ctx.request.signal) }); }
+    catch (error) { throw new ApiError(422, "web_clone_render_failed", error instanceof Error ? error.message : "公开页面渲染失败"); }
+  });
   addRoute(
     routes,
     "POST",

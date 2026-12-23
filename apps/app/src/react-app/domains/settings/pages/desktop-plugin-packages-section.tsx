@@ -28,11 +28,12 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
     try {
       if (entry && action === "install") await bridge.desktopPluginInstall(entry.id, entry.version);
       if (entry && action === "uninstall") await bridge.desktopPluginUninstall(entry.id);
+      if (entry?.id === "web-clone" && action !== "refresh") window.dispatchEvent(new CustomEvent("jugglework-reload-required", { detail: { reason: "skills" } }));
       await refresh();
     } catch {
       setError(action === "install" ? "install_failed" : "uninstall_failed");
       // A failed IPC can still have changed installation state before returning.
-      if (development || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
+      if (development || entry?.id === "web-clone" || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
     } finally {
       inFlight.current = false;
       setOperation(null);

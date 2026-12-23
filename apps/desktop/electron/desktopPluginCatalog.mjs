@@ -1,7 +1,7 @@
 import { verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
 import { videoWorkshopPluginId, videoWorkshopPluginName } from "./videoWorkshopPlugin.mjs";
 
-const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", videoWorkshopPluginId]);
+const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId]);
 const PUBLISHER = "jugglework";
 const versionPattern = /^\d+\.\d+\.\d+$/;
 export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api/v1/desktop-plugins";

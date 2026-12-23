@@ -72,9 +72,9 @@ function extensionManifestToDirectoryInfo(manifest: JuggleWorkExtensionManifest)
   const mcpResource = extensionResource(manifest, "mcp");
   return {
     id: manifest.id,
-    name: manifest.name,
+    get name() { return manifest.id === "web-clone" ? t("web_clone.title") : manifest.name; },
     serverName: mcpResource?.mcpServerName ?? manifest.id,
-    description: manifest.description,
+    get description() { return manifest.id === "web-clone" ? t("web_clone.description") : manifest.description; },
     type: mcpResource?.command ? "local" : undefined,
     command: mcpResource?.command,
     oauth: false,

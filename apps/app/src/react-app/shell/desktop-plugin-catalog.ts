@@ -102,9 +102,10 @@ export function useDesktopPluginAvailability() {
     development,
     reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
     pending: refresh !== undefined && status === "initial",
-    allows: (view: DesktopPluginView) => (
+    allows: (view: DesktopPluginView | "web-clone") => (
       status === "ready" && (view === "jugglemotion"
         ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
+        : view === "web-clone" ? !restricted && catalog?.entries.some(entry => entry.id === "web-clone" && isInstalledDesktopPlugin(entry)) === true
         : catalog?.configured === true && catalog.entries.some(entry =>
           entry.id === pluginIds[view] && Boolean(entry.installedVersion)))
     ),
