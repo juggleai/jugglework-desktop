@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { act, create } from "react-test-renderer";
 import { t } from "../src/i18n";
 import { parseToolUrl, ToolsLauncher } from "../src/react-app/domains/session/panel/tools-launcher";
+import { SidePanel } from "../src/react-app/domains/session/panel/side-panel";
+import { usePanelTabStore } from "../src/react-app/domains/session/panel/panel-tab-store";
 
 describe("session tools launcher", () => {
   test("normalizes web URLs without turning plain input into a search", () => {
@@ -31,6 +33,25 @@ describe("session tools launcher", () => {
       expect(html).toContain(`>${label}</span>`);
     }
     expect(html.match(/ disabled=""/g)).toHaveLength(1); // Empty URL submit.
+  });
+
+  test("renders the launcher in an empty panel without claiming the active tab", () => {
+    const sessionId = "tools-panel-launcher-fallback";
+    const html = renderToStaticMarkup(<SidePanel
+      sessionId={sessionId}
+      client={null}
+      workspaceId={null}
+      workspaceRoot=""
+      onClose={() => {}}
+      fullscreen={false}
+      onToggleFullscreen={() => {}}
+      onNewTab={() => {}}
+      renderLauncher={(id) => <div data-test-launcher={id}><ToolsLauncher /></div>}
+      renderTool={() => null}
+    />);
+    expect(html).toMatch(/data-test-launcher="launcher:[0-9a-f-]{36}"/);
+    expect(html).toContain("data-session-tools-launcher");
+    expect(usePanelTabStore.getState().sessions[sessionId]).toBeUndefined();
   });
 
   test("leaves extensions available when desktop tools are unavailable", () => {

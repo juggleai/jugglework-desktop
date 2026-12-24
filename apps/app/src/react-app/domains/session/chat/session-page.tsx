@@ -1377,14 +1377,10 @@ export function SessionPage(props: SessionPageProps) {
     openTab(sidePanelSessionId, { id: `launcher:${crypto.randomUUID()}`, type: "launcher", label: t("session.tools_new_tab") });
     if (!panelRailActive) setCurrentSidePanel("panel");
   };
-  const openToolsPane = () => {
-    if (activePanelTab) setCurrentSidePanel("panel");
-    else addToolsTab();
-  };
   const toolsPanelActive = panelRailActive;
   const toolsToggle = <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-xl mac:titlebar-no-drag aria-pressed:bg-primary/10"
     aria-label={t("session.tools_panel")} title={t("session.tools_panel")} aria-pressed={toolsPanelActive}
-    onClick={toolsPanelActive ? closeRightPane : openToolsPane} data-session-tools-toggle><PanelRight size={17} aria-hidden /></Button>;
+    onClick={toolsPanelActive ? closeRightPane : () => setCurrentSidePanel("panel")} data-session-tools-toggle><PanelRight size={17} aria-hidden /></Button>;
   const findTools = findButtonSessionId ? [{ label: t("session.find_in_conversation"), icon: TextSearch, run: () => useSessionFindStore.getState().openFind({ sessionId: findButtonSessionId }), shortcut: "Ctrl+F", pressed: findActive }] : [];
   const workspaceTools = [
     ...findTools,
@@ -1446,6 +1442,7 @@ export function SessionPage(props: SessionPageProps) {
   /> : null;
   const browserSidePanel = sidePanelSessionId ? (
     <SidePanel
+      key={sidePanelSessionId}
       sessionId={sidePanelSessionId}
       client={props.juggleworkServerClient}
       workspaceId={props.runtimeWorkspaceId}
@@ -1471,9 +1468,23 @@ export function SessionPage(props: SessionPageProps) {
         if (tab.type === "extensions") return <div className="min-h-0 flex-1 overflow-y-auto">{actionSessionId && props.settingsSlot?.(actionSessionId, closeTool)}</div>;
         if (tab.type === "motion") return motionOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountMotionHost} /> : null;
         if (tab.type === "game") return gameOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountGameHost} /> : null;
-        const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game", label: string, projectKey?: string) => usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tab.id, { id: tab.id, type, label, projectKey });
+        return null;
+      }}
+      renderLauncher={(tabId, empty) => {
+        const ensureLauncher = () => {
+          if (!empty ||
+            usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.some(tab => tab.id === tabId)) return;
+          openTab(sidePanelSessionId, { id: tabId, type: "launcher", label: t("session.tools_new_tab") });
+        };
+        const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game", label: string, projectKey?: string) => {
+          ensureLauncher();
+          usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tabId, { id: tabId, type, label, projectKey });
+        };
         return <ToolsLauncher
-          onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => openBrowserFromLauncher(tab.id, url) : undefined}
+          onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => {
+            ensureLauncher();
+            return openBrowserFromLauncher(tabId, url);
+          } : undefined}
           allowLocalHtml={Boolean(props.runtimeWorkspaceId) && isLocalWorkspace && props.surface?.isRemoteWorkspace !== true}
           onFiles={isLocalWorkspace ? () => replace("files", t("session_files.entry")) : undefined}
           onTerminal={canOpenTerminal ? () => replace("terminal", t("terminal.title")) : undefined}

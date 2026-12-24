@@ -57,6 +57,7 @@ type SidePanelProps = {
   onClose: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+  renderLauncher: (tabId: string, empty: boolean) => React.ReactNode;
   renderTool: (tab: Exclude<PanelTabEntry, BrowserPanelTab | { type: "artifact" }>) => React.ReactNode;
   onNewTab: () => void;
 };
@@ -418,12 +419,14 @@ export function SidePanel({
   onClose,
   fullscreen,
   onToggleFullscreen,
+  renderLauncher,
   renderTool,
   onNewTab,
 }: SidePanelProps) {
   const { tabs } = useSessionPanelState(sessionId);
   const activeTab = useActivePanelTab(sessionId);
   const isBrowserAvailable = Boolean(getElectronBrowser());
+  const [emptyLauncherId] = React.useState(() => `launcher:${crypto.randomUUID()}`);
 
   const { closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
   const closePanelTab = (tab: PanelTabEntry) => {
@@ -673,16 +676,14 @@ export function SidePanel({
               onClose={onClose}
             />
           </div>
-        ) : activeTab ? <React.Fragment key={activeTab.id}>{renderTool(activeTab)}</React.Fragment> : <PanelEmpty />}
+        ) : (
+          <React.Fragment key={activeTab?.id ?? emptyLauncherId}>
+            {!activeTab || activeTab.type === "launcher"
+              ? renderLauncher(activeTab?.id ?? emptyLauncherId, !activeTab)
+              : renderTool(activeTab)}
+          </React.Fragment>
+        )}
       </div>
     </TooltipProvider>
-  );
-}
-
-function PanelEmpty() {
-  return (
-    <div className="flex h-full items-center justify-center p-4 text-center">
-      <p className="text-sm text-muted-foreground">Open an artifact or browser tab to get started.</p>
-    </div>
   );
 }

@@ -570,7 +570,11 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink, res
   });
 
   /** @param {string} url @param {{ select?: boolean, launcherId?: string }} options */
-  function createBrowserTab(url = "about:blank", { select = true, launcherId } = {}) {
+  /**
+   * @param {string} [url]
+   * @param {{ select?: boolean, launcherId?: string, loadOptions?: Electron.LoadURLOptions }} [options]
+   */
+  function createBrowserTab(url = "about:blank", { select = true, launcherId, loadOptions } = {}) {
     const tabId = launcherId ?? createBrowserTabId();
     const view = new WebContentsView({
       webPreferences: {
@@ -588,8 +592,20 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink, res
     // Load about:blank immediately to preempt persistent-session restore.
     // Cookies live on the session object, not the document — they survive this.
     view.webContents.loadURL("about:blank");
-    view.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-      if (!/^(?:file|jugglework-preview):/i.test(targetUrl)) void shell.openExternal(targetUrl);
+    view.webContents.setWindowOpenHandler(({ url: targetUrl, referrer, postBody }) => {
+      if (isHttpUrl(targetUrl)) {
+        /** @type {Electron.LoadURLOptions} */
+        const loadOptions = { httpReferrer: referrer };
+        if (postBody) {
+          const boundary = postBody.boundary ? `; boundary=${postBody.boundary}` : "";
+          loadOptions.extraHeaders = `Content-Type: ${postBody.contentType}${boundary}`;
+          loadOptions.postData = postBody.data;
+        }
+        createBrowserTab(targetUrl, { loadOptions });
+      } else if (/^jugglework(?:-dev)?:\/\//.test(targetUrl)) {
+        onDeepLink?.([targetUrl]);
+        hideBrowserView();
+      }
       return { action: "deny" };
     });
     view.webContents.on("will-frame-navigate", (navigation) => { if (/^(?:file|jugglework-preview):/i.test(navigation.url)) navigation.preventDefault(); });
@@ -657,7 +673,7 @@ export function createBrowserPanel({ getWindow, remoteDebugPort, onDeepLink, res
     }
     const finalUrl = normalizeBrowserUrl(url, "about:blank");
     if (finalUrl !== "about:blank") {
-      view.webContents.loadURL(finalUrl);
+      void view.webContents.loadURL(finalUrl, loadOptions).catch(() => undefined);
     }
     return tab;
   }
