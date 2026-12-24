@@ -159,7 +159,7 @@ async function statFile(file) {
 
 // The main process owns one instance per private cache directory. Serialize
 // reservations and atomic replacements, not network transfers.
-/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number, coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>, excludedTemplateId?: string}} options */
+/** @param {{baseUrl: string, publicKey: import('node:crypto').KeyObject | string, cacheDir: string, maxCacheBytes?: number | (() => number), coverPins?: Record<string, string>, loadCatalog?: () => Promise<Buffer>, excludedTemplateId?: string}} options */
 export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCacheBytes = MAX_CACHE, coverPins = {}, loadCatalog, excludedTemplateId }) {
   function readCatalog(raw) {
     const catalog = signedCatalog(raw, key);
@@ -170,7 +170,8 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
     }
     return catalog;
   }
-  check(Number.isSafeInteger(maxCacheBytes) && maxCacheBytes > 0 && maxCacheBytes <= MAX_CACHE, 'Invalid cache budget');
+  const budget = () => (typeof maxCacheBytes === "function" ? maxCacheBytes() : maxCacheBytes);
+  check(typeof maxCacheBytes === "function" || (Number.isSafeInteger(maxCacheBytes) && maxCacheBytes > 0 && maxCacheBytes <= MAX_CACHE), 'Invalid cache budget');
   const base = new URL(baseUrl);
   const local = ["localhost", "[::1]"].includes(base.hostname) || /^127\.\d+\.\d+\.\d+$/.test(base.hostname);
   check(!base.username && !base.password && !base.search && !base.hash &&
@@ -187,6 +188,8 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
   let writes = Promise.resolve();
 
   async function reserve(bytes, pressure = false) {
+    const limit = budget();
+    check(Number.isSafeInteger(limit) && limit > 0 && limit <= MAX_CACHE, 'Invalid cache budget');
     const victims = [];
     let total = bytes;
     for (const name of await readdir(root)) {
@@ -202,12 +205,12 @@ export function createGameTemplateCache({ baseUrl, publicKey, cacheDir, maxCache
       if (file !== catalogFile && !pending.has(name)) victims.push({ file, ...stat });
     }
     for (const victim of victims.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
-      if (!pressure && total <= maxCacheBytes) break;
+      if (!pressure && total <= limit) break;
       if (pending.has(path.basename(victim.file))) continue;
       await unlink(victim.file);
       total -= victim.size;
     }
-    check(total <= maxCacheBytes, "Template cache full");
+    check(total <= limit, "Template cache full");
   }
 
   function store(file, data) {

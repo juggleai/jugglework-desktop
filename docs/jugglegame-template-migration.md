@@ -197,6 +197,12 @@ Desktop 主进程：校验、下载、缓存、选择指定版本
 
 桌面默认通过 `https://work.jugglework.cn/jwork/api/v1/game-templates/library` 一次请求六批签名目录，完整验证后更新列表。目录由 `jugglework-server` 的 `routers/game_templates_library.json` 维护，服务端运行时不读取七牛目录。七牛仍提供包和封面；旧 CDN 目录文件保留供旧客户端兼容。已验证缓存的路径不变。发布顺序为先部署服务端、确认新接口，再发布桌面端。联调可用 `JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL` 指向测试接口。
 
+## 十八、第七批（batch8，21 项）
+
+七牛 `game-templates/v1/batch8/` 已有 21 个包（前后两次各 10、11 个）与 11 张原封面。`scripts/game-templates/batch8.mjs <packsDir> <coversDir> <outDir> build|verify|upload` 沿用上传的 ZIP 原文，生成一把新的 Ed25519 密钥签名 `catalog.json`；带 `cover.webp` 的 11 项沿用原封面，其余 10 项（glyph-garden、slime-swell、lane-turret、skyline-courier、pin-rescue、rooftop-roast、jingyang-ridge、sky-runner、gate-legion、periscope-depth）用 Electron 试玩首帧截图，规格 800×450 / 450×800。21 项均为 Apache-2.0，包内带 LICENSE 与 NOTICE.txt。`catalog` 与 10 张截图封面已上传并匿名验哈希；目录公钥写入桌面默认源、服务端测试与本机 `reports/game-templates-batch8-release/`。`node scripts/game-templates/check-defaults.mjs 441` 在线与模拟离线通过：441 个远程条目、442 个唯一 ID（含 4 个内置）。
+
+- 缓存预算从“按来源均分 512 MiB”改为按各批目录字节数比例分配，否则 batch4（69.2 MiB）和 batch5（69.3 MiB）在 8 等分（每源 64 MiB）下会互相挤出。服务端未部署时最后一批回退 CDN 目录，该批在拿到目录前保留均分额度。
+
 ## 附：本次分析用到的临时探针
 
 - 全量统计与分档：遍历 `game.json`、文件清单、`provenance.json`，统计入口/钩子/封面/ESM/Worker/fetch/体积分位。

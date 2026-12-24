@@ -29,7 +29,8 @@ test("built-in library excludes one ID across signed aggregate, CDN fallback and
   });
   const customLibrary = "https://custom.example/library";
   const customSource = "https://custom.example/source";
-  const fallback = `${defaultSources[6][0]}/catalog`;
+  const last = defaultSources.length - 1;
+  const fallback = `${defaultSources[last][0]}/catalog`;
   const requests = [];
   let offline = false;
   t.mock.method(globalThis, "fetch", async url => {
@@ -37,10 +38,10 @@ test("built-in library excludes one ID across signed aggregate, CDN fallback and
     requests.push(address);
     if (offline) throw new TypeError("offline");
     if (address === defaultLibraryUrl || address === customLibrary) {
-      const batches = address === defaultLibraryUrl ? catalogs.slice(0, 6) : catalogs;
+      const batches = address === defaultLibraryUrl ? catalogs.slice(0, last) : catalogs;
       return Response.json({ schemaVersion: 1, sources: batches.map((catalog, i) => ({ id: `batch${i + 1}`, catalog })) });
     }
-    if (address === fallback) return Response.json(catalogs[6]);
+    if (address === fallback) return Response.json(catalogs[last]);
     if (address === `${customSource}/catalog`) return Response.json(catalogs[0]);
     if (address.endsWith(`/packs/${s.entry.sha256}.zip`)) return new Response(s.pack);
     if (address.endsWith(`/covers/${s.entry.coverSha256}.webp`)) return new Response(s.cover);
@@ -54,10 +55,10 @@ test("built-in library excludes one ID across signed aggregate, CDN fallback and
   assert.throws(() => cache.resolve(blocked.id, "1"), /未找到/);
   assert.throws(() => cache.cover(blocked.id, "1"), /未找到/);
   assert.deepEqual(requests, [defaultLibraryUrl, fallback]);
-  assert.equal((await cache.resolve(retained[6].id, "1")).entry.id, retained[6].id);
+  assert.equal((await cache.resolve(retained[last].id, "1")).entry.id, retained[last].id);
   assert.match(await cache.cover(retained[0].id, "1"), /^data:image\/webp;base64,/);
-  const scope = hash(Buffer.concat([Buffer.from(defaultSources[6][0]), der.subarray(-32)]));
-  assert.deepEqual(JSON.parse(await readFile(path.join(s.cacheDir, "game-template-cache", scope, "catalog.json"), "utf8")), catalogs[6]);
+  const scope = hash(Buffer.concat([Buffer.from(defaultSources[last][0]), der.subarray(-32)]));
+  assert.deepEqual(JSON.parse(await readFile(path.join(s.cacheDir, "game-template-cache", scope, "catalog.json"), "utf8")), catalogs[last]);
 
   offline = true;
   const restored = configuredTemplates(s.cacheDir, {});

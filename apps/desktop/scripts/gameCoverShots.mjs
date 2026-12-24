@@ -18,7 +18,7 @@ async function run(){
   const local=process.argv[3] && `http://127.0.0.1:${Number(process.argv[3])}`
   const cache=configuredTemplates(root,local?{JUGGLEWORK_GAME_TEMPLATE_URL:local,JUGGLEWORK_GAME_TEMPLATE_PUBLIC_KEY:process.argv[4]}:{})
   const all=await cache.catalog()
-  if(local?![4,79].includes(all.length):all.length!==334) throw Error('Incomplete catalog')
+  if(local?![4,21,79].includes(all.length):all.length!==334) throw Error('Incomplete catalog')
   const win=new BrowserWindow({show:false,useContentSize:true,width:800,height:800})
   await win.loadURL('about:blank')
   const lease=randomUUID(), records=[]
@@ -36,13 +36,15 @@ async function run(){
         const wc=webContents.getAllWebContents().find(w=>w.getURL().includes('.jugglegame.invalid/'))
         wc.setBackgroundThrottling(false)
         await delay(850)
-        if(!await wc.executeJavaScript('Boolean(window.__omGame?.getState() && document.querySelector("canvas"))')) throw Error('not ready')
+        // Templates without the self-test hook (batch8) are accepted once a canvas or visible content has rendered.
+        const ready=process.env.JW_SHOT_LENIENT==='1'?'Boolean(document.querySelector("canvas") || document.body?.innerText.trim().length > 20)':'Boolean(window.__omGame?.getState() && document.querySelector("canvas"))'
+        if(!await wc.executeJavaScript(ready)) throw Error('not ready')
         const shot=await wc.capturePage(undefined,{stayHidden:true})
         const pixels=shot.toBitmap(),colors=new Set()
         for(let i=0;i<pixels.length;i+=68) colors.add(pixels.readUInt32LE(i))
-        if(colors.size<12||shot.getSize().width!==width||shot.getSize().height!==height)throw Error('empty or incorrect frame '+colors.size)
+        if(colors.size<12||shot.getSize().width%width||shot.getSize().height%height||shot.getSize().width/width!==shot.getSize().height/height)throw Error('empty or incorrect frame '+colors.size+' '+shot.getSize().width+'x'+shot.getSize().height+' want '+width+'x'+height)
         // Transcode the compositor screenshot in the isolated, blank host, not in game code.
-        const url=await win.webContents.executeJavaScript(`(async()=>{const img=new Image();img.src=${JSON.stringify(shot.toDataURL())};await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;c.getContext('2d').drawImage(img,0,0);return c.toDataURL('image/webp',0.87)})()`)
+        const url=await win.webContents.executeJavaScript(`(async()=>{const img=new Image();img.src=${JSON.stringify(shot.toDataURL())};await img.decode();const c=document.createElement('canvas');c.width=${width};c.height=${height};c.getContext('2d').drawImage(img,0,0,${width},${height});return c.toDataURL('image/webp',0.87)})()`)
         if(!url.startsWith('data:image/webp;base64,'))throw Error('encoding')
         const bytes=Buffer.from(url.split(',')[1],'base64'),hash=createHash('sha256').update(bytes).digest('hex')
         await writeFile(join(out,hash+'.webp'),bytes)

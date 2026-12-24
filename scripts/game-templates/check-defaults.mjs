@@ -13,9 +13,11 @@ async function check(mode) {
   const cache=configuredTemplates(root,{JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL:process.env.JUGGLEWORK_GAME_TEMPLATE_LIBRARY_URL})
   const entries=await cache.catalog()
   assert.equal(entries.length,expected)
-  assert.deepEqual(entries.filter(t=>!t.coverSha256).map(t=>t.id),[], 'Missing covers')
+  assert.deepEqual(entries.filter(t=>!t.coverSha256 && !manifest.templates.some(m=>m.id===t.id)).map(t=>t.id),[], 'Missing covers')
+  const localOnly=manifest.templates.filter(t=>!entries.some(e=>e.id===t.id))
   const unique=new Set([...entries,...manifest.templates].map(t=>t.id))
-  assert.equal(unique.size,expected+manifest.templates.length)
+  assert.equal(new Set(entries.map(t=>t.id)).size,expected)
+  assert.equal(unique.size,expected+localOnly.length)
   for(let i=0;i<entries.length;i+=6) {
     await Promise.all(entries.slice(i,i+6).map(async ({id,version,coverSha256})=>{
       const {files}=await cache.resolve(id,version)
@@ -30,7 +32,10 @@ try {
   const online=await check('online')
   // Fetch reports network failures as TypeError, not generic application errors.
   globalThis.fetch=async()=>{throw new TypeError('fetch failed')}
-  assert.deepEqual(await check('offline'),online)
+  const offline=await check('offline')
+  assert.ok(offline.every(entry=>entry.cached),'Offline catalog must come from verified cache')
+  const plain=list=>list.map(({cached,...entry})=>entry)
+  assert.deepEqual(plain(offline),plain(online))
 } finally {
   globalThis.fetch=network
   await rm(root,{recursive:true,force:true})
