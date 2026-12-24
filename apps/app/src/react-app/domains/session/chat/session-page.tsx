@@ -8,6 +8,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Mic2, PanelLeftIcon, PanelRight, Pencil, TextSearch, Trash2, X, Zap } from "lucide-react";
 import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
 import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
+import { getHyperFramesSessionBridge, resolveHyperFramesSessionScope, useHyperFramesCanaryReady } from "../panel/hyperframes-session-bridge";
+import { SessionHyperFramesPanel } from "../panel/session-hyperframes-panel";
+import { GeneratedHyperFramesPreview, verifiedVideo } from "../panel/hyperframes-playback";
+import type { HyperFramesResult } from "../panel/hyperframes-result";
+import { HyperFramesStudio } from "../panel/hyperframes-studio";
+import { HyperFramesEpoch, projectPreview, type StudioValue } from "../panel/hyperframes-project";
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
@@ -412,6 +418,35 @@ export function SessionPage(props: SessionPageProps) {
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
     : undefined;
   const surfaceVisible = useSessionSurfaceVisible();
+  const hyperFramesBridge = getHyperFramesSessionBridge();
+  const chatEnabled = typeof window !== "undefined" && (window.__JUGGLEWORK_ELECTRON__ as { hyperframesChatEnabled?: boolean } | undefined)?.hyperframesChatEnabled === true;
+  const hyperFramesScope = surfaceVisible ? resolveHyperFramesSessionScope({
+    workspace: props.workspaces.find(workspace => workspace.id === props.selectedWorkspaceId),
+    runtimeWorkspaceId: props.runtimeWorkspaceId,
+    sessionId: focusedWorkbenchPane === "secondary" && splitSessionId ? splitSessionId : props.selectedSessionId,
+    workspaceSessions: props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.sessions,
+    embedded: props.embedded,
+    isRemoteWorkspace: props.surface?.isRemoteWorkspace,
+  }) : null;
+  const { readiness: hyperFramesReady } = useHyperFramesCanaryReady(hyperFramesBridge, hyperFramesScope);
+  const generationWorkspace = hyperFramesScope?.workspaceId;
+  const generationSession = hyperFramesScope?.sessionId === actionSessionId ? hyperFramesScope?.sessionId : undefined;
+  const generationScopeKey = generationWorkspace && generationSession ? JSON.stringify([generationWorkspace, generationSession]) : null;
+  const generationEpoch = useRef<HyperFramesEpoch | null>(null);
+  const [generatedPreview, setGeneratedPreview] = useState<({ scope: string; projectKey: string } &
+    ({ value: StudioValue } | { video: Blob })) | null>(null);
+  useLayoutEffect(() => {
+    generationEpoch.current = generationScopeKey ? new HyperFramesEpoch(generationScopeKey) : null;
+    setGeneratedPreview(null);
+    return () => { generationEpoch.current = null; };
+  }, [generationScopeKey]);
+  // Only the separate, explicit smoke-test entry can show a reference MP4.
+  const canaryScopeKey = !chatEnabled && hyperFramesReady?.hasProject && !hyperFramesReady.canCreate && hyperFramesScope
+    ? JSON.stringify([hyperFramesScope.workspaceId, hyperFramesScope.sessionId]) : null;
+  const generatedScopeKey = generatedPreview && generatedPreview.scope === generationScopeKey
+    ? generatedPreview.projectKey : null;
+  const hyperFramesScopeKey = generatedScopeKey ?? canaryScopeKey;
+  const hyperFramesLabel = generatedScopeKey && generatedPreview && "value" in generatedPreview ? "HyperFrames" : t("session.hyperframes_preview");
   const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
   const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion");
   const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
@@ -545,6 +580,39 @@ export function SessionPage(props: SessionPageProps) {
     if (panel === "voice") return;
     setSidePanelState(sidePanelSessionId, panel);
   }, [sidePanelSessionId, setSidePanelState, changeTerminalOpen]);
+
+  const prepareHyperFrames = chatEnabled && generationScopeKey && sidePanelSessionId === generationSession
+    ? async (sessionId: string, turnId: string) => {
+      const epoch = generationEpoch.current;
+      if (sessionId !== generationSession || epoch?.key !== generationScopeKey) throw new Error(t("composer.hyperframes_generation_unavailable"));
+      const context = await epoch.editContext().catch(() => { throw new Error(t("session.hyperframes_source_failed")); });
+      if (epoch !== generationEpoch.current) throw new Error(t("composer.hyperframes_generation_unavailable"));
+      return { context, start: () => epoch.start(turnId) };
+    } : undefined;
+  const openHyperFramesResult = useCallback(async (result: HyperFramesResult, auto: boolean) => {
+      const epoch = generationEpoch.current;
+      if (!generationScopeKey || epoch?.key !== generationScopeKey || !generationSession || !generationWorkspace ||
+          !props.juggleworkServerClient || sidePanelSessionId !== generationSession) return;
+      const current = epoch.open(result, auto, generationWorkspace, generationSession);
+      if (!current) return;
+      const active = () => generationEpoch.current === epoch && current();
+      try {
+        const { turnId, projectId, revision } = result;
+        const project = result.kind === "hyperframes-project";
+        const preview = project
+          ? { value: await projectPreview({ workspaceId: generationWorkspace, sessionId: generationSession, turnId, projectId, revision }, active) }
+          : { video: await verifiedVideo((await props.juggleworkServerClient.downloadWorkspaceFile(generationWorkspace, result.path)).data, result) };
+        if (!active()) return;
+        const projectKey = project ? `generated:project:${projectId}` : `generated:${turnId}`;
+        const old = usePanelTabStore.getState().sessions[generationSession]?.tabs.filter(tab => tab.type === "hyperframes" && tab.projectKey?.startsWith("generated:"));
+        for (const tab of old ?? []) if (tab.id !== `hyperframes:${projectKey}`) closeTab(generationSession, tab.id);
+        setGeneratedPreview({ scope: generationScopeKey, projectKey, ...preview });
+        openTab(generationSession, { id: `hyperframes:${projectKey}`, type: "hyperframes", label: project ? "HyperFrames" : t("session.hyperframes_preview"), projectKey });
+        setCurrentSidePanel("panel");
+      } catch {
+        if (active()) toast.error(t(result.kind === "hyperframes-project" ? "session.hyperframes_project_failed" : "session.hyperframes_restore_failed"));
+      }
+    }, [generationScopeKey, generationSession, generationWorkspace, props.juggleworkServerClient, sidePanelSessionId, closeTab, openTab, setCurrentSidePanel]);
 
   // Existing file entry points (including cloud documents) request the Files surface.
   // Route those requests to one Files tab without replacing any other tab.
@@ -1448,6 +1516,7 @@ export function SessionPage(props: SessionPageProps) {
       workspaceId={props.runtimeWorkspaceId}
       workspaceRoot={props.selectedWorkspaceRoot}
       isRemoteWorkspace={props.surface?.isRemoteWorkspace ?? false}
+      hyperFramesScopeKey={hyperFramesScopeKey}
       onClose={closeRightPane}
       fullscreen={filesPanelExpanded || browserPanelExpanded}
       onToggleFullscreen={filesRailActive
@@ -1468,6 +1537,13 @@ export function SessionPage(props: SessionPageProps) {
         if (tab.type === "extensions") return <div className="min-h-0 flex-1 overflow-y-auto">{actionSessionId && props.settingsSlot?.(actionSessionId, closeTool)}</div>;
         if (tab.type === "motion") return motionOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountMotionHost} /> : null;
         if (tab.type === "game") return gameOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountGameHost} /> : null;
+        if (tab.type === "hyperframes") {
+          if (!panelRailActive || !hyperFramesScopeKey || tab.projectKey !== hyperFramesScopeKey) return null;
+          if (generatedScopeKey && generatedPreview) return "value" in generatedPreview
+            ? <HyperFramesStudio value={generatedPreview.value} />
+            : <GeneratedHyperFramesPreview key={generatedScopeKey} video={generatedPreview.video} />;
+          return hyperFramesBridge && hyperFramesScope ? <SessionHyperFramesPanel bridge={hyperFramesBridge} {...hyperFramesScope} /> : null;
+        }
         return null;
       }}
       renderLauncher={(tabId, empty) => {
@@ -1476,9 +1552,10 @@ export function SessionPage(props: SessionPageProps) {
             usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.some(tab => tab.id === tabId)) return;
           openTab(sidePanelSessionId, { id: tabId, type: "launcher", label: t("session.tools_new_tab") });
         };
-        const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game", label: string, projectKey?: string) => {
+        const replace = (type: "files" | "extensions" | "terminal" | "motion" | "game" | "hyperframes", label: string, projectKey?: string) => {
           ensureLauncher();
-          usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tabId, { id: tabId, type, label, projectKey });
+          const id = type === "hyperframes" ? `hyperframes:${projectKey}` : tabId;
+          usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tabId, { id, type, label, projectKey });
         };
         return <ToolsLauncher
           onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => {
@@ -1491,6 +1568,8 @@ export function SessionPage(props: SessionPageProps) {
           onExtensions={props.settingsSlot && actionSessionId ? () => replace("extensions", t("extensions.title")) : props.onOpenSettings}
           onMotion={motionKey ? () => replace("motion", t("jugglemotion.editor"), motionKey) : undefined}
           onGame={gameKey ? () => replace("game", t("jugglegame.try_template"), gameKey) : undefined}
+          hyperFramesLabel={hyperFramesLabel}
+          onHyperFrames={hyperFramesScopeKey ? () => replace("hyperframes", hyperFramesLabel, hyperFramesScopeKey) : undefined}
         />;
       }}
     />
@@ -1881,6 +1960,9 @@ export function SessionPage(props: SessionPageProps) {
                         workspaceId={props.runtimeWorkspaceId!}
                         sessionId={props.selectedSessionId!}
                         isControlTarget={focusedWorkbenchPane === "primary"}
+                        hyperFramesModeAvailable={hyperFramesReady?.canCreate && hyperFramesScope?.sessionId === props.selectedSessionId}
+                        prepareHyperFrames={generationSession === props.selectedSessionId ? prepareHyperFrames : undefined}
+                        onHyperFramesResult={generationSession === props.selectedSessionId ? openHyperFramesResult : undefined}
                         opencodeBaseUrl={reactSessionBaseUrl}
                         juggleworkToken={reactSessionToken}
                         activePermission={props.activePermission}
@@ -1911,6 +1993,9 @@ export function SessionPage(props: SessionPageProps) {
                           workspaceId={props.runtimeWorkspaceId!}
                           sessionId={splitSessionId!}
                           isControlTarget={focusedWorkbenchPane === "secondary"}
+                          hyperFramesModeAvailable={hyperFramesReady?.canCreate && hyperFramesScope?.sessionId === splitSessionId}
+                          prepareHyperFrames={generationSession === splitSessionId ? prepareHyperFrames : undefined}
+                          onHyperFramesResult={generationSession === splitSessionId ? openHyperFramesResult : undefined}
                           opencodeBaseUrl={reactSessionBaseUrl}
                           juggleworkToken={reactSessionToken}
                           onOpenTarget={openTarget}

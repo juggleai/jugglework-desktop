@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Film, Folders, Gamepad2, Globe, Layers3, Settings2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -29,9 +29,11 @@ type Props = {
   onExtensions: () => void;
   onMotion?: () => void;
   onGame?: () => void;
+  onHyperFrames?: () => void;
+  hyperFramesLabel?: string;
 };
 
-export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame }: Props) {
+export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame, onHyperFrames, hyperFramesLabel }: Props) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -49,6 +51,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),
     ...(onGame ? [{ label: t("jugglegame.try_template"), icon: Gamepad2, open: onGame }] : []),
+    ...(onHyperFrames ? [{ label: hyperFramesLabel ?? t("session.hyperframes_preview"), icon: Layers3, open: onHyperFrames }] : []),
   ];
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8" data-session-tools-launcher>

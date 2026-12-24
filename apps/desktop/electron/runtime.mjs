@@ -665,7 +665,7 @@ export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.r
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, getHyperFramesRenderer = () => undefined, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -1223,6 +1223,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
       referenceMediaTools,
       videoWorkshopAvailable,
+      hyperFramesRenderer: options.remoteAccessEnabled ? undefined : getHyperFramesRenderer(),
       renderWebClone: options.remoteAccessEnabled || !renderWebClone ? undefined : async (url, signal) =>
         renderWebClone(url, await import(pathToFileURL(trustedWebCloneCollector).href), signal),
       host,
@@ -1662,6 +1663,14 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     engineInstall,
     juggleworkServerInfo,
     managedServerAccess,
+    hyperframesStudioAccess(workspaceId) {
+      const state = juggleworkServerState;
+      const server = inProcessServer;
+      if (!server || lifecycleState !== 'healthy' || !state.inProcess || state.remoteAccessEnabled !== false ||
+          state.host !== '127.0.0.1' || state.port !== server.port || state.baseUrl !== server.url ||
+          !server.config.workspaces.some(w => w.id === workspaceId && !w.hidden && !w.gameProjectId)) return null;
+      return { server, baseUrl: state.baseUrl, hostToken: state.hostToken };
+    },
     gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
     localGameTarget(root) {
       const entries = inProcessServer?.config.workspaces.filter(w => !w.hidden && !w.fileAssistantManaged && w.workspaceType === 'local' && w.path === root);

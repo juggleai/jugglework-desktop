@@ -1,4 +1,5 @@
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai"
+import { hyperFramesResultFromToolPart, type HyperFramesResult } from "@/react-app/domains/session/panel/hyperframes-result"
 
 export type GeneratedVideoJob = {
   toolCallId: string
@@ -122,6 +123,8 @@ export function generatedVideoJobsFromMessages(messages: UIMessage[]) {
   return [...jobs.values()]
 }
 
+export type TranscriptVideoJob = GeneratedVideoJob & { hyperframes?: HyperFramesResult; verifyParentOf?: string }
+
 export function generatedVideoJobsForMessageScope(
   scopeMessages: UIMessage[],
   allMessages: UIMessage[],
@@ -130,7 +133,30 @@ export function generatedVideoJobsForMessageScope(
     generatedVideoJobsFromMessages(allMessages).map((job) => [job.id, job]),
   )
 
-  return generatedVideoJobsFromMessages(scopeMessages).filter((job) =>
+  const jobs: TranscriptVideoJob[] = generatedVideoJobsFromMessages(scopeMessages).filter((job) =>
     latestById.get(job.id)?.toolCallId === job.toolCallId,
   )
+  // Resolve ownership from transcript metadata, never from the tool's claimed turn or proximity.
+  for (const message of scopeMessages) {
+    if (message.role !== "assistant") continue
+    const parent = (message.metadata as { opencode?: { parentID?: unknown } } | undefined)?.opencode?.parentID
+    if (parent !== undefined && typeof parent !== "string") continue
+    for (const part of message.parts) {
+      if (part.type !== "dynamic-tool") continue
+      const result = hyperFramesResultFromToolPart(part, parent)
+      if (!result) continue
+      const needsLookup = !parent || !allMessages.some(m => m.role === "user" && m.id === parent)
+      jobs.push({
+        id: `hyperframes:${message.id}:${part.toolCallId}`,
+        toolCallId: part.toolCallId,
+        status: "completed",
+        hyperframes: result,
+        ...(needsLookup ? { verifyParentOf: message.id } : {}),
+        ...(result.kind === "hyperframes-video" ? {
+          artifact: { path: result.path, name: result.path.split("/").at(-1)!, mimeType: "video/mp4" },
+        } : {}),
+      })
+    }
+  }
+  return jobs
 }

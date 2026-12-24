@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsAnnotationDevDir, windowsAnnotationDevEnabled } from '../electron/meeting-window-windows-dev.mjs';
+import { hyperFramesDevEnv } from './hyperframes-dev-env.mjs';
+import { isViteClient } from './vite-client-probe.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(__dirname, "..");
@@ -83,7 +85,7 @@ async function looksLikeVite(url) {
     const response = await fetchWithTimeout(`${url}/@vite/client`);
     if (!response.ok) return false;
     const body = await response.text();
-    return body.includes("@vite/client") || body.includes("import.meta.hot");
+    return isViteClient(response.headers.get("content-type"), body);
   } catch {
     return false;
   }
@@ -272,6 +274,8 @@ const resolvedStartUrl = await waitForVite(startUrl);
 // Set JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT=9823 to enable.
 const cdpPortRaw = process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? "";
 const cdpPort = cdpPortRaw === "" || cdpPortRaw === "0" ? "" : cdpPortRaw;
+const localVite = !explicitStartUrl && !cdpPort && await looksLikeVite(resolvedStartUrl);
+const hyperFramesEnv = hyperFramesDevEnv(process.env, localVite);
 
 const electronExecutable = createRequire(import.meta.url)("electron");
 
@@ -286,6 +290,7 @@ function launchElectron() {
       JUGGLEWORK_DEV_MODE: process.env.JUGGLEWORK_DEV_MODE ?? "1",
       JUGGLEWORK_DATA_DIR: process.env.JUGGLEWORK_DATA_DIR ?? defaultDevDataDir,
       JUGGLEWORK_ELECTRON_START_URL: resolvedStartUrl,
+      ...hyperFramesEnv,
       ...(cdpPort ? { JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT: cdpPort } : {}),
     },
   });

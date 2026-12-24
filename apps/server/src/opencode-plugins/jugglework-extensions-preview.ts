@@ -1414,6 +1414,7 @@ function summarizeFileDelivery(response: unknown, include: (key: string) => bool
 
 export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   const factoryContext = normalizeOpenCodeContext(factoryInput);
+  const hyperFramesChat = process.env.JUGGLEWORK_HYPERFRAMES_CHAT === "1";
   const engineMcpStatusClient = readEngineMcpStatusClient(factoryInput);
   const engineMcpStatusDirectory = factoryContext.directory ?? factoryContext.worktree;
   const officeTurns = officeCreateTurnPolicy();
@@ -1509,8 +1510,39 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       createInstructionSection("response-language", responseLanguage ? responseLanguageInstruction(responseLanguage) : ""),
     );
     output.system.push(...composeAgentInstructions(sections));
+    if (hyperFramesChat) output.system.push("For a HyperFrames-enabled turn only, use jugglework_hyperframes_render once with your own standalone HTML instead of video model discovery or generation. No other tools or retries.");
   },
   tool: {
+    ...(hyperFramesChat ? { jugglework_hyperframes_render: {
+      description: "Only for the current HyperFrames-enabled turn. Save one editable standalone HTML revision for preview, revising the supplied project when present. Use inline CSS animation and data-composition-id, data-width, data-height, data-start, data-duration and data-no-timeline. No scripts or external assets. Report the saved revision, not a video or path. Only the user can confirm MP4 export in the preview panel.",
+      args: { html: z.string().min(1) },
+      async execute(args: unknown, context: unknown) {
+        const { html } = z.strictObject({ html: z.string().min(1) }).parse(args);
+        const { sessionID, messageID, directory, workspaceId, workspaceID } = normalizeOpenCodeContext(context);
+        if (!isRecord(context) || !(context.abort instanceof AbortSignal) || !sessionID || !messageID ||
+            !directory || !isAbsolute(directory) || (factoryContext.directory && factoryContext.directory !== directory)) {
+          throw new Error("HyperFrames requires a local tool context");
+        }
+        const signal = context.abort;
+        signal.throwIfAborted();
+        const matches = (await listJuggleWorkWorkspaces(signal)).filter(item => item.path === directory);
+        const workspace = matches[0];
+        if (matches.length !== 1 || !workspace || workspace.workspaceType !== "local" || workspace.hidden ||
+            [workspaceId, workspaceID, factoryContext.workspaceId, factoryContext.workspaceID].some(id => id && id !== workspace.id)) {
+          throw new Error("HyperFrames workspace mismatch");
+        }
+        // Bun can reject fetch on abort without closing an outstanding POST socket.
+        const nonce = crypto.randomUUID();
+        const path = "/internal/hyperframes/render";
+        const cancel = () => { void postJson(path + "/abort", { nonce }, AbortSignal.timeout(5000)).catch(() => undefined); };
+        signal.throwIfAborted();
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          return JSON.stringify(await postJson(path, { nonce, html, directory, workspaceId: workspace.id,
+            sessionId: sessionID, messageId: messageID, callId: context.callID }, signal));
+        } finally { signal.removeEventListener("abort", cancel); }
+      },
+    } } : {}),
     jugglework_office_create_document: officeTool("docx"),
     jugglework_office_create_spreadsheet: officeTool("xlsx"),
     jugglework_office_create_presentation: officeTool("pptx"),

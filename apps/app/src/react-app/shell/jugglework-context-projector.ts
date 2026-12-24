@@ -88,7 +88,9 @@ export function screenFromRoute(route: string): JuggleWorkScreen {
   return { kind: "other", route };
 }
 
-function panelTab(tab: PanelTabStore["sessions"][string]["tabs"][number]): JuggleWorkPanelTab {
+function panelTab(tab: PanelTabStore["sessions"][string]["tabs"][number]): JuggleWorkPanelTab | null {
+  // Local canary tabs are not part of the shared control contract.
+  if (tab.type === "hyperframes") return null;
   if (tab.type === "browser") {
     return {
       id: tab.id,
@@ -134,6 +136,7 @@ export function buildJuggleWorkContext(
   const sidePanelKind = voiceOpen ? "voice" : sessionPanelKind;
   const ownerSessionId = sidePanelKind === "voice" ? null : panelOwnerSessionId;
   const sessionPanel = ownerSessionId ? input.panelSessions[ownerSessionId] : undefined;
+  const projectedTabs = sidePanelKind === "panel" ? (sessionPanel?.tabs ?? []).map(panelTab).filter(tab => tab !== null) : [];
   const screen = screenFromRoute(input.route);
   const provider: JuggleWorkProviderRef = { id: "jugglework-ui", kind: "builtin" };
   const resources: JuggleWorkResourceDescriptor[] = [{
@@ -235,8 +238,8 @@ export function buildJuggleWorkContext(
       open: sidePanelKind !== null,
       ownerSessionId,
       kind: sidePanelKind,
-      tabs: sidePanelKind === "panel" ? (sessionPanel?.tabs ?? []).map(panelTab) : [],
-      activeTabId: sidePanelKind === "panel" ? sessionPanel?.activeTabId ?? null : null,
+      tabs: projectedTabs,
+      activeTabId: projectedTabs.find(tab => tab.id === sessionPanel?.activeTabId)?.id ?? null,
     },
     resources,
     availableAffordances: input.availableAffordances,

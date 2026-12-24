@@ -143,6 +143,126 @@ async function updateComposer(overrides: Partial<Props>) {
   await act(async () => { renderer.update(<ReactSessionComposer {...props} />); });
 }
 
+test("HyperFrames is first in dev plugins without a session renderer or canary", async () => {
+  const bridge = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: { hyperframesMenuVisible: true } });
+  try {
+    await render({ onSendMotionChat: mock(noop) });
+    const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!;
+    const first = plugins.findAllByProps({ role: "menuitemcheckbox" })[0]!;
+    expect(first.findAllByType("span").some(span => span.children.includes("HyperFrames"))).toBe(true);
+    await act(async () => first.props.onClick());
+    expect(renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" })).toHaveLength(1);
+  } finally {
+    if (bridge) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", bridge);
+    else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
+  }
+});
+
+test("HyperFrames selection only adds a chip and cannot fall back to chat or queue", async () => {
+  const onSend = mock(noop), onQueue = mock(noop);
+  await render({ draft: "keep this draft", hyperFramesModeAvailable: true, onSend, onQueue });
+  const menu = () => renderer.root.findByProps({ "aria-haspopup": "menu" });
+  const choice = () => renderer.root.findAllByType("section")
+    .find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!
+    .findAllByProps({ role: "menuitemcheckbox" }).find(node => node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  const chips = () => renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" });
+  expect(choice().props["aria-checked"]).toBe(false);
+  await act(async () => choice().props.onClick());
+  expect(chips()).toHaveLength(1);
+  expect(chips()[0]!.findByProps({ role: "status" }).children).toContain(t("composer.hyperframes_not_ready"));
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  await updateComposer({ busy: true });
+  await act(async () => editorProps.onSubmit({ queue: true }));
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(onQueue).not.toHaveBeenCalled();
+  await updateComposer({ busy: false });
+  await act(async () => menu().props.onClick());
+  expect(choice().props["aria-checked"]).toBe(true);
+  await act(async () => menu().props.onClick());
+  await act(async () => chips()[0]!.findByType("button").props.onClick());
+  expect(chips()).toHaveLength(0);
+  await act(async () => menu().props.onClick());
+  await act(async () => choice().props.onClick());
+  await updateComposer({ sessionId: "another-session" });
+  expect(chips()).toHaveLength(0);
+  await updateComposer({ sessionId: "synthetic-session" });
+  expect(chips()).toHaveLength(0);
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSend).toHaveBeenCalledTimes(1);
+});
+
+test("HyperFrames delegates the draft to the session and keeps the selection after rejection", async () => {
+  const onSend = mock(noop);
+  const onSendHyperFrames = mock(async () => { throw new Error("blocked"); });
+  await render({ draft: "  a blue title  ", onSend, onSendHyperFrames });
+  const choice = renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(node =>
+    node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  await act(async () => choice.props.onClick());
+  expect(onSendHyperFrames).not.toHaveBeenCalled();
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSendHyperFrames.mock.calls).toEqual([[]]);
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  expect(renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" })).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+  const success = mock(noop);
+  await updateComposer({ onSendHyperFrames: success });
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(success).toHaveBeenCalledTimes(1);
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  await act(async () => renderer.root.findByProps({ "aria-label": t("composer.hyperframes_clear") }).props.onClick());
+  expect(renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" })).toHaveLength(0);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test("HyperFrames admission suppresses duplicates without chip progress and preserves the next draft", async () => {
+  let finish!: () => void;
+  const onSendHyperFrames = mock(() => new Promise<void>(resolve => { finish = resolve; }));
+  await render({ draft: "blue title", onSendHyperFrames });
+  const choice = renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(node =>
+    node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  await act(async () => choice.props.onClick());
+  let pending!: Promise<void>;
+  await act(async () => { pending = sendButton().props.onClick(); });
+  expect(sendButton().props.disabled).toBe(false);
+  expect(renderer.root.findAllByProps({ role: "status" })).toHaveLength(0);
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSendHyperFrames).toHaveBeenCalledTimes(1);
+  await updateComposer({ draft: "next draft" });
+  await act(async () => { finish(); await pending; });
+  expect(renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" })).toHaveLength(1);
+  await updateComposer({ sessionId: "other" });
+  expect(renderer.root.findAllByProps({ "data-testid": "composer-hyperframes-selection" })).toHaveLength(0);
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+});
+
+test("running HyperFrames keeps edits out of ordinary chat and queue and uses normal stop and double Escape", async () => {
+  const onSendHyperFrames = mock(noop);
+  const onStop = mock(noop), onSend = mock(noop), onQueue = mock(noop), onSteer = mock(noop);
+  await render({ draft: "blue title", onSendHyperFrames, onStop, onSend, onQueue, onSteer });
+  const choice = renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(node =>
+    node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  await act(async () => choice.props.onClick());
+  await act(async () => sendButton().props.onClick());
+  await updateComposer({ draft: "next draft", busy: true });
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  await act(async () => editorProps.onSubmit({ queue: true }));
+  expect(onSendHyperFrames).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(onQueue).not.toHaveBeenCalled();
+  expect(onSteer).not.toHaveBeenCalled();
+  await act(async () => renderer.root.findByProps({ title: t("composer.stop") }).props.onClick());
+  await key("Escape");
+  expect(onStop).toHaveBeenCalledTimes(1);
+  await key("Escape");
+  expect(onStop).toHaveBeenCalledTimes(2);
+  await updateComposer({ busy: false, submissionDisabled: false });
+  await act(async () => editorProps.onSubmit({ queue: false }));
+  expect(onSendHyperFrames).toHaveBeenCalledTimes(2);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
 test("Office plugins are local opt-in entries that send only the selected format", async () => {
   const onSend = mock(noop), onQueue = mock(noop), onSendOffice = mock(async (_kind: string) => {});
   await render({ draft: "Create a budget workbook", onSend, onQueue, onSendOffice });

@@ -119,7 +119,10 @@ import { NativeActionsService } from "./native-actions/service.js";
 import { NativeActionTurns } from "./native-actions/turns.js";
 import type { NativeActionScope } from "./native-actions/schema.js";
 import { registerNativeActionRoutes } from "./routes/native-actions.js";
-import { runtimeStorageDir } from "./runtime-db.js";
+import { openRuntimeSqliteDatabase, runtimeDbPath, runtimeStorageDir } from "./runtime-db.js";
+import { automationSqliteAdapter } from "./automation/sqlite.js";
+import { HyperFramesProjectStore, type ProjectScope } from "./hyperframes/project-store.js";
+import { allowsHyperFramesChat, hyperFramesChatPath, hyperFramesStudioPath, registerHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
 import { FileDeliveryService } from "./artifacts/delivery.js";
 import { registerFileDeliveryRoutes } from "./routes/file-deliveries.js";
 import { registerOperationRoutes } from "./routes/operations.js";
@@ -1017,6 +1020,7 @@ export async function startServer(config: ServerConfig, options: {
   referenceMediaTools?: ReferenceMediaTools | null;
   /** Desktop supplies an authoritative local installation check; direct server callers retain existing behavior. */
   videoWorkshopAvailable?: () => Promise<boolean>;
+  hyperFramesRenderer?: HyperFramesRenderer;
   renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   interactionResolutions?: InteractionResolutionCoordinator;
   logger?: ServerLogger;
@@ -1200,7 +1204,7 @@ export async function startServer(config: ServerConfig, options: {
   // Older builds could remove a workspace without settling its durable run.
   // Repair those records before Electron asks whether shutdown is safe.
   terminateStartupOrphanedSessionRuns();
-  fileDeliveries = new FileDeliveryService({
+  const deliveryOptions: ConstructorParameters<typeof FileDeliveryService>[0] = {
     workspace(workspaceId) {
       const workspace = config.workspaces.find((item) => item.id === workspaceId && item.workspaceType !== "remote");
       if (!workspace) throw new ApiError(404, "workspace_not_found", "Local workspace not found");
@@ -1234,7 +1238,8 @@ export async function startServer(config: ServerConfig, options: {
         officeDocuments.selections.context(workspaceId, origin.sessionId, origin.turnId).mode !== "selection") throw new Error("应用已重启，请核对文档后重新选择");
       await officeDocuments.saveDeliveryTarget(workspaceId, origin.sessionId, origin.turnId, target.documentId);
     },
-  });
+  };
+  fileDeliveries = new FileDeliveryService(deliveryOptions);
   const officeEngine = new OfficeEngine({
     resourceDirectory: options.officeResourceDirectory,
     logDirectory: join(runtimeStorageDir(config), "office-engine"),
@@ -1791,6 +1796,32 @@ export async function startServer(config: ServerConfig, options: {
     options.renderWebClone,
   );
   if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
+  let closeHyperFrames: (() => Promise<void>) | undefined;
+  if (options.hyperFramesRenderer && allowsHyperFramesChat(config)) {
+    closeHyperFrames = registerHyperFramesChat(routes, {
+      authorize: ctx => requireClientScope(ctx, "collaborator"),
+      deliveries: fileDeliveries,
+      renderer: options.hyperFramesRenderer,
+      inspect: deliveryOptions.inspect,
+      async directory(scope, signal) {
+        return (await verifyHyperFramesScope(config, scope, signal)).workspace.path;
+      },
+      async messages(scope, signal) {
+        const { workspace, client } = await verifyHyperFramesScope(config, scope, signal);
+        if (workspace.path !== scope.directory) {
+          throw new ApiError(403, "hyperframes_denied", "Invalid workspace");
+        }
+        const result = await client.session.messages({ sessionID: scope.sessionId }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+        if (!result.response.ok || !result.data) throw new ApiError(403, "hyperframes_denied", "Invalid session");
+        return result.data;
+      },
+      async openStore() {
+        const db = automationSqliteAdapter(await openRuntimeSqliteDatabase(runtimeDbPath(config)));
+        try { return { store: new HyperFramesProjectStore(db), close: db.close }; }
+        catch (error) { db.close(); throw error; }
+      },
+    });
+  }
 
   const closeWorkflows = await registerWorkflows(
     routes, config, (workspace) => createWorkspaceOpencodeClient(config, workspace, { workflow: true }),
@@ -1815,7 +1846,7 @@ export async function startServer(config: ServerConfig, options: {
       const requestDiagnostics: NonNullable<RequestContext["requestDiagnostics"]> = {};
 
       const finalize = (response: Response) => {
-        const wrapped = withCors(response, request, config);
+        const wrapped = url.pathname === hyperFramesChatPath || url.pathname === hyperFramesStudioPath ? response : withCors(response, request, config);
         if (config.logRequests) {
             logRequest({
               logger,
@@ -2147,6 +2178,7 @@ export async function startServer(config: ServerConfig, options: {
       watcherHandle.close();
       internalReloadDispatchers.delete(config);
       const errors: unknown[] = [];
+      try { await closeHyperFrames?.(); } catch (error) { errors.push(error); }
       try { await motionReferenceJobs?.dispose(); } catch (error) { errors.push(error); }
       automationExecutor.dispose();
       sessionPermissionBroker.stop();
@@ -2278,14 +2310,15 @@ type OpencodeClientResult<T, E> =
 function createWorkspaceOpencodeClient(
   config: ServerConfig,
   workspace: WorkspaceInfo,
-  options?: { boundedDiagnosticsReads?: boolean; workflow?: boolean },
+  options?: { boundedDiagnosticsReads?: boolean; workflow?: boolean; rejectRedirects?: boolean },
 ) {
   const connection = resolveWorkspaceOpencodeConnection(config, workspace);
   const directory = resolveOpencodeDirectory(workspace);
   const baseFetch = directory ? createOpencodeDirectoryFetch(directory, options?.workflow) : fetch;
   const clientFetch = options?.boundedDiagnosticsReads
     ? createAgentDiagnosticsEngineFetch(baseFetch)
-    : directory ? baseFetch : undefined;
+    : options?.rejectRedirects ? ((input: Request, init?: RequestInit) => baseFetch(new Request(input, { ...init, redirect: "error" }))) as typeof fetch
+      : directory ? baseFetch : undefined;
 
   return createOpencodeClient({
     baseUrl: connection.baseUrl?.trim(),
@@ -2293,6 +2326,28 @@ function createWorkspaceOpencodeClient(
     ...(clientFetch ? { fetch: clientFetch } : {}),
     ...(connection.authHeader ? { headers: { Authorization: connection.authHeader } } : {}),
   });
+}
+
+async function verifyHyperFramesScope(config: ServerConfig, scope: ProjectScope, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const workspace = await resolveWorkspaceWithoutBootstrap(config, scope.workspaceId);
+  if (workspace.id !== scope.workspaceId || workspace.workspaceType !== "local" || workspace.sandboxBackend || workspace.hidden ||
+      config.workspaces.filter(item => item.path === workspace.path).length !== 1 ||
+      resolveOpencodeDirectory(workspace) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
+    throw new ApiError(404, "hyperframes_workspace_not_found", "HyperFrames requires a canonical local workspace");
+  }
+  const base = resolveWorkspaceOpencodeConnection(config, workspace).baseUrl;
+  const engine = base && URL.canParse(base) ? new URL(base) : null;
+  if (!engine || engine.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(engine.hostname) ||
+      engine.username || engine.password || engine.pathname !== "/" || engine.search || engine.hash) {
+    throw new ApiError(503, "hyperframes_engine_unavailable", "HyperFrames requires a local OpenCode engine");
+  }
+  const client = createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true });
+  const result = await client.session.get({ sessionID: scope.sessionId }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) });
+  if (!result.response.ok || result.data?.id !== scope.sessionId || result.data.directory !== workspace.path) {
+    throw new ApiError(404, "hyperframes_session_not_found", "Session not found in the local workspace");
+  }
+  return { workspace, client };
 }
 
 function workspaceOpencodeUrl(config: ServerConfig, workspace: WorkspaceInfo, path: string): string {

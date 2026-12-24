@@ -4,12 +4,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
-import { verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
+import { hyperFramesRuntimeId, verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWorkshopPluginId } from "../electron/videoWorkshopPlugin.mjs";
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId]);
+const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId]);
 
 async function main() {
   const { values: args } = parseArgs({ options: Object.fromEntries(
@@ -20,6 +20,7 @@ async function main() {
     throw new Error("Required: --id --version --target --archive --out (new directory)");
   }
   if (args.id === "toon-factory" && args.target === "universal") throw new Error("Toon Factory requires a platform-specific target");
+  if (args.id === hyperFramesRuntimeId && args.target === "universal") throw new Error("HyperFrames requires a platform-specific target");
   const keyFile = process.env.JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE;
   if (!keyFile || !path.isAbsolute(keyFile)) throw new Error("Set JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE to an absolute private-key path outside the checkout");
   const resolvedKey = await realpath(keyFile);

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Film,
+  Layers3,
   Folders,
   Gamepad2,
   Globe,
@@ -54,6 +55,7 @@ type SidePanelProps = {
   workspaceId: string | null;
   workspaceRoot: string;
   isRemoteWorkspace?: boolean;
+  hyperFramesScopeKey?: string | null;
   onClose: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -147,7 +149,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             )
           ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
-          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
+          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <Layers3 /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose
@@ -417,6 +419,7 @@ export function SidePanel({
   workspaceId,
   workspaceRoot,
   isRemoteWorkspace = false,
+  hyperFramesScopeKey,
   onClose,
   fullscreen,
   onToggleFullscreen,
@@ -424,8 +427,11 @@ export function SidePanel({
   renderTool,
   onNewTab,
 }: SidePanelProps) {
-  const { tabs } = useSessionPanelState(sessionId);
-  const activeTab = useActivePanelTab(sessionId);
+  const { tabs: sessionTabs } = useSessionPanelState(sessionId);
+  const tabs = React.useMemo(() => sessionTabs.filter(tab => tab.type !== "hyperframes" ||
+    (hyperFramesScopeKey && tab.projectKey === hyperFramesScopeKey)), [sessionTabs, hyperFramesScopeKey]);
+  const selectedTab = useActivePanelTab(sessionId);
+  const activeTab = selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
   const isBrowserAvailable = Boolean(getElectronBrowser());
   const [emptyLauncherId] = React.useState(() => `launcher:${crypto.randomUUID()}`);
   const visibleTabs: PanelTabEntry[] = activeTab ? tabs : [

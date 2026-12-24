@@ -157,6 +157,7 @@ import {
   windowsIconFromNativeImage,
 } from "./brand-icon-windows.mjs";
 import { windowsTitleBarOptions, windowsTitleBarOverlay } from "./windows-titlebar.mjs";
+import { canaryScheme, readHyperframesCanaryConfig, registerHyperframesCanary } from "./hyperframes-canary.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -176,6 +177,7 @@ const {
   Notification: ElectronNotification,
   powerMonitor,
   powerSaveBlocker,
+  protocol,
   screen,
   session,
   shell,
@@ -195,6 +197,42 @@ const TAURI_APP_IDENTIFIER = "com.juggleai.jugglework";
 const DEV_APP_IDENTIFIER = "com.juggleai.jugglework.dev";
 const DESKTOP_PROTOCOL_SCHEME = "jugglework";
 const isDevMode = process.env.JUGGLEWORK_DEV_MODE === "1";
+let hyperFramesRenderer;
+let hyperFramesLaunchAllowed = () => false;
+async function initializeHyperFrames() {
+  if (app.isPackaged || !isDevMode || hyperframesCanaryConfig) return;
+  const start = process.env.JUGGLEWORK_ELECTRON_START_URL;
+  const launch = () => ({
+    app, env: process.env, connected: process.connected, inspecting: Boolean(inspectorUrl()),
+  });
+  const eligible = () => start === process.env.JUGGLEWORK_ELECTRON_START_URL && hyperFramesDevAllowed(launch());
+  if (!eligible()) {
+    console.info('[HyperFrames] development launch rejected', {connected: process.connected, inspecting: Boolean(inspectorUrl()), local: process.env.JUGGLEWORK_HYPERFRAMES_DEV_GENERATION === '1', debugOff: remoteDebugPort === 0});
+    return;
+  }
+  let probing = true;
+  const candidate = createDevSharedElectronRenderer({
+    launch,
+    version: app.getVersion(),
+    async authorize() {
+      const owner = mainWindow;
+      // Only the source-free startup probe may use the bootstrap policy.
+      const trusted = () => eligible() && !pluginMutation && !codeReviewContextWrites && owner === mainWindow &&
+        (owner ? !owner.isDestroyed() && !owner.webContents.isDestroyed() && !owner.webContents.isDevToolsOpened() &&
+          !owner.webContents.debugger.isAttached() && isTrustedCodeReviewAppUrl(owner.webContents.getURL()) : probing);
+      if (!trusted()) return false;
+      const policy = await fileWindowDesktopContext.read(owner);
+      return Boolean(trusted() && policy && policy.allowBuiltInExtensions !== false && policy.allowManageExtensions !== false);
+    },
+  });
+  const ready = await candidate.preflight(AbortSignal.timeout(30000));
+  probing = false;
+  if (ready) {
+    hyperFramesRenderer = candidate;
+    hyperFramesLaunchAllowed = eligible;
+  }
+  console.info('[HyperFrames] signed local renderer:', ready ? 'ready' : 'preflight failed');
+}
 const APP_NAME =
   process.env.JUGGLEWORK_ELECTRON_APP_NAME?.trim() ||
   (isDevMode ? "JuggleWork - Dev" : "JuggleWork");
@@ -256,6 +294,10 @@ function defaultTerminalShell() {
 import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
 import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
+import { prepareHyperFramesRuntimeInstallation } from './hyperframesRuntimeInstaller.mjs';
+import { url as inspectorUrl } from 'node:inspector';
+import { createDevSharedElectronRenderer, hyperFramesDevAllowed } from './hyperframesRuntimeRenderer.mjs';
+import { registerHyperframesStudio } from './hyperframesStudio.mjs';
 import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
 import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
 import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
@@ -285,6 +327,23 @@ if (userDataOverride) {
     "userData",
     path.join(app.getPath("appData"), APP_IDENTIFIER),
   );
+}
+
+const hyperframesCanaryConfig = readHyperframesCanaryConfig({ env: process.env, isPackaged: app.isPackaged, userData: app.getPath("userData") });
+const packagedIndexPath = path.join(process.resourcesPath, "app-dist", "index.html");
+let hyperframesCanary;
+if (hyperframesCanaryConfig) {
+  protocol.registerSchemesAsPrivileged([{ scheme: canaryScheme, privileges: { standard: true, stream: true } }]);
+  hyperframesCanary = registerHyperframesCanary({
+    config: hyperframesCanaryConfig, appUrl: hyperframesCanaryConfig.devAppUrl ?? pathToFileURL(packagedIndexPath).href, getOwner: () => mainWindow, ipcMain,
+    showSaveDialog: async owner => {
+      const result = await dialog.showSaveDialog(owner, {
+        title: "保存 Hyperframes Canary 参考视频", defaultPath: "hyperframes-canary.mp4",
+        filters: [{ name: "MP4", extensions: ["mp4"] }],
+      });
+      return result.canceled ? undefined : result.filePath;
+    },
+  });
 }
 
 // Resolve and cache the app icon (reused for BrowserWindow + mac dock).
@@ -922,7 +981,7 @@ const explicitCdpPort = Number.parseInt(
   process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? "",
   10,
 );
-const remoteDebugPort = Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
+const remoteDebugPort = !app.isPackaged && explicitCdpPort === 0 ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
   ? explicitCdpPort
   : await findFreeCdpPort([9223, 9224, 9225, 9226, 9227]);
 if (remoteDebugPort > 0) {
@@ -1665,6 +1724,7 @@ const runtimeManager = createRuntimeManager({
   listLocalWorkspacePaths: () => workspaceStore.listLocalWorkspacePaths(),
   syncGameWorkspaces: entries => workspaceActivityWatcher.mutate(() => workspaceStore.syncGameWorkspaces(entries)),
   videoWorkshopAvailable: async () => (await getVideoWorkshopStatus()).verifiedInstalled,
+  getHyperFramesRenderer: () => hyperFramesRenderer,
   webCloneSkillDirectory: () => path.join(webCloneSkillsDirectory(), WEB_CLONE_ID),
   renderWebClone: async (raw, collector, signal) => {
     if (pluginMutation || !await readInstalledWebClone(installedPluginOptions()) || !await webCloneInstallation().isInstalled()) throw new Error("网站复刻插件未安装");
@@ -3108,6 +3168,7 @@ const desktopCommandHandlers = {
       return changeCodeReviewContext(() => workspaceStore.setSelectedWorkspace(typeof args[0] === "string" ? args[0] : ""));
   },
   "workspaceSetRuntimeActive": async (event, ...args) => {
+      studio.invalidate();
       return workspaceStore.setRuntimeActiveWorkspace(typeof args[0] === "string" && args[0].trim() ? args[0] : null);
   },
   "workspaceCreate": async (event, ...args) => {
@@ -3939,7 +4000,11 @@ async function createMainWindow() {
       autoplayPolicy: "no-user-gesture-required",
       preload: preloadPath,
       // The renderer's existing capability flag selects the installed-plugin UI.
-      additionalArguments: ["--jugglework-desktop-plugin-development"],
+      devTools: !hyperFramesRenderer,
+      additionalArguments: ["--jugglework-desktop-plugin-development",
+        ...(!app.isPackaged && isDevMode ? ["--jugglework-hyperframes-menu"] : []),
+        ...(hyperFramesRenderer ? ["--jugglework-hyperframes-chat"] : []),
+        ...(hyperframesCanary ? ["--jugglework-hyperframes-canary"] : [])],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -3948,6 +4013,7 @@ async function createMainWindow() {
       plugins: true,
     },
   });
+  hyperframesCanary?.attach(mainWindow);
   mainWindow.webContents.on("render-process-gone", () => juggleGameRuntime.close());
   mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) juggleGameRuntime.close(); });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
@@ -4124,15 +4190,17 @@ async function createMainWindow() {
   });
 
   const startUrl = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+  if (hyperFramesRenderer && isDevMode && !app.isPackaged) {
+    mainWindow.webContents.once('did-finish-load', () => console.info('[HyperFrames] development window loaded'));
+  }
   if (startUrl) {
     await mainWindow.loadURL(startUrl);
   } else {
-    const packagedIndexPath = path.join(process.resourcesPath, "app-dist", "index.html");
     const devIndexPath = path.resolve(__dirname, "../../app/dist/index.html");
     await mainWindow.loadFile(app.isPackaged ? packagedIndexPath : devIndexPath);
   }
 
-  openDevelopmentDevTools(mainWindow.webContents, isDevMode);
+  openDevelopmentDevTools(mainWindow.webContents, isDevMode && !hyperFramesRenderer);
   void desktopPet?.restore().catch((error) => console.warn("[pet] 无法恢复宠物窗口", error));
 
   return mainWindow;
@@ -4167,6 +4235,7 @@ const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath(
       case WEB_CLONE_ID: return prepareWebCloneInstallation(directory, input);
       case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
       case "toon-factory": return prepareToonFactoryInstallation(directory, input);
+      case "hyperframes-runtime": return prepareHyperFramesRuntimeInstallation(directory, input);
       case codeReviewPluginId: return prepareFullCodeReviewInstallation(directory, input);
       default: throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
     }
@@ -4206,6 +4275,7 @@ const codeReviewWorkbenchIPC = registerCodeReviewWorkbenchIPC({
     getTrustKey: getDesktopPluginTrustKey, target: desktopPluginTarget }),
 });
 async function changeCodeReviewContext(update) {
+  studio.invalidate();
   codeReviewContextWrites++;
   codeReviewWorkbenchIPC.invalidate();
   try { return await update(); } finally { codeReviewContextWrites--; }
@@ -4224,6 +4294,22 @@ function getDesktopPluginCatalog() {
   });
 }
 
+const studio = registerHyperframesStudio({
+  ipcMain, dialog, getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+  allowed: () => Boolean(hyperFramesRenderer && hyperFramesLaunchAllowed() && !pluginMutation && !codeReviewContextWrites),
+  authorize: event => authorizeDesktopPlugins(event, true),
+  readWorkspaceState: () => workspaceStore.readWorkspaceState(),
+  access: id => runtimeManager.hyperframesStudioAccess(id),
+});
+let runtimeCheck;
+ipcMain.handle('jugglework:hyperframes:ensure', async event => {
+  if (!hyperFramesRenderer || event.senderFrame !== mainWindow?.webContents.mainFrame ||
+      !isTrustedCodeReviewAppUrl(event.senderFrame.url)) return false;
+  await authorizeDesktopPlugins(event, true);
+  runtimeCheck ??= hyperFramesRenderer.preflight(AbortSignal.timeout(120_000)).finally(() => { runtimeCheck = undefined; });
+  return runtimeCheck;
+});
+
 async function requireDownloadedPlugin(id) {
   const policy = await fileWindowDesktopContext.read(mainWindow);
   if (!policy || policy.allowBuiltInExtensions === false) throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
@@ -4234,6 +4320,7 @@ async function requireDownloadedPlugin(id) {
 async function mutateDownloadedPlugin(id, operation) {
   if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
   pluginMutation = true;
+  studio.invalidate();
   try {
     if (id === "toon-factory") await toonFactoryRuntime.close();
     if (id === "jugglegame") {
@@ -4477,6 +4564,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
       console.warn("[nuke] pending cleanup failed", error);
     });
     await workspaceStore.importBundledDesktopBootstrapConfigIfPreferred();
+    await initializeHyperFrames().catch(() => console.warn('[HyperFrames] initialization failed'));
     const bootstrapConfig = await workspaceStore.getDesktopBootstrapConfig();
     currentDisplayAppName = applyBrandAppName(bootstrapConfig.brandAppName, {
       fallbackName: APP_NAME,

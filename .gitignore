@@ -1,5 +1,6 @@
 .turbo/
 node_modules/
+/apps/desktop/.hyperframes-dev/
 apps/desktop/dist-electron/
 /apps/desktop/dist-electron-local-dev-*/
 apps/desktop/dist-electron-jugglechat-cn/

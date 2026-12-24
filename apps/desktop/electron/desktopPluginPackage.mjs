@@ -7,6 +7,12 @@ const MAX_ARCHIVE = 128 * 1024 * 1024;
 const MAX_FILES = 8192;
 const MAX_OUTPUT = 256 * 1024 * 1024;
 const MAX_MANIFEST = 2 * 1024 * 1024;
+export const hyperFramesRuntimeId = "hyperframes-runtime";
+
+export function hyperFramesEntry(target) {
+  assert(typeof target === "string" && /^(darwin|linux|win32)-(arm64|x64)$/.test(target), "HyperFrames target");
+  return `bin/hyperframes-runtime${target.startsWith("win32-") ? ".exe" : ""}`;
+}
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const isSha256 = value => typeof value === "string" && value.length === 64 && !/[^a-f0-9]/.test(value);
 
@@ -33,15 +39,18 @@ export function verifyDesktopPluginManifest({ manifestBytes, signature, trustedP
     typeof expected?.[field] === "string" && expected[field].length > 0 && manifest[field] === expected[field]), "release identity");
   assert(Number.isSafeInteger(manifest.bytes) && manifest.bytes > 0 && manifest.bytes <= MAX_ARCHIVE, "archive size");
   assert(isSha256(manifest.sha256), "archive digest");
+  if (manifest.id === hyperFramesRuntimeId) {
+    const entry = hyperFramesEntry(manifest.target);
+    assert(manifest.publisher === "jugglework" && typeof manifest.version === "string" &&
+      /^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(manifest.version), "HyperFrames identity");
+    const files = inventoryOf(manifest);
+    assert(files.get(entry)?.bytes > 0 && [...files.keys()].every(name =>
+      name === entry || name.startsWith("resources/")), "HyperFrames inventory");
+  }
   return manifest;
 }
 
-export function verifyDesktopPluginPackage(input) {
-  const manifest = verifyDesktopPluginManifest(input);
-  const { archive } = input;
-  assert(Buffer.isBuffer(archive) && manifest.bytes === archive.length, "archive size");
-  assert(digest(archive) === manifest.sha256, "archive digest");
-
+function inventoryOf(manifest) {
   assert(Array.isArray(manifest.files) && manifest.files.length > 0 && manifest.files.length <= MAX_FILES, "file count");
   const inventory = new Map();
   const folded = new Set();
@@ -64,6 +73,15 @@ export function verifyDesktopPluginPackage(input) {
     }
   }
 
+  return inventory;
+}
+
+export function verifyDesktopPluginPackage(input) {
+  const manifest = verifyDesktopPluginManifest(input);
+  const { archive } = input;
+  assert(Buffer.isBuffer(archive) && manifest.bytes === archive.length, "archive size");
+  assert(digest(archive) === manifest.sha256, "archive digest");
+  const inventory = inventoryOf(manifest);
   const seen = new Set();
   const unpacked = unzipSync(archive, { filter(entry) {
     const file = inventory.get(entry.name);

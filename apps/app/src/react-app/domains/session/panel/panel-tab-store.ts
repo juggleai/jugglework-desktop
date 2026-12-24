@@ -5,7 +5,7 @@ import { isCollectibleArtifactTarget, type OpenTarget, type OpenTargetPreview } 
 
 export const PERSISTED_PANEL_TAB_STORE_KEY = "jugglework:panel-tabs:v1";
 
-export type ToolPanelTab = { id: string; type: "launcher" | "files" | "extensions" | "terminal" | "motion" | "game"; label: string; projectKey?: string };
+export type ToolPanelTab = { id: string; type: "launcher" | "files" | "extensions" | "terminal" | "motion" | "game" | "hyperframes"; label: string; projectKey?: string };
 export type PanelTabType = PanelTab["type"];
 
 export type { BrowserPanelTab } from "../../../../app/lib/desktop-types";

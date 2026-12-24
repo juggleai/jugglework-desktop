@@ -7,6 +7,7 @@ import { useMotionHandoff } from "./motion-handoff"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/sonner"
 import { currentLocale } from "@/i18n"
+import { HyperFramesResultCard, VerifyHyperFramesParent } from "@/react-app/domains/session/panel/hyperframes-result"
 import { formatFileSize } from "@/lib/utils"
 import { notifyDesktopEvent } from "@/react-app/shell/desktop-notifications"
 import { notifyEvent } from "@/react-app/shell/notifications"
@@ -14,6 +15,7 @@ import {
   generatedVideoJobFromOutput,
   isGeneratedVideoJobRecent,
   type GeneratedVideoJob,
+  type TranscriptVideoJob,
 } from "./generated-video-result"
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "submission_unknown"])
@@ -62,7 +64,17 @@ function downloadObjectUrl(url: string, name: string) {
   anchor.click()
 }
 
-export function GeneratedVideoResultCard({ job: initialJob }: { job: GeneratedVideoJob }) {
+export function GeneratedVideoResultCard({ job }: { job: TranscriptVideoJob }) {
+  const { client, workspaceId, sessionId } = useMessageList()
+  if (job.hyperframes && job.verifyParentOf) {
+    return <VerifyHyperFramesParent client={client} workspaceId={workspaceId} sessionId={sessionId}
+      assistantId={job.verifyParentOf} result={job.hyperframes} zh={currentLocale() === "zh"} />
+  }
+  if (job.hyperframes) return <HyperFramesResultCard result={job.hyperframes} zh={currentLocale() === "zh"} />
+  return <VideoJobCard job={job} />
+}
+
+function VideoJobCard({ job: initialJob }: { job: GeneratedVideoJob }) {
   const { client, workspaceId, sessionId } = useMessageList()
   const handoff = useMotionHandoff(workspaceId, sessionId)
   const [job, setJob] = React.useState(initialJob)

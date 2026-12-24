@@ -6,6 +6,7 @@
  * of owning the process lifecycle.
  */
 import { randomUUID } from "node:crypto";
+import { allowsHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
 import { mkdir } from "node:fs/promises";
 import { resolveServerConfig, type CliArgs } from "./config.js";
 import { createManagedOpencodeServer, type ManagedOpencodeServer, type OpencodeExecutionSnapshot } from "./managed-opencode.js";
@@ -36,6 +37,7 @@ export type EmbeddedServerOptions = CliArgs & {
   /** In-process host only: verified bundled paths, or null to forbid the development fallback. */
   referenceMediaTools?: ReferenceMediaTools | null;
   videoWorkshopAvailable?: () => Promise<boolean>;
+  hyperFramesRenderer?: HyperFramesRenderer;
   renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   /** Historical local-host token hashes used for a bounded upgrade migration. */
   trustedLegacyHostTokenHashes?: string[];
@@ -186,10 +188,12 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
   // legitimately replace port 0 (or an address-in-use preferred port) with an
   // OS-assigned port, and the engine plugin must receive that authoritative
   // callback URL rather than the requested port.
+  const hyperFramesRenderer = allowsHyperFramesChat(config) ? options.hyperFramesRenderer : undefined;
   server = await duringStartup(() => startServer(config, {
     logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot,
     referenceMediaTools: options.referenceMediaTools,
     videoWorkshopAvailable: options.videoWorkshopAvailable,
+    hyperFramesRenderer,
     renderWebClone: options.renderWebClone,
   }));
   config.port = server.port;
@@ -218,6 +222,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
           ...(process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY ? { JUGGLEWORK_UI_CONTROL_DISCOVERY: process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY } : {}),
           JUGGLEWORK_SERVER_URL: serverUrl,
           JUGGLEWORK_SERVER_TOKEN: config.token,
+          JUGGLEWORK_HYPERFRAMES_CHAT: hyperFramesRenderer ? "1" : "0",
           // 一个受管 OpenCode 实例可能服务多个目录；启动 workspace 是稳定 fallback，
           // tool hook 仍优先使用 factory context/session 推导的具体 workspace。
           JUGGLEWORK_WORKSPACE_ID: workspace.id,

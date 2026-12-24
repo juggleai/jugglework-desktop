@@ -119,6 +119,16 @@ try {
 }
 
 contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-canary") ? {
+    hyperframesCanaryReadiness: () => ipcRenderer.invoke("jugglework:hyperframes-canary:readiness"),
+    hyperframesSession: args => ipcRenderer.invoke("jugglework:hyperframes-canary:session", args),
+  } : {}),
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-menu") ? { hyperframesMenuVisible: true } : {}),
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-chat") ? {
+    hyperframesChatEnabled: true,
+    hyperframesStudio: input => ipcRenderer.invoke('jugglework:hyperframes:studio', input),
+    ensureHyperframesRuntime: () => ipcRenderer.invoke('jugglework:hyperframes:ensure'),
+  } : {}),
   ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
   desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
   videoWorkshopStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:video-workshop-status"),

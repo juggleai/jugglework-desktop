@@ -1,7 +1,8 @@
-import { verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
+import { hyperFramesRuntimeId, verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
+import { resolveInstalledHyperFramesRuntime } from "./hyperframesRuntimeInstaller.mjs";
 import { videoWorkshopPluginId, videoWorkshopPluginName } from "./videoWorkshopPlugin.mjs";
 
-const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId]);
+const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId]);
 const PUBLISHER = "jugglework";
 const versionPattern = /^\d+\.\d+\.\d+$/;
 export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api/v1/desktop-plugins";
@@ -64,6 +65,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
     const seen = new Set();
     for (const entry of mapEntries(raw.entries)) {
       if (!PLUGINS.has(entry?.id) || (entry.target !== target && entry.target !== "universal")) continue;
+      if (entry.id === hyperFramesRuntimeId && (entry.target === "universal" || entry.target !== target)) continue;
       if (typeof entry.version !== "string" || entry.version.trim() !== entry.version || !versionPattern.test(entry.version) ||
         typeof entry.name !== "string" || entry.name.length < 1 || entry.name.length > 100) throw new Error("Invalid official desktop plugin release");
       for (const key of Object.keys(objectNames)) assetUrl(entry, key);
@@ -83,6 +85,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
   }
 
   return {
+    resolveHyperFramesRuntime: () => serialize(() => resolveInstalledHyperFramesRuntime({ registry, target, trustedPublicKey })),
     async list() {
       if (!catalog) return { configured: false, entries: [] };
       let selected, installed;
@@ -118,7 +121,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
       const archive = await get("archive", bytes);
       await authorize();
       await registry.install({ manifestBytes, signature, trustedPublicKey, archive, expected,
-        ...(requiresRuntimeProof(id) ? { authorizeCommit: authorize } : {}) });
+        ...(id === hyperFramesRuntimeId || requiresRuntimeProof(id) ? { authorizeCommit: authorize } : {}) });
       onChanged(id);
       await registry.collectPreviewOrphans().catch(() => {});
     }),
