@@ -6,12 +6,21 @@ const { captureFrames } = require('./hyperframes-electron-frames.cjs');
 
 // Deliberately small inline HTML/CSS subset. Reject ambiguous markup rather
 // than trying to sanitize arbitrary HTML. CSP and session controls stay on.
+function normalizeComments(html) {
+  if (typeof html !== 'string' || Buffer.byteLength(html) > 1024 * 1024) throw new Error('Unsupported HTML or asset');
+  // Strip only plain comments. Validate and load the exact same normalized document.
+  return html.replace(/<!--[^<>]*?-->/g, ' ').replace(/(<style\s*>)([^<]*)(<\/style>)/gi,
+    (_, start, css, end) => start + css.replace(/\/\*[^<]*?\*\//g, ' ') + end);
+}
 function inspect(html) {
   if (typeof html !== 'string' || Buffer.byteLength(html) > 1024 * 1024 ||
-      /[\0\\]|\/\*|@(?:import|font-face)|(?:url|(?:-webkit-)?image-set|image|src|paint)\s*\(|(?:https?|file|blob|data):/i.test(html)) {
+      /[\0\\]|\/\*|@(?:import|font-face)|(?:url|(?:-webkit-)?image-set|image|src|paint)\s*\(|(?:https?|file|blob|data):/i.test(
+        html.replace(/\sclip-path\s*=\s*(["'])url\(#[a-zA-Z_][\w-]*\)\1/g, ' '))) {
     throw new Error('Unsupported HTML or asset');
   }
-  const tag = /<(\/?)(html|head|body|title|style|main|section|article|header|footer|div|span|p|h[1-6]|b|i|strong|em|small|br|ul|ol|li|svg|g|path|circle|rect|line|polygon|ellipse|text)\b/iy;
+  const tag = /<(\/?)(html|head|body|title|style|main|section|article|header|footer|div|span|p|h[1-6]|b|i|strong|em|small|br|ul|ol|li|svg|defs|clipPath|g|use|path|circle|rect|line|polygon|ellipse|text)\b/iy;
+  const clips = new Set(), references = new Set(), ids = new Set();
+  const shapes = new Set(), uses = [], groups = [];
   const attr = /\s+([a-z][\w-]*)\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'|(\d+(?:\.\d+)?))/iy;
   const end = /\s*\/?>/y;
   let spec;
@@ -28,13 +37,33 @@ function inspect(html) {
     for (;;) {
       end.lastIndex = pos;
       if (end.test(html)) { pos = end.lastIndex; break; }
+      const flag = /^\s+data-no-timeline(?=\s*(?:\/?>|[a-z][\w-]*\s*=))/i.exec(html.slice(pos));
+      if (flag && !match[1] && !('data-no-timeline' in attrs)) {
+        attrs['data-no-timeline'] = '';
+        pos += flag[0].length;
+        continue;
+      }
       attr.lastIndex = pos;
       const a = attr.exec(html);
       if (!a || match[1]) throw new Error('Invalid markup');
       const name = a[1].toLowerCase();
       const value = a[2] ?? a[3] ?? a[4];
+      if (name === 'href' && match[2] === 'use') {
+        if (name in attrs || !/^#[A-Za-z_][\w-]*$/.test(value)) throw new Error('Invalid local SVG reference');
+        attrs[name] = value;
+        pos = attr.lastIndex;
+        continue;
+      }
+      if (name === 'clip-path') {
+        const ref = /^url\(#([A-Za-z_][\w-]*)\)$/.exec(value);
+        if (!ref || name in attrs) throw new Error('Invalid clip reference');
+        references.add(ref[1]);
+        attrs[name] = value;
+        pos = attr.lastIndex;
+        continue;
+      }
       if (name in attrs || value.includes('&') ||
-          !/^(?:id|class|style|lang|dir|role|aria-[\w-]+|data-[\w-]+|viewbox|width|height|d|fill|stroke|stroke-width|transform|opacity|points|[xy][12]?|c[xy]|r[xy]?)$/.test(name)) {
+          !/^(?:id|class|style|lang|dir|role|aria-[\w-]+|data-[\w-]+|viewbox|preserveaspectratio|width|height|d|fill|stroke|stroke-(?:width|linecap|linejoin|miterlimit|dasharray|dashoffset|opacity)|fill-(?:rule|opacity)|transform|opacity|points|[xy][12]?|c[xy]|r[xy]?)$/.test(name)) {
         throw new Error('Unsupported attribute or asset');
       }
       attrs[name] = value;
@@ -46,6 +75,22 @@ function inspect(html) {
         throw new Error('Invalid raw text');
       }
     }
+    if (attrs.id) {
+      if (ids.has(attrs.id)) throw new Error('Duplicate id');
+      ids.add(attrs.id);
+      if (match[2] === 'clipPath') clips.add(attrs.id);
+      if (/^(?:g|path|circle|rect|line|polygon|ellipse)$/.test(match[2])) shapes.add(attrs.id);
+    }
+    if (match[2] === 'g') {
+      if (match[1]) groups.pop();
+      else if (html[pos - 2] !== '/') groups.push(attrs.id);
+    }
+    if (!match[1] && match[2] === 'use') {
+      if (!attrs.href || uses.length >= 256) throw new Error('Invalid SVG use');
+      uses.push(attrs.href.slice(1));
+      // A group containing <use> may not itself be instanced: no recursive expansion.
+      for (const parent of groups) shapes.delete(parent);
+    }
     const w = attrs['data-width'], h = attrs['data-height'], t = attrs['data-duration'];
     if (w === undefined && h === undefined) continue;
     const width = Number(w), height = Number(h), duration = Number(t);
@@ -54,6 +99,8 @@ function inspect(html) {
         duration < 1 / 24 || duration > 10) throw new RangeError('Invalid composition');
     spec = { width, height, duration };
   }
+  for (const ref of references) if (!clips.has(ref)) throw new Error('Missing clip path');
+  for (const ref of uses) if (!shapes.has(ref)) throw new Error('Invalid SVG use target');
   if (!spec) throw new Error('Missing composition');
   return spec;
 }
@@ -107,6 +154,7 @@ async function renderOnce(html, host) {
   if ((!preview && !isAbsolute(ffmpeg)) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000 ||
       (signal !== undefined && !(signal instanceof AbortSignal))) throw new Error('Invalid host options');
   signal?.throwIfAborted();
+  html = normalizeComments(html);
   const spec = inspect(html);
   const { app, session, BrowserWindow } = electron;
   const controller = new AbortController();

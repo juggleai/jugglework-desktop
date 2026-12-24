@@ -20,9 +20,11 @@ function isGameExtension(kind: ComposerCapabilityKind, name: string) {
   return kind === "extension" && name.trim().toLowerCase() === "jugglegame";
 }
 
-/** JuggleGame runs through the local project service, not Cloud MCP. */
+export const hyperFramesToken = composerCapabilityToken("extension", "HyperFrames");
+
+/** Local project extensions do not require Cloud MCP. */
 export function needsCloudPreflight(kind: ComposerCapabilityKind, name: string) {
-  if (kind === "extension") return !isGameExtension(kind, name);
+  if (kind === "extension") return !isGameExtension(kind, name) && name !== "HyperFrames";
   return kind === "cloud-skill" || kind === "cloud-mcp";
 }
 

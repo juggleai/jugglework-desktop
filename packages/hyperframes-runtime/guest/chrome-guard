@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+chrome=/usr/lib/chromium/chromium
+if [[ $# == 1 && $1 == --version ]]; then exec "$chrome" --version; fi
+args=()
+pipe=0
+for arg in "$@"; do
+  case "${arg%%=*}" in
+    *sandbox*|*zygote*|*single-process*|*in-process-gpu*|*disable-web-security*|*disable-site-isolation*|*remote-debugging-port*|*cmd-prefix*|*launcher*|--)
+      exit 64 ;;
+    --disable-features|--enable-features|--disable-ipc-flooding-protection|--disable-popup-blocking|--disable-client-side-phishing-detection|--disable-prompt-on-repost|--autoplay-policy|--ignore-gpu-blocklist|--enable-unsafe-swiftshader|--password-store|--use-mock-keychain)
+      continue ;;
+  esac
+  if [[ $arg == --remote-debugging-pipe ]]; then pipe=1; fi
+  args+=("$arg")
+done
+[[ $pipe == 1 && -e /proc/self/fd/3 && -e /proc/self/fd/4 ]] || exit 64
+: > "$TMPDIR/chrome-pipe"
+exec "$chrome" "${args[@]}"

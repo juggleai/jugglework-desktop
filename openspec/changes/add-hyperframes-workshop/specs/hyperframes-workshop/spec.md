@@ -5,15 +5,25 @@ Enable conversation-driven native HyperFrames authoring with isolated review, re
 ## ADDED Requirements
 
 ### Requirement: Generate from a conversation prompt
-Selecting HyperFrames SHALL only show a removable composer tag. Submitting a non-empty visual description in that mode SHALL generate a native revision in the submitting conversation. The right panel SHALL auto-open only for a host-verified playable preview of that submission's revision in the active conversation.
+HyperFrames SHALL use Game Workshop's inline tag in the initial draft and sent message, without repeating it or requiring reselection for edits in the same workspace and conversation. A non-empty visual description in this mode SHALL generate a native revision in that conversation. The right panel SHALL auto-open only for a host-verified playable preview of that submission in the active conversation.
 
 #### Scenario: Select without submitting
 - **WHEN** a user chooses HyperFrames from the Plugins menu
-- **THEN** a removable tag appears without altering the draft, sending a message, or creating a sample project
+- **THEN** the tag appears inside the editor without discarding existing text, sending a message, or creating a sample project
+- **AND** the tag alone cannot be submitted, deleting it cancels selection, and pasted tag text alone grants no authority
+
+#### Scenario: Admission fails
+- **WHEN** a tagged submission is blocked or rejected
+- **THEN** the tag and description remain available for retry without falling back to ordinary chat or a queue
 
 #### Scenario: Successful generation
 - **WHEN** a user selects HyperFrames, enters a visual description, and sends it in an eligible conversation
-- **THEN** the input displays the selected plugin, the submission generates a revision from that description, and the right panel opens the verified preview of that revision
+- **THEN** the sent bubble shows the plugin label once before the description, the submission generates a revision from that description, and the right panel opens the verified preview of that revision
+
+#### Scenario: Continue editing or exit
+- **WHEN** the user sends a follow-up after an accepted submission or explicitly opens the project
+- **THEN** the composer and follow-up message show no repeated tag, and the application still supplies the scoped instruction on each enabled submission
+- **AND** deselecting HyperFrames in the menu exits editing, and loading historical messages alone does not re-enable it
 
 #### Scenario: Failure or conversation switch
 - **WHEN** generation fails, the isolated preview is unavailable, or the user switches conversations before completion

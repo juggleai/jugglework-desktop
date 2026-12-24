@@ -8,7 +8,7 @@ import { useVoiceService } from "./use-voice-service";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@opencode-ai/sdk/v2/client";
 import type { UIMessage } from "ai";
-import { AppWindowMac, ArrowUp, Check, FileCog, FileSpreadsheet, FileText, ImagePlus, Layers3, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, X, Zap } from "lucide-react";
+import { AppWindowMac, ArrowUp, Check, FileCog, FileSpreadsheet, FileText, ImagePlus, Layers3, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, Presentation, ScanSearch, Square, SquarePlay, Terminal, TriangleAlert, X, Zap } from "lucide-react";
 import { JuggleMotionRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { GoalIcon } from "@/components/icons/goal-icon";
 import fuzzysort from "fuzzysort";
@@ -39,6 +39,7 @@ import type { ComposerMentionKind } from "./mention-encoding";
 import {
   buildCapabilityInstruction,
   composerCapabilityToken,
+  hyperFramesToken,
   localizedCapabilityLabel,
   resolveMcpCapabilitySelection,
   type ComposerCapabilityKind,
@@ -198,6 +199,8 @@ export type ComposerProps = {
   /** Submit the current draft through Motion. Return/resolve only once accepted; reject to keep the selection. The host owns draft clearing and error reporting. */
   onSendMotionChat?: ComposerProps["onSend"];
   hyperFramesModeAvailable?: boolean;
+  hyperFramesEditRequest?: number;
+  hyperFramesWorkspace?: string;
   onSendHyperFrames?: ComposerProps["onSend"];
   onSteer: () => void | Promise<void>;
   onQueue: () => void | Promise<void>;
@@ -465,14 +468,33 @@ export function ReactSessionComposer(props: ComposerProps) {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [plusMenuIndex, setPlusMenuIndex] = useState(0);
   const [motionSelection, setMotionSelection] = useState<{ sessionId: string } | null>(null);
-  const [hyperFramesSelection, setHyperFramesSelection] = useState<{ sessionId: string } | null>(null);
+  const editKey = props.hyperFramesWorkspace && props.sessionId && !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace
+    ? `hf:editing:${JSON.stringify([props.hyperFramesWorkspace,props.sessionId])}` : null;
+  const tagged = props.draft.includes(hyperFramesToken);
+  const [hyperFramesSelection, changeSelection] = useState<{ sessionId: string; key: string | null; opened: boolean } | null>(null);
   const pendingHyperFrames = useRef<typeof hyperFramesSelection>(null);
+  function setHyperFramesSelection(next: { sessionId: string } | null, opened = false) {
+    // A late admission must not reactivate a mode the user has since left.
+    pendingHyperFrames.current = null;
+    if (editKey) {
+      try {
+        if (next) window.sessionStorage.setItem(editKey, opened ? '1' : 'draft');
+        else window.sessionStorage.removeItem(editKey);
+      } catch { /* Selection still works without browser storage. */ }
+    }
+    changeSelection(next && { ...next, key: editKey, opened });
+  }
   const runtimeReady = useRef<Promise<boolean> | null>(null);
   const [runtimeState, setRuntimeState] = useState<"checking" | "failed" | null>(null);
+  const hyperFramesStatus = runtimeState === "checking" ? t("composer.hyperframes_installing")
+    : runtimeState === "failed" ? t("composer.hyperframes_install_failed")
+    : !props.onSendHyperFrames ? t("composer.hyperframes_generation_unavailable") : null;
   useEffect(() => {
     runtimeReady.current = null;
     setRuntimeState(null);
-    if (!hyperFramesSelection || hyperFramesSelection.sessionId !== props.sessionId || props.restrictedHost) return;
+    // Opening an existing project runs the signed preview probe itself. A second
+    // probe here would race the single-use renderer and block the next edit.
+    if (!hyperFramesSelection || hyperFramesSelection.opened || hyperFramesSelection.key !== editKey || hyperFramesSelection.sessionId !== props.sessionId || props.restrictedHost) return;
     const host = window.__JUGGLEWORK_ELECTRON__ as { ensureHyperframesRuntime?: () => Promise<boolean> } | undefined;
     if (!host?.ensureHyperframesRuntime) return;
     setRuntimeState("checking");
@@ -480,12 +502,22 @@ export function ReactSessionComposer(props: ComposerProps) {
     runtimeReady.current = check;
     void check.then(ok => { if (runtimeReady.current === check) setRuntimeState(ok ? null : "failed"); });
     return () => { runtimeReady.current = null; };
-  }, [hyperFramesSelection, props.sessionId, props.restrictedHost]);
-  useLayoutEffect(() => () => { pendingHyperFrames.current = null; }, [props.sessionId]);
-  const hyperFramesSelected = !props.restrictedHost && hyperFramesSelection?.sessionId === props.sessionId;
-  useEffect(() => {
-    setHyperFramesSelection(current => current?.sessionId === props.sessionId ? current : null);
-  }, [props.sessionId]);
+  }, [hyperFramesSelection, props.sessionId, props.restrictedHost, editKey]);
+  const hyperFramesSelected = !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace &&
+    hyperFramesSelection?.key === editKey && hyperFramesSelection.sessionId === props.sessionId &&
+    (tagged || hyperFramesSelection.opened === true);
+  function exitHyperFrames() {
+    if (hyperFramesSelected) setHyperFramesSelection(null);
+    if (tagged) props.onDraftChange(props.draft.replaceAll(hyperFramesToken, ""));
+  }
+  useLayoutEffect(() => {
+    // Restore a menu selection only alongside its unsent tag, never from pasted text alone.
+    let saved: string | null = null;
+    try { saved = editKey && window.sessionStorage.getItem(editKey); } catch { /* optional */ }
+    changeSelection(saved === '1' || (saved === 'draft' && tagged)
+      ? { sessionId: props.sessionId, key: editKey, opened: saved === '1' } : null);
+    return () => { pendingHyperFrames.current = null; };
+  }, [props.sessionId, editKey]);
   const pendingMotionSelection = useRef<typeof motionSelection>(null);
   const motionAvailable = Boolean(props.onSendMotionChat);
   const hfDesktop = typeof window !== "undefined" ? window.__JUGGLEWORK_ELECTRON__ as
@@ -503,6 +535,14 @@ export function ReactSessionComposer(props: ComposerProps) {
   const officeConflict = motionModeConflict || props.restrictedHost || props.selectedAgent?.trim().toLowerCase() === "plan";
   const draftOffice = officePluginInDraft(props.draft);
   const activeOffice = props.onSendOffice && !officeConflict ? draftOffice : undefined;
+  const lastEditRequest = useRef(props.hyperFramesEditRequest ?? 0);
+  useLayoutEffect(() => {
+    const request = props.hyperFramesEditRequest;
+    if (!request || request <= lastEditRequest.current) return;
+    lastEditRequest.current = request;
+    if (!editKey || motionModeConflict || activeOffice || activeMotionSelection) return;
+    setHyperFramesSelection({ sessionId: props.sessionId }, true);
+  }, [props.hyperFramesEditRequest, editKey, props.sessionId, motionModeConflict, activeOffice, activeMotionSelection]);
   const [openingAttachment, setOpeningAttachment] = useState(false);
   const plusItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [cloudDocItems, setCloudDocItems] = useState<MentionItem[]>([]);
@@ -700,19 +740,25 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (draftOffice && !activeOffice) props.onDraftChange(stripOfficePluginTokens(props.draft));
   }, [activeOffice, draftOffice, props.draft, props.onDraftChange]);
 
-  const canSend = stripOfficePluginTokens(props.draft).trim().length > 0 || props.attachments.length > 0;
+  const description = stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, "").trim();
+  const canSend = description.length > 0 || props.attachments.length > 0;
   const handleSubmit = useCallback(async () => {
     if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled || pendingHyperFrames.current) return;
+    if (tagged && !hyperFramesSelected) { toast.error(t("composer.hyperframes_reselect")); return; }
     if (hyperFramesSelected) {
       if (!props.onSendHyperFrames) { toast.error(t("composer.hyperframes_generation_unavailable")); return; }
       if (runtimeState !== null) { toast.info(t(runtimeState === "checking" ? "composer.hyperframes_installing" : "composer.hyperframes_install_failed")); return; }
-      const description = stripOfficePluginTokens(props.draft).trim();
-      if (!description || props.attachments.length || props.busy) { toast.info(t("composer.hyperframes_text_only")); return; }
+      if (!description || props.attachments.length || props.busy || draftOffice || motionModeConflict || activeMotionSelection) {
+        toast.info(t("composer.hyperframes_text_only")); return;
+      }
       if (!hyperFramesSelection) return;
       // Only guard admission. The session owns generation and its progress.
       pendingHyperFrames.current = hyperFramesSelection;
       try {
         await props.onSendHyperFrames();
+        if (pendingHyperFrames.current === hyperFramesSelection && !hyperFramesSelection.opened) {
+          setHyperFramesSelection({ sessionId: props.sessionId }, true);
+        }
       } catch {
         // Keep the draft and selection for retry if admission fails.
       } finally {
@@ -754,16 +800,17 @@ export function ReactSessionComposer(props: ComposerProps) {
       return;
     }
     void props.onSend();
-  }, [runtimeState, hyperFramesSelected, hyperFramesSelection, props.onSendHyperFrames, props.draft, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
+  }, [runtimeState, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
   const draftWithoutAttachments = props.draft.replace(ATTACHMENT_TOKEN_RE, "");
   const handleEditorDraftChange = useCallback((text: string) => {
+    if (tagged && !text.includes(hyperFramesToken) && !hyperFramesSelection?.opened && !pendingHyperFrames.current) setHyperFramesSelection(null);
     const stripped = text.replace(ATTACHMENT_TOKEN_RE, "");
     const tokens = props.attachments.map((attachment) => `[attachment ${attachment.id}]`).join("");
     props.onDraftChange(`${stripped}${tokens}`);
-  }, [props.onDraftChange, props.attachments]);
+  }, [props.onDraftChange, props.attachments, tagged, hyperFramesSelection, editKey]);
 
   const slashCommandQuery = getSlashCommandQuery(props.draft);
   const slashOpenNext = slashCommandQuery !== null;
@@ -829,7 +876,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   ], [plusMenuAgentEntries, props.restrictedHost, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
   const plusMenuPluginEntries: PlusMenuEntry[] = [
     ...(showHyperFrames ? [{ kind: "hyperframes" as const, id: "hyperframes" as const,
-      label: "HyperFrames", description: t(props.onSendHyperFrames ? "composer.hyperframes_generate" : "composer.hyperframes_generation_unavailable") }] : []),
+      label: "HyperFrames", description: t(hyperFramesSelected ? "composer.hyperframes_clear" : props.onSendHyperFrames ? "composer.hyperframes_generate" : "composer.hyperframes_generation_unavailable") }] : []),
     ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
     ...(motionAvailable ? [{
       kind: "motion-chat" as const,
@@ -1297,8 +1344,12 @@ export function ReactSessionComposer(props: ComposerProps) {
       props.onRegisterCapability?.({ kind, name, prompt, ...(displayName ? { displayName } : {}) });
     }
     const token = composerCapabilityToken(kind, name);
+    const switching = token !== hyperFramesToken && (hyperFramesSelected || tagged);
+    if (switching) setHyperFramesSelection(null);
     if (options?.replaceSkillDraft) {
       props.onDraftChange(`${token} `);
+    } else if (switching && tagged) {
+      props.onDraftChange(props.draft.replace(hyperFramesToken, () => token).replaceAll(hyperFramesToken, ""));
     } else {
       const editor = editorRef.current;
       if (editor) {
@@ -1391,7 +1442,6 @@ export function ReactSessionComposer(props: ComposerProps) {
       if (officeConflict || !props.onSendOffice) return;
       setPlusMenuOpen(false);
       setMotionSelection(null);
-      setHyperFramesSelection(null);
       const name = officePluginTokenName(entry.id);
       if (!activeOffice) insertCapabilityTag("extension", name, null);
       else if (activeOffice === entry.id) props.onDraftChange(stripOfficePluginTokens(props.draft));
@@ -1410,12 +1460,14 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (entry.kind === "image-generation") {
       if (props.imageGenerationLoading || props.imageGenerationModels.length === 0) return;
       setPlusMenuOpen(false);
+      exitHyperFrames();
       props.onEnableImageGeneration();
       return;
     }
     if (entry.kind === "video-generation") {
       if (props.videoGenerationLoading || props.videoGenerationModels.length === 0) return;
       setPlusMenuOpen(false);
+      exitHyperFrames();
       props.onEnableVideoGeneration();
       return;
     }
@@ -1433,7 +1485,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (entry.kind === "motion-chat") {
       if (!motionAvailable || motionModeConflict) return;
       setPlusMenuOpen(false);
-      if (draftOffice) props.onDraftChange(stripOfficePluginTokens(props.draft));
+      if (draftOffice || tagged) props.onDraftChange(stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, ""));
       setHyperFramesSelection(null);
       setMotionSelection((current) => current?.sessionId === props.sessionId ? null : { sessionId: props.sessionId });
       return;
@@ -1446,8 +1498,14 @@ export function ReactSessionComposer(props: ComposerProps) {
       if (!showHyperFrames) return;
       setPlusMenuOpen(false);
       setMotionSelection(null);
-      if (draftOffice) props.onDraftChange(stripOfficePluginTokens(props.draft));
-      setHyperFramesSelection(hyperFramesSelected ? null : { sessionId: props.sessionId });
+      if (hyperFramesSelected) {
+        exitHyperFrames();
+        return;
+      }
+      if (motionModeConflict) { toast.info(t("composer.hyperframes_text_only")); return; }
+      setHyperFramesSelection({ sessionId: props.sessionId });
+      if (draftOffice) props.onDraftChange(props.draft.replace(composerCapabilityToken("extension", officePluginTokenName(draftOffice)), hyperFramesToken));
+      else if (!tagged) insertCapabilityTag("extension", "HyperFrames", null);
       return;
     }
     if (entry.kind === "plugin-file") {
@@ -1996,26 +2054,6 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>
           ) : null}
 
-           {hyperFramesSelected ? (
-             <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
-               <div className="flex h-8 items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11" data-testid="composer-hyperframes-selection">
-                 <Layers3 size={15} aria-hidden />
-                  <span>HyperFrames</span>
-                  {!runtimeState && !props.onSendHyperFrames && (
-                    <span role="status" title={t("composer.hyperframes_generation_unavailable")}>{t("composer.hyperframes_not_ready")}</span>
-                  )}
-                 {runtimeState && <span role="status">{t(runtimeState === "checking" ? "composer.hyperframes_installing" : "composer.hyperframes_install_failed")}</span>}
-                 <button type="button"
-                   className="-mr-1 inline-flex size-6 items-center justify-center rounded-lg text-gray-9 hover:bg-gray-4 hover:text-gray-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-7"
-                   onMouseDown={event => event.preventDefault()}
-                   onClick={() => setHyperFramesSelection(null)}
-                   aria-label={t("composer.hyperframes_clear")} title={t("composer.hyperframes_clear")}>
-                   <X size={14} aria-hidden />
-                 </button>
-               </div>
-              </div>
-            ) : null}
-
             <div className={props.compact ? "grid h-[62px] grid-cols-[auto_minmax(120px,1fr)_auto] items-center gap-1 px-3" : "px-4 pt-3 pb-2"}>
             {props.selectedAgent?.trim().toLowerCase() === "plan" ? (
               <div className="mb-2 flex min-w-0 items-center" data-testid="composer-plan-mode-control">
@@ -2285,8 +2323,15 @@ export function ReactSessionComposer(props: ComposerProps) {
                     aria-haspopup="menu"
                     title={t("composer.plus_label")}
                   >
-                    <Plus size={props.compact ? 23 : 16} strokeWidth={props.compact ? 1.7 : 2} />
-                  </button>
+                     <Plus size={props.compact ? 23 : 16} strokeWidth={props.compact ? 1.7 : 2} />
+                   </button>
+                   {hyperFramesSelected && hyperFramesStatus && (
+                     <span role="status" className="absolute -right-1 -top-1 inline-flex" aria-label={hyperFramesStatus} title={hyperFramesStatus}>
+                       {runtimeState === "checking"
+                         ? <LoaderCircle size={14} className="animate-spin" aria-hidden />
+                         : <TriangleAlert size={14} className="text-amber-11" aria-hidden />}
+                     </span>
+                   )}
                 </div>
 
                 {/* Agent selection moved into the unified add menu above; the

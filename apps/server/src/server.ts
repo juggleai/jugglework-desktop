@@ -122,7 +122,7 @@ import { registerNativeActionRoutes } from "./routes/native-actions.js";
 import { openRuntimeSqliteDatabase, runtimeDbPath, runtimeStorageDir } from "./runtime-db.js";
 import { automationSqliteAdapter } from "./automation/sqlite.js";
 import { HyperFramesProjectStore, type ProjectScope } from "./hyperframes/project-store.js";
-import { allowsHyperFramesChat, hyperFramesChatPath, hyperFramesStudioPath, registerHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
+import { allowsHyperFramesChat, hyperFramesChatPath, hyperFramesStudioPath, hyperFramesSyncHistoryPath, registerHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
 import { FileDeliveryService } from "./artifacts/delivery.js";
 import { registerFileDeliveryRoutes } from "./routes/file-deliveries.js";
 import { registerOperationRoutes } from "./routes/operations.js";
@@ -1807,17 +1807,18 @@ export async function startServer(config: ServerConfig, options: {
         return (await verifyHyperFramesScope(config, scope, signal)).workspace.path;
       },
       async messages(scope, signal) {
-        const { workspace, client } = await verifyHyperFramesScope(config, scope, signal);
+        const { workspace, client, revert } = await verifyHyperFramesScope(config, scope, signal);
         if (workspace.path !== scope.directory) {
           throw new ApiError(403, "hyperframes_denied", "Invalid workspace");
         }
         const result = await client.session.messages({ sessionID: scope.sessionId }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
-        if (!result.response.ok || !result.data) throw new ApiError(403, "hyperframes_denied", "Invalid session");
-        return result.data;
+        if (result.response.status !== 200 || !Array.isArray(result.data) || result.response.headers.has("x-next-cursor") ||
+            result.response.headers.has("link")) throw new ApiError(403, "hyperframes_denied", "Incomplete session");
+        return { messages: result.data, revert };
       },
-      async openStore() {
+      async openStore(directory) {
         const db = automationSqliteAdapter(await openRuntimeSqliteDatabase(runtimeDbPath(config)));
-        try { return { store: new HyperFramesProjectStore(db), close: db.close }; }
+        try { return { store: new HyperFramesProjectStore(db, directory), close: db.close }; }
         catch (error) { db.close(); throw error; }
       },
     });
@@ -1846,7 +1847,7 @@ export async function startServer(config: ServerConfig, options: {
       const requestDiagnostics: NonNullable<RequestContext["requestDiagnostics"]> = {};
 
       const finalize = (response: Response) => {
-        const wrapped = url.pathname === hyperFramesChatPath || url.pathname === hyperFramesStudioPath ? response : withCors(response, request, config);
+        const wrapped = [hyperFramesChatPath, hyperFramesStudioPath, hyperFramesSyncHistoryPath].includes(url.pathname) ? response : withCors(response, request, config);
         if (config.logRequests) {
             logRequest({
               logger,
@@ -2347,7 +2348,7 @@ async function verifyHyperFramesScope(config: ServerConfig, scope: ProjectScope,
   if (!result.response.ok || result.data?.id !== scope.sessionId || result.data.directory !== workspace.path) {
     throw new ApiError(404, "hyperframes_session_not_found", "Session not found in the local workspace");
   }
-  return { workspace, client };
+  return { workspace, client, revert: result.data.revert };
 }
 
 function workspaceOpencodeUrl(config: ServerConfig, workspace: WorkspaceInfo, path: string): string {

@@ -122,6 +122,8 @@ async function main(electron, io = process, deps = {}) {
     check(typeof file === 'string' && isAbsolute(file) && !/[\x00-\x1f]/.test(file) &&
       typeof port === 'string' && /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535);
     await app.whenReady();
+    // Only the standalone macOS helper runs this entry, never the desktop app.
+    if (process.platform === 'darwin') app.setActivationPolicy('accessory');
     safe();
     const html = await input(stdin, render);
     safe();

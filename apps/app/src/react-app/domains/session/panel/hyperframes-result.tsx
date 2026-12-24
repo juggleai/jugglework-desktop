@@ -104,7 +104,7 @@ export function HyperFramesResultCard({ result, zh }: CardProps) {
   }, [open, result])
 
   const project = result.kind === "hyperframes-project"
-  const detail = project ? `${result.projectId} · r${result.revision}` : result.path
+  const detail = project ? `HyperFrames/${result.projectId}/index.html` : result.path
   return (
     <button type="button" disabled={!open} onClick={() => open?.(result, false)}
       className="flex w-full items-center gap-3 rounded-xl border p-3 text-left text-sm enabled:hover:bg-muted disabled:opacity-60">

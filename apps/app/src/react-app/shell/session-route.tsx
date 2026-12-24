@@ -130,7 +130,13 @@ import { ReactSessionRuntime } from "@/react-app/domains/session/sync/runtime-sy
 import { useSessionActivityStore } from "@/react-app/domains/session/status/session-activity-store";
 import {
   applySessionRevert,
+  snapshotKey,
+  transcriptKey,
 } from "@/react-app/domains/session/sync/session-sync";
+import { hasHyperFramesTurn, prepareHyperFramesHistorySync } from "@/react-app/domains/session/sync/hyperframes-history-sync";
+import { sessionHistoryKey, type SessionHistoryData } from "@/react-app/domains/session/sync/session-history";
+import type { JuggleWorkSessionSnapshot } from "@/app/lib/jugglework-server";
+import type { UIMessage } from "ai";
 import { useModelBehavior } from "@/react-app/domains/session/surface/use-model-behavior";
 import { useSessionFindStore } from "@/react-app/domains/session/surface/find-store";
 import { useModelPicker } from "@/react-app/domains/session/modals/use-model-picker";
@@ -1652,6 +1658,15 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       onRevertToMessage: async (messageId: string, sessionId: string) => {
         const targetSessionId = sessionId.trim() || selectedSessionId;
         if (!targetSessionId) return false;
+        const syncHistory = !props.embedded && props.surfaceVisible !== false && selectedWorkspace?.workspaceType === "local" &&
+          selectedWorkspaceEndpoint?.workspaceId === selectedWorkspaceId && !isSandboxWorkspace(selectedWorkspace)
+          ? prepareHyperFramesHistorySync(selectedWorkspaceId, targetSessionId, () => {
+              const cache = getReactQueryClient();
+              return hasHyperFramesTurn(cache.getQueryData<UIMessage[]>(transcriptKey(selectedWorkspaceId, targetSessionId))) ||
+                hasHyperFramesTurn(cache.getQueryData<JuggleWorkSessionSnapshot>(snapshotKey(selectedWorkspaceId, targetSessionId))?.messages) ||
+                !!cache.getQueryData<SessionHistoryData>(sessionHistoryKey(selectedWorkspaceId, targetSessionId))?.pages.some(page => hasHyperFramesTurn(page.items));
+            })
+          : undefined;
         try {
           // Abort any running generation first; OpenCode rejects revert on busy sessions.
           await abortSessionSafe(opencodeClient, targetSessionId, selectedWorkspaceRoot || undefined);
@@ -1659,6 +1674,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
           // Stamp the revert cursor into the local caches so the transcript
           // rewinds immediately instead of waiting for a full reload.
           applySessionRevert(selectedWorkspaceId, reverted);
+          void syncHistory?.();
           return true;
         } catch (error) {
           console.warn("[revert] failed", error);
@@ -1754,6 +1770,9 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     selectedManagedModelPreparing,
     cloudProviderSyncReady,
     selectedWorkspace,
+    selectedWorkspaceEndpoint,
+    props.embedded,
+    props.surfaceVisible,
     selectedWorkspaceId,
     selectedWorkspaceRoot,
     sessionProviderAuthStore,

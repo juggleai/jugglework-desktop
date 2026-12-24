@@ -5,7 +5,66 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEmbeddedServer, type EmbeddedServerOptions } from "../embedded.js";
 import { buildJuggleWorkRuntimeConfigObjectFromSnapshot } from "../jugglework-runtime-config.js";
-import { hyperFramesChatPath, hyperFramesStudioPath } from "./hyperframes-chat.js";
+import { hyperFramesChatPath, hyperFramesStudioPath, hyperFramesSyncHistoryPath, registerHyperFramesChat } from "./hyperframes-chat.js";
+import { matchRoute, type RequestContext, type Route } from "./registry.js";
+
+function savedTurn(sessionID: string, target: { turnId: string; projectId: string; revision: number }, html: string) {
+  const messageID = `assistant_${target.revision}`;
+  return [
+    { info: { id: target.turnId, sessionID, role: "user" }, parts: [] },
+    { info: { id: messageID, sessionID, role: "assistant", parentID: target.turnId }, parts: [
+      { type: "tool", tool: "jugglework_hyperframes_render", sessionID, messageID,
+        state: { status: "completed", input: { html }, output: JSON.stringify({ ...target, kind: "hyperframes-project" }) } },
+    ] },
+  ];
+}
+
+test("sync restores only verified visible submissions and never infers deletion from absent history", async () => {
+  const routes: Route[] = [];
+  const sessionId = "ses_mock";
+  const first = { turnId: "msg_first", projectId: crypto.randomUUID(), revision: 1 };
+  const second = { ...first, turnId: "msg_second", revision: 2 };
+  let current: typeof first | null = second;
+  const creation = savedTurn(sessionId, first, "original");
+  const edit = savedTurn(sessionId, second, "edited");
+  const full = [...creation, ...edit];
+  let messages = full;
+  let messageID = second.turnId;
+  const writes: unknown[] = [];
+  const store = {
+    currentSubmission: () => current,
+    submissionTarget: (_: unknown, turnId: string) => [first, second].find(t => t.turnId === turnId) ?? null,
+    restoreSubmission(_: unknown, target: { turnId: string; html: string } | null) {
+      writes.push(target);
+      current = target && this.submissionTarget(_, target.turnId);
+    },
+  };
+  registerHyperFramesChat(routes, {
+    directory: async () => "/mock", openStore: async () => ({ store, close() {} }),
+    messages: async () => ({ messages, revert: messageID ? { messageID } : undefined }),
+  } as unknown as Parameters<typeof registerHyperFramesChat>[1]);
+  const route = matchRoute(routes, "POST", hyperFramesSyncHistoryPath)!;
+  expect(route.auth).toBe("host-token");
+  const sync = () => route.handler({ config: { host: "127.0.0.1", readOnly: false },
+    request: new Request("http://localhost" + hyperFramesSyncHistoryPath, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId: "workspace", sessionId }) }) } as RequestContext);
+  for (messages of [[], edit, [...creation.slice(0, 1), ...edit], [...savedTurn(sessionId, first, ""), ...edit]]) {
+    await expect(sync()).rejects.toThrow("Cannot verify");
+  }
+  messages = full;
+  messageID = "msg_missing";
+  await expect(sync()).rejects.toThrow("Cannot verify");
+  expect(writes).toEqual([]);
+  messageID = second.turnId;
+  expect(await (await sync()).json()).toEqual({ changed: true, current: first });
+  expect(await (await sync()).json()).toEqual({ changed: false, current: first });
+  messageID = "";
+  expect(await (await sync()).json()).toEqual({ changed: true, current: second });
+  messageID = first.turnId;
+  expect(await (await sync()).json()).toEqual({ changed: true, current: null });
+  expect(await (await sync()).json()).toEqual({ changed: false, current: null });
+  expect(writes).toEqual([{ turnId: first.turnId, html: "original" }, { turnId: second.turnId, html: "edited" }, null]);
+});
 
 test("managed edits persist; only the host can preview and retry exporting a finished turn", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "hf-chat-"));
@@ -24,17 +83,19 @@ test("managed edits persist; only the host can preview and retry exporting a fin
   let synthetic = false;
   let text = marker;
   let parentID = "";
+  let history: ReturnType<typeof savedTurn> | undefined;
+  let revert: { messageID: string } | undefined;
   const engine = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/session/status") return Response.json(turnId ? { [sessionID]: { type: finished ? "idle" : "busy" } } : {});
     if (path === "/session/ses_other") return Response.json({ id: "ses_other", directory: root });
-    if (path === `/session/${sessionID}`) return Response.json({ id: sessionID, directory: root });
+    if (path === `/session/${sessionID}`) return Response.json({ id: sessionID, directory: root, revert });
     if (path === `/session/${sessionID}/prompt_async`) {
       turnId = (await req.json() as { messageID: string }).messageID;
       finished = false;
       return new Response(null, { status: 204 });
     }
-    if (path === `/session/${sessionID}/message`) return Response.json([
+    if (path === `/session/${sessionID}/message`) return Response.json(history ?? [
       { info: { id: turnId, sessionID, role: "user" }, parts: [{ type: "text", messageID: turnId, sessionID, text, synthetic }] },
       finished ? { info: { id: messageID, role: "assistant", sessionID, parentID: turnId, finish: "stop",
         time: { created: Date.now(), completed: Date.now() } }, parts: [] } :
@@ -118,7 +179,9 @@ test("managed edits persist; only the host can preview and retry exporting a fin
       origin: "local-renderer", startCommandCorrelationId: "hf_edit", prompt: { parts: [{ type: "text", text }] } }) });
     expect(edit.status).toBe(202);
     expect(turnId).not.toBe(first.turnId);
-    expect(JSON.parse(await execute())).toEqual({ ...first, turnId, revision: 2 });
+    const second = { turnId, projectId: first.projectId, revision: 2 };
+    expect(JSON.parse(await execute())).toEqual({ ...first, ...second });
+    history = [...savedTurn(sessionID, first, initial), ...savedTurn(sessionID, second, html)];
     expect(preflights).toEqual([]);
     expect(previews).toEqual([]);
     expect(sources).toEqual([]);
@@ -136,8 +199,22 @@ test("managed edits persist; only the host can preview and retry exporting a fin
       expect((await studio(action, { revision: 2 })).status).toBe(403);
     }
     expect(await (await studio("source", { turnId, revision: 2 })).json()).toEqual({ html });
-    expect(await (await studio("preview")).json()).toEqual(preview);
-    expect(previews).toEqual([1]);
+    expect(await (await studio("source")).json()).toEqual({ html });
+    expect(await (await studio("preview")).json()).toEqual({ ...preview, ...second });
+    expect(previews).toEqual([2]);
+    expect((await studio("export")).status).toBe(403);
+    const sync = (auth: HeadersInit = host, extra = {}) => fetch(server!.url + hyperFramesSyncHistoryPath,
+      { method: "POST", headers: auth, body: JSON.stringify({ workspaceId, sessionId: sessionID, ...extra }) });
+    expect((await sync(headers)).status).toBe(401);
+    expect((await sync(host, { turnId })).status).toBe(400);
+    expect(await (await sync()).json()).toEqual({ changed: false, current: second });
+    revert = { messageID: turnId };
+    history = [...savedTurn(sessionID, first, "tampered"), ...savedTurn(sessionID, second, html)];
+    expect((await sync()).ok).toBe(false);
+    expect(await (await studio("source")).json()).toEqual({ html });
+    history = [...savedTurn(sessionID, first, initial), ...savedTurn(sessionID, second, html)];
+    expect(await (await sync()).json()).toEqual({ changed: true, current: {
+      turnId: first.turnId, projectId: first.projectId, revision: 1 } });
     expect(sources).toEqual([]);
     expect(preflights).toEqual([]);
     expect((await studio("export")).status).toBe(502);
@@ -159,6 +236,24 @@ test("managed edits persist; only the host can preview and retry exporting a fin
     adapter.preflight = async () => false;
     expect((await studio("export")).status).toBe(503);
     expect(await readdir(join(root, "artifacts"))).toHaveLength(2);
+    finished = true;
+    const editRun = (await edit.json() as { run: { runId: string } }).run;
+    await fetch(server.url + base + `/runs/${editRun.runId}/observations`, { method: "POST", headers,
+      body: JSON.stringify({ status: "completed" }) });
+    history = undefined;
+    revert = undefined;
+    html = initial.replace("fixture", "new branch");
+    const branch = await fetch(server.url + base + "/runs/start", { method: "POST", headers, body: JSON.stringify({
+      origin: "local-renderer", startCommandCorrelationId: "hf_branch", prompt: { parts: [{ type: "text", text }] } }) });
+    expect(branch.status).toBe(202);
+    process.env.JUGGLEWORK_SERVER_URL = server.url;
+    const next = JSON.parse(await execute());
+    expect(next).toEqual({ ...first, turnId, revision: 3 });
+    expect(await (await studio("source")).json()).toEqual({ html });
+    history = [...savedTurn(sessionID, first, initial), ...savedTurn(sessionID, next, html)];
+    revert = { messageID: first.turnId };
+    expect(await (await sync()).json()).toEqual({ changed: true, current: null });
+    expect((await studio("source")).status).toBe(403);
   } finally {
     await server?.stop();
     engine.stop(true);

@@ -48,7 +48,7 @@ function Player({ value }: { value: StudioValue }) {
   const toggle = () => { if (time >= duration) seek(0); play(!playing); };
   return <section className="flex h-full min-h-0 flex-col gap-3 p-3 text-sm text-gray-12">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <strong>HyperFrames · v{revision}</strong>
+      <strong>HyperFrames</strong>
       <button type="button" disabled={busy || !!exports[revision]} onClick={confirmExport}
         className="rounded-lg bg-gray-12 px-3 py-2 text-gray-1 disabled:opacity-50">
         {busy ? label('等待确认或导出中…','Confirming or exporting…') : exports[revision] ? label('已导出','Exported') : label('导出 MP4','Export MP4')}

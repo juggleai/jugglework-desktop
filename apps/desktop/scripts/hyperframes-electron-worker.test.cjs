@@ -72,12 +72,40 @@ test('preview seeks alternate ticks at original layout size, scales inside worke
     assert.deepEqual([width, height], [640, 360]);
     return { toJPEG: () => marker };
   } }) };
-  const result = await f.renderOnce(html.replace('320','1280').replace('180','720').replace('1.5','0.17'), f.host);
+  const result = await f.renderOnce(html.replace('320','1280').replace('180','720').replace('1.5','0.17')
+    .replace('<style>', '<style>/* scene */') + '<!-- background --><svg preserveAspectRatio="none" data-no-timeline></svg>', f.host);
   assert.deepEqual(ticks, [0, 2, 4]);
   assert.deepEqual(JSON.parse(result), { width: 640, height: 360, duration: 0.17, fps: 12,
     frames: Array(3).fill(marker.toString('base64')) });
   assert.equal(f.encoded, undefined);
   assert.equal(f.destroyed, 1);
+});
+
+test('allow only same-document clipping with a unique clipPath target', async () => {
+  const svg = `<svg><defs><clipPath id="shape"><circle r="3"/></clipPath></defs><g clip-path="url(#shape)"></g></svg>`;
+  const ok = fixture();
+  await ok.renderOnce(html + svg, ok.host);
+  for (const bad of ['https://example.com/a.svg#shape','file:///tmp/a.svg#shape','#missing','data:text/plain,x','//example.com/#shape']) {
+    const f = fixture();
+    await assert.rejects(f.renderOnce(html + svg.replace('#shape', bad), f.host), /Unsupported|Invalid clip|Missing clip/);
+  }
+});
+
+test('SVG groups can repeat local geometry with rounded strokes, not external or recursive references', async () => {
+  const svg = `<svg><defs><g id="grass" stroke-linecap="round" stroke-linejoin="round"><path d="M0 0L2 5"/></g></defs>
+    <use href="#grass" x="12"/><use href="#grass" x="40"/></svg>`;
+  const ok = fixture();
+  await ok.renderOnce(html + svg, ok.host);
+  for (const input of ['#missing', 'other.svg#grass', '//example.com/#grass', 'file:///tmp/a', 'data:,x', 'https://example.com']
+    .map(ref => svg.replace('#grass', ref)).concat([
+      svg.replace('<path', '<use href="#grass"/><path'), svg.replace('<path', '<path href="#grass"'),
+      svg.replace('href=', 'xlink:href='), svg.replace('href=', 'href="#grass" href='),
+      '<svg><use id="x" href="#x"/></svg>',
+    ])) {
+    const f = fixture();
+    await assert.rejects(f.renderOnce(html + input, f.host));
+    assert.equal(f.opts, undefined);
+  }
 });
 
 test('preview rejects truncated capture and oversized base64 before returning output', async () => {

@@ -127,6 +127,7 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-chat") ? {
     hyperframesChatEnabled: true,
     hyperframesStudio: input => ipcRenderer.invoke('jugglework:hyperframes:studio', input),
+    hyperframesSyncHistory: input => ipcRenderer.invoke('jugglework:hyperframes:sync-history', input),
     ensureHyperframesRuntime: () => ipcRenderer.invoke('jugglework:hyperframes:ensure'),
   } : {}),
   ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),

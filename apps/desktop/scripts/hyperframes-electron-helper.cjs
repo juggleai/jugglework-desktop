@@ -76,6 +76,12 @@ int main(int argc,char **argv){
   }
   const info = path.join(dest, 'Info.plist');
   fs.copyFileSync(path.join(src, 'Info.plist'), info);
+  // Launch Services reads this before ElectronMain runs. Hiding the Dock after
+  // ready alone would still flash once per preflight and once per capture.
+  function markAgent(plist) {
+    run('/usr/bin/plutil',['-replace','LSUIElement','-bool','YES',plist]);
+  }
+  markAgent(info);
   run('/usr/bin/plutil', ['-replace','CFBundleIdentifier','-string','com.juggleai.jugglework.hyperframes',info]);
   for (const key of ['CFBundleName','CFBundleExecutable']) run('/usr/bin/plutil',['-replace',key,'-string','HyperFrames',info]);
   link(exe);
@@ -97,6 +103,7 @@ int main(int argc,char **argv){
       const bin = name.slice(0,-4).replace(/^Electron/,'HyperFrames');
       fs.unlinkSync(path.join(to,'Contents/MacOS',name.slice(0,-4)));
       run('/usr/bin/plutil',['-replace','CFBundleExecutable','-string',bin,path.join(to,'Contents/Info.plist')]);
+      markAgent(path.join(to,'Contents/Info.plist'));
       link(path.join(to,'Contents/MacOS',bin));
       sign(to,true);
     }

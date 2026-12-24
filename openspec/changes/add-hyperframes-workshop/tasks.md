@@ -22,6 +22,7 @@
 - [ ] Verify isolated rendering and MP4 playback in a real dev conversation, then verify notarized packaged integration without a second Chromium or Linux image.
 
 - [x] 2.1 Add an internal scoped source repository with revision checks; verify cross-session denial, restart, history, and corruption rejection.
+  - [x] Store current chat HTML in a single workspace file, restore it on message undo, resolve old cards to the current file, and verify integrity and path confinement.
 - [x] 2.1b Add the strictly scoped source tool service and test default denial, cross-session isolation and reopening storage.
 - [x] 2.1c Add bounded project discovery for a verified session; test reopen, scope separation and cursor traversal. Host authorization and UI integration remain in 2.1a.
 - [ ] 2.1a Wire host-verified project scope and a first-party plugin/session entry; verify installation, cross-session denial at the API, and reload through the UI.
@@ -33,10 +34,11 @@
 - [x] 2.6 Add an explicit source-development canary entry for `pnpm dev`, bound to a loopback app document and isolated profile with CDP off; verify bootstrap denial cases and a loopback Electron smoke for reload, decode and byte-identical save. Manual verification in the real session UI remains separate.
 - [x] 2.7 Enable the fixed silent sample by default for local `pnpm dev` sessions with CDP off. Verify independent session restore, preview proof isolation, byte-identical save, and unchanged packaged default.
 - [x] 2.8 Add a distinct stacked-layers icon, a dev-only composer Plugins action for creating a fixture project, and a right-panel preview entry only after the host finds that session's project. Cover missing projects, session separation, and saved output in focused tests.
-- [x] 2.9 Show a removable, session-local selection chip after choosing HyperFrames. Verify that selection does not edit or send the draft and clears on creation failure.
-- [ ] 2.10 Wire the official composer mode: select without side effects; send a non-empty visual description through host-authorized native generation. Verify the result is tied to the original submission, never to the fixture. Requires 2.1a.
+- [x] 2.9 Reuse Game Workshop's inline extension tag in the composer and initial sent message. Preserve existing text, reject empty descriptions, cancel on deletion, and retain the tagged draft on rejected admission.
+- [ ] 2.10 Wire the official composer mode: select without sending or creating a project; send a non-empty visual description through host-authorized native generation. Verify the result is tied to the original submission, never to the fixture. Requires 2.1a.
   - [x] Remove fixture creation from composer selection. While generation is unavailable, preserve the draft, reject ordinary-send and queue fallback, and hide the implicit fixture preview in the conversation UI.
-  - [x] Show the HyperFrames menu in local desktop development conversations independently of renderer availability, with an unavailable status on the selection chip.
+  - [x] Continue editing without repeated tags after admission or explicit project open. Scope the mode to the window, workspace and session; respect menu deselection across navigation.
+  - [x] Show the HyperFrames menu in local desktop development conversations independently of renderer availability, with a status indicator on the add button when needed.
   - [x] Implement and test the internal generation service: deny missing authority or isolation, durably claim a submission, request bounded native source from the selected text model, and bind a verified render to the immutable submitted revision. This is not a registered host endpoint or a verified runtime.
   - [x] Connect composer submission, host-token-only embedded route, and pinned local development Docker rendering. Verify actual isolated MP4 rendering against a loopback text-model fixture. Packaged enablement remains gated.
   - [x] Default ordinary local Vite `pnpm dev` launches to generation instead of the sample. Resolve local Docker paths and cache the pinned profile. Preserve opt-out and packaged gates.

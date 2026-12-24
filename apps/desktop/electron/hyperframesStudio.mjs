@@ -1,23 +1,36 @@
 const maxPreview = 16 * 1024 * 1024;
 const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
-const keys = ['action', 'workspaceId', 'sessionId', 'turnId', 'projectId', 'revision'];
+const scopeKeys = ['workspaceId', 'sessionId'];
+const studioKeys = [...scopeKeys, 'action', 'turnId', 'projectId', 'revision'];
 function check(ok) {
   if (!ok) throw new Error('HYPERFRAMES_STUDIO_DENIED');
 }
 
-function parseInput(raw) {
-  check(raw && Object.keys(raw).length === keys.length && keys.every(k => Object.hasOwn(raw, k)));
-  const { action, workspaceId, sessionId, turnId, projectId, revision } = raw;
-  check(['preview', 'export', 'source'].includes(action) && Number.isSafeInteger(revision) && revision > 0);
+function checkId(id) {
+  check(typeof id === 'string' && /^[\w-][\w.-]{0,255}$/.test(id));
+}
+
+function projectRef({ turnId, projectId, revision }, token = '') {
+  checkId(turnId);
   check(typeof projectId === 'string' && uuid.test(projectId));
-  for (const id of [workspaceId, sessionId, turnId]) {
-    check(typeof id === 'string' && /^[\w-][\w.-]{0,255}$/.test(id));
-  }
-  return { action, workspaceId, sessionId, turnId, projectId, revision };
+  check(Number.isSafeInteger(revision) && revision > 0);
+  check(!token || (!turnId.includes(token) && !projectId.includes(token)));
+  return { turnId, projectId, revision };
+}
+
+function parseInput(raw, sync) {
+  const keys = sync ? scopeKeys : studioKeys;
+  check(raw && !Array.isArray(raw) && Object.keys(raw).length === keys.length && keys.every(k => Object.hasOwn(raw, k)));
+  const { workspaceId, sessionId } = raw;
+  checkId(workspaceId);
+  checkId(sessionId);
+  if (sync) return { workspaceId, sessionId };
+  check(['preview', 'export', 'source'].includes(raw.action));
+  return { action: raw.action, workspaceId, sessionId, ...projectRef(raw) };
 }
 
 async function readResult(response, input, token) {
-  const limit = input.action === 'export' ? 4096 : maxPreview;
+  const limit = ['preview', 'source'].includes(input.action) ? maxPreview : 4096;
   check(response.ok && !response.redirected && /^application\/json(?:;|$)/i.test(response.headers.get('content-type')) &&
     Number(response.headers.get('content-length')) <= limit);
   const chunks = [];
@@ -29,17 +42,23 @@ async function readResult(response, input, token) {
   }
   const data = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
   const { action, turnId, projectId, revision } = input;
+  if (!action) {
+    check(typeof data.changed === 'boolean');
+    return { changed: data.changed, current: data.current === null ? null : projectRef(data.current, token) };
+  }
   if (action === 'source') {
     check(typeof data.html === 'string' && !data.html.includes(token));
     return { html: data.html };
   }
   if (action === 'preview') {
+    const current = projectRef(data, token);
+    check(current.projectId === projectId);
     const { width, height, duration, fps, frames } = data;
     check([width, height].every(n => Number.isSafeInteger(n) && n > 0) &&
       [duration, fps].every(n => Number.isFinite(n) && n > 0) && Array.isArray(frames) && frames.length &&
       frames.every(s => typeof s === 'string' && s.startsWith('/9j/') && !s.includes(token) &&
         Buffer.from(s, 'base64').toString('base64') === s));
-    return { width, height, duration, fps, frames };
+    return { ...current, width, height, duration, fps, frames };
   }
   const { kind, path, sha256 } = data;
   const prefix = `artifacts/hyperframes-${projectId}-r${revision}-`;
@@ -59,11 +78,11 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
     for (const controller of pending) controller.abort();
   }
 
-  async function invoke(event, raw) {
-    const input = parseInput(raw);
-    const { workspaceId, sessionId, turnId, projectId, revision } = input;
+  async function invoke(event, raw, sync) {
+    const input = parseInput(raw, sync);
+    const { workspaceId, sessionId } = input;
     const key = JSON.stringify(input);
-    const exportingNow = input.action === 'export';
+    const exportingNow = 'action' in input && input.action === 'export';
     const owner = getOwner();
     const contents = owner.webContents;
     const frame = event.senderFrame;
@@ -102,9 +121,10 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
       for (const [name, fn] of listeners) contents.on(name, fn);
       await reauthorize();
       if (exportingNow) {
+        const { turnId, projectId } = input;
         assertCaller();
         const answer = await dialog.showMessageBox(owner, {
-          type: 'question', message: `导出 HyperFrames 视频（版本 ${revision}）？`,
+          type: 'question', message: '导出 HyperFrames 视频？',
           detail: `项目：${projectId}\n工作区：${workspaceId}\n会话：${sessionId}\n轮次：${turnId}`,
           buttons: ['取消', '导出'], defaultId: 0, cancelId: 0, noLink: true,
         });
@@ -114,7 +134,8 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
       assertCaller();
       // A lost response does not imply the server failed to publish the artifact.
       if (exportingNow) submitted.add(key);
-      const response = await fetchImpl(new URL('/hyperframes/studio', initial.baseUrl), {
+      const path = sync ? '/hyperframes/sync-history' : '/hyperframes/studio';
+      const response = await fetchImpl(new URL(path, initial.baseUrl), {
         method: 'POST', redirect: 'error', credentials: 'omit', body: key,
         headers: { 'Content-Type': 'application/json', 'X-JuggleWork-Host-Token': initial.hostToken },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(310_000)]),
@@ -131,9 +152,11 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
       for (const [name, fn] of listeners) contents.removeListener(name, fn);
     }
   }
-  ipcMain.handle('jugglework:hyperframes:studio', async (event, input) => {
-    try { return await invoke(event, input); }
-    catch { throw new Error('HYPERFRAMES_STUDIO_UNAVAILABLE'); }
-  });
+  for (const channel of ['studio', 'sync-history']) {
+    ipcMain.handle(`jugglework:hyperframes:${channel}`, async (event, input) => {
+      try { return await invoke(event, input, channel === 'sync-history'); }
+      catch { throw new Error('HYPERFRAMES_STUDIO_UNAVAILABLE'); }
+    });
+  }
   return { invalidate };
 }

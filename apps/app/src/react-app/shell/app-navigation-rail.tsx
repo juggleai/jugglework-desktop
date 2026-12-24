@@ -1261,6 +1261,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                     disabled={accountBusy}
                     onClick={() => void changeOrganization(organization.id)}
                     className="items-start py-2.5"
+                    aria-current={organization.id === activeOrganization?.id || undefined}
                     data-testid={`account-menu-organization-${organization.id}`}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-xs font-semibold">
@@ -1270,7 +1271,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                       <span className="block truncate">{organization.name}</span>
                       <span className="block truncate text-[11px] font-normal text-muted-foreground">{membershipTierLabel(organization.tier)}</span>
                     </span>
-                    {organization.id === activeOrganization?.id ? <Check className="mt-1 size-4 text-dls-accent" /> : null}
+                    {organization.id === activeOrganization?.id ? <Check aria-hidden className="mt-1 size-4 text-popover-foreground" strokeWidth={2.5} /> : null}
                   </DropdownMenuItem>
                 ))}
                 {organizationGroups.personal.length > 0 && organizationGroups.others.length > 0 ? <DropdownMenuSeparator /> : null}
@@ -1280,6 +1281,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                     disabled={accountBusy}
                     onClick={() => void changeOrganization(organization.id)}
                     className="items-start py-2.5"
+                    aria-current={organization.id === activeOrganization?.id || undefined}
                     data-testid={`account-menu-organization-${organization.id}`}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-xs font-semibold">
@@ -1289,7 +1291,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                       <span className="block truncate">{organization.name}</span>
                       <span className="block truncate text-[11px] font-normal text-muted-foreground">{membershipTierLabel(organization.tier)}</span>
                     </span>
-                    {organization.id === activeOrganization?.id ? <Check className="mt-1 size-4 text-dls-accent" /> : null}
+                    {organization.id === activeOrganization?.id ? <Check aria-hidden className="mt-1 size-4 text-popover-foreground" strokeWidth={2.5} /> : null}
                   </DropdownMenuItem>
                 ))}
                 {organizations.length === 0 ? (

@@ -18,6 +18,7 @@ function fixture(mode = '--render') {
     commandLine: { hasSwitch: () => false },
     isReady: () => calls.includes('ready'),
     enableSandbox() { calls.push('sandbox'); },
+    setActivationPolicy(policy) { assert.equal(policy, 'accessory'); assert.ok(this.isReady()); },
     async whenReady() { calls.push('ready'); },
     getAppMetrics: () => [{ pid, type: 'Tab', sandboxed: true }],
   });

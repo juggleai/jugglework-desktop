@@ -8,7 +8,11 @@ Native source, conversation-scoped revisions, isolated offline rendering and opt
 
 ## Decisions
 
-- Save an immutable conversation revision on each enabled turn. Preview via bounded JPEG sequences from the sandboxed helper, never via application HTML injection. Native confirmation of the displayed revision precedes MP4 encoding. A preview or export failure does not remove the revision.
+- Reuse the Game Workshop inline extension token and message label renderer for the initial selection. Keep the visible draft tag separate from window-local editing state keyed by workspace and session. Only explicit selection with the draft tag, an accepted turn, or opening a project activates the corresponding mode. Follow-ups carry the host's per-turn instruction, not another label. The tag itself never authorizes generation.
+
+- Conversation HTML lives in a single `HyperFrames/<projectId>/index.html`. Keep trusted digest and submission bindings, not extra source versions. Undo restores verified bytes from the existing message history. Migrate only the current legacy file; never clean up existing user files automatically.
+
+- Replace the current file atomically on each enabled turn. Preview via bounded JPEG sequences from the sandboxed helper, never via application HTML injection. Native confirmation of the displayed content precedes MP4 encoding. A preview or export failure does not remove the file.
 
 - Target a separate signed helper sharing the host Electron Framework, not a second Chromium or a Linux distribution. Keep the VM as historical evidence only. Require OS network and filesystem denial alongside a working sandboxed renderer; do not substitute the main app session or count service crashes as denial.
 

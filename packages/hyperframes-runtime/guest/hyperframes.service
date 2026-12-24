@@ -1,0 +1,27 @@
+[Unit]
+Description=One HyperFrames guest request
+After=systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+User=65534
+Group=65534
+WorkingDirectory=/opt/hyperframes
+ExecStart=/usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/node /opt/hyperframes/service.mjs
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@reboot @swap @module @raw-io @clock kexec_load bpf
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+TimeoutStartSec=100s
+TimeoutStopSec=3s
+KillMode=control-group
+MemoryMax=2G
+MemorySwapMax=0
+TasksMax=256
+LimitCORE=0
+StandardInput=null
+StandardOutput=null
+StandardError=null
+Restart=no

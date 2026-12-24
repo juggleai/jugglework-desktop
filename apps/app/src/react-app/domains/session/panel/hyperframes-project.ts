@@ -14,7 +14,8 @@ export function studio(action: "preview" | "source" | "export", target: Target) 
 }
 
 export async function projectPreview(target: Target, active: () => boolean): Promise<StudioValue> {
-  const { width, height, duration, fps, frames } = await studio("preview", target) as Preview;
+  const { width, height, duration, fps, frames, projectId, turnId, revision } = await studio("preview", target) as StudioValue;
+  if (projectId !== target.projectId || !turnId || !Number.isSafeInteger(revision) || revision < 1) throw new Error('Invalid project');
   if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0 ||
       !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(fps) || fps <= 0 ||
       !Array.isArray(frames) || !frames.length) throw new Error("Invalid preview");
@@ -26,7 +27,7 @@ export async function projectPreview(target: Target, active: () => boolean): Pro
     const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
     bitmap.close();
   }
-  return { ...target, width, height, duration, fps, frames };
+  return { ...target, turnId, revision, width, height, duration, fps, frames };
 }
 
 // Only verified cards reach this scope. Viewing an older revision must not roll back edits.
@@ -35,6 +36,12 @@ export class HyperFramesEpoch {
   private turnId?: string;
   private request?: object;
   constructor(readonly key: string) {}
+
+  restore(target?: Target) {
+    this.latest = target;
+    this.turnId = undefined;
+    this.request = undefined;
+  }
 
   start(turnId: string) {
     this.turnId = turnId;

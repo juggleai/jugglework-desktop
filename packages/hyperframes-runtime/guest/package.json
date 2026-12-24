@@ -1,0 +1,10 @@
+{
+  "name": "hyperframes-linux-arm64-guest",
+  "private": true,
+  "engines": { "node": "24.x" },
+  "dependencies": {
+    "@hyperframes/producer": "0.10.67",
+    "linkedom": "0.18.12",
+    "puppeteer-core": "25.13.0"
+  }
+}

@@ -81,12 +81,13 @@ test("studio scopes preview and latest untrusted source separately, failing clos
     expect(call.mock.calls).toEqual([[{ action: "source", ...target }]])
     response = { html: " " }
     await expect(epoch.editContext()).rejects.toThrow()
-    response = preview
+    response = { ...preview, ...target }
     expect(await projectPreview(target, () => true)).toEqual({ ...target, ...preview })
     expect(call.mock.calls.at(-1)).toEqual([{ action: "preview", ...target }])
     expect(close).toHaveBeenCalledTimes(1)
+    expect(await projectPreview({...target,revision:1,turnId:'older'}, () => true)).toEqual({...target,...preview})
     for (const patch of [{ width: 0 }, { fps: NaN }, { duration: Infinity }, { frames: [] }, { frames: ["not jpeg"] }]) {
-      response = { ...preview, ...patch }
+      response = { ...target, ...preview, ...patch }
       await expect(projectPreview(target, () => true)).rejects.toThrow()
     }
   } finally {

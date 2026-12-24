@@ -6,18 +6,20 @@ import { getLocaleSnapshot, setLocale, t } from "../src/i18n";
 import { motionChatInstruction } from "../src/app/lib/motion-chat-plan";
 import { officePluginInstruction } from "../src/react-app/domains/session/surface/composer/office-plugin";
 import { officePluginDisplayPart } from "../src/react-app/domains/session/sync/office-plugin-display";
+import { fallbackCapabilityPrompt, hyperFramesToken } from "../src/react-app/domains/session/surface/composer/capability-tags";
+import { draftToParts } from "../src/react-app/domains/session/sync/draft-parts";
 
 mock.module("../src/react-app/domains/session/surface/history-message-editor", () => ({ HistoryMessageEditor: () => null }));
 mock.module("../src/components/chat/user-message-text", () => ({ UserMessageText: ({ text }: { text: string }) => <span>{text}</span> }));
 const { MessageList } = await import("../src/components/chat/message-list");
 
-function renderSentMessages() {
+function renderSentMessages(turns?: { type: "text"; text: string }[][]) {
   const noop = () => {};
   return renderToStaticMarkup(
     <MessageListProvider workspaceId="ws" sessionId="ses" showThinking={false} developerMode={false} displaySuggestions={false}
       providerConnectedCount={1} dispatchAction={noop} setPrompt={noop} onRevertToUserMessage={noop} onForkAtMessage={noop}
       onEditUserMessage={noop} onMcpReconnect={async () => "connected" as const} onMcpReopenAuthorization={async () => {}} onMcpRetry={noop}>
-      <MessageList status="ready" messages={[
+      <MessageList status="ready" messages={turns ? turns.map((parts, i) => ({ id: `turn-${i}`, role: "user" as const, parts })) : [
         { id: "first", role: "user", parts: [
           { type: "text", text: "Use this wording. Use [extension JuggleWork Browser] for this request. Load [skill Research] and follow its instructions." },
           { type: "text", text: "[extension JuggleWork Browser]" },
@@ -32,6 +34,23 @@ function renderSentMessages() {
     </MessageListProvider>,
   );
 }
+
+test("only the initial HyperFrames message keeps its shared label after serialization", async () => {
+  const prompt = fallbackCapabilityPrompt("extension", "HyperFrames");
+  const first = await draftToParts({ mode: "prompt", attachments: [], text: `Sunrise ${hyperFramesToken}`, parts: [
+    { type: "text", text: "Sunrise " }, { type: "capability", kind: "extension", name: "HyperFrames", prompt },
+  ] }, "/project", "ses", null);
+  const next = await draftToParts({ mode: "prompt", attachments: [], text: "Slow down", parts: [
+    { type: "text", text: "Slow down" },
+  ] }, "/project", "ses", null);
+  expect(first[1]).toMatchObject({ type: "text", text: prompt, metadata: { composerTextSource: "capability" } });
+  const html = renderSentMessages(JSON.parse(JSON.stringify([first, next])));
+  expect(html.match(/data-testid="sent-message-plugin-labels"/g)).toHaveLength(1);
+  expect(html.match(/>HyperFrames<\/span>/g)).toHaveLength(1);
+  expect(html.indexOf(">HyperFrames</span>")).toBeLessThan(html.indexOf("Sunrise"));
+  expect(html).toContain("Slow down");
+  expect(html).not.toContain(hyperFramesToken);
+});
 
 test("sent plugin labels share one bubble and precede its body", () => {
   const html = renderSentMessages();

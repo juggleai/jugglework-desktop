@@ -47,7 +47,10 @@ describe("task submission startup feedback", () => {
     expect(sender).toContain('needsCloudPreflight(part.kind, part.name)');
   });
 
-  test("local JuggleGame does not trigger Cloud checks or suppress other capabilities", () => {
+  test("local project plugins do not trigger Cloud checks or suppress other capabilities", () => {
+    expect(needsCloudPreflight("extension", "HyperFrames")).toBe(false);
+    expect(needsCloudPreflight("extension", "HyperFrames Plus")).toBe(true);
+    expect(needsCloudPreflight("cloud-mcp", "HyperFrames")).toBe(true);
     expect(needsCloudPreflight("extension", "JuggleGame")).toBe(false);
     expect(needsCloudPreflight("extension", "JuggleGame Plus")).toBe(true);
     expect(needsCloudPreflight("mcp", "local")).toBe(false);
