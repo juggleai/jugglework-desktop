@@ -149,6 +149,11 @@ Provide a session-scoped workspace file panel for browsing, previewing, editing,
 - **WHEN** 用户打开一个文件且没有未保存修改
 - **THEN** 内容区上方不展示文件名、大小或任何操作图标，内容直接紧贴标签栏
 
+#### Scenario: 云文档操作与文件标签同排
+
+- **WHEN** 会话文件面板预览支持上传到云文档的普通文件
+- **THEN** 上传按钮和可用的分享按钮显示在文件标签栏右侧，不在内容区上方另占一行
+
 #### Scenario: 外部改动导致冲突
 - **WHEN** 保存时服务端文件的 `updatedAt` 与打开时不一致
 - **THEN** 保存被拒绝，提示文件已被外部修改，提示内提供「重新加载」操作；点击后丢弃草稿并重新读取磁盘内容

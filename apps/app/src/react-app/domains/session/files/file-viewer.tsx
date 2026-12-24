@@ -1,5 +1,6 @@
 import { useInRouterContext } from "react-router-dom";
 import { CloudUploadButton } from "../../cloud-docs/use-cloud-upload";
+import { createPortal } from "react-dom";
 import { canUploadToCloud } from "../../cloud-docs/upload-file";
 import { getOfficeDocumentKind } from "@jugglework/types/office";
 /** @jsxImportSource react */
@@ -49,6 +50,7 @@ type FileViewerProps = {
   draft: FilesPanelDraft | undefined;
   hideOfficeHeader?: boolean;
   readOnly?: boolean;
+  cloudActionsTarget?: HTMLDivElement | null;
 };
 
 function describeError(cause: unknown): string {
@@ -80,6 +82,7 @@ export function FileViewer({
   draft,
   hideOfficeHeader,
   readOnly,
+  cloudActionsTarget,
 }: FileViewerProps) {
   if (!readOnly && getOfficeDocumentKind(path))
     return (
@@ -101,6 +104,7 @@ export function FileViewer({
       draft={draft}
       hideOfficeHeader={hideOfficeHeader}
       readOnly={readOnly}
+      cloudActionsTarget={cloudActionsTarget}
     />
   );
 }
@@ -114,6 +118,7 @@ function StandardFileViewer({
   draft: initialDraft,
   hideOfficeHeader,
   readOnly = false,
+  cloudActionsTarget,
 }: FileViewerProps) {
   const inRouter = useInRouterContext();
   const queryClient = useQueryClient();
@@ -279,6 +284,14 @@ function StandardFileViewer({
     value,
   ]);
 
+  const cloudActions = inRouter && !readOnly && !hideOfficeHeader && canUploadToCloud(path) ? (
+    <CloudUploadButton client={client} localWorkspaceId={workspaceId} path={path} disabled={isSaving}
+      prepare={async () => {
+        if (editable && dirty) await saveAsync({ path, content: value, baseUpdatedAt: draft?.baseUpdatedAt ?? data?.updatedAt ?? null });
+        return true;
+      }} />
+  ) : null;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {external && !readOnly ? (
@@ -305,13 +318,9 @@ function StandardFileViewer({
           </Button>
         </div>
       ) : null}
-      {inRouter && !readOnly && !hideOfficeHeader && canUploadToCloud(path) && <div className="flex h-9 shrink-0 items-center justify-end gap-1 border-b border-border/60 px-3">
-        <CloudUploadButton client={client} localWorkspaceId={workspaceId} path={path} disabled={isSaving}
-          prepare={async () => {
-            if (editable && dirty) await saveAsync({ path, content: value, baseUpdatedAt: draft?.baseUpdatedAt ?? data?.updatedAt ?? null });
-            return true;
-          }} />
-      </div>}
+      {cloudActions && (cloudActionsTarget ? createPortal(cloudActions, cloudActionsTarget) : cloudActionsTarget === undefined ? (
+        <div className="flex h-9 shrink-0 items-center justify-end gap-1 border-b border-border/60 px-3">{cloudActions}</div>
+      ) : null)}
       {/* TIPS: 内容区上方常态不放任何工具栏 —— 文件名在标签上已经有了；只有出现未保存
           修改时才浮出保存/放弃这一行，让编辑器尽量占满面板。 */}
       {editable && dirty ? (

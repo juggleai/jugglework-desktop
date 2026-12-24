@@ -72,6 +72,7 @@ export function FilesPanel({
 }: FilesPanelProps) {
   const surfaceVisible = useSessionSurfaceVisible();
   const session = useFilesPanelSession(sessionId);
+  const [cloudActionsTarget, setCloudActionsTarget] = React.useState<HTMLDivElement | null>(null);
   const cloudDocs = React.useSyncExternalStore(subscribeCloudDocTabs, () => cloudDocTabsSnapshot(sessionId));
   const cloudDocActive = session.activeKey === "cloud" && cloudDocs.tabs.some(tab => cloudDocTabKey(tab) === cloudDocs.active);
   // TIPS: 逐个取 action 而不是整包订阅 store —— 整包订阅会让任意会话的状态变化都触发本面板重渲染
@@ -261,6 +262,7 @@ export function FilesPanel({
             }))}
           />
         </div>
+        <div ref={setCloudActionsTarget} className="flex shrink-0 items-center gap-1 empty:hidden mac:titlebar-no-drag" />
         {showFullscreenButton && <Button
           variant="ghost"
           size="icon-sm"
@@ -337,6 +339,7 @@ export function FilesPanel({
                   path={activeTab.path}
                   name={activeTab.name}
                   draft={session.drafts[activeTab.path]}
+                  cloudActionsTarget={cloudActionsTarget}
                 />
               </ArtifactActionsProvider>
             ) : (
