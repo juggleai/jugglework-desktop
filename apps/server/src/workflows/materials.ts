@@ -73,6 +73,19 @@ export function pasteMaterial(scope: string, name: string, data: string): Materi
   fs.writeFileSync(path.join(copies(scope), ref.id), raw, { mode: 0o600, flag: "wx" });
   return ref;
 }
+/** 统计当前账号受管的粘贴副本，不遍历用户选择的源目录。 */
+export function materialBytes(scope: string) {
+  const folder = copies(scope);
+  directory(folder);
+  if (!fs.existsSync(folder)) return 0;
+  let bytes = 0;
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^[a-f0-9-]{36}$/.test(entry.name)) continue;
+    const stat = fs.lstatSync(path.join(folder, entry.name), { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.nlink === 1) bytes += stat.size;
+  }
+  return bytes;
+}
 /** 回收未保存、已移除的剪贴板副本，为撤销和未关闭的编辑窗口保留一天。 */
 export function collectCopies(store: WorkflowStore, released?: Set<string>) {
   const folder = copies(store.scope);

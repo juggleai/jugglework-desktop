@@ -18,7 +18,7 @@ import {
   type StepMaterials,
   type Model,
 } from "@jugglework/types/workflows";
-import type { API, Catalog } from "./client";
+import type { API, Catalog, WorkflowPlan } from "./client";
 import { Field, Modal, describe, type Act } from "./controls";
 
 type Form = { api: API; w: Workflow; close: () => void; save: (binding: Binding) => void; act: Act };
@@ -29,12 +29,54 @@ function repositoryIssue(b: Binding) {
   if (b.android && b.android.toLowerCase() === b.ios?.toLowerCase()) return "Android 和 iOS 需要两个不同的仓库。";
   return "";
 }
+/** 以计划时区描述已配置的执行周期。 */
+export const scheduleLabel = (s: Binding["schedule"]) => {
+  if (!s) return "手动运行";
+  if (s.kind === "once") return s.localDate + " " + s.localTime;
+  if (s.kind === "interval") return "每 " + s.every + { minute: " 分钟", hour: " 小时", day: " 天" }[s.unit];
+  const days =
+    s.frequency === "weekly"
+      ? "周" + s.weekdays.map((x) => "日一二三四五六日"[x]).join("、")
+      : s.frequency === "daily"
+        ? "天"
+        : s.frequency === "monthly"
+          ? "月" + (s.dayOfMonths ?? [s.dayOfMonth]).join("、") + "日"
+          : "年" + s.months.join("、") + "月" + s.dayOfMonth + "日";
+  return "每" + ((s.every ?? 1) > 1 ? s.every : "") + days + " " + s.localTime;
+};
 /** 同一份计划驱动预览和实际调度。 */
-export function Plan({ api, w, close, save, open }: Form & { open: (name: string) => void }) {
+export function Plan(
+  props:
+    | (Form & { open: (name: string) => void })
+    | {
+        api: API;
+        task: WorkflowPlan;
+        openEditor?: () => void;
+        close: () => void;
+        busy: boolean;
+        returnFocusId: string;
+        updatePlan: (schedule: Schedule, confirmFull: boolean) => void;
+      },
+) {
+  const { api, close } = props;
+  const w = "w" in props ? props.w : undefined;
+  const task = "task" in props ? props.task : undefined;
   const now = new Date(Date.now() + 3600000);
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [editingZone, editZone] = useState(false);
-  const [s, set] = useState<Schedule | null>(w.binding.schedule ?? null);
+  const creating = !!task && !task.schedule;
+  const [confirmed, confirm] = useState(false);
+  const [s, set] = useState<Schedule | null>(
+    creating
+      ? {
+          version: 1,
+          kind: "calendar",
+          timezone: localZone,
+          frequency: "daily",
+          localTime: "09:00",
+        }
+      : (task?.schedule ?? w?.binding.schedule ?? null),
+  );
   const [preview, times] = useState<number[]>([]),
     [error, warn] = useState("");
   const zone = s?.timezone ?? localZone;
@@ -62,31 +104,60 @@ export function Plan({ api, w, close, save, open }: Form & { open: (name: string
       live = false;
     };
   }, [s]);
-  const source = w.definition.nodes.find((n) => n.kind === "readFile" || n.kind === "readPR");
-  const missing =
-    source?.kind === "readFile"
+  const source = w?.definition.nodes.find((n) => n.kind === "readFile" || n.kind === "readPR");
+  const missing = !w
+    ? false
+    : source?.kind === "readFile"
       ? !w.binding.file
       : source?.kind === "readPR"
         ? !w.binding.android || !w.binding.ios || !!repositoryIssue(w.binding)
         : w.binding.ask;
   return (
     <Modal
-      title="触发方式"
+      title={creating ? "设置定时运行" : task ? "编辑计划" : "触发方式"}
+      returnFocusId={"task" in props ? props.returnFocusId : undefined}
       close={close}
       actions={
         <>
-          <button onClick={close}>取消</button>
+          <button disabled={"task" in props && props.busy} onClick={close}>
+            取消
+          </button>
           <button
-            disabled={!!s && (!preview.length || missing)}
+            disabled={
+              (!!s && (!preview.length || missing)) ||
+              ("task" in props && (props.busy || !s || (creating && !!task?.fullAccess && !confirmed)))
+            }
             className="primary"
-            onClick={() => save({ ...w.binding, schedule: s })}
+            onClick={() =>
+              "task" in props ? s && props.updatePlan(s, confirmed) : props.save({ ...props.w.binding, schedule: s })
+            }
           >
-            保存到草稿
+            {creating ? "开启定时运行" : task ? "保存计划" : "保存到草稿"}
           </button>
         </>
       }
     >
-      <small>始终支持手动运行。自动运行需要这台电脑开启 Desktop 并登录。</small>
+      {task ? (
+        <div>
+          <b>{task.name}</b>
+          <small>
+            {creating
+              ? "使用已启用版本，在这台电脑上运行。请保持 JuggleWork 运行并登录。"
+              : task.paused
+                ? "保存后仍暂停，恢复时将从下一个计划时间开始。"
+                : "新时间只应用于已启用的工作流。草稿中单独设置的时间会保留。"}
+          </small>
+        </div>
+      ) : (
+        <small>始终支持手动运行。定时运行时，请保持这台电脑上的 JuggleWork 运行并登录。</small>
+      )}
+      {creating && task.fullAccess && (
+        <label className="check">
+          <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
+          确认定时运行使用完全访问，可自动执行命令和修改文件
+        </label>
+      )}
+      {"task" in props && props.openEditor && <button onClick={props.openEditor}>前往编排</button>}
       {missing && (
         <div className="action">
           {source?.kind === "readFile"
@@ -94,7 +165,7 @@ export function Plan({ api, w, close, save, open }: Form & { open: (name: string
             : source?.kind === "readPR"
               ? "自动运行需要分别设置 Android 和 iOS 仓库。"
               : "自动运行需要固定输入，请在运行设置中选择「使用默认内容」。"}
-          <button onClick={() => open("configureBeforeSchedule")}>打开运行设置</button>
+          <button onClick={() => "open" in props && props.open("configureBeforeSchedule")}>打开运行设置</button>
         </div>
       )}
       <select
@@ -124,11 +195,13 @@ export function Plan({ api, w, close, save, open }: Form & { open: (name: string
           )
         }
       >
-        {Object.entries(trigger).map(([k, v]) => (
-          <option key={k} value={k} disabled={!!missing && k !== "manual"}>
-            {v}
-          </option>
-        ))}
+        {Object.entries(trigger)
+          .filter(([k]) => !task || k !== "manual")
+          .map(([k, v]) => (
+            <option key={k} value={k} disabled={!!missing && k !== "manual"}>
+              {v}
+            </option>
+          ))}
       </select>
       {s && (
         <>
@@ -261,7 +334,7 @@ export function Plan({ api, w, close, save, open }: Form & { open: (name: string
             <p className="danger">{error}</p>
           ) : (
             <div className="box">
-              <b>下次运行</b>
+              <b>{task?.paused ? "恢复后的运行时间" : "下次运行"}</b>
               {preview.map((t) => (
                 <small key={t}>{new Date(t).toLocaleString("zh-CN", { timeZone: zone })}</small>
               ))}
@@ -342,14 +415,14 @@ function Materials({
             value={b.ask ? "ask" : "fixed"}
             onChange={(e) => set({ ...b, ask: e.target.value === "ask" })}
           >
-            <option value="ask">每次运行前填写</option>
             <option value="fixed">使用默认内容</option>
+            <option value="ask">每次运行前填写</option>
           </select>
         </Field>
       )}
       {(run || !b.ask) && (
         <Field
-          title={run ? "内容" + (b.ask ? "（必填）" : "（可选）") : "默认输入（可选）"}
+          title={run ? "内容" + (b.ask ? "（必填）" : "（可选）") : "默认内容"}
           hint={b.ask ? undefined : "留空时按任务要求执行。"}
         >
           <textarea
@@ -542,7 +615,7 @@ export function RunForm({
   const label = activate
     ? oldPlan && !plan
       ? "启用并关闭自动运行"
-      : plan && JSON.stringify(plan) !== JSON.stringify(oldPlan)
+      : plan && (w.paused || JSON.stringify(plan) !== JSON.stringify(oldPlan))
         ? plan.kind === "once"
           ? "启用并预约一次"
           : "启用并开启自动运行"

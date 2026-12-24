@@ -639,7 +639,7 @@ export function RunView(props: Props) {
           {r.scheduled && canRun && (
             <div className="jr-action">
               {w.paused && w.active?.binding.schedule && (
-                <small>计划已暂停。补跑只执行这一次，后续计划需在编排中重新启用。</small>
+                <small>计划已暂停。补跑只执行这一次，可在工作流列表的「更多操作」中恢复自动运行。</small>
               )}
               <button className="jr-line" onClick={() => open("formal", r.id)}>
                 补跑这一次

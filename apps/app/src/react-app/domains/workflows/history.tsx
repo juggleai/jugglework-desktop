@@ -20,9 +20,24 @@ export const kind = (r: Run) => (r.mode === "step" ? "单步测试" : r.mode ===
 /** 工作流触发方式。 */
 export const source = { manual: "手动", scheduled: "定时", catchup: "补跑" };
 const safe = (r: Run) => r.cleanup !== "deleting" && !blocking.includes(r.state) && r.state !== "needs_retry";
-const size = (n: number) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB");
+/** 本机存储和清理预览统一展示文件大小。 */
+export const size = (n: number) =>
+  n < 1024
+    ? n + " B"
+    : n < 1048576
+      ? Math.ceil(n / 1024) + " KB"
+      : n < 1073741824
+        ? (n / 1048576).toFixed(1) + " MB"
+        : (n / 1073741824).toFixed(1) + " GB";
 type Page = { items: Run[]; total: number };
-type Cleanup = { previewId: string; ids: string[]; numbers: number[]; bytes: number; protected: number };
+export type Cleanup = {
+  unknown: number;
+  previewId: string;
+  ids: string[];
+  numbers: number[];
+  bytes: number;
+  protected: number;
+};
 
 /** 带分页、交集筛选和不可变清理预览的历史列表。 */
 export function History({ api, w, go, act, resources, refresh }: ViewProps) {

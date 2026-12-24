@@ -13,7 +13,7 @@ async function check() {
     native,
     `
 const native=async(action,data={})=>(await fetch("/native",{method:"POST",body:JSON.stringify({...data,action})})).json()
-export const pickDirectory=d=>native("dir",d),pickFile=d=>native("file",d),pickWorkflow=()=>native("pick"),saveFileContent=d=>native("share",d),openDesktopPath=()=>{},openDesktopUrl=()=>{};
+export const pickDirectory=d=>native("dir",d),pickFile=d=>native("file",d),pickWorkflow=()=>native("pick"),saveFileContent=d=>native("share",d),openDesktopPath=async path=>{window.openedWorkflowDirectory=path},openDesktopUrl=()=>{};
 export const openWorkflowResult=async result=>{
   const reply=await native("workflowResult",{result});
   if (!reply.path) throw Error(reply.message);
@@ -222,11 +222,21 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
           materials: [{ step: 2, ref: attachments[0].id }],
         },
       });
-      const saved = await api(
-        "workflows/session-proposals/" + required.proposalId + "/save?project=local&session=session1",
-        "POST",
-        {},
-      );
+      await p.goto(url + "?proposal=" + required.proposalId);
+      await p.addStyleTag({ path: join(assets, theme) });
+      await card.getByText("查看详情").click();
+      const mode = panel.getByLabel("输入方式");
+      await mode.selectOption("default");
+      const defaultInput = panel.getByLabel("默认输入");
+      await defaultInput.fill("本周记录");
+      await mode.selectOption("ask");
+      await mode.selectOption("default");
+      assert.equal(await defaultInput.inputValue(), "本周记录");
+      await mode.selectOption("ask");
+      await panel.getByRole("button", { name: "保存为工作流" }).click();
+      await card.getByText("已保存 · 草稿").waitFor();
+      const saved = await api("workflows/session-proposals/" + required.proposalId + "?project=local&session=session1");
+      assert.equal(saved.item.binding.text, undefined);
       await api("workflows/" + saved.item.saved + "/activate", "POST", { baseRevision: saved.item.revision });
       await p.goto(url + "?proposal=" + required.proposalId);
       await p.addStyleTag({ path: join(assets, theme) });
@@ -243,7 +253,100 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
       await input.fill("整理了本周的 17 笔退款");
       assert(await start.isEnabled());
       await runDialog.getByRole("button", { name: "取消" }).click();
-      console.log("PASS workflow session card");
+      await p.goto(url);
+      await p.addStyleTag({ path: join(assets, theme) });
+      const scheduledRow = p.locator(".list.entry").filter({ hasText: flow.definition.name });
+      const requiredRow = p.locator(".list.entry").filter({ hasText: "每周输入" });
+      const setPlan = p.getByRole("dialog");
+      await requiredRow.locator(".planTime").click();
+      await setPlan.getByRole("button", { name: "前往编排" }).waitFor();
+      await p.keyboard.press("Escape");
+      const action = async (name) => {
+        await scheduledRow.getByRole("button", { name: /的更多操作/ }).click();
+        await p.getByRole("menuitem", { name, exact: true }).click();
+      };
+      const remove = async () => {
+        await action("移除计划");
+        await setPlan.getByRole("button", { name: "移除计划" }).click();
+        await scheduledRow.getByText("仅手动运行", { exact: true }).waitFor();
+      };
+      await action("暂停自动运行");
+      await scheduledRow.locator(".planTime").filter({ hasText: "已暂停" }).waitFor();
+      await action("编辑工作流");
+      await p.getByRole("button", { name: "重新确认并启用" }).waitFor();
+      await p.locator("nav").getByText("全部工作流", { exact: true }).click();
+      await remove();
+      const kept = await api("workflows/" + formal.workflowId);
+      assert(!kept.active.binding.schedule && !kept.binding.schedule && !kept.nextAt);
+      assert.equal((await api("workflow-runs/" + formal.id)).state, "succeeded");
+      await action("设置触发方式");
+      const full = setPlan.getByRole("checkbox");
+      if (await full.count()) {
+        assert(await setPlan.getByRole("button", { name: "开启定时运行" }).isDisabled());
+        await full.first().check();
+      }
+      await setPlan.getByRole("button", { name: "开启定时运行" }).click();
+      await scheduledRow
+        .locator(".planTime")
+        .getByText(/每天 09:00/)
+        .waitFor();
+      await action("运行记录");
+      await p.locator(".histRow").first().waitFor();
+      await p.locator("nav").getByText("全部工作流", { exact: true }).click();
+      await remove();
+      await action("分享工作流");
+      await setPlan.getByRole("button", { name: "导出工作流文件" }).waitFor();
+      await setPlan.getByRole("button", { name: "取消" }).click();
+      await action("复制工作流");
+      await p.locator("#taskText").waitFor();
+      const copies = (await api("workflows")).items.filter((x) => x.name.startsWith(flow.definition.name + "（副本"));
+      assert.equal(copies.length, 1);
+      const copy = await api("workflows/" + copies[0].id);
+      assert(!copy.active && !copy.pending && !copy.counter);
+      assert.deepEqual(copy.binding, {});
+      await p.locator("nav").getByText("全部工作流", { exact: true }).click();
+      const settings = p.getByRole("button", { name: "工作流更多操作" });
+      await settings.click();
+      await p.getByRole("menuitem", { name: "打开工作流目录" }).click();
+      await p.waitForFunction((path) => window.openedWorkflowDirectory === path, join(dir, "managed"));
+      await settings.click();
+      await p.getByRole("menuitem", { name: "存储与同步" }).click();
+      const storage = p.getByRole("dialog");
+      await storage.locator(".usageRows").waitFor();
+      await storage.getByRole("button", { name: "立即同步" }).click();
+      await storage.getByText("未连接同步服务").waitFor();
+      await storage.getByText("暂时无法同步，请检查网络连接。").waitFor();
+      if (process.env.WORKFLOW_SCREENSHOTS)
+        await p.screenshot({ path: join(process.env.WORKFLOW_SCREENSHOTS, "workflow-storage.png"), scale: "css" });
+      const usage = await api("workflows/storage");
+      assert(usage.bytes > 0 && usage.count >= 2);
+      await storage.getByRole("button", { name: "清理运行记录" }).click();
+      await storage.getByRole("button", { name: "预览清理范围" }).click();
+      await storage.getByText("此范围没有可清理记录").waitFor();
+      await storage.getByLabel("清理范围").selectOption("all");
+      assert.equal(await storage.getByRole("button", { name: /确认清理/ }).count(), 0);
+      await storage.getByRole("button", { name: "预览清理范围" }).click();
+      await storage.getByRole("button", { name: /确认清理 .* 条/ }).waitFor();
+      assert.equal((await api("workflows/storage")).count, usage.count);
+      const newer = await api("workflows/" + kept.id + "/runs", "POST", {
+        requestId: "after-storage-preview",
+        mode: "trial",
+        inputMode: "sample",
+        draftRevision: (await api("workflows/" + kept.id)).revision,
+      });
+      await p.waitForFunction(
+        async (id) => (await (await fetch("/workflow-runs/" + id)).json()).state === "succeeded",
+        newer.id,
+      );
+      await storage.getByRole("button", { name: /确认清理 .* 条/ }).click();
+      await storage.getByText(/已清理 .* 条/).waitFor({ timeout: 10000 });
+      const after = await api("workflows/storage");
+      assert(after.count < usage.count);
+      assert.equal(after.attachments, usage.attachments);
+      assert.equal((await api("workflow-runs/" + newer.id)).state, "succeeded");
+      assert(fs.existsSync(formal.receipt.target));
+      assert.equal((await p.request.get(url + "workflow-runs/" + formal.id)).status(), 400);
+      console.log("PASS workflow session card, plans and storage");
     };
     if (process.env.WORKFLOW_CARDS_ONLY) {
       await checkSessionCard();
@@ -542,10 +645,52 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await click("固定间隔");
     await dialog.locator("select").first().selectOption("manual");
     await confirm("保存到草稿");
-    await click("工作流计划");
+    await click("全部工作流", sidebarFrame);
     await p.locator(".entry .left").getByText("有未启用的修改", { exact: true }).waitFor();
     await capture("workflow-modified");
-    await p.locator(".entry").getByRole("button", { name: "修改", exact: true }).click();
+    assert.equal(await sidebarFrame.getByText("本机", { exact: true }).count(), 0);
+    assert.equal(await sidebarFrame.getByText("定时任务", { exact: true }).count(), 0);
+    await p.locator(".planTime").click();
+    await confirm("取消");
+    const planRow = p.locator(".list.entry").filter({ hasText: "提取会议待办" });
+    const triggerFilter = p.getByRole("button", { name: "筛选触发方式" });
+    const chooseTrigger = async (name) => {
+      await triggerFilter.click();
+      await p.getByRole("menuitemradio", { name, exact: true }).click();
+      await p.getByRole("menu", { name: "筛选触发方式" }).waitFor({ state: "hidden" });
+    };
+    await chooseTrigger("定时运行");
+    await planRow.waitFor();
+    await capture("workflow-trigger-list");
+    await triggerFilter.click();
+    await p.getByRole("menuitemradio", { name: "已暂停", exact: true }).waitFor();
+    await p.locator('[role="menu"][data-open]:not([data-starting-style])').waitFor();
+    await capture("workflow-trigger-filter");
+    await p.keyboard.press("Escape");
+    const action = async (name) => {
+      await planRow.getByRole("button", { name: /的更多操作/ }).click();
+      await p.getByRole("menuitem", { name, exact: true }).click();
+    };
+    await action("移除计划");
+    await confirm("取消");
+    await p.waitForFunction(() => document.activeElement?.id.startsWith("workflow-more-"));
+    await action("暂停自动运行");
+    await p.getByText("没有匹配的工作流", { exact: true }).waitFor();
+    await chooseTrigger("已暂停");
+    await planRow.locator(".planTime").click();
+    await dialog.getByLabel("间隔", { exact: true }).fill("6");
+    await confirm("保存计划");
+    await planRow.getByText(/每 6 小时/).waitFor();
+    await action("恢复自动运行");
+    await p.getByText("没有匹配的工作流", { exact: true }).waitFor();
+    await chooseTrigger("全部工作流");
+    await planRow.getByText(/下次 /).waitFor();
+    const modifiedPlan = (await api("workflows")).items[0];
+    assert(modifiedPlan.nextAt && modifiedPlan.hasDraftChanges);
+    assert.equal(modifiedPlan.version, 1);
+    await action("立即运行");
+    await confirm("取消");
+    await click("编排");
     await click("启用新版");
     await confirm("启用并关闭自动运行");
     await click("运行工作流");
@@ -640,19 +785,25 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     assert.equal(await gallery.count(), 0);
     await click("清除搜索");
     assert.equal(await search.inputValue(), "");
-    await click("工作流计划");
-    await p.getByText("暂无自动运行计划", { exact: true }).waitFor();
+    await chooseTrigger("仅手动运行");
+    await planRow.waitFor();
+    await search.fill("不存在的名字");
+    await p.getByText("没有匹配的工作流", { exact: true }).waitFor();
     assert.equal(await gallery.count(), 0);
-    await click("查看全部工作流");
+    await click("清除筛选");
+    assert.equal(await search.inputValue(), "");
+    await chooseTrigger("草稿");
+    await p.getByText("没有匹配的工作流", { exact: true }).waitFor();
+    await click("清除筛选");
     const more = p
       .locator(".entry")
       .filter({ hasText: "已完成" })
       .getByRole("button", { name: /的更多操作/ });
-    const rowMenu = p.getByRole("menu");
+    const rowMenu = p.getByRole("menu", { name: /的更多操作/ });
     await more.waitFor();
     assert.equal(await p.locator(".entry .left small").count(), 0, "已启用且无修改时标题下不应显示版本或待同步提示");
     await more.click();
-    await rowMenu.getByRole("menuitem", { name: "编排与分享" }).waitFor();
+    await rowMenu.getByRole("menuitem", { name: "编辑工作流" }).waitFor();
     assert.equal(await dialog.count(), 0);
     const anchor = await more.boundingBox();
     const menuBounds = await rowMenu.boundingBox();
@@ -812,8 +963,11 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     };
     await p.route("**/workflows?limit=100", failSync);
     await click("全部工作流");
-    const failure = p.locator(".entry .left").getByText("同步失败", { exact: true });
-    await failure.waitFor();
+    const failure = p.locator(".entry").getByRole("button", { name: "同步失败", exact: true });
+    await failure.click();
+    await dialog.getByText("请检查连接", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "立即同步" }).waitFor();
+    await dialog.getByRole("button", { name: "关闭" }).click();
     await p.unroute("**/workflows?limit=100", failSync);
     // 发布简报保留为导入契约样例，不占首页入口。
     const release = fs.readFileSync(
@@ -826,6 +980,12 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await click("收起模板");
     await failure.waitFor({ state: "hidden", timeout: 10000 });
     await capture("workflow-status");
+    await chooseTrigger("草稿");
+    await p.locator(".entry .planTime").first().click();
+    await dialog.getByLabel("触发方式", { exact: true }).waitFor();
+    await confirm("取消");
+    await click("全部工作流", sidebarFrame);
+    await chooseTrigger("全部工作流");
     await click("展开模板");
     await p
       .locator(".entry")
@@ -922,6 +1082,13 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     await click("始终允许此工作流", approval);
     await p.getByRole("button", { name: "确认并保存" }).waitFor();
     await capture("run-review");
+    await click("全部工作流", sidebarFrame);
+    await chooseTrigger("草稿");
+    await search.fill("不存在的提醒测试");
+    await p.getByRole("button", { name: "查看待确认内容", exact: true }).waitFor();
+    await click("清除筛选");
+    await p.getByRole("button", { name: "查看待确认内容", exact: true }).click();
+    await p.getByRole("button", { name: "确认并保存" }).waitFor();
     await runHistory();
     await p.locator(".histRow").getByText("等待确认", { exact: true }).waitFor();
     const waiting = (await api("workflows")).items
@@ -1010,6 +1177,16 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
       assert.match(await dialog.innerText(), /2024-05-01/);
       assert(await dialog.getByRole("button", { name: "开始补跑" }).isEnabled());
       await confirm("取消");
+      await click("全部工作流", sidebarFrame);
+      await chooseTrigger("已结束");
+      const ended = p.locator(".entry").filter({ hasText: "已结束" });
+      await ended
+        .first()
+        .getByRole("button", { name: /的更多操作/ })
+        .click();
+      assert.equal(await p.getByRole("menuitem", { name: /恢复自动运行|暂停自动运行/ }).count(), 0);
+      await p.keyboard.press("Escape");
+      await chooseTrigger("全部工作流");
       // 模拟另一台设备已删除定义后的本机状态，使用真实页面移除副本和清理最后一条历史。
       const mark = db.prepare(
         "UPDATE workflow SET data=json_set(json_remove(data,'$.pending'),'$.remoteDeleted',json('true'),'$.paused',json('true')) WHERE id=?",
@@ -1018,11 +1195,11 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
     } finally {
       db.close();
     }
-    await click("全部工作流");
+    await click("全部工作流", sidebarFrame);
     const removed = p.locator(".entry").filter({ hasText: "云端已删除" });
     await removed.getByRole("button", { name: /的更多操作/ }).click();
     await rowMenu.getByRole("menuitem", { name: "移除本机副本" }).waitFor();
-    assert.equal(await rowMenu.getByRole("menuitem", { name: "编排与分享" }).count(), 0);
+    assert.equal(await rowMenu.getByRole("menuitem", { name: "编辑工作流" }).count(), 0);
     await rowMenu.getByRole("menuitem", { name: "移除本机副本" }).click();
     await confirm("移除本机副本");
     await click("已删除工作流的记录");
@@ -1056,13 +1233,20 @@ createRoot(document.getElementById("root")).render(proposal?<MemoryRouter><secti
       assert.equal(draft.active, undefined);
       assert.equal(draft.pending, undefined);
       assert.equal(added.count, 0);
-      assert.deepEqual(draft.binding, draft.definition.nodes[1].kind === "readFile" ? {} : { ask: true });
+      assert.deepEqual(draft.binding, {});
       assert.ok(draft.definition.nodes.filter((n) => n.kind === "agent").every((n) => n.prompt.trim().length));
       if (name === "生成工作周报") {
+        await click("运行设置");
+        const inputMode = dialog.getByLabel("输入方式", { exact: true });
+        assert.equal(await inputMode.inputValue(), "fixed");
+        await dialog.locator("textarea").first().waitFor();
+        await dialog.getByText("默认内容", { exact: true }).waitFor();
+        await capture("workflow-default-input");
+        await inputMode.selectOption("ask");
+        await confirm("保存到草稿");
         await click("仅手动");
         assert(await dialog.locator('option[value="calendar"]').isDisabled());
         await confirm("打开运行设置");
-        const inputMode = dialog.getByLabel("输入方式", { exact: true });
         assert.equal(await inputMode.inputValue(), "ask");
         const settingsBounds = await dialog.boundingBox();
         await dialog.locator("select").first().selectOption("local");

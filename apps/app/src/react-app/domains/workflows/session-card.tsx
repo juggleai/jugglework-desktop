@@ -8,7 +8,7 @@ import { WorkflowRailIcon } from "../../design-system/navigation-rail-icons";
 import { describe, ErrorContext, status, type Act } from "./controls";
 import { modes } from "./permissions";
 import { MaterialBox } from "./materials";
-import { Plan, RunForm } from "./forms";
+import { Plan, RunForm, scheduleLabel } from "./forms";
 import type { API, Catalog } from "./client";
 import { useSessionSurfaceVisible } from "../session/session-surface-visibility";
 import "./workflow.css";
@@ -17,20 +17,6 @@ type Card = {
   item: SessionWorkflow;
   flow?: { name: string; revision: number; active: boolean; changed: boolean };
   latest?: Pick<Run, "id" | "state" | "mode">;
-};
-const scheduleLabel = (s: Binding["schedule"]) => {
-  if (!s) return "手动运行";
-  if (s.kind === "once") return s.localDate + " " + s.localTime;
-  if (s.kind === "interval") return "每 " + s.every + { minute: " 分钟", hour: " 小时", day: " 天" }[s.unit];
-  const days =
-    s.frequency === "weekly"
-      ? "周" + s.weekdays.map((x) => "日一二三四五六日"[x]).join("、")
-      : s.frequency === "daily"
-        ? "天"
-        : s.frequency === "monthly"
-          ? "月" + (s.dayOfMonths ?? [s.dayOfMonth]).join("、") + "日"
-          : "年" + s.months.join("、") + "月" + s.dayOfMonth + "日";
-  return "每" + ((s.every ?? 1) > 1 ? s.every : "") + days + " " + s.localTime;
 };
 type Props = { api: API; id: string; workspaceId: string; sessionId: string; newer: boolean };
 
@@ -425,12 +411,12 @@ export function SessionWorkflowCard({ api, id, workspaceId, sessionId, newer }: 
                         输入方式
                         <select
                           value={b.ask ? "ask" : "default"}
-                          onChange={(e) => setBinding({ ask: e.target.value === "ask", text: "" })}
+                          onChange={(e) => setBinding({ ask: e.target.value === "ask" })}
                         >
+                          <option value="default">使用默认内容</option>
                           <option value="ask" disabled={!!b.schedule}>
                             每次运行前填写
                           </option>
-                          <option value="default">使用默认内容</option>
                         </select>
                       </label>
                       {!b.ask && (

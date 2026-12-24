@@ -445,9 +445,6 @@ function AutomationDashboard(props: {
           <button type="button" onClick={() => navigate("/automations/new")} className="flex h-9 w-full items-center gap-2 rounded-xl px-2 text-left text-[13px] font-medium transition-colors hover:bg-dls-hover">
             <Plus className="size-4" />{t("automation.new_task")}
           </button>
-          <button type="button" className="flex h-9 w-full items-center rounded-xl px-2 text-[13px] hover:bg-dls-hover" onClick={() => navigate("/workflows?plans=1")}>
-            工作流计划
-          </button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col mac:titlebar-no-drag">

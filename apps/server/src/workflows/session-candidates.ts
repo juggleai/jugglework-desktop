@@ -29,11 +29,10 @@ type Attachment = { id: string; name: string; url: string };
 
 const sameModel = (a: Model, b?: Model) => a.providerID === b?.providerID && a.modelID === b.modelID;
 const agentsOf = (d: SessionWorkflow["definition"]) => d.nodes.filter((n) => n.kind === "agent");
-const templates = workflowTemplates.map(({ key, definition, description, askForText }) => ({
+const templates = workflowTemplates.map(({ key, definition, description }) => ({
   key,
   name: definition.name,
   description,
-  askForText,
   source: definition.nodes.some((n) => n.kind === "readFile") ? "markdown" : "text",
   agents: agentsOf(definition).map((n) => ({ name: n.name, prompt: n.prompt, outputName: n.rules.outputName })),
 }));
@@ -230,7 +229,7 @@ export async function proposeSessionWorkflow(
     if (!b.android || !b.ios) missing.push("配置两个仓库");
   } else {
     b.text = p.text ?? old?.binding.text;
-    b.ask = fixedMarkdown ? false : (p.ask ?? old?.binding.ask ?? (!b.text && !!template?.askForText));
+    b.ask = fixedMarkdown ? false : (p.ask ?? old?.binding.ask ?? false);
     if (b.schedule && b.ask) missing.push("设置定时运行的默认输入");
   }
   b.materials = {};
@@ -323,6 +322,7 @@ export function saveSessionCandidate(
   if (saved && !saved.deleted && !saved.remoteDeleted) return sessionCandidate(store, source, id);
   const definition = validateDefinition(edit?.definition ?? item.definition);
   const b = edit?.binding ?? item.binding;
+  if (b.ask) delete b.text;
   safe([definition, b.text]);
   if (item.binding.toolMode === "off") b.toolMode = "off";
   if (b.project !== project.id) throw Error("请在原项目中保存工作流");

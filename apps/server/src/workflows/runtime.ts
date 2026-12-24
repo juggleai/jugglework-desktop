@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
@@ -229,6 +230,84 @@ export class Runtime {
     this.store.save(latest);
     return latest;
   }
+  /** 仅更新本机计划。恢复和修改使用已启用的配置，不发布其他草稿或重新授权。 */
+  async updatePlan(
+    id: string,
+    request: {
+      action: "create" | "pause" | "resume" | "edit" | "remove";
+      confirmFull?: boolean;
+      baseRevision: number;
+      version: number;
+      planRevision: number;
+      schedule?: Workflow["binding"]["schedule"];
+    },
+  ) {
+    const { action, baseRevision, version, planRevision } = request;
+    const read = () => {
+      const w = this.store.get(id);
+      expectCurrent(w);
+      if (
+        !w.active ||
+        (action === "create" ? !!w.active.binding.schedule : !w.active.binding.schedule) ||
+        w.revision !== baseRevision ||
+        w.active.version !== version ||
+        w.planRevision !== planRevision
+      )
+        throw Error("计划已更新，请刷新后重试");
+      return w;
+    };
+    const w = read();
+    const active = w.active!;
+    const original = active.binding.schedule;
+    const setting = action === "edit" || action === "create";
+    let plan = original;
+    if (setting) {
+      if (
+        action === "create" &&
+        active.binding.toolMode === "full" &&
+        version > (w.revokedThrough ?? 0) &&
+        request.confirmFull !== true
+      )
+        throw Error("请确认定时运行使用完全访问");
+      plan = validateAutomationSchedule(request.schedule ?? undefined);
+    } else if (action === "pause") {
+      if (w.paused || !w.nextAt) throw Error("计划已暂停或结束，请刷新");
+    } else if (action === "resume") {
+      if (!w.paused) throw Error("计划未暂停，请刷新");
+    } else if (action !== "remove") throw Error("未知的计划操作");
+
+    const paused = action === "pause" || (action === "edit" && !!w.paused);
+    if (action === "resume" || (setting && !paused)) {
+      active.binding.schedule = plan;
+      this.checkScheduledConversation(active);
+      const models = await this.preflight(w, active);
+      if (Object.entries(models).some(([key, m]) => m.providerID !== w.providers?.[key]))
+        throw Error("模型提供方已改变，请在编排中重新确认并启用");
+    }
+    const latest = read();
+    const next = action === "remove" || action === "pause" || !plan ? null : occurrence(plan, Date.now());
+    if (!next && (setting || action === "resume")) throw Error("请设置未来的执行时间");
+    if (setting || action === "remove") {
+      const schedule = action === "remove" ? null : plan;
+      // 另行编辑过的触发草稿不随改时被覆盖。移除时明确同时关闭草稿计划。
+      if (!schedule || isDeepStrictEqual(latest.binding.schedule ?? null, original ?? null))
+        latest.binding.schedule = schedule;
+      latest.active!.binding.schedule = schedule;
+    }
+    latest.nextAt = paused ? null : next;
+    latest.paused = paused;
+    latest.planRevision++;
+    latest.revision++;
+    this.store.save(latest);
+    return { paused, nextAt: latest.nextAt };
+  }
+  private checkScheduledConversation(snapshot: Snapshot) {
+    if (
+      !snapshot.sharedConversation &&
+      snapshot.definition.nodes.filter((n) => n.kind === "agent" && !snapshot.binding.isolated?.[n.id]).length > 1
+    )
+      throw Error("本次计划已暂停，请确认共享对话的发送范围后重新启用");
+  }
   /** 创建或返回同一请求的原记录。等预检通过后再分配独立目录。 */
   async start(id: string, input: RunInput, due?: number) {
     const w = this.store.get(id);
@@ -326,12 +405,7 @@ export class Runtime {
     if (!error && this.store.overview(w).blockingRun) error = "上次仍在运行";
     if (!error)
       try {
-        if (
-          due &&
-          !snapshot.sharedConversation &&
-          snapshot.definition.nodes.filter((n) => n.kind === "agent" && !b.isolated?.[n.id]).length > 1
-        )
-          throw Error("本次计划已暂停，请确认共享对话的发送范围后重新启用");
+        if (due) this.checkScheduledConversation(snapshot);
         models = await this.preflight(w, snapshot, input, undefined, prepared);
         if (due && Object.entries(models).some(([key, m]) => m.providerID !== w.providers?.[key]))
           throw Error("模型提供方已改变，请重新确认");
@@ -358,7 +432,8 @@ export class Runtime {
       error = "上次仍在运行";
     }
     if (due) {
-      if (!b.schedule || current.paused || current.consumed === due) throw Error("计划已更新");
+      if (!b.schedule || current.paused || current.planRevision !== w.planRevision || current.consumed === due)
+        throw Error("计划已更新");
       current.consumed = due;
       current.nextAt = occurrence(b.schedule, due);
       current.paused = pause;
@@ -849,6 +924,8 @@ export class Runtime {
         }
         const plan = w.active?.binding.schedule;
         if (!plan || !w.nextAt || w.paused || w.deleted || w.remoteDeleted || w.nextAt > Date.now()) continue;
+        // 清理历史或恢复会话期间，用户可能已经改时或暂停并恢复。
+        if (this.store.get(w.id).planRevision !== w.planRevision) continue;
         const due = occurrence(plan, Date.now(), true) ?? w.nextAt;
         await this.start(
           w.id,

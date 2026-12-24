@@ -17,6 +17,7 @@ const rev = (x: unknown) => {
 /** 仅同步个人已启用定义。每次网络返回后重读当前队列，避免旧回执覆盖新稿。 */
 export class WorkflowSync {
   private refreshing?: Promise<void>;
+  lastSyncedAt?: number;
   failed = 0;
   available = false;
   constructor(
@@ -92,6 +93,8 @@ export class WorkflowSync {
           }
         }
       }
+      if (!failed && !this.store.all().some((w) => w.pending || w.remote || w.syncError))
+        this.lastSyncedAt = Date.now();
     } catch {
       this.available = false;
     } finally {

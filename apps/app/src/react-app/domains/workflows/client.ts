@@ -7,16 +7,21 @@ import { useLocal } from "../../kernel/local-provider";
 import { useDenAuth } from "../cloud/den-auth-provider";
 import type { Model, Run, RunDetail } from "@jugglework/types/workflows";
 
-export type Summary = {
+export type WorkflowPlan = {
   id: string;
   name: string;
   version?: number;
-  hasDraftChanges: boolean;
   revision: number;
   paused?: boolean;
-  scheduled?: boolean;
+  planRevision: number;
+  schedule?: import("@jugglework/types/automation").AutomationSchedule | null;
+  nextAt?: number | null;
+  fullAccess?: boolean;
+  planBlocked?: string;
+};
+export type Summary = WorkflowPlan & {
+  hasDraftChanges: boolean;
   trigger?: "once" | "interval" | "calendar";
-  nextAt?: number;
   pending: boolean;
   conflict: boolean;
   syncError?: string;

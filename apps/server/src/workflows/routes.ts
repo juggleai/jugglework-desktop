@@ -20,7 +20,14 @@ import type { ServerConfig, WorkspaceInfo } from "../types.js";
 import { addRoute, type Route, type RequestContext } from "../routes/registry.js";
 import { openRuntimeSqliteDatabase, runtimeDbPath } from "../runtime-db.js";
 import { automationSqliteAdapter } from "../automation/sqlite.js";
-import { collectCopies, frozenMaterials, normalizeMaterials, pasteMaterial, previewMaterial } from "./materials.js";
+import {
+  collectCopies,
+  frozenMaterials,
+  materialBytes,
+  normalizeMaterials,
+  pasteMaterial,
+  previewMaterial,
+} from "./materials.js";
 import { occurrence } from "./schedule.js";
 import type { WorkspaceProviderCredentialResolver } from "../provider-credential-resolver.js";
 import { validateAutomationSchedule } from "../automation/validation.js";
@@ -32,7 +39,7 @@ import { Runtime } from "./runtime.js";
 import { modelTools } from "./adapters.js";
 import { Proposals, generateWorkflow } from "./proposals.js";
 import { checkedResultFile, collectResultFiles, readResultFile } from "./result-files.js";
-import { reclaim, resultFile } from "./files.js";
+import { directory, root, reclaim, resultFile } from "./files.js";
 import { WorkflowSync, type Identity } from "./sync.js";
 
 function copyName(store: WorkflowStore, name: string) {
@@ -74,7 +81,7 @@ function context(
   const sync = new WorkflowSync(store, identity, controller.signal);
   const proposals = new Proposals(store, tools);
   const imports = new Map<string, { definition: Definition; id?: string; created: number }>();
-  const cleanups = new Map<string, { flow: string; ids: string[] }>();
+  const cleanups = new Map<string, { flow: string; targets: { id: string; label: string }[] }>();
   const timer = setInterval(() => {
     if (!config.readOnly) void runtime.tick().catch(() => {});
   }, 15000);
@@ -116,6 +123,24 @@ function page<T>(rows: T[], url: URL) {
   return { items: rows.slice(offset, offset + limit), total: rows.length };
 }
 const cleanable = (r: Run) => r.cleanup !== "deleting" && !blocking.includes(r.state) && r.state !== "needs_retry";
+// 只在打开存储面板和预览清理时检查受管文件，分批让出调度线程。
+async function measure(store: WorkflowStore, rows: Run[], signal: AbortSignal) {
+  let bytes = 0,
+    unknown = 0;
+  for (const [i, row] of rows.entries()) {
+    if (i && i % 32 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      signal.throwIfAborted();
+    }
+    if (row.cleanup === "reclaimed") continue;
+    try {
+      bytes += reclaim(store.detail(row.id));
+    } catch {
+      unknown++;
+    }
+  }
+  return { bytes, unknown };
+}
 /** 注册仅本机宿主令牌可访问的工作流接口，切换主体时丢弃内存预览。 */
 export async function registerWorkflows(
   routes: Route[],
@@ -229,6 +254,31 @@ export async function registerWorkflows(
       copyName,
     );
   });
+  // 列表显示已启用版本的触发方式，草稿时间仅供编排页使用。
+  function planSummary(w: Workflow) {
+    const active = w.active,
+      binding = active?.binding;
+    const file = active?.definition.nodes.some((n) => n.kind === "readFile");
+    const pulls = active?.definition.nodes.some((n) => n.kind === "readPR");
+    return {
+      id: w.id,
+      name: active?.definition.name ?? w.definition.name,
+      revision: w.revision,
+      version: active?.version,
+      planRevision: w.planRevision,
+      schedule: binding?.schedule,
+      nextAt: w.nextAt,
+      paused: w.paused,
+      fullAccess: binding?.toolMode === "full" && (w.revokedThrough ?? 0) < (active?.version ?? 0),
+      planBlocked: !active
+        ? "请先启用工作流"
+        : file && !binding?.file
+          ? "请先设置默认文件"
+          : !file && !pulls && binding?.ask
+            ? "请先设置默认输入"
+            : undefined,
+    };
+  }
   route("GET", "/workflows", ({ store, sync }, c) => ({
     ...page(
       store
@@ -236,13 +286,8 @@ export async function registerWorkflows(
         .map((w) => {
           const history = store.history(w.id);
           return {
-            id: w.id,
-            name: w.active?.definition.name ?? w.definition.name,
-            version: w.active?.version,
+            ...planSummary(w),
             hasDraftChanges: store.hasDraftChanges(w),
-            revision: w.revision,
-            nextAt: w.nextAt,
-            paused: w.paused,
             deleted: w.deleted,
             remoteDeleted: w.remoteDeleted,
             pending: !!w.pending,
@@ -265,6 +310,7 @@ export async function registerWorkflows(
     ),
     available: sync.available,
     failed: sync.failed,
+    lastSyncedAt: sync.lastSyncedAt,
   }));
   route("GET", "/workflows/activity", ({ store }) => store.activity());
   route("POST", "/workflows/material-release", ({ store }, _, b) => {
@@ -302,7 +348,7 @@ export async function registerWorkflows(
           edges: [],
         };
     d.name = copyName(store, d.name);
-    return store.create(d, undefined, b.askForText === true && d.nodes[1]?.kind === "agent");
+    return store.create(d);
   });
   route("POST", "/workflows/import-preview", ({ store, imports }, _, b) => {
     const definition = decodeWorkflow(Buffer.from(b.data, "base64")),
@@ -331,6 +377,16 @@ export async function registerWorkflows(
       times.push(n);
     }
     return times;
+  });
+  route("PUT", "/workflows/:id/plan", ({ runtime }, c, b) => runtime.updatePlan(c.params.id, b));
+  route("POST", "/workflows/open-directory", () => {
+    directory(root(), true);
+    return { path: root() };
+  });
+  route("GET", "/workflows/storage", async ({ store, controller }) => {
+    const rows = store.all().flatMap((w) => store.history(w.id));
+    const totals = await measure(store, rows, controller.signal);
+    return { ...totals, count: rows.length, attachments: materialBytes(store.scope), path: root() };
   });
   route("GET", "/workflows/:id", ({ store }, c) => store.get(c.params.id));
   route("GET", "/workflows/:id/overview", ({ store }, c) => store.overview(store.get(c.params.id)));
@@ -433,6 +489,12 @@ export async function registerWorkflows(
     w.revision++;
     store.save(w);
     return w;
+  });
+  // 副本仅带本机草稿的编排内容，不复制项目、授权、计划、模型或历史。
+  route("POST", "/workflows/:id/duplicate", ({ store }, c, b) => {
+    const w = store.get(c.params.id);
+    editable(w, b.draftRevision);
+    return store.create({ ...w.definition, name: copyName(store, w.definition.name) });
   });
   route("POST", "/workflows/:id/export-preview", ({ store }, c, b) => {
     const w = store.get(c.params.id);
@@ -545,24 +607,39 @@ export async function registerWorkflows(
     route("POST", "/workflow-runs/:id/" + action, ({ runtime }, c, b) =>
       runtime.action(c.params.id, action, b.revision, b.text),
     );
-  route("POST", "/workflows/:id/cleanup-preview", ({ store, cleanups }, c, b) => {
-    const flow = c.params.id,
+  // storage 是当前账号的跨流程范围，普通工作流 ID 为 UUID。预览令牌不能跨范围使用。
+  route("POST", "/workflows/:id/cleanup-preview", async ({ store, cleanups, controller }, c, b) => {
+    const flow = c.params.id;
+    let rows: Run[];
+    const names = new Map<string, string>();
+    if (flow === "storage") {
+      if (!["older", "trial", "all"].includes(b.range)) throw Error("请选择清理范围");
+      const before = Date.now() - 30 * 86400000;
+      rows = store
+        .all()
+        .flatMap((w) => {
+          names.set(w.id, (w.active?.definition.name ?? w.definition.name) + " ");
+          return store.history(w.id);
+        })
+        .filter((r) => (b.range === "older" ? !!r.end && r.end < before : b.range !== "trial" || r.mode !== "formal"));
+    } else {
       rows = store.history(flow, b.filter as Filter).filter((r) => !b.trial || r.mode !== "formal");
+    }
     const eligible = rows.filter(cleanable),
       ids = eligible.map((r) => r.id),
       previewId = randomUUID();
-    let bytes = 0;
-    for (const id of ids)
-      try {
-        bytes += reclaim(store.detail(id));
-      } catch {
-        /* 未知文件不计入预计空间 */
-      }
+    const totals = await measure(store, eligible, controller.signal);
     if (cleanups.size > 20) cleanups.clear();
-    cleanups.set(previewId, { flow, ids });
-    return { previewId, ids, numbers: eligible.map((r) => r.number), bytes, protected: rows.length - ids.length };
+    cleanups.set(previewId, {
+      flow,
+      targets: eligible.map(({ id, workflowId, number }) => ({
+        id,
+        label: (names.get(workflowId) ?? "") + "#" + number,
+      })),
+    });
+    return { previewId, ids, numbers: eligible.map((r) => r.number), ...totals, protected: rows.length - ids.length };
   });
-  route("POST", "/workflows/:id/cleanup", async ({ runtime, cleanups, store: runtimeStore }, c, b) => {
+  route("POST", "/workflows/:id/cleanup", async ({ runtime, cleanups, controller }, c, b) => {
     const item = cleanups.get(b.previewId);
     if (!item || item.flow !== c.params.id) throw Error("请重新预览");
     cleanups.delete(b.previewId);
@@ -570,17 +647,15 @@ export async function registerWorkflows(
       failed = 0,
       count = 0;
     const reasons: string[] = [];
-    const rows = new Map(runtimeStore.history(item.flow).map((row) => [row.id, row]));
-    for (const id of item.ids) {
-      const row = rows.get(id);
+    for (const { id, label } of item.targets) {
+      controller.signal.throwIfAborted();
       try {
-        if (!row) continue;
         bytes += await runtime.clean(id);
         count++;
       } catch (e) {
         failed++;
         const message = e instanceof Error && /[一-龥]/.test(e.message) ? e.message : "文件或会话无法清理";
-        reasons.push((row ? "#" + row.number + " " : "") + message);
+        reasons.push(label + " " + message);
       }
     }
     return { bytes, failed, reasons, count };

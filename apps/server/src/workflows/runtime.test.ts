@@ -1426,10 +1426,12 @@ test("新设备索引可用而定义下载失败时报告部分失败，重试�
     await Promise.all([sync.refresh(), sync.refresh()]);
     assert.equal(sync.available, true);
     assert.equal(sync.failed, 1);
+    assert.equal(sync.lastSyncedAt, undefined);
     assert.equal(store.all().length, 0);
     offline = false;
     await sync.refresh();
     assert.equal(sync.failed, 0);
+    assert(sync.lastSyncedAt);
     assert.equal(store.get(id).active, undefined);
     assert.deepEqual(store.get(id).binding, {});
   }));
@@ -1624,4 +1626,120 @@ test("会话候选按项目模型填入附件，保存幂等，调整不能覆�
     assert.throws(() => save(third), /草稿已变化/);
     assert.notEqual(save(third, true).item.saved, id);
     await assert.rejects(generate({ template: "weekly", text: "password=12345678" }), /凭据/);
+  }));
+
+test("列表只为已启用版本创建一个本机计划，完全访问需确认，保留独立草稿", () =>
+  permissionFixture(async ({ runtime, store, w }) => {
+    const current = store.get(w.id);
+    current.binding.toolMode = "full";
+    store.save(current);
+    await runtime.activate(w.id, current.revision, undefined, true);
+    const schedule = { kind: "calendar", frequency: "daily", version: 1, timezone: "UTC", localTime: "09:00" } as const;
+    const create = () => {
+      const x = store.get(w.id);
+      return {
+        action: "create",
+        schedule,
+        baseRevision: x.revision,
+        version: x.active!.version,
+        planRevision: x.planRevision,
+      } as const;
+    };
+    const draft = store.get(w.id);
+    draft.binding.schedule = { ...schedule, localTime: "12:00" };
+    store.save(draft);
+    await assert.rejects(runtime.updatePlan(w.id, create()), /确认/);
+    assert(!store.get(w.id).nextAt);
+    await runtime.updatePlan(w.id, { ...create(), confirmFull: true });
+    const planned = store.get(w.id);
+    assert(planned.nextAt);
+    assert.deepEqual(planned.active!.binding.schedule, schedule);
+    assert.deepEqual(planned.binding.schedule, draft.binding.schedule);
+    await assert.rejects(runtime.updatePlan(w.id, { ...create(), confirmFull: true }), /计划已更新/);
+  }));
+
+test("计划开关、编辑和移除只改变本机调度，保护草稿和历史快照", () =>
+  fixture(async (runtime, store, tools, dir) => {
+    const w = minutes(store, dir);
+    const original = { kind: "calendar", frequency: "daily", version: 1, timezone: "UTC", localTime: "08:00" } as const;
+    w.binding.schedule = original;
+    store.save(w);
+    const first = await runtime.activate(w.id, w.revision);
+    const { id } = await runtime.start(w.id, { mode: "formal", version: 1, requestId: "manual" });
+    await wait(store, id);
+    const draft = store.get(w.id);
+    const initialName = draft.definition.name;
+    draft.definition.name = "未启用的草稿";
+    draft.revision++;
+    store.save(draft);
+    const params = () => {
+      const flow = store.get(w.id);
+      return { baseRevision: flow.revision, planRevision: flow.planRevision, version: 1 };
+    };
+    const old = params();
+    await runtime.updatePlan(w.id, { ...old, action: "pause" });
+    assert.equal(store.get(w.id).nextAt, null);
+    await assert.rejects(runtime.updatePlan(w.id, { ...old, action: "remove" }), /计划已更新/);
+    const modified = { ...original, localTime: "11:00" };
+    await runtime.updatePlan(w.id, { ...params(), action: "edit", schedule: modified });
+    assert(store.get(w.id).paused);
+    assert.equal(store.get(w.id).nextAt, null);
+    const catalog = tools.catalog;
+    const other = { ...model, providerID: "other" };
+    tools.catalog = async () => ({ projects: [], models: [other], defaultModel: other, agents: [] });
+    await assert.rejects(runtime.updatePlan(w.id, { ...params(), action: "resume" }), /提供方/);
+    assert(store.get(w.id).paused);
+    tools.catalog = catalog;
+    await runtime.updatePlan(w.id, { ...params(), action: "resume" });
+    const resumed = store.get(w.id);
+    assert(resumed.nextAt! > Date.now());
+    assert.equal(resumed.nextAt, occurrence(modified, Date.now()));
+    assert.equal(resumed.binding.schedule?.kind, "calendar");
+    assert.deepEqual(resumed.binding.schedule, resumed.active!.binding.schedule);
+    assert.deepEqual(resumed.pending, first.pending);
+    assert.equal(resumed.active!.definition.name, initialName);
+    assert.equal(resumed.definition.name, draft.definition.name);
+    await runtime.updatePlan(w.id, { ...params(), action: "remove" });
+    const kept = store.get(w.id);
+    assert.equal(kept.active!.version, 1);
+    assert.equal(kept.binding.schedule, null);
+    assert.equal(kept.active!.binding.schedule, null);
+    assert.deepEqual(store.detail(id).snapshot.binding.schedule, original);
+    assert.equal(store.detail(id).state, "succeeded");
+    assert.equal((await runtime.start(w.id, { mode: "formal", version: 1, requestId: "after-remove" })).mode, "formal");
+  }));
+
+test("暂停后不再消费正在预检的旧时刻，重新启用过期预约需重新选时间", () =>
+  fixture(async (runtime, store, tools, dir) => {
+    const w = minutes(store, dir);
+    w.binding.schedule = { kind: "once", version: 1, timezone: "UTC", localDate: "2099-01-01", localTime: "08:00" };
+    store.save(w);
+    const active = await runtime.activate(w.id, w.revision);
+    const catalog = tools.catalog;
+    tools.catalog = async (project) => {
+      await runtime.updatePlan(w.id, {
+        action: "pause",
+        baseRevision: active.revision,
+        version: 1,
+        planRevision: active.planRevision,
+      });
+      return catalog(project);
+    };
+    await assert.rejects(
+      runtime.start(w.id, { mode: "formal", version: 1, requestId: "old" }, Date.now()),
+      /计划已更新/,
+    );
+    assert.equal(store.history(w.id).length, 0);
+    const paused = store.get(w.id);
+    await assert.rejects(
+      runtime.updatePlan(w.id, {
+        action: "edit",
+        baseRevision: paused.revision,
+        version: 1,
+        planRevision: paused.planRevision,
+        schedule: { kind: "once", version: 1, timezone: "UTC", localDate: "2020-01-01", localTime: "08:00" },
+      }),
+      /未来/,
+    );
+    assert.equal(store.get(w.id).nextAt, null);
   }));

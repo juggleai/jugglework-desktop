@@ -3,19 +3,24 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { modelName } from "./model";
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
-  AlarmClock,
   ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
   Clock3,
+  Copy,
+  ListFilter,
+  Pause,
+  CalendarOff,
   Ellipsis,
   FileUp,
   FlaskConical,
@@ -44,8 +49,17 @@ import {
 import { pickWorkflow, saveFileContent } from "@/app/lib/desktop";
 import { templates } from "./templates";
 import type { API, Catalog, Summary, Detail } from "./client";
+import {
+  WorkflowPlanDialog,
+  updatePlan,
+  triggerFilters,
+  triggerStatus,
+  type TriggerFilter,
+  type PlanTarget,
+} from "./plans";
+import { Storage, openWorkflowDirectory } from "./storage";
 import { Editor } from "./editor";
-import { RunForm, Plan } from "./forms";
+import { RunForm, Plan, scheduleLabel } from "./forms";
 import { Assistant, Steps } from "./ai";
 import { modes as accessModes } from "./permissions";
 import { History, Results } from "./history";
@@ -56,13 +70,13 @@ import { AppSecondarySidebarTopControls } from "../../shell/app-secondary-sideba
 import { useUiStateStore } from "../../shell/ui-state-store";
 import "./workflow.css";
 
-type Index = { items: Summary[]; total: number; available: boolean; failed?: number };
+type Index = { items: Summary[]; total: number; available: boolean; failed?: number; lastSyncedAt?: number };
 type Import = { name: string; previewId: string; definition: Definition };
 const triggers = { once: "只运行一次", calendar: "按日历重复", interval: "固定间隔" };
 function WorkflowStatus({ item }: { item: Summary }) {
   if (item.remoteDeleted) return <small>云端已删除</small>;
   const draft = !item.version ? "草稿" : item.hasDraftChanges ? "有未启用的修改" : "";
-  const sync = item.conflict ? "云端有更新" : item.syncError ? "同步失败" : "";
+  const sync = item.conflict ? "云端有更新" : "";
   const label = [sync, draft].filter(Boolean).join(" · ");
   return label ? <small title={label}>{label}</small> : null;
 }
@@ -76,11 +90,15 @@ const activeLabel = (r: Run) =>
         : r.state === "verifying_delivery"
           ? "核对保存状态"
           : "查看进度";
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const modes = ["rewrite", "repair", "optimize", "segment", "workflow"];
 const asDraft = (w: Workflow): Draft => ({ definition: w.definition, binding: w.binding, positions: w.positions });
 
 /** 工作流独立导航与结果工作台。 */
 export function WorkflowPage({ client, issue, retry }: { client?: API; issue?: string; retry?: () => void }) {
+  const { pathname, search } = useLocation();
+  if (pathname === "/workflows" && new URLSearchParams(search).get("plans") === "1")
+    return <Navigate to="/workflows" replace />;
   if (client) return <Workbench key={client.scope} api={client} issue={issue} retry={retry} />;
   return (
     <div className="wf-root">
@@ -101,15 +119,16 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
   const { pathname, search } = useLocation(),
     navigate = useNavigate();
   const [, , id, tab, runId] = pathname.split("/");
-  const plans = search.includes("plans=1");
+  const [triggerFilter, setTriggerFilter] = useState<TriggerFilter>("全部工作流");
+  const [sharing, setSharing] = useState<Workflow>();
+  const [updating, setUpdating] = useState("");
+  const [planTarget, setPlanTarget] = useState<PlanTarget>();
   const [materialJobs, addJob] = useState(0);
   const [runLoadError, setRunLoadError] = useState("");
   const [resourceError, resourceWarn] = useState("");
   const [loaded, ready] = useState(false);
   const [templatesOpen, showTemplates] = useState(true);
   const [applying, setApplying] = useState("");
-  const [syncing, sync] = useState(false),
-    [syncMessage, reportSync] = useState("");
   const [index, update] = useState<Index>({ items: [], total: 0, available: false });
   const [current, set] = useState<Workflow>(),
     [overview, summary] = useState<Overview>(),
@@ -145,6 +164,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
   const go = (suffix: string) => navigate(path + (suffix ? "/" + suffix : ""));
   const refresh = () => reload((n) => n + 1);
   const close = () => {
+    setSharing(undefined);
     abort.current?.abort();
     popup("");
     warn("");
@@ -209,9 +229,9 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
       if (materialJobs) throw Error("请等待材料添加完成");
       if (dirty.current) await flush();
       if (dirty.current) return;
-      const flow = buffer.current;
+      const flow = key === "share" && node ? await api.call<Workflow>("/workflows/" + node) : buffer.current;
       if (["share", "activate", "trial"].includes(key) && flow) validateDefinition(flow.definition);
-      if (key === "storage") reportSync("");
+      if (key === "share") setSharing(flow);
       if (key === "rename") rename(flow?.definition.name ?? "");
       if (key === "create") {
         input("");
@@ -251,6 +271,8 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
     scope(false);
     setRunLoadError("");
     show(undefined);
+    setPlanTarget(undefined);
+    setSharing(undefined);
   }, [pathname]);
   useEffect(() => {
     let live = true;
@@ -341,17 +363,56 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
     navigate(pathname, { replace: true });
     popup("repair");
   }, [runId, detail?.id, w?.id, search]);
+  useEffect(() => {
+    if (!w?.active || !overview || new URLSearchParams(search).get("action") !== "run") return;
+    if (overview.blockingRun) navigate(path + "/runs/" + overview.blockingRun.id, { replace: true });
+    else {
+      navigate(path, { replace: true });
+      open("formal");
+    }
+  }, [w?.id, overview, search]);
+  useEffect(() => {
+    if (
+      !w ||
+      tab !== "edit" ||
+      w.remoteDeleted ||
+      w.deleted ||
+      new URLSearchParams(search).get("action") !== "schedule"
+    )
+      return;
+    navigate(path + "/edit", { replace: true });
+    open("schedule");
+  }, [w?.id, tab, search]);
   const list = index.items.filter((x) => !x.deleted),
-    visible = list.filter((x) =>
-      plans ? x.scheduled && !x.remoteDeleted : x.name.toLowerCase().includes(query.trim().toLowerCase()),
+    filtered = triggerFilter !== "全部工作流",
+    visible = list.filter(
+      (x) =>
+        (!filtered || triggerStatus(x) === triggerFilter) &&
+        x.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
     ),
     alerts = list.flatMap((x) => x.alerts);
+  function editTrigger(item: Summary, returnFocusId: string) {
+    if (item.version) setPlanTarget({ task: item, returnFocusId });
+    else move("/workflows/" + item.id + "/edit?action=schedule");
+  }
+  function togglePlan(item: Summary) {
+    if (updating) return;
+    act(async () => {
+      setUpdating(item.id);
+      try {
+        await updatePlan(api, item, item.paused ? "resume" : "pause");
+      } finally {
+        setUpdating("");
+        refresh();
+      }
+    });
+  }
   const library = !id,
     history = tab === "runs" && !runId,
     edit = !!w && !history && !runId && (tab === "edit" || !w.active) && !w.deleted && !w.remoteDeleted;
   const home = !!w && !history && !runId && !edit && !w.deleted && !w.remoteDeleted;
   const missingAgent = edit && !w?.definition.nodes.some((n) => n.kind === "agent");
-  const changed = !!(pending || overview?.hasDraftChanges || !w?.active || w?.paused);
+  const changed = !!(pending || overview?.hasDraftChanges || !w?.active);
   const block = overview?.blockingRun;
   const [narrow, resize] = useState(window.innerWidth <= 1160);
   useEffect(() => {
@@ -364,7 +425,8 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
     act(async () => {
       await flush();
       if (dirty.current) return;
-      if (container.current) scroll.current = container.current.scrollTop;
+      if (container.current)
+        scroll.current = to.startsWith("/workflows?") || to === "/workflows" ? 0 : container.current.scrollTop;
       close();
       navigate(to);
     });
@@ -387,7 +449,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
   );
   const sidebar = (
     <>
-      <button className={"side " + (library && !plans ? "active" : "")} onClick={() => move("/workflows")}>
+      <button className={"side " + (library ? "active" : "")} onClick={() => move("/workflows")}>
         <LayoutGrid size={16} />
         <span className="grow" style={{ textAlign: "left" }}>
           全部工作流
@@ -412,15 +474,6 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
           </span>
         </button>
       ))}
-      <div className="group">本机</div>
-      <button className={"side " + (library && plans ? "active" : "")} onClick={() => move("/workflows?plans=1")}>
-        <AlarmClock size={16} />
-        工作流计划
-      </button>
-      <button className="side" onClick={() => open("storage")}>
-        <HardDrive size={16} />
-        存储与同步
-      </button>
     </>
   );
   const runButton = block ? (
@@ -447,26 +500,26 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
     close();
     navigate("/workflows/" + flow.id + "/edit");
   };
-  const create = (definition?: Definition, askForText = false) =>
+  const create = (definition?: Definition) =>
     act(async () => {
       if (applying) return;
       setApplying(definition?.name ?? "未命名工作流");
       try {
-        created(await api.call<Workflow>("/workflows", "POST", { definition, askForText }));
+        created(await api.call<Workflow>("/workflows", "POST", { definition }));
       } finally {
         setApplying("");
       }
     });
   const templateGrid = (compact: boolean) => (
     <div className={"templateGrid" + (compact ? " compact" : "")} role="group" aria-label="常用模板">
-      {templates.map(({ definition, description, Icon, tone, askForText }) => (
+      {templates.map(({ definition, description, Icon, tone }) => (
         <button
           key={definition.name}
           className="templateCard"
           aria-label={"使用" + definition.name + "模板"}
           aria-description={description}
           disabled={!!applying || busy}
-          onClick={() => create(definition, askForText)}
+          onClick={() => create(definition)}
         >
           <span className={"tile " + tone}>
             <Icon size={19} />
@@ -565,7 +618,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
             <>
               <header>
                 {library ? (
-                  <b>{plans ? "工作流计划" : "工作流"}</b>
+                  <b>工作流</b>
                 ) : (
                   <>
                     <button className="crumb" onClick={() => move("/workflows")}>
@@ -589,7 +642,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                   </>
                 )}
                 <div className="grow" />
-                {library && !plans ? (
+                {library ? (
                   <>
                     <button onClick={pick}>
                       <FileUp size={15} />
@@ -599,6 +652,26 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                       <Plus size={15} />
                       新建工作流
                     </button>
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger
+                        className="icon"
+                        id="workflow-settings"
+                        aria-label="工作流更多操作"
+                        title="更多操作"
+                      >
+                        <Ellipsis size={17} />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" sideOffset={4} className="w-48">
+                        <DropdownMenuItem onClick={() => open("storage")}>
+                          <HardDrive />
+                          存储与同步
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => act(() => openWorkflowDirectory(api))}>
+                          <Folder />
+                          打开工作流目录
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </>
                 ) : (
                   edit && (
@@ -622,14 +695,14 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                         <FlaskConical size={15} />
                         试运行
                       </button>
-                      {changed ? (
+                      {changed || w.paused ? (
                         <button
                           className="primary"
                           disabled={missingAgent || !!materialJobs}
                           onClick={() => open("activate")}
                         >
                           <Check size={15} />
-                          {w.active ? "启用新版" : "启用工作流"}
+                          {!w.active ? "启用工作流" : changed ? "启用新版" : "重新确认并启用"}
                         </button>
                       ) : (
                         runButton
@@ -729,21 +802,53 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
           )}
           {library ? (
             <div className="content" ref={container}>
-              <div className="between">
-                <h1>{plans ? "工作流计划" : "全部工作流"}</h1>
-                {!plans && (!!list.length || !!query) && (
-                  <input
-                    type="search"
-                    aria-label="搜索工作流"
-                    style={{ width: 215, padding: "6px 11px" }}
-                    placeholder="搜索工作流"
-                    value={query}
-                    onChange={(e) => filter(e.target.value)}
-                  />
+              <div className="between flowListHeader">
+                <h1>全部工作流</h1>
+                {(!!list.length || !!query || filtered) && (
+                  <div className="gap flowSearch">
+                    <input
+                      type="search"
+                      aria-label="搜索工作流"
+                      placeholder="搜索工作流"
+                      value={query}
+                      onChange={(e) => filter(e.target.value)}
+                    />
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger
+                        aria-label="筛选触发方式"
+                        title="筛选触发方式"
+                        className={filtered ? "plain sm activeFilter" : "icon"}
+                      >
+                        <ListFilter size={16} />
+                        {filtered && triggerFilter}
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" sideOffset={4} className="w-48">
+                        <DropdownMenuRadioGroup
+                          value={triggerFilter}
+                          onValueChange={(value) => setTriggerFilter(value as TriggerFilter)}
+                        >
+                          {triggerFilters.map((label) => {
+                            const count =
+                              label === "全部工作流"
+                                ? list.length
+                                : list.filter((x) => triggerStatus(x) === label).length;
+                            if (!count && label === "已结束" && triggerFilter !== label) return null;
+                            return (
+                              <DropdownMenuRadioItem key={label} value={label} closeOnClick>
+                                {label}
+                                <span className="ml-auto text-xs text-dls-secondary" aria-hidden="true">
+                                  {count}
+                                </span>
+                              </DropdownMenuRadioItem>
+                            );
+                          })}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
                 )}
               </div>
-              {plans && <small>由这台电脑执行，退出 Desktop 后暂停。修改计划请前往编排。</small>}
-              {!plans && !!alerts.length && (
+              {!!alerts.length && (
                 <>
                   <h3 className="section">需要处理　{alerts.length}</h3>
                   {alerts.map((r) => (
@@ -758,7 +863,7 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                   ))}
                 </>
               )}
-              {loaded && !plans && !query.trim() && (
+              {loaded && !filtered && !query.trim() && (
                 <section className="templateShelf">
                   <div className="between">
                     <h2>常用模板</h2>
@@ -783,53 +888,77 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                     正在读取工作流…
                   </div>
                 )
-              ) : !visible.length && plans ? (
-                <div className="ready">
-                  <h1>暂无自动运行计划</h1>
-                  <p>打开工作流的「编排」，点击「仅手动」设置计划，再确认启用。</p>
-                  <button onClick={() => move("/workflows")}>查看全部工作流</button>
-                </div>
-              ) : !list.length && !query.trim() ? null : !visible.length ? (
+              ) : !list.length && !filtered && !query.trim() ? null : !visible.length ? (
                 <div className="ready" role="status">
                   <h1>没有匹配的工作流</h1>
-                  <p>请尝试其他名称，或清除当前搜索。</p>
-                  <button onClick={() => filter("")}>清除搜索</button>
+                  <p>{filtered ? "当前筛选范围内没有匹配的工作流。" : "请尝试其他名称，或清除当前搜索。"}</p>
+                  <button
+                    onClick={() => {
+                      filter("");
+                      setTriggerFilter("全部工作流");
+                    }}
+                  >
+                    {filtered ? "清除筛选" : "清除搜索"}
+                  </button>
                 </div>
               ) : (
                 <>
                   <div className="list head section">
                     <span>工作流</span>
-                    <span>下次运行</span>
+                    <span>触发方式</span>
                     <span>最近运行</span>
                     <span>操作</span>
                   </div>
                   {visible.map((x) => (
                     <div className="list entry" key={x.id}>
-                      <button className="left plain" onClick={() => move("/workflows/" + x.id)}>
-                        <span className="tile">
-                          <WorkflowRailIcon active={false} size={18} />
-                        </span>
-                        <div className="grow">
-                          <b className="cut" title={x.name}>
-                            {x.name}
-                          </b>
-                          <WorkflowStatus item={x} />
-                        </div>
-                      </button>
-                      <span>
-                        {x.remoteDeleted
-                          ? "已停止"
-                          : x.paused
-                            ? "计划已暂停"
-                            : x.nextAt
-                              ? time(x.nextAt)
-                              : x.trigger === "once"
-                                ? "预约已结束"
-                                : x.version
-                                  ? "仅手动"
-                                  : "未启用"}
-                        {x.trigger && x.nextAt && !x.paused && <small>{triggers[x.trigger]}</small>}
-                      </span>
+                      <div className="flowIdentity">
+                        <button className="left plain" onClick={() => move("/workflows/" + x.id)}>
+                          <span className="tile">
+                            <WorkflowRailIcon active={false} size={18} />
+                          </span>
+                          <div className="grow">
+                            <b className="cut" title={x.name}>
+                              {x.name}
+                            </b>
+                            <WorkflowStatus item={x} />
+                          </div>
+                        </button>
+                        {x.syncError && !x.conflict && !x.remoteDeleted && (
+                          <button className="plain sm danger" onClick={() => open("storage")}>
+                            同步失败
+                          </button>
+                        )}
+                      </div>
+                      {x.remoteDeleted ? (
+                        <span>已停止</span>
+                      ) : (
+                        <button
+                          id={"plan-time-" + x.id}
+                          className="plain sm planTime"
+                          title={x.version ? "设置触发方式" : "在编排中设置触发方式"}
+                          onClick={() => editTrigger(x, "plan-time-" + x.id)}
+                        >
+                          {x.paused && x.schedule ? <Pause size={14} /> : x.schedule ? <Clock3 size={14} /> : null}
+                          <span>
+                            {!x.version
+                              ? "未启用"
+                              : !x.schedule
+                                ? "仅手动运行"
+                                : x.paused
+                                  ? "已暂停"
+                                  : !x.nextAt
+                                    ? "已结束"
+                                    : scheduleLabel(x.schedule)}
+                            {x.schedule && (
+                              <small>
+                                {x.paused || !x.nextAt ? scheduleLabel(x.schedule) : "下次 " + time(x.nextAt)}
+                              </small>
+                            )}
+                            {x.schedule && x.schedule.timezone !== localZone && <small>{x.schedule.timezone}</small>}
+                          </span>
+                          <Pencil size={12} />
+                        </button>
+                      )}
                       <span>
                         {x.latest ? (
                           <button
@@ -844,8 +973,8 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                         )}
                       </span>
                       <div className="gap">
-                        <button onClick={() => move("/workflows/" + x.id + (plans ? "/edit" : ""))}>
-                          {x.remoteDeleted ? "查看" : plans ? "修改" : x.version ? "概览" : "编排"}
+                        <button onClick={() => move("/workflows/" + x.id)}>
+                          {x.remoteDeleted ? "查看" : x.version ? "概览" : "编排"}
                         </button>
                         <DropdownMenu modal={false}>
                           <DropdownMenuTrigger
@@ -857,15 +986,63 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                             <Ellipsis size={16} />
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" sideOffset={4} className="w-56">
+                            {!!x.version && !x.remoteDeleted && (
+                              <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "?action=run")}>
+                                <Play />
+                                立即运行
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "/runs")}>
                               <HistoryIcon />
                               运行记录
                             </DropdownMenuItem>
                             {!x.remoteDeleted && (
-                              <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "/edit")}>
-                                <Pencil />
-                                编排与分享
-                              </DropdownMenuItem>
+                              <>
+                                <DropdownMenuItem onClick={() => move("/workflows/" + x.id + "/edit")}>
+                                  <Pencil />
+                                  编辑工作流
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem onClick={() => editTrigger(x, "workflow-more-" + x.id)}>
+                                  <Clock3 />
+                                  设置触发方式
+                                </DropdownMenuItem>
+                                {x.schedule && (x.paused || !!x.nextAt) && (
+                                  <DropdownMenuItem disabled={!!updating} onClick={() => togglePlan(x)}>
+                                    {x.paused ? <Play /> : <Pause />}
+                                    {x.paused ? "恢复自动运行" : "暂停自动运行"}
+                                  </DropdownMenuItem>
+                                )}
+                                {x.schedule && (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      setPlanTarget({ task: x, remove: true, returnFocusId: "workflow-more-" + x.id })
+                                    }
+                                  >
+                                    <CalendarOff />
+                                    移除计划
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    act(async () =>
+                                      created(
+                                        await api.call<Workflow>("/workflows/" + x.id + "/duplicate", "POST", {
+                                          draftRevision: x.revision,
+                                        }),
+                                      ),
+                                    )
+                                  }
+                                >
+                                  <Copy />
+                                  复制工作流
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => open("share", x.id)}>
+                                  <Share2 />
+                                  分享工作流
+                                </DropdownMenuItem>
+                              </>
                             )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem variant="destructive" onClick={() => open("delete", x.id)}>
@@ -953,52 +1130,75 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
             <div className="stack">{sidebar}</div>
           </Modal>
         )}
-        {modal === "storage" && (
-          <Modal title="存储与同步" close={close}>
-            <b>{index.available ? "已连接个人同步服务" : "仅本机或等待连接"}</b>
-            <p>
-              仅同步已启用的名称、节点、连线、任务要求和规则。对话与运行记录仅存本机。重装后需重新配置项目、模型、独立步骤、材料、工具权限和计划。
-            </p>
-            <small>
-              运行记录仅在本机。中间文件保存在系统文档目录 JuggleWork / Workflows 下，结束 30
-              天后自动回收。清理历史不会删除交付文件。
-            </small>
-            {index.available && !!index.failed && (
-              <p role="alert">有 {index.failed} 个工作流未能同步，请检查连接或更新客户端后重试。</p>
-            )}
-            {index.items
-              .filter((x) => !x.conflict && (x.syncError || x.pending))
-              .map((x) => (
-                <small key={x.id}>
-                  {x.name} · {x.syncError || (x.deleted ? "删除待同步" : "待同步")}
-                </small>
-              ))}
-            {syncMessage && <p role="status">{syncMessage}</p>}
-            <button
-              disabled={syncing}
-              onClick={() =>
-                act(async () => {
-                  sync(true);
-                  reportSync("");
-                  try {
-                    const result = await api.call<{ available: boolean; failed?: number }>("/workflows/sync", "POST");
-                    reportSync(
-                      result.available
-                        ? result.failed
-                          ? ""
-                          : "已刷新同步状态。"
-                        : "暂时无法同步。可以继续在本机工作，连接恢复后会自动重试。",
-                    );
-                    refresh();
-                  } finally {
-                    sync(false);
+        {planTarget && (
+          <WorkflowPlanDialog
+            api={api}
+            target={planTarget}
+            close={() => setPlanTarget(undefined)}
+            saved={() => {
+              setPlanTarget(undefined);
+              refresh();
+            }}
+          />
+        )}
+        {modal === "share" && sharing && (
+          <Modal
+            title="分享工作流文件"
+            returnFocusId={nodeId ? "workflow-more-" + nodeId : undefined}
+            close={close}
+            actions={
+              <>
+                <button onClick={close}>取消</button>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    act(async () => {
+                      const { data } = await api.call<{ data: string }>(
+                        "/workflows/" + sharing.id + "/export-preview",
+                        "POST",
+                        {
+                          draftRevision: sharing.revision,
+                        },
+                      );
+                      const saved = await saveFileContent({
+                        defaultPath: sharing.definition.name.replace(/[\\/:*?"<>|]/g, "-") + ".workflow.json",
+                        title: "导出工作流文件",
+                        filters: [{ name: "工作流", extensions: ["json"] }],
+                        atomic: true,
+                        dataBase64: data,
+                      });
+                      if (saved) close();
+                    })
                   }
-                })
-              }
-            >
-              {syncing ? "同步中…" : "立即同步"}
-            </button>
+                >
+                  导出工作流文件
+                </button>
+              </>
+            }
+          >
+            <b>
+              {sharing.definition.name} ·{" "}
+              {(nodeId ? row?.hasDraftChanges || !sharing.active : changed)
+                ? "未启用草稿"
+                : "v" + sharing.active?.version}
+            </b>
+            <p>文件包含下列任务要求和规则，分享后无法撤回。请检查是否包含敏感信息。</p>
+            <Steps d={sharing.definition} />
+            <small>
+              不包含节点附件、本机路径绑定、项目、模型、对话设置、权限、计划或运行记录。接收者需重新选择所需材料，保存位置可选。
+            </small>
           </Modal>
+        )}
+        {modal === "storage" && (
+          <Storage
+            api={api}
+            index={index}
+            act={act}
+            close={close}
+            refresh={refresh}
+            move={move}
+            clearError={() => warn("")}
+          />
         )}
         {modal === "create" && (
           <Modal title="新建工作流" close={close}>
@@ -1149,9 +1349,16 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                 </p>
                 <p>
                   {w.active.binding.schedule
-                    ? triggers[w.active.binding.schedule.kind] + " · " + w.active.binding.schedule.timezone
+                    ? scheduleLabel(w.active.binding.schedule) + " · " + w.active.binding.schedule.timezone
                     : "仅手动"}
-                  　{w.nextAt && time(w.nextAt)}
+                  　
+                  {w.paused
+                    ? "已暂停"
+                    : w.nextAt
+                      ? "下次 " + time(w.nextAt)
+                      : w.active.binding.schedule
+                        ? "已结束"
+                        : ""}
                 </p>
                 <p>
                   {ordered(w.active.definition)
@@ -1194,46 +1401,6 @@ function Workbench({ api, issue, retry }: { api: API; issue?: string; retry?: ()
                 }
               >
                 <input data-focus aria-label="工作流名称" value={name} onChange={(e) => rename(e.target.value)} />
-              </Modal>
-            )}
-            {modal === "share" && (
-              <Modal
-                title="分享工作流文件"
-                close={close}
-                actions={
-                  <>
-                    <button onClick={close}>取消</button>
-                    <button
-                      className="primary"
-                      onClick={() =>
-                        act(async () => {
-                          const { data } = await api.call<{ data: string }>(path + "/export-preview", "POST", {
-                            draftRevision: w.revision,
-                          });
-                          const saved = await saveFileContent({
-                            defaultPath: w.definition.name.replace(/[\\/:*?"<>|]/g, "-") + ".workflow.json",
-                            title: "导出工作流文件",
-                            filters: [{ name: "工作流", extensions: ["json"] }],
-                            atomic: true,
-                            dataBase64: data,
-                          });
-                          if (saved) close();
-                        })
-                      }
-                    >
-                      导出工作流文件
-                    </button>
-                  </>
-                }
-              >
-                <b>
-                  {w.definition.name} · {changed ? "未启用草稿" : "v" + w.active?.version}
-                </b>
-                <p>文件包含下列任务要求和规则，分享后无法撤回。请检查是否包含敏感信息。</p>
-                <Steps d={w.definition} />
-                <small>
-                  不包含节点附件、本机路径绑定、项目、模型、对话设置、权限、计划或运行记录。接收者需重新选择所需材料，保存位置可选。
-                </small>
               </Modal>
             )}
             {modal === "diff" && w.remote && (

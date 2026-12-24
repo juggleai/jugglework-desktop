@@ -462,7 +462,7 @@ function template(name: string, description: string, key: string, first: Step, l
     },
   ];
   const definition: Definition = { name, nodes, edges: connectSteps(nodes) };
-  return { definition, description, key, askForText: first.kind === "agent" };
+  return { definition, description, key };
 }
 
 /** 工作区技能和工作流首页共用的内置模板。展示信息及本机输入偏好不进入可分享的定义。 */

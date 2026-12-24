@@ -89,12 +89,12 @@ export class WorkflowStore {
     readonly db: AutomationSqlite,
     readonly scope: string,
   ) {}
-  /** 创建未启用草稿。文本模板可要求每次填写输入，副本不继承本机资源。 */
-  create(definition: Definition, id: string = randomUUID(), askForText = false) {
+  /** 创建未启用草稿。文本默认使用默认内容，副本不继承本机资源。 */
+  create(definition: Definition, id: string = randomUUID()) {
     const w: Workflow = {
       id,
       definition,
-      binding: askForText ? { ask: true } : {},
+      binding: {},
       models: {},
       revision: 1,
       counter: 0,

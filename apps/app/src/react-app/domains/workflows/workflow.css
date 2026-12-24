@@ -1856,3 +1856,21 @@
   .sessionFlowDrawer label { display:grid; gap:6px; }
   .sessionFlowDrawer footer { border-top:1px solid var(--line); padding-top:12px; }
 }
+
+@scope (.wf-root) {
+  .flowIdentity { min-width: 0; }
+  .flowIdentity > .left { width: 100%; }
+  .flowIdentity > .danger { margin-left: 47px; min-height: 22px; }
+  .flowListHeader { flex-wrap: wrap; gap: 10px; }
+  .flowSearch { max-width: 100%; min-width: 0; }
+  .flowSearch input { width: 215px; min-width: 0; padding: 6px 11px; }
+  .flowSearch .activeFilter { background: var(--dls-active); color: var(--dls-text-primary); }
+  .planTime { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .planTime svg { flex: none; color: var(--sub); }
+  .planTime svg:last-child { opacity: 0; }
+  .planTime:is(:hover,:focus-visible) svg { opacity: 1; }
+  .syncItems { display: grid; gap: 8px; max-height: 126px; overflow-y: auto; }
+  .storageHead { padding-top: 16px; border-top: 1px solid var(--line); }
+  .usageRows { display: grid; gap: 8px; color: var(--sub); }
+  .usageRows span { color: var(--dls-text-primary); font-variant-numeric: tabular-nums; }
+}
