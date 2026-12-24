@@ -20,6 +20,12 @@ import { AppRoot } from "./react-app/shell/app-root";
 import { startDeepLinkBridge } from "./react-app/shell/startup-deep-links";
 import "./app/index.css";
 
+const trialPet = window.__JUGGLEWORK_ELECTRON__?.pet;
+if (trialPet?.guideTrial) {
+  const { installTrialVoice } = await import("./react-app/domains/screen-assistant/trial-voice");
+  installTrialVoice(trialPet);
+}
+
 bootstrapTheme();
 initLocale();
 startDeepLinkBridge();

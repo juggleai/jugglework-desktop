@@ -18,6 +18,7 @@ import { readSessionTaskIndex } from "../opencode-db.js";
 import { ApiError } from "../errors.js";
 import type { EnvService } from "../env-file.js";
 import { createTextModelResolver, withSignal } from "../text-model-inference.js";
+import { parseGuideRequest, planGuideStep } from "./screen-assistant.js";
 import { generatePromptSuggestion, readPromptSuggestionRequest, suggestionReadError } from "../session-prompt-suggestions.js";
 import { admitOpencodePrompt, type AdmissionIdentity } from "../opencode-admission.js";
 import { currentRunTerminalStatus } from "../session-completion-evidence.js";
@@ -810,6 +811,18 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
     return value.trim();
   }
+
+  addRoute(routes, "POST", "/workspace/:id/screen-assistant/plan-step", "host", async (ctx) => {
+    ensureWritable(config);
+    const signal = AbortSignal.any([ctx.request.signal, AbortSignal.timeout(11000)]);
+    const body = parseGuideRequest(await readJsonBody(ctx.request));
+    const workspace = await withSignal(signal, () => resolveWorkspaceWithoutBootstrap(config, ctx.params.id));
+    if (workspace.workspaceType !== "local") throw new ApiError(403, "local_only", "Local workspace required");
+    const catalog = await readModelCatalog(workspace, signal);
+    const model = await resolveSuggestionModel(workspace, body.model, catalog, signal);
+    if (!model) throw new ApiError(409, "guide_model_unavailable", "Model unavailable");
+    return jsonResponse(await planGuideStep(body, model, signal, ctx.request.signal));
+  });
 
   addRoute(routes, "POST", "/workspace/:id/sessions/:sessionId/prompt-suggestions", "client", async (ctx) => {
     const deadline = new AbortController();

@@ -1,3 +1,4 @@
+import { createScreenGuide } from "./screen-assistant/controller.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -19,7 +20,7 @@ export function petViewportBounds(anchor, workArea) {
  * 创建唯一透明宠物窗口，所有业务操作转交现有主窗口宿主。
  * @param options Electron依赖、偏好路径、页面加载器及主窗口访问器
  */
-export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, preferencesPath, preloadPath, loadPage, getMainWindow }) {
+export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMain, Menu, preferencesPath, preloadPath, loadPage, getMainWindow }) {
   let preference = { schemaVersion: 1, enabled: false, position: null };
   try {
     const saved = JSON.parse(readFileSync(preferencesPath, "utf8"));
@@ -39,16 +40,28 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
   const pending = new Map();
   let interaction = { drafts: {}, targets: {}, dismissed: {}, target: null };
 
-  const state = () => ({ ...host, interaction, submitting: [...new Set([...pending.values()].filter((item) => item.submission).map((item) => item.submission.target.key))], visible: Boolean(window && !window.isDestroyed()) });
+  const state = () => ({ ...host, guide: guide?.state(), interaction, submitting: [...new Set([...pending.values()].filter((item) => item.submission).map((item) => item.submission.target.key))], visible: Boolean(window && !window.isDestroyed()) });
   const save = () => {
     try { writeFileSync(preferencesPath, JSON.stringify(preference), "utf8"); }
     catch (error) { console.warn("[pet] 无法保存宠物偏好", error); }
   };
   const publish = () => {
     for (const target of [getMainWindow(), window]) {
-      if (target && !target.isDestroyed()) target.webContents.send(STATE_CHANNEL, state());
+      if (target && !target.isDestroyed() && !target.webContents.isDestroyed?.()) target.webContents.send(STATE_CHANNEL, state());
     }
   };
+  const guide = screenAssistant ? createScreenGuide({
+    ...screenAssistant, publish,
+    voice(request) {
+      const main = getMainWindow();
+      if (main && !main.isDestroyed() && !main.webContents.isDestroyed?.()) main.webContents.send("jugglework:pet:guide-voice", request);
+    },
+  }) : null;
+  const trial = screenAssistant?.trial;
+  const pauseGuide = () => guide?.close();
+  const power = screenAssistant?.powerMonitor;
+  power?.on("suspend", pauseGuide);
+  power?.on("lock-screen", pauseGuide);
   const mainSender = (event) => event.sender === getMainWindow()?.webContents;
   const petSender = (event) => event.sender === window?.webContents;
   const area = () => screen.getDisplayNearestPoint(anchor ?? screen.getCursorScreenPoint()).workArea;
@@ -81,6 +94,7 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
   const close = (keepPreference = false) => {
     const old = window;
     window = null;
+    guide?.configure(null);
     clearInterval(tick); tick = null;
     keyboard = false; dragging = null; passthrough = null; lastViewport = "";
     desiredVisible = false;
@@ -123,6 +137,7 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
         ? { x: position.x, y: position.y }
         : { x: workArea.x + workArea.width - 160, y: workArea.y + workArea.height - 248 };
       const win = new BrowserWindow({
+        ...(screenAssistant?.dialogue && process.platform === "darwin" ? { type: "panel" } : {}),
         ...petViewportBounds(anchor, area()), show: false, frame: false, transparent: true,
         backgroundColor: "#00000000", hasShadow: false, skipTaskbar: true,
         resizable: false, minimizable: false, maximizable: false, focusable: false,
@@ -145,6 +160,10 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
         preference.enabled = true; save(); reposition(); win.showInactive();
         tick = setInterval(updatePointer, 16);
         updatePointer(); publish();
+        if (trial) {
+          guide.configure({ voiceEnabled: true, operations: true });
+          await guide.command({ type: "open" });
+        }
       } catch (error) {
         if (window !== win || win.isDestroyed()) return state();
         close(); throw error;
@@ -177,12 +196,44 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
     if (!window.isFocused()) { window.focus(); window.webContents.focus(); }
     updatePointer();
   });
+  if (trial) {
+    const owner = event => mainSender(event) && event.senderFrame === event.sender.mainFrame;
+    ipcMain.on("jugglework:guide:ready", event => {
+      if (!owner(event)) return;
+      trial.report({ ready: true });
+      void setVisible(true).catch(() => trial.report({ petError: true }));
+    });
+    ipcMain.handle("jugglework:guide:decode", (event, id, samples) => {
+      if (!owner(event) || !guide.canDecode(id, "local")) throw new Error("inactive_voice");
+      return trial.decode(samples);
+    });
+    ipcMain.handle("jugglework:guide:session", (event, id) => {
+      if (!owner(event) || !guide.canDecode(id, "realtime")) throw new Error("inactive_voice");
+      return trial.session();
+    });
+  }
+  ipcMain.handle("jugglework:pet:guide", (event, action) => {
+    if (!petSender(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid pet");
+    if (screenAssistant?.dialogue && keyboard && ["continuous", "crossStart", "confirm", "ask", "mode"].includes(action?.type)) {
+      keyboard = false;
+      window.setFocusable(false);
+      updatePointer();
+    }
+    return guide?.command(action);
+  });
+  ipcMain.on("jugglework:pet:guide-result", (event, reply) => {
+    if (mainSender(event) && event.senderFrame === event.sender.mainFrame) void guide?.voiceResult(reply);
+  });
   ipcMain.on("jugglework:pet:publish", (event, value) => {
     if (!mainSender(event)) return;
     if (host.contextKey !== value.contextKey) {
       rejectPending(); interaction = { drafts: {}, targets: {}, dismissed: {}, target: null };
     }
-    host = { ...value }; publish();
+    const { guideConfig, ...snapshot } = value;
+    host = snapshot;
+    if (!trial) guide?.configure(window && value.ready && guideConfig && event.senderFrame === event.sender.mainFrame
+      ? { ...guideConfig, context: value.contextKey } : null);
+    publish();
   });
   ipcMain.on("jugglework:pet:remember", (event, payload) => {
     if (!petSender(event) || payload?.contextKey !== host.contextKey || !payload?.interaction) return;
@@ -275,16 +326,16 @@ export function createDesktopPet({ BrowserWindow, screen, ipcMain, Menu, prefere
   });
 
   return {
-    setVisible, focus,
+    setVisible, focus, pauseGuide,
     /** 宠物正在取得键盘焦点时，应用激活事件不能顺带唤起主窗口。 */
     isKeyboardActive() { return keyboard; },
     /** 主任务宿主重载时失效操作回执，保留明确的未知结果。 */
-    resetHost() { rejectPending(); host = { ...host, ready: false, syncing: true, editing: false, voicePhase: "idle" }; publish(); },
+    resetHost() { if (trial) { close(); trial.report({ ready: false }); } else guide?.configure(null); rejectPending(); host = { ...host, ready: false, syncing: true, editing: false, voicePhase: "idle" }; publish(); },
     /** 恢复本机显隐偏好；只有主窗口已建立时调用。 */
     restore() { return preference.enabled ? setVisible(true) : Promise.resolve(state()); },
     /** 主窗口实际销毁时同步关闭宠物，保留下次启动的显隐偏好。 */
     closeHost() { rejectPending(); close(true); },
     /** 应用确认退出后移除全局显示器监听。 */
-    dispose() { rejectPending(); close(true); screen.removeListener("display-removed", onDisplay); screen.removeListener("display-metrics-changed", onDisplay); },
+    dispose() { power?.off("suspend", pauseGuide); power?.off("lock-screen", pauseGuide); rejectPending(); close(true); screen.removeListener("display-removed", onDisplay); screen.removeListener("display-metrics-changed", onDisplay); },
   };
 }

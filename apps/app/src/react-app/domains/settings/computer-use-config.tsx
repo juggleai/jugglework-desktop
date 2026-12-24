@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { useGuidePreference } from "../screen-assistant/use-screen-guide";
 import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Loader2, RefreshCw, Settings2 } from "lucide-react";
@@ -86,6 +87,7 @@ export function ComputerUseConfig({
   onRefresh,
   onPermissionsChange,
 }: ComputerUseConfigProps) {
+  const guide = useGuidePreference();
   const queryClient = useQueryClient();
 
   // Fresh TCC read via --check; works whether or not the setup GUI is open.
@@ -158,6 +160,15 @@ export function ComputerUseConfig({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {guide.available && <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={guide.enabled}
+            onChange={event => guide.set(event.target.checked ? "text" : "off")} />桌宠屏幕指引 · 内测</label>
+          <p className="text-xs text-muted-foreground">默认仅指引或预演。读取控件需在 macOS 的“隐私与安全”中允许“设备控制和数据访问”（辅助功能），无需录屏或连接 MCP。</p>
+          {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.operations}
+            onChange={event => guide.setOperations(event.target.checked)} />允许受限操作 · 计算器按键、字体册搜索和滚动，每步需手动确认</label>}
+          {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.voice}
+            onChange={event => guide.set(event.target.checked ? "voice" : "text")} />按住说话时将音频发送给现有实时听写服务</label>}
+        </div>}
         {error ? (
           <Alert variant="destructive">
             <CircleAlert />

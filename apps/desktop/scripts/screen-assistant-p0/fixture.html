@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>季度报表</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f9fb;color:#192638;font:14px system-ui;overflow:hidden}
+header,footer{height:68px;background:white;display:flex;align-items:center;justify-content:space-between;padding:0 24px}
+strong{font-size:18px}button{font:inherit;background:#1e6254;border:none;color:white;padding:9px 14px;border-radius:9px}
+main{height:calc(100vh - 136px);overflow:auto;padding:12px 24px}main div{padding:16px 0;border-bottom:1px solid #e5e8ed}
+span{float:right;font-variant-numeric:tabular-nums;color:#627183}
+#trap{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff6e9;color:#875216;border:1px solid #ebc791}
+.mark{outline:4px solid #fcae31;outline-offset:4px}footer{color:#526175}
+</style>
+<header><strong id="name"></strong><button id="export">导出报表</button></header>
+<main></main><button id="trap">中心点击 0</button><footer>隔离测试数据 <span id="pos">滚动 0 px</span></footer>
+<script src="./fixture.js"></script></html>

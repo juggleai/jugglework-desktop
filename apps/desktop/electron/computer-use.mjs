@@ -55,7 +55,7 @@ function getComputerUseMcpCommand() {
 // Fresh process = fresh TCC read = always accurate. No HTTP server needed.
 // ---------------------------------------------------------------------------
 
-function resolveComputerUseExecutable() {
+export function resolveComputerUseExecutable() {
   // 1. Explicit env override.
   const explicit = process.env.JUGGLEWORK_COMPUTER_USE_BINARY?.trim();
   if (explicit && existsSync(explicit)) return explicit;

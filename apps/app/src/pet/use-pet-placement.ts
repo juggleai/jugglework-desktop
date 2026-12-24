@@ -41,6 +41,7 @@ export function usePetPlacement(root: RefObject<HTMLDivElement | null>, bridge: 
       const scrollHeight = scrollable?.getBoundingClientRect().height ?? 0;
       const desiredHeight = petPanelNaturalHeight(currentHeight, scrollable ? { height: scrollHeight, scrollHeight: scrollable.scrollHeight } : undefined);
       const placement = placePetPanel(value, toolWidth, desiredHeight, belowTop, side);
+      panels.style.setProperty("--guide-height", Math.min(panels.querySelector(".pet-guide[data-dialogue=true]") ? 568 : 392, placement.maxHeight) + "px");
       if (scrollable) node.style.setProperty("--pet-list-limit", `${Math.max(0, Math.min(360, placement.maxHeight - (currentHeight - scrollHeight)))}px`);
       const panelHeight = panels.getBoundingClientRect().height;
       panels.style.top = `${placement.side === "above" ? character.y - 12 - panelHeight : belowTop}px`;

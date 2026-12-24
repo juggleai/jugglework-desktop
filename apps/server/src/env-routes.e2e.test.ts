@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { startServer } from "./server.js";
+import { startServer, screenDictation } from "./server.js";
 import type { ServerConfig } from "./types.js";
 
 type Served = {
@@ -329,6 +329,22 @@ describe("env routes", () => {
     const { base } = await boot();
     const del = await fetch(`${base}/env/MISSING`, { method: "DELETE", headers: hostAuth() });
     expect(del.status).toBe(404);
+  });
+
+  test("trial uses the existing broker for dictation only and fails closed on 503", async () => {
+    process.env.JUGGLEWORK_API_KEY = "test-broker";
+    process.env.JUGGLEWORK_INFERENCE_BASE_URL = "https://inference.example.test";
+    process.env.OPENAI_API_KEY = "must-not-fall-back";
+    const path = join(dirs[0]!, "existing.json");
+    expect(await screenDictation(path, false)).toEqual({ configured: true, source: "jugglework-models" });
+    const calls: string[] = [];
+    globalThis.fetch = ((input, init) => {
+      calls.push(String(input));
+      expect(JSON.parse(String(init?.body))).toEqual({ purpose: "dictation" });
+      return Promise.resolve(new Response("Unavailable", { status: 503 }));
+    }) as typeof fetch;
+    await expect(screenDictation(path, true)).rejects.toThrow();
+    expect(calls).toEqual(["https://inference.example.test/voice/realtime/session"]);
   });
 
   test("voice realtime session accepts owner bearer token", async () => {

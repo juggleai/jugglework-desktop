@@ -44,6 +44,7 @@ type VoiceDictationDependencies = {
 
 type VoiceDictationControllerOptions = {
   sessionId: string;
+  language?: string;
   createSession: () => Promise<RealtimeSession>;
   onSnapshot: (snapshot: VoiceDictationSnapshot) => void;
   onTranscript: (text: string) => void;
@@ -339,7 +340,7 @@ export class VoiceDictationController {
           output_modalities: ["text"],
           audio: {
             input: {
-              transcription: { model: realtimeSession.transcriptionModel },
+              transcription: { model: realtimeSession.transcriptionModel, ...(this.options.language ? { language: this.options.language } : {}) },
               turn_detection: null,
               noise_reduction: { type: "near_field" },
             },

@@ -1,0 +1,19 @@
+<!doctype html><meta charset="UTF-8">
+<script>
+window.replay = async (url, samples) => {
+  const { installTrialVoice } = await import(url);
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const bus = ctx.createMediaStreamDestination();
+  const source = ctx.createBufferSource();
+  source.buffer = ctx.createBuffer(1, samples.length, 16000);
+  source.buffer.copyToChannel(new Float32Array(samples), 0);
+  source.connect(bus);
+  await ctx.resume();
+  navigator.mediaDevices.getUserMedia = async () => bus.stream;
+  window.playFixture = () => new Promise(resolve => {
+    source.onended = () => setTimeout(resolve, 150);
+    source.start();
+  });
+  installTrialVoice(window.__JUGGLEWORK_ELECTRON__.pet);
+};
+</script>

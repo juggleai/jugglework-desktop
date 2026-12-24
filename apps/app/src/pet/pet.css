@@ -297,3 +297,50 @@ textarea:focus { outline: none; }
   *, *::before, *::after { scroll-behavior: auto !important; }
   .pet-tools, .pet-control-surface, .pet-task-panel { transition: none; }
 }
+
+.pet-controls[data-guide=true] { --pet-tools-width: 160px; }
+.pet-controls[data-guide=true][data-has-tasks=false] { --pet-tools-width: 120px; }
+.pet-guide {
+  display: grid; gap: 9px; padding: 14px; overflow: auto; max-height: var(--guide-height, 392px);
+  color: var(--pet-text); background: var(--pet-bg); border: 1px solid var(--pet-line);
+  border-radius: 18px; box-shadow: var(--pet-shadow); font-size: 13px; line-height: 1.45;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pet-guide :is(header, form, .guide-row, label, button) { display: flex; align-items: center; gap: 6px; }
+.pet-guide strong { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pet-guide :is(small, label) { font-size: 11px; color: var(--pet-muted); }
+.pet-guide :is([role=status], .guide-heard) { overflow-wrap: anywhere; max-height: 66px; overflow-y: auto; }
+.pet-guide button { padding: 6px 9px; border-radius: 9px; background: var(--pet-field); font-size: 12px; justify-content: center; }
+.pet-guide button:not(.guide-talk):not([aria-pressed=true]):enabled:hover { background: var(--pet-divider); }
+.pet-guide header button { padding: 4px; background: transparent; }
+.pet-guide button[aria-pressed=true], .pet-guide .guide-talk:enabled { background: var(--pet-send-active); color: white; }
+.pet-guide .guide-talk { flex: 1; touch-action: none; }
+.pet-guide button.guide-talk[aria-pressed=true] { background: #bc3934; }
+.pet-guide form { padding: 4px 5px 4px 10px; background: var(--pet-field); border-radius: 12px; }
+.pet-guide input[type=text] { width: 100%; min-width: 0; color: inherit; background: transparent; border: none; font: inherit; outline: none; user-select: text; }
+.pet-guide form:focus-within { outline: 1px solid var(--pet-accent); }
+.pet-guide .guide-list { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.pet-guide .guide-confirm { display: flex; align-items: center; gap: 10px; }
+.pet-guide .guide-confirm small { flex-shrink: 0; }
+.pet-guide .guide-approve, .pet-guide .guide-operate[aria-pressed=true] { background: #a84309; color: white; }
+.pet-guide .guide-approve { flex: 1; overflow-wrap: anywhere; padding: 9px; font-weight: 600; }
+.pet-guide .guide-confirm button.guide-approve:enabled:hover { background: #843806; }
+.pet-guide .guide-sight { display: grid; gap: 5px; padding: 7px; border-radius: 12px; background: var(--pet-field); }
+.pet-guide .guide-sight button { flex-shrink: 0; background: var(--pet-bg); }
+.pet-guide .guide-sight button[aria-pressed=true] { background: #076657; color: #fff; }
+.pet-guide button.guide-try { background: #076657; color: white; padding: 10px; }
+.pet-guide button.guide-try:not([aria-pressed]):enabled:hover { background: #08574b; }
+
+.pet-guide .guide-auto { background: #076657; color: white; flex-shrink: 0; }
+.pet-guide .guide-auto[aria-pressed=true] { background: #a33435; }
+.pet-guide .guide-auto:enabled:not([aria-pressed=true]):hover { background: #08574b; }
+.pet-guide .guide-change { padding: 6px 9px; border-left: 3px solid #24a58d; background: var(--pet-field); border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.pet-guide .guide-memory { justify-content: space-between; }
+.pet-guide .guide-memory button { font-size: 11px; padding: 3px 6px; }
+.pet-guide:has(.dialogue-row) { gap: 6px; }
+.pet-guide:has(.dialogue-row) .guide-row { flex-wrap: wrap; }
+.pet-guide:has(.dialogue-row) > .guide-row:last-child { position: sticky; bottom: 0; background: var(--pet-bg); z-index: 1; padding-top: 3px; }
+.pet-guide .guide-sight button.guide-cross-start { background: #076657; color: #fff; padding: 10px; }
+.pet-guide .guide-sight button.guide-cross-start:disabled { opacity: .55; }
+.pet-guide.guide-cross [role=status] { font-size: 14px; font-weight: 550; }
+.pet-guide.guide-cross[data-phase=listening] .guide-row strong { color: var(--pet-accent); }

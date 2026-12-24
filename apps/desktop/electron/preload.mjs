@@ -158,6 +158,17 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
     return ipcRenderer.invoke("jugglework:desktop", command, ...args);
   },
   pet: {
+    ...(process.argv.includes("--jugglework-screen-trial") ? { guideTrial: {
+      decode: (id, pcm) => ipcRenderer.invoke("jugglework:guide:decode", id, pcm),
+      session: id => ipcRenderer.invoke("jugglework:guide:session", id),
+      ready: () => ipcRenderer.send("jugglework:guide:ready"),
+    } } : {}),
+    guideResult: (result) => ipcRenderer.send("jugglework:pet:guide-result", result),
+    onGuideVoice(callback) {
+      const handler = (_event, request) => callback(request);
+      ipcRenderer.on("jugglework:pet:guide-voice", handler);
+      return () => ipcRenderer.removeListener("jugglework:pet:guide-voice", handler);
+    },
     /** 读取原生宠物的实际可见状态与任务展示快照。 */
     getState: () => ipcRenderer.invoke("jugglework:pet:state"),
     /** 显示或隐藏唯一宠物窗口。 */

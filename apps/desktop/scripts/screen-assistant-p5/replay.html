@@ -1,0 +1,27 @@
+<!doctype html><meta charset="UTF-8">
+<script>
+// Replace microphone hardware only. Each recording gets a fresh MediaStream.
+window.replay = async (url, fixtures) => {
+  const { installTrialVoice } = await import(url);
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const streams = [];
+  await ctx.resume();
+  let bus;
+  navigator.mediaDevices.getUserMedia = async () => {
+    bus = ctx.createMediaStreamDestination();
+    streams.push(bus.stream);
+    return bus.stream;
+  };
+  window.activeTracks = () => streams.filter(s => s.active).length;
+  window.playNext = () => {
+    if (!fixtures.length) return;
+    const samples = fixtures.shift();
+    const source = ctx.createBufferSource();
+    source.buffer = ctx.createBuffer(1, samples.length, 16000);
+    source.buffer.copyToChannel(new Float32Array(samples), 0);
+    source.connect(bus);
+    source.start(ctx.currentTime + 0.25);
+  };
+  installTrialVoice(window.__JUGGLEWORK_ELECTRON__.pet);
+};
+</script>

@@ -672,13 +672,22 @@ function readOpenAiClientSecret(payload: unknown): { clientSecret: string; expir
   return { clientSecret: value, expiresAt: null };
 }
 
-async function createOpenAiRealtimeVoiceSession(env: EnvService, input: unknown) {
+// The standalone desktop trial can run before a workspace server is started.
+// Read voice configuration on demand, without copying credentials to its profile.
+export async function screenDictation(path: string, start: boolean) {
+  let env = new EnvService();
+  if (!(await getVoiceRealtimeStatus(env)).configured) env = new EnvService({ path });
+  if (!start) return getVoiceRealtimeStatus(env);
+  return createOpenAiRealtimeVoiceSession(env, { purpose: "dictation" }, false);
+}
+
+async function createOpenAiRealtimeVoiceSession(env: EnvService, input: unknown, allowFallback = true) {
   const managedVoice = await resolveJuggleWorkModelsVoiceConfig(env);
   if (managedVoice) {
     try {
       return await createManagedVoiceSession(managedVoice, input);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 503) {
+      if (allowFallback && error instanceof ApiError && error.status === 503) {
         const fallbackKey = await resolveOpenAiRealtimeApiKey(env);
         if (fallbackKey) {
           console.warn("[voice] JuggleWork Models broker returned 503 — falling back to direct OpenAI Realtime.");

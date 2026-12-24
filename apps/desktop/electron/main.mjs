@@ -60,6 +60,7 @@ import { createRuntimeIpcHandlers } from "./runtime-ipc.mjs";
 import { registerUpdaterIpc } from "./updater.mjs";
 import { createJoinableCleanup, waitForQuitCleanup } from "./quit-cleanup.mjs";
 import {
+  resolveComputerUseExecutable,
   checkComputerUsePermissions,
   getComputerUseMcpCommand,
   listRunningApps,
@@ -92,6 +93,8 @@ import { saveArtifactFileCopy, resolveArtifactExternalSource } from "./artifact-
 import { createMainProcessFetch, mainProcessFetchBody, mainProcessFetchResponse, selectMainProcessFetch } from "./main-fetch.mjs";
 import { createWorkspaceStore } from "./workspace-store.mjs";
 import { createWorkspaceActivityWatcher } from "./workspace-activity-watcher.mjs";
+import { readVision, createVisionSession } from "./screen-assistant/vision.mjs";
+import { createTrial } from "./screen-assistant/trial.mjs";
 import { createDesktopPet } from "./pet-window.mjs";
 import { installCloseToHide, windowAllClosedAction } from "./window-close-behavior.mjs";
 import { createRemoteControlSettingsStore } from "./remote-control-settings.mjs";
@@ -193,6 +196,11 @@ const mainProcessFetch = createMainProcessFetch({
 });
 const NATIVE_DEEP_LINK_EVENT = "jugglework:deep-link-native";
 const REMOTE_CONTROL_POLICY_RECOVERY_EVENT = "jugglework:remote-control:policy-recovery";
+const crossApp = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P7";
+const automaticCalculator = crossApp || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P6";
+const dialogueTrial = automaticCalculator || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P5";
+const visionTrial = dialogueTrial || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P4";
+const screenTrial = visionTrial || (app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P3");
 const TAURI_APP_IDENTIFIER = "com.juggleai.jugglework";
 const DEV_APP_IDENTIFIER = "com.juggleai.jugglework.dev";
 const DESKTOP_PROTOCOL_SCHEME = "jugglework";
@@ -233,7 +241,7 @@ async function initializeHyperFrames() {
   }
   console.info('[HyperFrames] signed local renderer:', ready ? 'ready' : 'preflight failed');
 }
-const APP_NAME =
+const APP_NAME = screenTrial ? path.basename(process.execPath) :
   process.env.JUGGLEWORK_ELECTRON_APP_NAME?.trim() ||
   (isDevMode ? "JuggleWork - Dev" : "JuggleWork");
 let currentDisplayAppName = APP_NAME;
@@ -251,7 +259,7 @@ const systemFiles = createSystemFileOpening({
 });
 const startupOfficeFiles = systemOfficeFilePaths(process.argv, { packaged: app.isPackaged });
 systemFiles.enqueue(startupOfficeFiles);
-const APP_IDENTIFIER =
+const APP_IDENTIFIER = crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
   process.env.JUGGLEWORK_ELECTRON_APP_IDENTIFIER?.trim() ||
   (isDevMode ? DEV_APP_IDENTIFIER : TAURI_APP_IDENTIFIER);
 if (process.env.JUGGLEWORK_ELECTRON_USE_MOCK_KEYCHAIN === "1") {
@@ -316,17 +324,28 @@ import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 // Electron install from another local JuggleWork profile.
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_IDENTIFIER);
-if (app.isPackaged && process.env.JUGGLEWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION !== "1") {
+if (!screenTrial && app.isPackaged && process.env.JUGGLEWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION !== "1") {
   app.setAsDefaultProtocolClient(DESKTOP_PROTOCOL_SCHEME);
 }
 const userDataOverride = process.env.JUGGLEWORK_ELECTRON_USERDATA?.trim();
-if (userDataOverride) {
+if (!screenTrial && userDataOverride) {
   app.setPath("userData", userDataOverride);
 } else {
   app.setPath(
     "userData",
     path.join(app.getPath("appData"), APP_IDENTIFIER),
   );
+}
+
+const originalVoiceStore = process.env.JUGGLEWORK_ENV_STORE || path.join(os.homedir(), ".config/jugglework/env.json");
+if (screenTrial) {
+  const root = app.getPath("userData");
+  for (const kind of ["CONFIG", "CACHE", "STATE", "DATA"]) {
+    process.env["XDG_" + kind + "_HOME"] = path.join(root, "xdg", kind.toLowerCase());
+  }
+  process.env.OPENCODE_CONFIG_DIR = path.join(root, "opencode");
+  process.env.JUGGLEWORK_ENV_STORE = path.join(root, "env.json");
+  process.env.JUGGLEWORK_SERVER_CONFIG = path.join(root, "server.json");
 }
 
 const hyperframesCanaryConfig = readHyperframesCanaryConfig({ env: process.env, isPackaged: app.isPackaged, userData: app.getPath("userData") });
@@ -4002,6 +4021,7 @@ async function createMainWindow() {
       // The renderer's existing capability flag selects the installed-plugin UI.
       devTools: !hyperFramesRenderer,
       additionalArguments: ["--jugglework-desktop-plugin-development",
+        ...(screenTrial ? ["--jugglework-screen-trial"] : []),
         ...(!app.isPackaged && isDevMode ? ["--jugglework-hyperframes-menu"] : []),
         ...(hyperFramesRenderer ? ["--jugglework-hyperframes-chat"] : []),
         ...(hyperframesCanary ? ["--jugglework-hyperframes-canary"] : [])],
@@ -4022,6 +4042,33 @@ async function createMainWindow() {
   ensureJuggleChatRouterServer();
   if (!desktopPet) {
     desktopPet = createDesktopPet({
+      screenAssistant: process.platform === "darwin" ? {
+        dialogue: dialogueTrial,
+        automaticCalculator, crossApp,
+        vision: dialogueTrial ? createVisionSession(path.join(process.resourcesPath,"vision")) : visionTrial ? (text, frame, signal) => readVision(path.join(process.resourcesPath, "vision"), text, frame, signal) : undefined,
+        trial: screenTrial ? createTrial({
+          visionTrial, dialogueTrial, automaticCalculator, crossApp,
+          profile: app.getPath("userData"), resources: process.resourcesPath, originalEnv: originalVoiceStore,
+          shell, systemPreferences,
+        }) : undefined,
+        powerMonitor,
+        binary: resolveComputerUseExecutable,
+        meetingActive: () => Boolean(meetingWindow && !meetingWindow.isDestroyed()),
+        async plan({ workspaceId, model }, input, signal) {
+          const access = await runtimeManager.juggleworkServerInfo();
+          if (!access?.hostToken || !access.baseUrl) throw new Error("host_unavailable");
+          const url = new URL(access.baseUrl);
+          if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || !["http:", "https:"].includes(url.protocol)) throw new Error("local_only");
+          url.pathname = "/workspace/" + encodeURIComponent(workspaceId) + "/screen-assistant/plan-step";
+          const reply = await nodeFetch(url.href, {
+            method: "POST", redirect: "error", signal,
+            headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+            body: JSON.stringify({ ...input, model }),
+          });
+          if (!reply.ok) throw new Error("plan_failed");
+          return reply.json();
+        },
+      } : undefined,
       BrowserWindow, screen, ipcMain, Menu,
       getMainWindow: () => mainWindow,
       preferencesPath: path.join(app.getPath("userData"), "desktop-pet.json"),
@@ -4113,6 +4160,7 @@ async function createMainWindow() {
     }
     if (!["jugglework-meeting", "jugglework-meeting-mini"].includes(details.frameName)) return;
     if (details.frameName === "jugglework-meeting") {
+      desktopPet?.pauseGuide();
       meetingWindow = child;
       child.on("closed", () => { cloudDocsPanel.closeWindow(child); if (meetingWindow === child) { meetingWindow = null; meetingCompact = null; } });
     } else {
@@ -4430,6 +4478,7 @@ fileEditor.registerIpc(ipcMain);
 
 registerMigrationIpc({ app, ipcMain });
 const { ensureAutoUpdater } = registerUpdaterIpc({
+  disabled: screenTrial,
   app,
   ipcMain,
   getMainWindow: () => mainWindow,
