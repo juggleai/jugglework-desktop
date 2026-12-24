@@ -35,7 +35,7 @@ describe("session tools launcher", () => {
     expect(html.match(/ disabled=""/g)).toHaveLength(1); // Empty URL submit.
   });
 
-  test("renders the launcher in an empty panel without claiming the active tab", () => {
+  test("renders a selected New tab and its launcher on the first open of an empty panel", () => {
     const sessionId = "tools-panel-launcher-fallback";
     const html = renderToStaticMarkup(<SidePanel
       sessionId={sessionId}
@@ -51,6 +51,9 @@ describe("session tools launcher", () => {
     />);
     expect(html).toMatch(/data-test-launcher="launcher:[0-9a-f-]{36}"/);
     expect(html).toContain("data-session-tools-launcher");
+    const tabButton = html.match(/<button\b[^>]*aria-label="Select tab: [^"]+"[^>]*>/)?.[0];
+    expect(tabButton).toContain(`aria-label="Select tab: ${t("session.tools_new_tab")}"`);
+    expect(tabButton).toContain('aria-pressed="true"');
     expect(usePanelTabStore.getState().sessions[sessionId]).toBeUndefined();
   });
 

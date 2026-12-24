@@ -5,7 +5,7 @@ Provide a session-scoped workspace file panel for browsing, previewing, editing,
 ## Requirements
 
 ### Requirement: 会话右侧工具面板的标签页
-会话右侧工具面板打开时 SHALL 显示上次选中的可用标签页。当没有可用标签页时，面板 SHALL 直接显示「新标签页」入口，包括桌面应用启动后的首次打开。
+会话右侧工具面板打开时 SHALL 显示上次选中的可用标签页。当没有可用标签页时，面板 SHALL 在顶部标签栏显示已选中的「新标签页」，并在内容区显示对应入口，包括桌面应用启动后的首次打开。
 
 #### Scenario: 内置浏览器打开网页请求的新窗口
 - **WHEN** 用户点击内置浏览器网页中请求打开新窗口的 HTTP 或 HTTPS 链接

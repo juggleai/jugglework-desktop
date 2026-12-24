@@ -117,6 +117,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
       <div ref={tabRef} className="relative">
         <PanelTab
           active={active}
+          aria-pressed={active}
           onClick={() => onSelect(tab.id)}
           onPointerDown={tab.type === "browser" ? (event) => {
             if (event.button !== 0) {
@@ -427,6 +428,9 @@ export function SidePanel({
   const activeTab = useActivePanelTab(sessionId);
   const isBrowserAvailable = Boolean(getElectronBrowser());
   const [emptyLauncherId] = React.useState(() => `launcher:${crypto.randomUUID()}`);
+  const visibleTabs: PanelTabEntry[] = activeTab ? tabs : [
+    { id: emptyLauncherId, type: "launcher", label: t("session.tools_new_tab") },
+  ];
 
   const { closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
   const closePanelTab = (tab: PanelTabEntry) => {
@@ -615,17 +619,17 @@ export function SidePanel({
           <div className={`flex h-10 items-center gap-1 border-b border-border/60 px-2${fullscreen ? " mac:titlebar-drag" : ""}`}>
             <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto">
               <PanelTabList
-                values={tabs.map((tab) => tab.id)}
+                values={visibleTabs.map((tab) => tab.id)}
                 onReorder={reorderTabs}
                 className="mac:titlebar-no-drag"
               >
-                {tabs.map((tab) => (
+                {visibleTabs.map((tab) => (
                   <SidePanelTab
                     key={tab.id}
                     tab={tab}
-                  active={tab.id === activeTab?.id}
+                    active={tab.id === (activeTab?.id ?? emptyLauncherId)}
                     onSelect={selectTab}
-                    onClose={closePanelTab}
+                    onClose={activeTab ? closePanelTab : onClose}
                   />
                 ))}
                   <Tooltip>
