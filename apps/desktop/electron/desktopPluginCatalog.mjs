@@ -1,8 +1,9 @@
 import { hyperFramesRuntimeId, verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
 import { resolveInstalledHyperFramesRuntime } from "./hyperframesRuntimeInstaller.mjs";
 import { videoWorkshopPluginId, videoWorkshopPluginName } from "./videoWorkshopPlugin.mjs";
+import { hyperFramesPluginId, readHyperFramesVerifiedState } from "./hyperframesPlugin.mjs";
 
-const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId]);
+const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperFramesPluginId]);
 const PUBLISHER = "jugglework";
 const versionPattern = /^\d+\.\d+\.\d+$/;
 export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api/v1/desktop-plugins";
@@ -40,7 +41,8 @@ async function boundedFetch(url, limit, fetcher) {
 /** Package source and runtime opt-in belong to the main process. */
 export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefined, trustedPublicKey, registry, target, fetcher = fetch,
   requiresRuntimeProof = (_id) => false, onChanged = (_id) => {}, mapEntries = entries => entries,
-  readVideoWorkshopStatus = async () => ({ verifiedInstalled: false, installedVersion: null }) }) {
+  readVideoWorkshopStatus = async () => ({ verifiedInstalled: false, installedVersion: null }),
+  readHyperFramesStatus = () => readHyperFramesVerifiedState({ registry, target, trustedPublicKey }) }) {
   const catalog = catalogUrl && trustedPublicKey ? httpsUrl(catalogUrl) : null;
   const pinnedOrigin = downloadOrigin ? httpsUrl(downloadOrigin).origin : null;
   function assetUrl(entry, key) {
@@ -66,6 +68,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
     for (const entry of mapEntries(raw.entries)) {
       if (!PLUGINS.has(entry?.id) || (entry.target !== target && entry.target !== "universal")) continue;
       if (entry.id === hyperFramesRuntimeId && (entry.target === "universal" || entry.target !== target)) continue;
+      if (entry.id === hyperFramesPluginId && entry.target !== "universal") continue;
       if (typeof entry.version !== "string" || entry.version.trim() !== entry.version || !versionPattern.test(entry.version) ||
         typeof entry.name !== "string" || entry.name.length < 1 || entry.name.length > 100) throw new Error("Invalid official desktop plugin release");
       for (const key of Object.keys(objectNames)) assetUrl(entry, key);
@@ -78,10 +81,18 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
     return selected;
   }
 
-  async function localVideoWorkshopEntry() {
-    const status = await readVideoWorkshopStatus();
-    if (!status.verifiedInstalled || !status.installedVersion) return null;
-    return { id: videoWorkshopPluginId, name: videoWorkshopPluginName, version: status.installedVersion, ...status };
+  const declarations = new Map([
+    [videoWorkshopPluginId, { name: videoWorkshopPluginName, read: readVideoWorkshopStatus }],
+    [hyperFramesPluginId, { name: "HyperFrames", read: readHyperFramesStatus }],
+  ]);
+  async function localEntries(selected = new Map()) {
+    const entries = [];
+    for (const [id, { name, read }] of declarations) {
+      if (selected.has(id)) continue;
+      const status = await read();
+      if (status.verifiedInstalled && status.installedVersion) entries.push({ id, name, version: status.installedVersion, ...status });
+    }
+    return entries;
   }
 
   return {
@@ -93,21 +104,17 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
         [selected, installed] = await Promise.all([releases(), registry.list()]);
       } catch (error) {
         // Keep a verified installation visible for offline use/uninstall, without advertising a download.
-        const local = await localVideoWorkshopEntry();
-        if (local) return { configured: false, entries: [local] };
+        const local = await localEntries();
+        if (local.length) return { configured: false, entries: local };
         throw error;
       }
       const entries = await Promise.all([...selected.values()].map(async ({ id, name, version }) => {
-        if (id === videoWorkshopPluginId) {
-          return { id, name: videoWorkshopPluginName, version, ...await readVideoWorkshopStatus() };
-        }
+        const declaration = declarations.get(id);
+        if (declaration) return { id, name: declaration.name, version, ...await declaration.read() };
         return { id, name, version, installedVersion: installed.find(item => item.id === id && item.publisher === PUBLISHER &&
           (!requiresRuntimeProof(id) || item.runtimeReady === true))?.version ?? null };
       }));
-      if (!selected.has(videoWorkshopPluginId)) {
-        const local = await localVideoWorkshopEntry();
-        if (local) entries.push(local);
-      }
+      entries.push(...await localEntries(selected));
       return { configured: true, entries };
     },
     install: (id, version, authorize) => serialize(async () => {
@@ -121,7 +128,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
       const archive = await get("archive", bytes);
       await authorize();
       await registry.install({ manifestBytes, signature, trustedPublicKey, archive, expected,
-        ...(id === hyperFramesRuntimeId || requiresRuntimeProof(id) ? { authorizeCommit: authorize } : {}) });
+        ...(id === hyperFramesRuntimeId || declarations.has(id) || requiresRuntimeProof(id) ? { authorizeCommit: authorize } : {}) });
       onChanged(id);
       await registry.collectPreviewOrphans().catch(() => {});
     }),

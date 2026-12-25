@@ -455,6 +455,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   useLocale();
   const builtInExtensionsDisabled = useDesktopRestriction("allowBuiltInExtensions");
   const desktopPlugins = useDesktopPluginAvailability();
+  const hyperFramesInstalled = desktopPlugins.allows("hyperframes");
   let fileInput: HTMLInputElement | undefined;
   const [agents, setAgents] = useState<Agent[]>([]);
   const [commands, setCommands] = useState<SlashCommandOption[]>([]);
@@ -495,7 +496,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     setRuntimeState(null);
     // Opening an existing project runs the signed preview probe itself. A second
     // probe here would race the single-use renderer and block the next edit.
-    if (!hyperFramesSelection || hyperFramesSelection.opened || hyperFramesSelection.key !== editKey || hyperFramesSelection.sessionId !== props.sessionId || props.restrictedHost) return;
+    if (!hyperFramesInstalled || !hyperFramesSelection || hyperFramesSelection.opened || hyperFramesSelection.key !== editKey || hyperFramesSelection.sessionId !== props.sessionId || props.restrictedHost) return;
     const host = window.__JUGGLEWORK_ELECTRON__ as { ensureHyperframesRuntime?: () => Promise<boolean> } | undefined;
     if (!host?.ensureHyperframesRuntime) return;
     setRuntimeState("checking");
@@ -503,7 +504,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     runtimeReady.current = check;
     void check.then(ok => { if (runtimeReady.current === check) setRuntimeState(ok ? null : "failed"); });
     return () => { runtimeReady.current = null; };
-  }, [hyperFramesSelection, props.sessionId, props.restrictedHost, editKey]);
+  }, [hyperFramesInstalled, hyperFramesSelection, props.sessionId, props.restrictedHost, editKey]);
   const hyperFramesSelected = !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace &&
     hyperFramesSelection?.key === editKey && hyperFramesSelection.sessionId === props.sessionId &&
     (tagged || hyperFramesSelection.opened === true);
@@ -521,12 +522,10 @@ export function ReactSessionComposer(props: ComposerProps) {
   }, [props.sessionId, editKey]);
   const pendingMotionSelection = useRef<typeof motionSelection>(null);
   const motionAvailable = Boolean(props.onSendMotionChat);
-  const hfDesktop = typeof window !== "undefined" ? window.__JUGGLEWORK_ELECTRON__ as
-    { hyperframesMenuVisible?: boolean; hyperframesChatEnabled?: boolean } | undefined : undefined;
-  const showHyperFrames = !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace && Boolean(
-    props.onSendHyperFrames || props.hyperFramesModeAvailable || hyperFramesSelected ||
-    hfDesktop?.hyperframesMenuVisible || hfDesktop?.hyperframesChatEnabled || (import.meta.env?.DEV && hfDesktop)
-  );
+  const showHyperFrames = hyperFramesInstalled && !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
+  useLayoutEffect(() => {
+    if (!desktopPlugins.pending && !hyperFramesInstalled && hyperFramesSelection) setHyperFramesSelection(null);
+  }, [desktopPlugins.pending, hyperFramesInstalled, hyperFramesSelection, editKey]);
   const motionModeConflict = Boolean(props.goalMode || props.imageGeneration || props.videoGeneration);
   const activeMotionSelection = motionAvailable && !motionModeConflict && motionSelection?.sessionId === props.sessionId
     ? motionSelection
@@ -747,7 +746,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled || pendingHyperFrames.current) return;
     if (tagged && !hyperFramesSelected) { toast.error(t("composer.hyperframes_reselect")); return; }
     if (hyperFramesSelected) {
-      if (!props.onSendHyperFrames) { toast.error(t("composer.hyperframes_generation_unavailable")); return; }
+      if (!hyperFramesInstalled || !props.onSendHyperFrames) { toast.error(t("composer.hyperframes_generation_unavailable")); return; }
       if (runtimeState !== null) { toast.info(t(runtimeState === "checking" ? "composer.hyperframes_installing" : "composer.hyperframes_install_failed")); return; }
       if (!description || props.attachments.length || props.busy || draftOffice || motionModeConflict || activeMotionSelection) {
         toast.info(t("composer.hyperframes_text_only")); return;
@@ -801,7 +800,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       return;
     }
     void props.onSend();
-  }, [runtimeState, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
+  }, [runtimeState, hyperFramesInstalled, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。

@@ -4,6 +4,9 @@ Enable conversation-driven native HyperFrames authoring with isolated review, re
 
 ## ADDED Requirements
 
+### Requirement: Signed desktop plugin distribution
+HyperFrames SHALL be distributed as a signed universal desktop plugin containing only its capability declaration. The desktop host SHALL verify the installation before exposing HyperFrames in the conversation menu or allowing its renderer to run. Uninstalling the plugin SHALL revoke rendering access and retain existing projects.
+
 ### Requirement: Generate from a conversation prompt
 HyperFrames SHALL use Game Workshop's inline tag in the initial draft and sent message, without repeating it or requiring reselection for edits in the same workspace and conversation. A non-empty visual description in this mode SHALL generate a native revision in that conversation. The right panel SHALL auto-open only for a host-verified playable preview of that submission in the active conversation.
 

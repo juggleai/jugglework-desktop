@@ -1,0 +1,46 @@
+import { open } from "node:fs/promises";
+import path from "node:path";
+import { DOMESTIC_DESKTOP_PLUGIN_CATALOG, withCodeReviewAcceptanceRelease } from "./codeReviewAcceptanceCatalog.mjs";
+import { OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
+
+export function devReleaseEntry(id, version, target) {
+  if (typeof version !== "string" || !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(version) ||
+      !(id === "hyperframes" && target === "universal" || id === "jugglegame" &&
+        typeof target === "string" && /^(universal|(darwin|win32|linux)-(arm64|x64))$/.test(target))) {
+    throw new Error("Invalid development plugin release");
+  }
+  const base = `${OFFICIAL_DESKTOP_PLUGIN_CDN}/desktop-plugins/v1/jugglework/${id}/${version}/${target}`;
+  return { id, version, target, name: id === "hyperframes" ? "宣传视频助手" : "游戏工坊",
+    archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
+}
+
+// Only the catalog can come from disk. Downloads still go through the pinned CDN and verifier.
+export function devCatalogOptions({ isPackaged, isDevMode, target, env, fetcher = fetch }) {
+  if (isPackaged || !isDevMode) return {};
+  const options = {};
+  if (target === "darwin-arm64" && env.JUGGLEWORK_CODE_REVIEW_ACCEPTANCE === "1") {
+    options.mapEntries = withCodeReviewAcceptanceRelease;
+  }
+  const file = env.JUGGLEWORK_DESKTOP_PLUGIN_DEV_CATALOG;
+  if (!file) return options;
+  if (!path.isAbsolute(file)) throw new Error("Development plugin catalog requires an absolute path");
+  options.fetcher = async (url, init) => {
+    if (url.href !== DOMESTIC_DESKTOP_PLUGIN_CATALOG) return fetcher(url, init);
+    const handle = await open(file, "r");
+    let raw;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 128 * 1024) throw new Error("Invalid development plugin catalog file");
+      const buffer = Buffer.alloc(stat.size);
+      const { bytesRead } = await handle.read(buffer);
+      if (bytesRead !== stat.size) throw new Error("Incomplete development plugin catalog");
+      raw = JSON.parse(buffer.toString("utf8"));
+    } finally { await handle.close(); }
+    if (raw?.schemaVersion !== 1 || !Array.isArray(raw.entries) || raw.entries.length > 64) {
+      throw new Error("Invalid development plugin catalog");
+    }
+    const entries = raw.entries.map(({ id, version, target }) => devReleaseEntry(id, version, target));
+    return Response.json({ schemaVersion: 1, entries });
+  };
+  return options;
+}

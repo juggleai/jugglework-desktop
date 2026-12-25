@@ -555,6 +555,8 @@ export default {
   "composer.motion_chat_description": "Send the next message to JuggleMotion",
   "composer.motion_chat_clear": "Clear JuggleMotion selection",
   "hyperframes.title": "HyperFrames",
+  "hyperframes.description": "Turn product highlights or event ideas into short promos. Preview, revise and export to MP4 in chat.",
+  "hyperframes.usage": "In a local chat, choose + → Plugins → HyperFrames and describe the scene. Preview it, send edits in the same chat, then select Export MP4.",
   "composer.hyperframes_clear": "Clear HyperFrames selection",
   "composer.hyperframes_reselect": "Select HyperFrames from the Plugins menu or remove the tag before sending.",
   "composer.hyperframes_installing": "Checking the renderer",

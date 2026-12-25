@@ -558,6 +558,8 @@ export default {
   "composer.motion_chat_description": "将下一条消息发送给 JuggleMotion",
   "composer.motion_chat_clear": "取消选择 JuggleMotion",
   "hyperframes.title": "宣传视频助手",
+  "hyperframes.description": "把产品亮点或活动主题做成宣传短片，在会话中预览、修改并导出 MP4。",
+  "hyperframes.usage": "在本地会话中点击「＋ → 插件 → 宣传视频助手」，描述想要的画面。预览后可直接发送修改要求，满意后点击「导出 MP4」。",
   "composer.hyperframes_clear": "退出宣传视频助手",
   "composer.hyperframes_reselect": "请在插件菜单中选择「宣传视频助手」，或移除标签后再发送。",
   "composer.hyperframes_installing": "正在检查渲染环境",

@@ -40,6 +40,7 @@ test("sync restores only verified visible submissions and never infers deletion 
     },
   };
   registerHyperFramesChat(routes, {
+    renderer: {},
     directory: async () => "/mock", openStore: async () => ({ store, close() {} }),
     messages: async () => ({ messages, revert: messageID ? { messageID } : undefined }),
   } as unknown as Parameters<typeof registerHyperFramesChat>[1]);
@@ -85,6 +86,8 @@ test("managed edits persist; only the host can preview and retry exporting a fin
   let parentID = "";
   let history: ReturnType<typeof savedTurn> | undefined;
   let revert: { messageID: string } | undefined;
+  let installed = true;
+  let uninstallDuringHistoryRead = false;
   const engine = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/session/status") return Response.json(turnId ? { [sessionID]: { type: finished ? "idle" : "busy" } } : {});
@@ -95,6 +98,7 @@ test("managed edits persist; only the host can preview and retry exporting a fin
       finished = false;
       return new Response(null, { status: 204 });
     }
+    if (path === `/session/${sessionID}/message` && uninstallDuringHistoryRead) installed = false;
     if (path === `/session/${sessionID}/message`) return Response.json(history ?? [
       { info: { id: turnId, sessionID, role: "user" }, parts: [{ type: "text", messageID: turnId, sessionID, text, synthetic }] },
       finished ? { info: { id: messageID, role: "assistant", sessionID, parentID: turnId, finish: "stop",
@@ -111,6 +115,7 @@ test("managed edits persist; only the host can preview and retry exporting a fin
   const preview = { width: 320, height: 180, duration: 1, fps: 1, frames: ["/9j/2Q=="] };
   let fail = true;
   const adapter: NonNullable<EmbeddedServerOptions["hyperFramesRenderer"]> = {
+    async available() { return installed; },
     async previewVerified(data) { previews.push(data.revision); return preview; },
     async preflight(signal) { preflights.push(signal); return true; },
     async renderVerified(data, signal) {
@@ -164,6 +169,13 @@ test("managed edits persist; only the host can preview and retry exporting a fin
     parentID = "msg_other";
     await expect(execute()).rejects.toThrow("enabled local turn");
     parentID = "";
+    installed = false;
+    await expect(execute()).rejects.toThrow("enabled local turn");
+    installed = true;
+    uninstallDuringHistoryRead = true;
+    await expect(execute()).rejects.toThrow("enabled local turn");
+    uninstallDuringHistoryRead = false;
+    installed = true;
     expect(preflights).toHaveLength(0);
     const first = JSON.parse(await execute());
     expect(first).toEqual({ kind: "hyperframes-project", turnId, projectId: expect.any(String), revision: 1 });
@@ -209,6 +221,18 @@ test("managed edits persist; only the host can preview and retry exporting a fin
     expect((await sync(host, { turnId })).status).toBe(400);
     expect(await (await sync()).json()).toEqual({ changed: false, current: second });
     revert = { messageID: turnId };
+    installed = false;
+    for (const action of ["source", "preview", "export"]) {
+      expect((await studio(action, second)).status).toBe(403);
+    }
+    expect(previews).toEqual([2]);
+    expect((await sync()).status).toBe(403);
+    installed = true;
+    uninstallDuringHistoryRead = true;
+    expect((await sync()).status).toBe(403);
+    uninstallDuringHistoryRead = false;
+    installed = true;
+    expect(await (await studio("source", second)).json()).toEqual({ html });
     history = [...savedTurn(sessionID, first, "tampered"), ...savedTurn(sessionID, second, html)];
     expect((await sync()).ok).toBe(false);
     expect(await (await studio("source")).json()).toEqual({ html });

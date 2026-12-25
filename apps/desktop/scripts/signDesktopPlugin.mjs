@@ -4,12 +4,13 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
+import { assertHyperframesDeclaration, hyperframesId } from "./buildHyperframesPlugin.mjs";
 import { hyperFramesRuntimeId, verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWorkshopPluginId } from "../electron/videoWorkshopPlugin.mjs";
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId]);
+const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperframesId]);
 
 async function main() {
   const { values: args } = parseArgs({ options: Object.fromEntries(
@@ -21,6 +22,7 @@ async function main() {
   }
   if (args.id === "toon-factory" && args.target === "universal") throw new Error("Toon Factory requires a platform-specific target");
   if (args.id === hyperFramesRuntimeId && args.target === "universal") throw new Error("HyperFrames requires a platform-specific target");
+  if (args.id === hyperframesId && args.target !== "universal") throw new Error("hyperframes requires a universal target");
   const keyFile = process.env.JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE;
   if (!keyFile || !path.isAbsolute(keyFile)) throw new Error("Set JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE to an absolute private-key path outside the checkout");
   const resolvedKey = await realpath(keyFile);
@@ -73,6 +75,7 @@ export function createSignedDesktopPluginRelease({ archive, expected, key, trust
   const manifest = { schemaVersion: 1, ...expected, bytes: archive.length,
     sha256: digest(archive), unpackedBytes: total, files };
   if (expected.id === videoWorkshopPluginId) assertVideoWorkshopDeclaration(manifest, unpacked[videoWorkshopDeclarationFile]);
+  if (expected.id === hyperframesId) assertHyperframesDeclaration(manifest, unpacked["capability.json"]);
   const manifestBytes = Buffer.from(JSON.stringify(manifest) + "\n");
   const signature = sign(null, manifestBytes, key);
   verifyDesktopPluginPackage({ manifestBytes, signature, archive, trustedPublicKey, expected });

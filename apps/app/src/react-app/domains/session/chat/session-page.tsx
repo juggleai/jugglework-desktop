@@ -420,7 +420,9 @@ export function SessionPage(props: SessionPageProps) {
     : undefined;
   const surfaceVisible = useSessionSurfaceVisible();
   const hyperFramesBridge = getHyperFramesSessionBridge();
-  const chatEnabled = typeof window !== "undefined" && (window.__JUGGLEWORK_ELECTRON__ as { hyperframesChatEnabled?: boolean } | undefined)?.hyperframesChatEnabled === true;
+  const pluginAvailability = useDesktopPluginAvailability();
+  const installed = pluginAvailability.allows("hyperframes");
+  const chatEnabled = installed && typeof window !== "undefined" && window.__JUGGLEWORK_ELECTRON__?.hyperframesChatEnabled === true;
   const hyperFramesScope = surfaceVisible ? resolveHyperFramesSessionScope({
     workspace: props.workspaces.find(workspace => workspace.id === props.selectedWorkspaceId),
     runtimeWorkspaceId: props.runtimeWorkspaceId,
@@ -430,7 +432,7 @@ export function SessionPage(props: SessionPageProps) {
     isRemoteWorkspace: props.surface?.isRemoteWorkspace,
   }) : null;
   const { readiness: hyperFramesReady } = useHyperFramesCanaryReady(hyperFramesBridge, hyperFramesScope);
-  const generationWorkspace = hyperFramesScope?.workspaceId;
+  const generationWorkspace = installed ? hyperFramesScope?.workspaceId : undefined;
   const generationSession = hyperFramesScope?.sessionId === actionSessionId ? hyperFramesScope?.sessionId : undefined;
   const generationScopeKey = generationWorkspace && generationSession ? JSON.stringify([generationWorkspace, generationSession]) : null;
   const generationEpoch = useRef<HyperFramesEpoch | null>(null);
@@ -450,7 +452,7 @@ export function SessionPage(props: SessionPageProps) {
   const hyperFramesScopeKey = generatedScopeKey ?? canaryScopeKey;
   const hyperFramesLabel = generatedScopeKey && generatedPreview && !("video" in generatedPreview) ? t("hyperframes.title") : t("session.hyperframes_preview");
   const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
-  const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion");
+  const motionEnabled = pluginAvailability.allows("jugglemotion");
   const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
     ? sessionMotionProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)

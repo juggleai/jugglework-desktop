@@ -44,9 +44,16 @@ const noop = () => {};
 const emptyList = async () => [];
 let renderer: TestRenderer.ReactTestRenderer;
 let props: Props;
-afterEach(async () => { await act(async () => renderer?.unmount()); });
+afterEach(async () => { await act(async () => renderer?.unmount()); Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__"); });
+
+const installedHF = { id: "hyperframes", name: "HyperFrames", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true };
 
 async function render(overrides: Partial<Props> = {}) {
+  if (!window.__JUGGLEWORK_ELECTRON__ && (overrides.onSendHyperFrames || overrides.hyperFramesModeAvailable)) {
+    Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: {
+      desktopPluginCatalog: async () => ({ configured: true, entries: [installedHF] }),
+    } });
+  }
   props = {
     sessionId: "synthetic-session", focusEligible: false, draft: "", mentions: {},
     createVoiceRealtimeSession: null, getVoiceRealtimeStatus: null,
@@ -155,20 +162,35 @@ async function insertHyperFrames() {
   expect(renderer.root.findAllByProps({ 'data-testid':'composer-hyperframes-selection' })).toHaveLength(0);
 }
 
-test("HyperFrames is first in dev plugins without a session renderer or canary", async () => {
+test("HyperFrames only appears after verified installation and disappears on uninstall", async () => {
   const locale = getLocaleSnapshot();
   const bridge = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
-  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: { hyperframesMenuVisible: true } });
+  let verifiedInstalled = false;
+  let refresh!: () => Promise<void>;
+  function Probe() { refresh = useDesktopPluginCatalog(window.__JUGGLEWORK_ELECTRON__).refresh!; return null; }
+  let probe: TestRenderer.ReactTestRenderer | undefined;
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: { hyperframesMenuVisible: true,
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...installedHF, verifiedInstalled }] }),
+  } });
   try {
     setLocale("zh");
     await render({ onSendMotionChat: mock(noop) });
+    expect(hfMenu()).toBeUndefined();
+    await act(async () => { probe = TestRenderer.create(<Probe />); });
+    verifiedInstalled = true;
+    await act(async () => refresh());
     const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!;
     const first = plugins.findAllByProps({ role: "menuitemcheckbox" })[0]!;
     expect(first.findAllByType("span").some(span => span.children.includes("宣传视频助手"))).toBe(true);
     expect(first.findByType("img").props.src).toContain("hyperframes.png");
     await insertHyperFrames();
     expect(sendButton().props.disabled).toBe(true);
+    verifiedInstalled = false;
+    await act(async () => refresh());
+    await act(async () => renderer.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
+    expect(hfMenu()).toBeUndefined();
   } finally {
+    await act(async () => probe?.unmount());
     await act(async () => { setLocale(locale); });
     if (bridge) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", bridge);
     else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");

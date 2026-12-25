@@ -283,6 +283,7 @@ type DesktopPackageRow = {
 type MarketplaceRow = MarketplacePackageRow | HostRegistryMarketplaceRow | BuiltInMarketplaceRow | OrgMcpMarketplaceRow | PersonalMarketplaceRow | DesktopPackageRow;
 
 const desktopPackageLabels = {
+  hyperframes: ["hyperframes.title", "hyperframes.description"],
   "web-clone": ["web_clone.title", "web_clone.description"],
   "code-review": ["desktop_plugins.code_review", "desktop_plugins.code_review_description"],
   "toon-factory": ["desktop_plugins.toon_factory", "desktop_plugins.toon_factory_description"],
@@ -1426,6 +1427,7 @@ export function CloudMarketplacesView({
            connectedLabel={t("marketplace.lifecycle_current")} disconnectedLabel={t("mcp.friendly_status_not_installed")}
            connecting={desktopPackages.operation?.id === detailRow.entry.id} showEnablementCard={false}
            configSlot={<div className="space-y-2 text-sm text-dls-secondary">
+             {detailRow.entry.id === "hyperframes" && <p>{t("hyperframes.usage")}</p>}
              <p>{t(developmentPlugins ? "desktop_plugins.dev_description" : "desktop_plugins.description")}</p>
               {desktopPackages.configured ? <p>{t("desktop_plugins.available_version", { version: detailRow.entry.version })}</p> : null}
               {detailRow.status !== "available" && detailRow.entry.installedVersion ? <p>{t(developmentPlugins ? "desktop_plugins.dev_installed_version" : "desktop_plugins.installed_version", { version: detailRow.entry.installedVersion })}</p> : null}

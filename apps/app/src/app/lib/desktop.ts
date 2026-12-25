@@ -89,6 +89,8 @@ declare global {
   interface Window {
     __JUGGLEWORK_ELECTRON__?: {
       desktopPluginDevelopment?: true;
+      hyperframesPluginStatus?: () => Promise<{ verifiedInstalled: boolean; installedVersion: string | null }>;
+      hyperframesChatEnabled?: boolean;
       desktopPluginCatalog?: () => Promise<DesktopPluginCatalog>;
       videoWorkshopStatus?: () => Promise<{ verifiedInstalled: boolean; installedVersion: string | null }>;
       ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
