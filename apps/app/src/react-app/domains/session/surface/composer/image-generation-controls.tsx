@@ -18,11 +18,13 @@ import {
   IMAGE_ASPECT_RATIO_OPTIONS,
   IMAGE_STYLE_OPTIONS,
   imageModelKey,
+  supportsReferenceCount,
   type ComposerImageModelOption,
 } from "./image-generation";
 
 type ImageGenerationControlsProps = {
   models: ComposerImageModelOption[];
+  referenceCount?: number;
   value: ComposerImageGenerationOptions;
   disabled?: boolean;
   onChange: (value: ComposerImageGenerationOptions) => void;
@@ -41,6 +43,7 @@ const triggerClassName = "h-8 max-w-[15rem] gap-1.5 border-0 bg-transparent px-2
 
 export function ImageGenerationControls({
   models,
+  referenceCount = 0,
   value,
   disabled = false,
   onChange,
@@ -99,7 +102,7 @@ export function ImageGenerationControls({
         <SelectContent side="top" sideOffset={8} align="start" className="min-w-64">
           <SelectGroup>
             {models.map((model) => (
-              <SelectItem key={imageModelKey(model)} value={imageModelKey(model)}>
+              <SelectItem key={imageModelKey(model)} value={imageModelKey(model)} disabled={referenceCount > 0 && !supportsReferenceCount(model, referenceCount)}>
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{model.modelName}</span>
                   <span className="truncate text-[11px] font-normal text-gray-9">{model.providerName}</span>

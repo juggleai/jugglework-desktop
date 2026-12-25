@@ -2935,6 +2935,14 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       requestJson<{ item: JuggleWorkSessionModelPreference }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/model-preference`, { token, hostToken, method: "PUT", body: input, signal: requestOptions?.signal }),
     listSessionModelEvents: (workspaceId: string, since = 0, requestOptions?: { signal?: AbortSignal }) =>
       requestJson<{ items: Array<JuggleWorkSessionModelPreference & { seq: number; type: "session.model.updated" }>; cursor: number }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/session-model-events?since=${encodeURIComponent(String(since))}`, { token, hostToken, signal: requestOptions?.signal }),
+    sessionImageJobs: (workspaceId: string, sessionId: string) =>
+      requestJson<{ items: import("@jugglework/types/media-generation").SessionImageTurn[] }>(baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/image-jobs`,
+        { token, hostToken, timeoutMs: timeouts.config }),
+    submitImageJob: (workspaceId: string, sessionId: string, input: import("@jugglework/types/media-generation").SessionImageRequest) =>
+      requestJson<{ jobId: string }>(baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/image-jobs`,
+        { token, hostToken, method: "POST", body: input, timeoutMs: 0 }),
     startSessionRun: (
       workspaceId: string,
       sessionId: string,

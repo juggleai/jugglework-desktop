@@ -231,6 +231,8 @@ export type ComposerProps = {
   attachments: ComposerAttachment[];
   onAttachFiles: (files: File[]) => void;
   onRemoveAttachment: (id: string) => void;
+  onMoveReference?: (index: number, offset: number) => void;
+  imageIssue?: string | null;
   /** 在所属会话右侧打开文件附件，不触发发送。 */
   onOpenAttachment?: (attachment: ComposerAttachment) => void | Promise<void>;
   attachmentsEnabled: boolean;
@@ -853,7 +855,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   }));
 
   const plusMenuAddEntries = useMemo<PlusMenuEntry[]>(() => [
-    ...(!props.restrictedHost ? [{ kind: "file" as const, id: "file" as const, label: t("composer.plus_menu_file"), description: t("composer.plus_menu_file_description") }] : []),
+    ...(!props.restrictedHost ? [{ kind: "file" as const, id: "file" as const, label: t(props.imageGeneration?.sessionImageJobs ? "image.add" : "composer.plus_menu_file"), description: t("composer.plus_menu_file_description") }] : []),
     ...(!props.restrictedHost ? [{ kind: "sketch" as const, id: "sketch" as const, label: t("composer.plus_menu_draw"), description: t("composer.plus_menu_draw_description") }] : []),
     ...(props.imageGenerationModels.length > 0
       ? [{ kind: "image-generation" as const, id: "image-generation" as const, label: t("composer.image_generation"), description: t("composer.plus_menu_image_description") }]
@@ -873,7 +875,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     ...(props.onOpenGoal && !props.restrictedHost
       ? [{ kind: "goal" as const, id: "goal" as const, label: t("composer.plus_menu_goal"), description: t("composer.plus_menu_goal_description") }]
       : []),
-  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
+  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGeneration?.sessionImageJobs, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
   const plusMenuPluginEntries: PlusMenuEntry[] = [
     ...(showHyperFrames ? [{ kind: "hyperframes" as const, id: "hyperframes" as const,
       label: "HyperFrames", description: t(hyperFramesSelected ? "composer.hyperframes_clear" : props.onSendHyperFrames ? "composer.hyperframes_generate" : "composer.hyperframes_generation_unavailable") }] : []),
@@ -1720,6 +1722,12 @@ export function ReactSessionComposer(props: ComposerProps) {
       return false;
     }
 
+    // The chat compressor may convert reference formats or silently shrink artwork.
+    // Keep the originals and let image mode show any validation error on the draft.
+    if (props.imageGeneration?.sessionImageJobs) {
+      props.onAttachFiles(inputFiles);
+      return true;
+    }
     const accepted: File[] = [];
     const oversize: string[] = [];
 
@@ -2093,12 +2101,28 @@ export function ReactSessionComposer(props: ComposerProps) {
             ) : null}
             {props.imageGeneration ? (
               <ImageGenerationControls
+                referenceCount={props.attachments.length}
                 models={props.imageGenerationModels}
                 value={props.imageGeneration}
                 disabled={props.imageGenerationLoading}
                 onChange={props.onImageGenerationChange}
                 onClose={props.onDisableImageGeneration}
               />
+            ) : null}
+            {props.imageGeneration && props.imageIssue && !props.imageGenerationLoading ? (
+              <div role="status" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-amber-11">
+                {t(props.imageIssue)}
+                {props.imageIssue === "image.confirm" ? (
+                  <button type="button" className="font-medium underline" onClick={() => {
+                    if (props.imageGeneration) props.onImageGenerationChange({ ...props.imageGeneration, pendingReferences: [] });
+                  }}>{t("image.confirmAll")}</button>
+                ) : null}
+              </div>
+            ) : null}
+            {props.imageGeneration?.sessionImageJobs && props.attachments.length > 0 && !props.imageIssue ? (
+              <div className="mb-2 text-xs text-gray-10">
+                {t("image.order", { count: props.attachments.length, model: props.imageGeneration.modelName })}
+              </div>
             ) : null}
             {props.videoGeneration ? (
               <VideoGenerationControls
@@ -2113,12 +2137,28 @@ export function ReactSessionComposer(props: ComposerProps) {
             {/* 附件行：文件独占区域，位于输入框上方，可横向滚动。 */}
             {props.attachments.length > 0 ? (
               <div className={cn("mb-2 flex gap-2 overflow-x-auto pb-1", props.compact && "order-4 col-span-3 w-full")}>
-                {props.attachments.map((attachment) => (
+                {props.attachments.map((attachment, index) => (
                   <div
                     key={attachment.id}
                     className="group relative flex shrink-0 items-center"
                     title={attachment.name}
                   >
+                    {props.imageGeneration && isImageAttachment(attachment) ? (
+                      <div className="mr-1 flex flex-col items-center gap-0.5 text-xs text-gray-11">
+                        <span>{t("image.reference")} {index + 1}</span>
+                        {props.imageGeneration.pendingReferences?.includes(attachment.id) ? (
+                          <button type="button" className="underline" onClick={() => {
+                            const mode = props.imageGeneration;
+                            if (mode) props.onImageGenerationChange({ ...mode, pendingReferences: mode.pendingReferences?.filter(id => id !== attachment.id) });
+                          }}>{t("image.use")}</button>
+                        ) : null}
+                        {props.attachments.length > 1 ? <div className="flex">
+                          {[-1, 1].map(delta => <button key={delta} type="button" className="px-1 disabled:opacity-30"
+                            disabled={!props.attachments[index + delta]} aria-label={t(delta < 0 ? "image.left" : "image.right")}
+                            onClick={() => props.onMoveReference?.(index, delta)}>{delta < 0 ? "←" : "→"}</button>)}
+                        </div> : null}
+                      </div>
+                    ) : null}
                     {isImageAttachment(attachment) && attachment.previewUrl ? (
                       // TIPS: 图片附件复用会话页的 ImageAttachmentBadge：点击缩略图
                       // 打开灯箱预览（与消息区行为一致），移除按钮由组件内置。
@@ -2189,7 +2229,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                 : props.videoGeneration
                 ? t("composer.video_generation_placeholder")
                 : props.imageGeneration
-                  ? t("composer.image_generation_placeholder")
+                  ? t(props.attachments.length ? "image.editPrompt" : "composer.image_generation_placeholder")
                   : t("composer.placeholder")}
               onChange={handleEditorDraftChange}
               onUserEdit={props.onUserEdit}

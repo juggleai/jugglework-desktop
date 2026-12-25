@@ -1,3 +1,4 @@
+import { imageTurnContext } from "../media-generation/session-images.js";
 import { resolve } from "node:path";
 import type { createOpencodeClient } from "@opencode-ai/sdk/v2/client";
 import {
@@ -71,6 +72,7 @@ type OpencodeClientResult<T, E> =
 type UnwrapOpencodeResult = <T, E>(result: OpencodeClientResult<T, E>, path: string) => NonNullable<T>;
 
 interface RegisterSessionRoutesOptions {
+  sessionImages?: import("../media-generation/session-images.js").SessionImages;
   routes: Route[];
   config: ServerConfig;
   env: EnvService;
@@ -1254,6 +1256,7 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       if (latest.at(-1)?.info.id !== edit.lastMessageId) throw historyChanged();
       for (const messageID of suffix) {
         unwrapOpencodeResult(await engine.session.deleteMessage({ sessionID: sessionId, messageID }), path);
+        options.sessionImages?.forget(workspace.id, sessionId, messageID);
       }
     };
   }
@@ -1298,9 +1301,14 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       await validateExplicitModel(workspace, input.prompt.model as { providerID: string; modelID: string });
     }
     let run;
+    let imageBoundary = input.editHistory?.messageId;
     try {
       let title = "";
-      try { title = (await readWorkspaceSession(workspace, input.sessionId)).title ?? ""; } catch {
+      try {
+        const session = await readWorkspaceSession(workspace, input.sessionId);
+        title = session.title ?? "";
+        if (isRecord(session.revert) && typeof session.revert.messageID === "string") imageBoundary = session.revert.messageID;
+      } catch {
         // Title is presentation metadata. Admission authority must not depend on
         // a second engine read when status already proved the session runnable.
       }
@@ -1497,6 +1505,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       try {
         const beforeDispatch = await prepareSubmission();
         const edit = input.editHistory ? await prepareHistoryEdit(workspace, input.sessionId, input.editHistory, input.prompt) : null;
+        // Reconcile against engine-visible messages so undo/history edits cannot resurrect old images.
+        if (!input.prompt.noReply && options.sessionImages && Array.isArray(input.prompt.parts)) {
+          const turns = options.sessionImages.list(workspace.id, input.sessionId);
+          if (turns.length) {
+            const visible = await readWorkspaceSessionMessages(workspace, input.sessionId, { limit: 80 });
+            const ids = visible.items.map(item => item.info.id);
+            const context = imageTurnContext(turns, imageBoundary ? ids.filter(id => id < imageBoundary!) : ids);
+            if (context) input.prompt.parts.unshift({ type: "text", synthetic: true, text: context });
+          }
+        }
         await dispatchSessionPromptAsync(
           config,
           workspace,
@@ -1686,6 +1704,33 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
   }
 
+  const images = options.sessionImages;
+  if (images) {
+    const imagePath = "/workspace/:id/sessions/:sessionId/image-jobs";
+    addRoute(routes, "GET", imagePath, "client", async ctx => {
+      const sessionId = parseRunIdentifier(ctx.params.sessionId, "sessionId");
+      const workspace = await resolveWorkspace(config, ctx.params.id);
+      await readWorkspaceSession(workspace, sessionId);
+      return jsonResponse({ items: await images.recover(workspace, sessionId) });
+    });
+    addRoute(routes, "POST", imagePath, "client", async ctx => {
+      ensureWritable(config);
+      requireClientScope(ctx, "collaborator");
+      const sessionId = parseRunIdentifier(ctx.params.sessionId, "sessionId");
+      const workspace = await resolveWorkspace(config, ctx.params.id);
+      await readWorkspaceSession(workspace, sessionId);
+      const jobId = await images.submit(workspace, sessionId, await readJsonBody(ctx.request), async request => {
+        const response = await startSessionRun(ctx, {
+          sessionId, origin: "local-renderer", startCommandCorrelationId: request.clientRequestId, whenBusy: "reject",
+          prompt: { messageID: request.messageId, noReply: true,
+            parts: [{ type: "text", text: request.prompt, metadata: { composerTextSource: "user", imageRequestId: request.clientRequestId } }] },
+        });
+        if (!response.ok) throw new ApiError(response.status, "image_admission_failed", "Session rejected this image request.");
+      });
+      return jsonResponse({ jobId }, 202);
+    });
+  }
+
   addRoute(routes, "POST", "/workspace/:id/sessions/:sessionId/runs/start", "client", async (ctx) => {
     requireClientScope(ctx, "collaborator");
     const sessionId = parseRunIdentifier(ctx.params.sessionId, "sessionId");
@@ -1872,6 +1917,7 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       finalizeClearedRun(workspace.id, sessionId, active.runId);
     }
     try {
+      if (deleted === true) options.sessionImages?.forget(workspace.id, sessionId);
       onSessionDeleted?.(workspace.id, sessionId);
     } catch {
       // Session-owned state cleanup must never fail the engine deletion.

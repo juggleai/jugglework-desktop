@@ -1,3 +1,6 @@
+import type { SessionImageTurn } from "@jugglework/types/media-generation";
+import { ImageTurnsContext, type ImageAction } from "@/components/chat/session-image-turn";
+import { ImageReceiptUnknown, imageRequestIds, rememberImageReceipt, imageJobsKey, restoreImageReferences, validImagePrompt } from "../sync/image-submission";
 import { captureCloudDocTurn } from "@/app/lib/cloud-doc-turn";
 /** @jsxImportSource react */
 import { isSessionSubmissionPreparing } from "../sync/submission-guard";
@@ -60,6 +63,8 @@ import { ReactSessionComposer } from "./composer/composer";
 import { requestComposerFocus } from "./composer/focus-request";
 import {
   buildImageGenerationInstruction,
+  imageReferenceIssue,
+  supportsReferenceCount,
   imageModelKey,
   parseComposerImageModels,
   type ComposerImageModelOption,
@@ -644,20 +649,17 @@ export function SessionSurface(props: SessionSurfaceProps) {
   const [toolMcpStatus, setToolMcpStatus] = useState<string | null>(null);
   const [toolMcpStatuses, setToolMcpStatuses] = useState<McpStatusMap>({});
   const [toolImportedPlugins, setToolImportedPlugins] = useState<CloudImportedPlugin[]>([]);
-  const [imageGenerationBySession, setImageGenerationBySession] = useState<Record<string, ComposerImageGenerationOptions | null>>({});
+  const setImageMode = useComposerStateStore(state => state.setImageMode);
   const [videoGenerationBySession, setVideoGenerationBySession] = useState<Record<string, ComposerVideoGenerationOptions | null>>({});
   const [steering, setSteering] = useState(false);
   const [stopPending, setStopPending] = useState(false);
   const [steeringQueuedDraftId, setSteeringQueuedDraftId] = useState<string | null>(null);
   const [submissionPendingIdentity, setSubmissionPendingIdentity] = useState<string | null>(null);
-  const imageGeneration = imageGenerationBySession[props.sessionId] ?? null;
+  const imageGeneration = useComposerStateStore(state => state.sessions[props.sessionId]?.imageGeneration ?? null);
   const videoGeneration = videoGenerationBySession[props.sessionId] ?? null;
   const setImageGeneration = useCallback((value: ComposerImageGenerationOptions | null) => {
-    setImageGenerationBySession((current) => ({
-      ...current,
-      [props.sessionId]: value,
-    }));
-  }, [props.sessionId]);
+    setImageMode(props.sessionId, value);
+  }, [props.sessionId, setImageMode]);
   const setVideoGeneration = useCallback((value: ComposerVideoGenerationOptions | null) => {
     setVideoGenerationBySession((current) => ({
       ...current,
@@ -723,6 +725,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     selectionKey: (selection) => imageModelKey(selection.model),
   });
   const imageGenerationModels: ComposerImageModelOption[] = effectiveImageGeneration.models;
+  const imageIssue = imageGeneration ? imageReferenceIssue(effectiveImageGeneration.selectedModel, attachments, imageGeneration.pendingReferences) : null;
   const refreshImageGenerationModels = useCallback(
     () => imageGenerationModelsQuery.refetch(),
     [imageGenerationModelsQuery.refetch],
@@ -730,25 +733,32 @@ export function SessionSurface(props: SessionSurfaceProps) {
   const selectImageGeneration = useCallback((value: ComposerImageGenerationOptions) => {
     const selected = imageGenerationModels.find((model) => imageModelKey(model) === imageModelKey(value.model));
     if (!selected) return;
-    setImageGeneration({ ...value, managedScope: isManagedMediaModel(selected) ? currentMediaScope : undefined });
+    setImageGeneration({ ...value, sessionImageJobs: selected.sessionImageJobs, managedScope: isManagedMediaModel(selected) ? currentMediaScope : undefined });
   }, [currentMediaScope, imageGenerationModels, setImageGeneration]);
+  const imageDefaultsKey = useMemo(() => [
+    "session-image-defaults", props.client.baseUrl, props.workspaceId, props.workspaceRoot, currentMediaScope,
+  ] as const, [props.client.baseUrl, props.workspaceId, props.workspaceRoot, currentMediaScope]);
   const enableImageGeneration = useCallback(() => {
+    const defaults = queryClient.getQueryData<Pick<ComposerImageGenerationOptions, "model" | "aspectRatio">>(imageDefaultsKey);
+    const preferred = defaults && imageGenerationModels.find(model =>
+      imageModelKey(model) === imageModelKey(defaults.model) && supportsReferenceCount(model, attachments.length));
     const selected = imageGeneration
       ? imageGenerationModels.find((model) => imageModelKey(model) === imageModelKey({
           providerID: imageGeneration.model.providerID,
           modelID: imageGeneration.model.modelID,
         }))
-      : imageGenerationModels[0];
+      : preferred ?? imageGenerationModels.find(model => supportsReferenceCount(model, attachments.length)) ?? imageGenerationModels[0];
     if (!selected) return;
     setVideoGeneration(null);
     selectImageGeneration({
       model: { providerID: selected.providerID, modelID: selected.modelID },
       modelName: selected.modelName,
       providerName: selected.providerName,
-      aspectRatio: imageGeneration?.aspectRatio ?? "auto",
+      pendingReferences: attachments.map(item => item.id),
+      aspectRatio: imageGeneration?.aspectRatio ?? (preferred && defaults ? defaults.aspectRatio : "auto"),
       style: imageGeneration?.style ?? "auto",
     });
-  }, [imageGeneration, imageGenerationModels, selectImageGeneration, setVideoGeneration]);
+  }, [attachments, imageGeneration, imageGenerationModels, selectImageGeneration, setVideoGeneration, queryClient, imageDefaultsKey]);
   useEffect(() => {
     if (!imageGeneration || imageGenerationUnavailable || imageGeneration.managedScope) return;
     const selectedKey = imageModelKey({
@@ -769,7 +779,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       }
       return;
     }
-    setImageGeneration(null);
+    // Keep an unavailable selection visible. Never silently convert this draft to ordinary chat.
   }, [imageGeneration, imageGenerationModels, imageGenerationUnavailable, setImageGeneration]);
   const videoGenerationModelsQuery = useQuery({ ...videoModelsQueryOptions(props.client, mediaQueryScope), enabled: !fileHost, refetchOnWindowFocus: true });
   const videoGenerationUnavailable = videoGenerationModelsQuery.isPending
@@ -1122,11 +1132,33 @@ export function SessionSurface(props: SessionSurfaceProps) {
     () => deriveContextEstimationMessages({ transcriptState, snapshot, historyPages: olderHistoryPages, snapshotCurrent: !snapshot || isSessionSnapshotCurrent(props.workspaceId, snapshot) }),
     [olderHistoryPages, snapshot, transcriptState, props.workspaceId],
   );
-  const renderedMessages = useMemo(() => {
-    if (evalMarkdownMessages.length === 0) return baseRenderedMessages;
+  const imageJobs = useQuery({
+    queryKey: imageJobsKey(props.client.baseUrl, props.workspaceId, props.sessionId),
+    queryFn: () => props.client.sessionImageJobs(props.workspaceId, props.sessionId),
+    enabled: !fileHost && !!props.sessionId && baseRenderedMessages.length > 0,
+    retry: false,
+    refetchInterval: query => query.state.data?.items.some(item => item.status === "running") ? 1500 : false,
+  });
+  const lastMessageId = baseRenderedMessages.at(-1)?.id;
+  useEffect(() => {
+    if (!fileHost && lastMessageId && !chatStreaming) {
+      void queryClient.invalidateQueries({ queryKey: imageJobsKey(props.client.baseUrl, props.workspaceId, props.sessionId) });
+    }
+  }, [chatStreaming, lastMessageId, fileHost, props.client.baseUrl, props.workspaceId, props.sessionId, queryClient]);
+  const imageTurns = useMemo(() => {
+    const visible = new Set(baseRenderedMessages.map(message => message.id));
+    return (imageJobs.data?.items ?? []).filter(item => visible.has(item.request.messageId));
+  }, [baseRenderedMessages, imageJobs.data]);
 
-    return [...baseRenderedMessages, ...evalMarkdownMessages];
-  }, [baseRenderedMessages, evalMarkdownMessages]);
+  const renderedMessages = useMemo(() => {
+    const paths = new Map(imageTurns.filter(turn => turn.origin === "composer" && turn.artifact)
+      .map(turn => [turn.request.messageId, turn.artifact!.path]));
+    const messages = paths.size ? baseRenderedMessages.map(message => {
+      const path = paths.get(message.id);
+      return path ? { ...message, metadata: { ...(message.metadata ?? {}), sessionImagePath: path } } : message;
+    }) : baseRenderedMessages;
+    return evalMarkdownMessages.length ? [...messages, ...evalMarkdownMessages] : messages;
+  }, [baseRenderedMessages, evalMarkdownMessages, imageTurns]);
   const seedMarkdownPrimitiveControlAction = useMemo<JuggleWorkControlAction | null>(() => {
     if (!import.meta.env.DEV) return null;
 
@@ -1358,7 +1390,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const includeVideoGeneration = Boolean(activeVideoGeneration && resolved.trim() && !slashCommand);
     const resolvedForSubmission = includeVideoGeneration && activeVideoGeneration
       ? buildVideoGenerationInstruction(resolved.trim(), activeVideoGeneration)
-      : includeImageGeneration && activeImageGeneration
+      : includeImageGeneration && activeImageGeneration && !activeImageGeneration.sessionImageJobs
         ? buildImageGenerationInstruction(resolved.trim(), activeImageGeneration)
         : resolved;
     return {
@@ -1368,7 +1400,9 @@ export function SessionSurface(props: SessionSurfaceProps) {
       attachments: nextAttachments,
       text,
       resolvedText: resolvedForSubmission,
-      ...(includeImageGeneration && activeImageGeneration ? { imageGeneration: activeImageGeneration } : {}),
+      ...(includeImageGeneration && activeImageGeneration ? { imageGeneration: {
+        ...activeImageGeneration, ...imageRequestIds(activeImageGeneration, resolvedForSubmission.trim(), nextAttachments, createMotionChatTurnId),
+      } } : {}),
       ...(includeVideoGeneration && activeVideoGeneration ? { videoGeneration: activeVideoGeneration } : {}),
       command: slashCommand ?? undefined,
     };
@@ -1435,6 +1469,14 @@ export function SessionSurface(props: SessionSurfaceProps) {
       // Only report a run after the pre-send gate released the exact queued
       // submission and the route accepted or sent it.
       appendComposerHistory(sessionId, nextDraft.parts.some((part) => part.type === "office-selection") ? nextDraft.resolvedText ?? nextDraft.text : nextDraft.text);
+      if (nextDraft.imageGeneration?.sessionImageJobs) {
+        const { model, aspectRatio } = nextDraft.imageGeneration;
+        queryClient.setQueryData(imageDefaultsKey, { model, aspectRatio });
+        void activeRunsQuery.refetch();
+        void queryClient.invalidateQueries({ queryKey: reactSnapshotKey(workspaceId, sessionId), exact: true });
+        void queryClient.invalidateQueries({ queryKey: imageJobsKey(props.client.baseUrl, workspaceId, sessionId) });
+        return result;
+      }
       const activityStore = useSessionActivityStore.getState();
       const activityAfterSend = activityStore.recordsByWorkspaceId[workspaceId]?.[sessionId];
       const synthesizeBusy = shouldSynthesizeBusyAfterAcceptance({
@@ -1503,7 +1545,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     } finally {
       inFlightSendIdentitiesRef.current.delete(surfaceIdentity);
     }
-  }, [fileHost, activeRunsQuery.refetch, appendComposerHistory, promptSuggestions.dismiss, props.onSendDraft, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, props.workspaceRoot, props.client, queryClient, renderedMessages.length]);
+  }, [fileHost, imageDefaultsKey, activeRunsQuery.refetch, appendComposerHistory, promptSuggestions.dismiss, props.onSendDraft, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, props.workspaceRoot, props.client, queryClient, renderedMessages.length]);
 
   const clearComposer = useCallback((release = false) => {
     const ids = getComposerOfficeGroups(useComposerStateStore.getState(), props.sessionId).flatMap((group) => group.references.map((ref) => ref.referenceId));
@@ -1531,6 +1573,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const text = stripOfficePluginTokens(originalDraft).trim();
     if (!videoChat && !text && attachments.length === 0) return;
     const nextDraft = buildDraft(text, attachments);
+    if (imageGeneration && (imageIssue || !validImagePrompt(nextDraft) || !nextDraft.imageGeneration || submission.delivery === "steer")) {
+      toast.warning(t(imageIssue ?? "image.prompt"));
+      return;
+    }
     const sentAttachments = attachments;
     try {
       let startDelivery: (() => void) | undefined;
@@ -1611,11 +1657,14 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const currentAttachments = getComposerAttachments(currentState, props.sessionId);
       const currentInstructions = getComposerOfficeGroups(currentState, props.sessionId).map((group) => group.instruction);
       const sentInstructions = nextDraft.parts.filter((part) => part.type === "office-selection").map((part) => part.instruction);
-      if (currentDraft === originalDraft && sameAttachments(currentAttachments, sentAttachments) && JSON.stringify(currentInstructions) === JSON.stringify(sentInstructions)) {
+      if ((currentState.sessions[props.sessionId]?.imageGeneration ?? null) === imageGeneration && currentDraft === originalDraft && sameAttachments(currentAttachments, sentAttachments) && JSON.stringify(currentInstructions) === JSON.stringify(sentInstructions)) {
         clearComposer(true);
         sentAttachments.forEach(revokeAttachmentPreview);
       } else {
         // If typing continued during admission, consume only the first-turn chip.
+        if (imageGeneration && currentState.sessions[props.sessionId]?.imageGeneration === imageGeneration) {
+          currentState.setImageMode(props.sessionId, null);
+        }
         if (videoChat === "hyperframes" && originalDraft.includes(hyperFramesToken) && currentDraft.includes(hyperFramesToken)) {
           currentState.setDraft(props.sessionId, currentDraft.replaceAll(hyperFramesToken, ""));
         }
@@ -1625,6 +1674,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
           .forEach(revokeAttachmentPreview);
       }
     } catch (nextError) {
+      if (imageGeneration && nextError instanceof ImageReceiptUnknown) rememberImageReceipt(imageGeneration, nextDraft);
       if (activeSurfaceIdentityRef.current === surfaceIdentity) {
         setError(parseSessionError(nextError));
       }
@@ -1642,7 +1692,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         phase: "finished",
       });
     }
-  }, [fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
+  }, [imageIssue, fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
 
   // Goals are a local-workspace feature in the first release.
   const goalsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
@@ -1789,6 +1839,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const text = draft.trim();
     if (!text && attachments.length === 0) return;
     const nextDraft = buildDraft(text, attachments);
+    if (imageGeneration && (imageIssue || !nextDraft.imageGeneration || !validImagePrompt(nextDraft))) {
+      toast.warning(t(imageIssue ?? "image.prompt"));
+      return;
+    }
     let finishOfficeSubmission: () => string[] = () => [];
     try {
       const selection = officeSubmissionFromDraft(nextDraft);
@@ -1798,14 +1852,14 @@ export function SessionSurface(props: SessionSurfaceProps) {
       queueWaitsForIdleRef.current = true;
       const current = useComposerStateStore.getState();
       const instructions = nextDraft.parts.filter((part) => part.type === "office-selection").map((part) => part.instruction);
-      if (getComposerDraft(current, props.sessionId) === draft && sameAttachments(getComposerAttachments(current, props.sessionId), attachments) &&
+      if ((current.sessions[props.sessionId]?.imageGeneration ?? null) === imageGeneration && getComposerDraft(current, props.sessionId) === draft && sameAttachments(getComposerAttachments(current, props.sessionId), attachments) &&
         JSON.stringify(getComposerOfficeGroups(current, props.sessionId).map((group) => group.instruction)) === JSON.stringify(instructions)) clearComposer();
     } catch (error) { setError(parseSessionError(error)); }
     finally {
       const referenceIds = finishOfficeSubmission();
       if (referenceIds.length) void props.client.releaseOfficeSelections(props.workspaceId, props.sessionId, referenceIds).catch(() => {});
     }
-  }, [fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, videoGeneration]);
+  }, [imageIssue, fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, videoGeneration]);
 
   useEffect(() => {
     if (!officeSend || props.taskSubmissionDisabled || sending) return;
@@ -2023,21 +2077,55 @@ export function SessionSurface(props: SessionSurfaceProps) {
     props.onDraftChange(buildDraft(draft, attachments));
   }, [attachments, buildDraft, draft, props.onDraftChange]);
 
+  const openImageDraft = async (turn: SessionImageTurn, action: ImageAction) => {
+    const { sessionId, workspaceId } = props;
+    const current = () => useComposerStateStore.getState().sessions[sessionId];
+    const before = current();
+    if (draft.trim() || attachments.length || imageGeneration || videoGeneration || goalMode || officeGroups.length) {
+      toast.warning(t("composer.queued_edit_requires_empty"));
+      return;
+    }
+    const model = imageGenerationModels.find(item => imageModelKey(item) === imageModelKey(turn.request.model));
+    const source = turn.artifact;
+    if (action === "edit" && !source?.digest) { toast.error(t("image.missing")); return; }
+    try {
+      const references = action === "edit" ? [{ path: source!.path, digest: source!.digest! }] : turn.request.references;
+      const restored = await restoreImageReferences(props.client, workspaceId, references);
+      if (activeSurfaceIdentityRef.current !== surfaceIdentity || before !== current()) {
+        restored.forEach(revokeAttachmentPreview);
+        return;
+      }
+      setImageGeneration({
+        model: turn.request.model, modelName: model?.modelName ?? turn.request.model.modelID,
+        providerName: model?.providerName ?? turn.request.model.providerID,
+        sessionImageJobs: true, managedScope: model && isManagedMediaModel(model) ? currentMediaScope : undefined,
+        aspectRatio: turn.request.aspectRatio, style: action === "edit" ? "auto" : turn.request.style,
+      });
+      setComposerAttachments(sessionId, restored);
+      setComposerDraft(sessionId, (action === "edit" ? "" : turn.request.prompt) +
+        restored.map(attachment => "[attachment " + attachment.id + "]").join(""));
+      requestComposerFocus(sessionId, "control");
+      if (action === "redo") toast.info(t("image.cost"));
+    } catch {
+      toast.error(t("image.missing"));
+    }
+  };
+
   const handleAttachFiles = (files: File[]) => {
-    if (!props.attachmentsEnabled) {
+    if (!props.attachmentsEnabled && !imageGeneration?.sessionImageJobs) {
       toast.warning(props.attachmentsDisabledReason ?? "Attachments are unavailable.");
       return;
     }
     const oversized = files.filter((file) => file.size > 25 * 1024 * 1024);
-    const sized = files.filter((file) => file.size <= 25 * 1024 * 1024);
-    if (oversized.length) {
+    const sized = imageGeneration ? files : files.filter((file) => file.size <= 25 * 1024 * 1024);
+    if (oversized.length && !imageGeneration) {
       toast.warning(
         oversized.length === 1 ? `${oversized[0]?.name ?? "File"} is too large` : `${oversized.length} files are too large`,
         { description: "Files over 25 MB were skipped." },
       );
     }
-    const unreadable = sized.filter((file) => !isAttachmentFileReadable(file));
-    const accepted = sized.filter(isAttachmentFileReadable);
+    const unreadable = imageGeneration ? [] : sized.filter((file) => !isAttachmentFileReadable(file));
+    const accepted = imageGeneration ? sized : sized.filter(isAttachmentFileReadable);
     if (unreadable.length) {
       // TIPS: 模型不可读的二进制文件（如 zip）在 Electron 环境下可通过 webUtils 获取完整路径，
       // 直接将路径作为文本插入输入框（类似终端粘贴路径），而非弹警告拒绝。
@@ -2910,6 +2998,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
                       onMcpReopenAuthorization={handleMcpReopenAuthorization}
                       onMcpRetry={handleMcpRetry}
                     >
+                      <ImageTurnsContext.Provider value={{ turns: imageTurns, open: openImageDraft }}>
                       <HyperFramesResultContext.Provider value={props.onHyperFramesResult}>
                         <MessageList
                           messages={renderedMessages}
@@ -2919,6 +3008,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
                           compactionRunning={effectiveActivityStatus === "compacting"}
                         />
                       </HyperFramesResultContext.Provider>
+                      </ImageTurnsContext.Provider>
                     </MessageListProvider>
                   </EnvironmentVariableProvider>
                   </ArtifactActionsProvider>
@@ -3047,7 +3137,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         steering={steering}
         submissionPreparing={submissionPreparing}
         submissionPreparingLabel={submissionPreparationLabel}
-        submissionDisabled={Boolean(props.taskSubmissionDisabled || (imageGeneration && !effectiveImageGeneration.selection) || (videoGeneration && !effectiveVideoGeneration.selection))}
+        submissionDisabled={Boolean(props.taskSubmissionDisabled || imageIssue || (imageGeneration && !effectiveImageGeneration.selection) || (videoGeneration && !effectiveVideoGeneration.selection))}
         queuedCount={fileHost ? 0 : queuedDrafts.length}
         disabled={model.transitionState !== "idle" || Boolean(props.modelUnavailable)}
         modelUnavailable={Boolean(props.modelUnavailable)}
@@ -3065,11 +3155,19 @@ export function SessionSurface(props: SessionSurfaceProps) {
         onAttachFiles={handleAttachFiles}
         onRemoveAttachment={handleRemoveAttachment}
         onOpenAttachment={handleOpenAttachment}
-        attachmentsEnabled={props.attachmentsEnabled}
+        imageIssue={imageIssue}
+        onMoveReference={(index, offset) => {
+          const next = attachments.slice();
+          const moved = next.splice(index, 1)[0];
+          if (!moved) return;
+          next.splice(index + offset, 0, moved);
+          setComposerAttachments(props.sessionId, next);
+        }}
+        attachmentsEnabled={props.attachmentsEnabled || !!imageGeneration?.sessionImageJobs}
         attachmentsDisabledReason={props.attachmentsDisabledReason}
         imageGenerationModels={imageGenerationModels}
         imageGenerationLoading={imageGenerationUnavailable}
-        imageGeneration={imageGeneration?.managedScope && !effectiveImageGeneration.selection ? { ...imageGeneration, modelName: t("composer.model_unavailable") } : effectiveImageGeneration.selection}
+        imageGeneration={imageGeneration && !effectiveImageGeneration.selection ? { ...imageGeneration, modelName: t("composer.model_unavailable") } : effectiveImageGeneration.selection}
         onEnableImageGeneration={enableImageGeneration}
         onImageGenerationChange={selectImageGeneration}
         onDisableImageGeneration={() => setImageGeneration(null)}

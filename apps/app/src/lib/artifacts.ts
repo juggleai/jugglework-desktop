@@ -372,7 +372,10 @@ function getArtifactPathsFromText(text: string) {
 }
 
 function getArtifactPathsFromMessage(message: UIMessage) {
-  if (message.role !== "assistant") return [];
+  if (message.role !== "assistant") {
+    const path = (message.metadata as { sessionImagePath?: unknown } | undefined)?.sessionImagePath;
+    return typeof path === "string" && /^artifacts\/image-[a-f0-9-]{36}\.(png|jpg|webp)$/.test(path) ? [path] : [];
+  }
   const paths: (string | undefined)[] = [];
 
   for (const part of message.parts) {

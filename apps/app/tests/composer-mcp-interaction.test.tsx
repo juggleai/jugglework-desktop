@@ -683,3 +683,24 @@ for (const activation of ["Enter", "Tab"] as const) {
     expect(renderer.root.findAllByProps({ role: "menu" })).toHaveLength(0);
   });
 }
+
+test("image mode confirms existing references explicitly and closes without sending or mutating text", async () => {
+  const onImageGenerationChange = mock(), onDisableImageGeneration = mock(), onSend = mock();
+  const model = { providerID: "fixture", modelID: "image" };
+  const imageGeneration = { sessionImageJobs: true, model, modelName: "Image", providerName: "Fixture",
+    style: "auto" as const, aspectRatio: "auto" as const, pendingReferences: ["one"] };
+  const file = new File(["fixture"], "one.png", { type: "image/png" });
+  await render({
+    imageGeneration, imageGenerationModels: [{ ...model, modelName: "Image", providerName: "Fixture", sessionImageJobs: true }],
+    attachments: [{ id: "one", name: file.name, mimeType: file.type, file, kind: "image", size: file.size }],
+    draft: "Keep this text", imageIssue: "image.confirm", submissionDisabled: true,
+    onImageGenerationChange, onDisableImageGeneration, onSend,
+  });
+  const confirm = renderer.root.findAllByType("button").find(button => button.children.includes(t("image.confirmAll")))!;
+  await act(async () => confirm.props.onClick());
+  expect(onImageGenerationChange).toHaveBeenCalledWith({ ...imageGeneration, pendingReferences: [] });
+  await act(async () => renderer.root.findByProps({ "aria-label": t("composer.image_generation_close") }).props.onClick());
+  expect(onDisableImageGeneration).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+});

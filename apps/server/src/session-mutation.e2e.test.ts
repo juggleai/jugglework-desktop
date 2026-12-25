@@ -8,6 +8,7 @@ import { registerTrustedOpencodeProcess, startServer } from "./server.js";
 import { AutomationRepository } from "./automation/repository.js";
 import { AUTOMATION_PERMISSION_PROFILE, type AutomationDefinition } from "@jugglework/types/automation";
 import { opencodeAdmissionId } from "./opencode-admission.js";
+import { writeRuntimeOpencodeConfig } from "./runtime-opencode-config-store.js";
 import { runtimeDbPath } from "./runtime-db.js";
 import { createSessionMutationCoordinator } from "./session-mutation-coordinator.js";
 import { createSessionRunJournal } from "./session-run-journal.js";
@@ -1792,6 +1793,72 @@ describe("authoritative session mutation APIs", () => {
     await expect(secondResponse.json()).resolves.toMatchObject({ code: "session_busy" });
     expect(engine.prompts.map((item) => item.sessionId)).toEqual(["ses_self_heal"]);
     expect(engine.statusRequests.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("image jobs persist a single noReply turn, leave chat idle and supply the next edit context", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_picture";
+    engine.sessions.set(sessionId, { id: sessionId, title: "Images", directory: harness.root, time: { created: 1, updated: 1 } });
+    const calls: string[] = [];
+    const gate = deferred<void>();
+    const provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      calls.push(new URL(req.url).pathname);
+      await gate.promise;
+      return Response.json({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+    } });
+    stops.push(() => provider.stop(true));
+    const key = "JW_SESSION_PICTURE_TEST_" + provider.port;
+    process.env[key] = "fixture";
+    stops.push(() => { delete process.env[key]; });
+    await writeRuntimeOpencodeConfig(harness.config, "ws_1", () => ({ provider: {
+      fixture: { npm: "@ai-sdk/openai-compatible", env: [key], options: { baseURL: "http://127.0.0.1:" + provider.port + "/v1" },
+        models: { painter: { imageGeneration: { textToImage: true, imageToImage: true } } } },
+    } }));
+    const path = harness.base + "/workspace/ws_1/sessions/" + sessionId + "/image-jobs";
+    const headers = harness.collaboratorHeaders;
+    const request = { clientRequestId: crypto.randomUUID(), messageId: "msg_picture123456", prompt: "a cat",
+      model: { providerID: "fixture", modelID: "painter" }, aspectRatio: "3:2", style: "auto", references: [] };
+    const send = (body = request) => fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
+    const list = async () => (await (await fetch(path, { headers })).json()).items;
+    try {
+      const response = await send();
+      if (!response.ok) throw new Error(await response.text());
+      expect(response.status).toBe(202);
+      const first = await response.json();
+      expect(await (await send()).json()).toEqual(first);
+      expect((await send({ ...request, prompt: "changed" })).status).toBe(409);
+      expect(engine.messages.get(sessionId)?.[0]?.info.id).toBe(request.messageId);
+      expect(engine.prompts).toHaveLength(0);
+      expect(harness.server.hasActiveSessionRuns!()).toBe(false);
+      expect((await list())[0].status).toBe("running");
+    } finally { gate.resolve(); }
+    await waitUntil(async () => (await list())[0]?.status === "completed", 2000);
+    const result = (await list())[0];
+    expect(result.artifact.path).toMatch(/^artifacts\/image-.*\.png$/);
+    expect(calls).toEqual(["/v1/images/generations"]);
+    const chat = await fetch(runPath(harness.base, sessionId) + "/start", { method: "POST", headers,
+      body: JSON.stringify({ origin: "local-renderer", startCommandCorrelationId: null,
+        prompt: { parts: [{ type: "text", text: "把背景改成白色" }] } }) });
+    expect(chat.status).toBe(202);
+    expect(JSON.stringify(engine.prompts.at(-1)?.body)).toContain(result.artifact.path);
+    expect(calls).toHaveLength(1);
+    const edit = async (messageId: string, source: string) => fetch(harness.base + "/experimental/extensions/call", {
+      method: "POST", headers, body: JSON.stringify({ extensionId: "openai-image-generation", action: "image_generate",
+        context: { workspaceId: "ws_1", sessionId, messageId },
+        args: { prompt: "make it lighter", mode: "image-to-image", sourceImagePaths: [source] } }),
+    });
+    const changed = await edit("msg_edit_b", result.artifact.path);
+    if (!changed.ok) throw new Error(await changed.text());
+    const second = await changed.json();
+    expect(second.path).not.toBe(result.artifact.path);
+    expect((await (await edit("msg_edit_b", result.artifact.path)).json()).path).toBe(second.path);
+    expect((await edit("msg_edit_c", second.path)).status).toBe(200);
+    const versions = await list();
+    expect(versions).toHaveLength(3);
+    expect(versions[2].request.references[0].path).toBe(second.path);
+    expect(versions[2].size).toBe("1536x1024");
+    expect(calls).toEqual(["/v1/images/generations", "/v1/images/edits", "/v1/images/edits"]);
   });
 
   test("noReply finishes once the engine saves the user turn", async () => {

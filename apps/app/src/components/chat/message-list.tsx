@@ -1,3 +1,4 @@
+import { ImageActions, ImageTurnCard, ImageTurnsContext } from "./session-image-turn";
 import { Box, Cloud, Info } from "lucide-react";
 import { submittedTaskModelNotices, type ModelSwitch } from "./model-switch-notices";
 import { UserMessageText } from "./user-message-text";
@@ -1053,10 +1054,10 @@ const MessageComponent = React.memo(
     }
 
     return (
-      <UserMessage
-        message={message}
-        isStreaming={isStreaming}
-      />
+      <>
+        <UserMessage message={message} isStreaming={isStreaming} />
+        <ImageTurnCard messageId={message.id} />
+      </>
     )
   }
 )
@@ -1191,14 +1192,23 @@ function WorkflowResults({ turns, messages }: { turns: UIMessage[]; messages: UI
 }
 
 function GeneratedImageResultList({ messages }: { messages: UIMessage[] }) {
+  const context = React.useContext(ImageTurnsContext)
   const results = React.useMemo(() => generatedImageResultsFromMessages(messages), [messages])
-  if (results.length === 0) return null
+  const jobs = context?.turns.filter(turn => turn.origin === "agent"
+    && messages.some(message => message.id === turn.request.messageId)
+    && !results.some(result => result.path === turn.artifact?.path)) ?? []
+  if (!results.length && !jobs.length) return null
 
   return (
     <div className="mx-auto mt-4 grid w-full max-w-5xl gap-3 px-3 md:px-8">
-      {results.map((result) => (
-        <GeneratedImageResultCard key={result.path} result={result} />
-      ))}
+      {jobs.map(turn => <ImageTurnCard key={turn.id} messageId={turn.request.messageId} />)}
+      {results.map(result => {
+        const turn = context?.turns.find(item => item.artifact?.path === result.path)
+        return <div key={result.path}>
+          <GeneratedImageResultCard result={result} />
+          {turn && <ImageActions turn={turn} />}
+        </div>
+      })}
     </div>
   )
 }

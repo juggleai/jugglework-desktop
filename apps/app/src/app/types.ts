@@ -117,6 +117,7 @@ export type ComposerAttachment = {
   previewUrl?: string;
   /** 点击预览后复用工作区副本，发送时使用编辑后的同一文件。 */
   workspaceCopy?: { workspaceId: string; path: string };
+  imageDigest?: string;
 };
 
 export type SlashCommandOption = {
@@ -159,6 +160,10 @@ export type ComposerImageAspectRatio = "auto" | "1:1" | "3:2" | "2:3";
 export type ComposerImageStyle = "auto" | "photographic" | "illustration" | "anime" | "3d";
 
 export type ComposerImageGenerationOptions = {
+  sessionImageJobs?: boolean;
+  pendingReferences?: string[];
+  requestId?: string;
+  messageId?: string;
   model: ModelRef;
   managedScope?: string;
   modelName: string;
