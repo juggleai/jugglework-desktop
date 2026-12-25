@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArrowRight, Film, Folders, Gamepad2, Globe, Layers3, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -51,7 +52,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),
     ...(onGame ? [{ label: t("jugglegame.try_template"), icon: Gamepad2, open: onGame }] : []),
-    ...(onHyperFrames ? [{ label: hyperFramesLabel ?? t("session.hyperframes_preview"), icon: Layers3, open: onHyperFrames }] : []),
+    ...(onHyperFrames ? [{ label: hyperFramesLabel ?? t("session.hyperframes_preview"), icon: HyperFramesIcon, open: onHyperFrames }] : []),
   ];
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8" data-session-tools-launcher>
@@ -71,7 +72,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-muted-foreground">{t("session.tools_open")}</h2>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(76px,1fr))] gap-2">
-            {tools.map(({ label, icon: Icon, open }) => <Button key={label} type="button" variant="ghost" disabled={!open} onClick={open}
+            {tools.map(({ label, icon: Icon, open }) => <Button key={label} type="button" title={label} variant="ghost" disabled={!open} onClick={open}
               className="h-auto min-w-0 flex-col items-start gap-2 rounded-2xl bg-muted/70 px-3 py-3 text-left hover:bg-muted">
               <Icon className="size-4" aria-hidden /><span className="max-w-full truncate">{label}</span>
             </Button>)}

@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ForwardedRef } from "react";
 import { LexicalComposer } from "@lexical/react/LexicalComposer.js";
+import { createPortal } from "react-dom";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin.js";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable.js";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary.js";
@@ -14,6 +15,8 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getNearestNodeFromDOMNode,
+  $getNodeByKey,
+  setDOMUnmanaged,
   $getRoot,
   $getSelection,
   $nodesOfType,
@@ -45,7 +48,7 @@ import { openCloudDocTab } from "@/app/lib/cloud-doc-tabs";
 import { toast } from "@/components/ui/sonner";
 import { t } from "@/i18n";
 import { useLocale } from "@/i18n/use-locale";
-import { officePluginFromTokenName } from "./office-plugin";
+import { pluginTagIcon, pluginTagIconClass } from "./plugin-tag-icon";
 import type { InitialConfigType } from "@lexical/react/LexicalComposer.js";
 import { decodeComposerMentionValue, encodeComposerMentionValue, type ComposerMentionKind } from "./mention-encoding";
 import {
@@ -338,16 +341,23 @@ class ComposerSkillNode extends TextNode {
 
   override createDOM(_config: EditorConfig) {
     const dom = document.createElement("span");
-    dom.className = composerCapabilityTagClassName(this.__capabilityKind);
-    const office = this.__capabilityKind === "extension" ? officePluginFromTokenName(this.__skillName) : undefined;
-    const localized = office ? t(`composer.office_${office}`) : localizedCapabilityLabel(this.__capabilityKind, this.__skillName);
+    const plugin = this.__capabilityKind === "extension" || (this.__capabilityKind === "skill" && this.__skillName === "web-clone");
+    dom.className = composerCapabilityTagClassName(plugin ? "extension" : this.__capabilityKind);
+    const localized = localizedCapabilityLabel(this.__capabilityKind, this.__skillName);
     const displayName = localized ?? (this.__label?.displayName || this.__skillName);
     dom.textContent = displayName;
     const icon = this.__label?.icon;
-    if (icon && /^(https:\/\/|data:image\/)/i.test(icon)) {
+    if (plugin) {
+      const slot = document.createElement("span");
+      slot.className = pluginTagIconClass;
+      slot.setAttribute("aria-hidden", "true");
+      setDOMUnmanaged(slot);
+      dom.prepend(slot);
+    } else if (icon && /^(https:\/\/|data:image\/)/i.test(icon)) {
       const image = document.createElement("img");
       image.alt = "";
       image.className = "mr-1 size-4 rounded-sm";
+      image.draggable = false;
       image.referrerPolicy = "no-referrer";
       image.onerror = () => image.remove();
       image.src = icon;
@@ -1238,6 +1248,25 @@ function MentionChipNavigationPlugin() {
 function LocalizedCapabilityLabelsPlugin() {
   const [editor] = useLexicalComposerContext();
   const locale = useLocale();
+  // Keep the atomic text node and its selection intact. React owns only the icon slot.
+  const [icons, setIcons] = useState(() => new Map<NodeKey, ReturnType<typeof createPortal>>());
+  useEffect(() => editor.registerMutationListener(ComposerSkillNode, mutations => {
+    const changes = editor.getEditorState().read(() => Array.from(mutations.keys(), key => {
+      const node = $getNodeByKey(key);
+      const slot = editor.getElementByKey(key)?.firstElementChild;
+      const icon = node instanceof ComposerSkillNode && slot?.tagName === "SPAN"
+        ? pluginTagIcon(node.__capabilityKind, node.__skillName) : null;
+      return [key, icon && slot ? createPortal(icon, slot, key) : null] as const;
+    }));
+    setIcons(previous => {
+      const next = new Map(previous);
+      for (const [key, portal] of changes) {
+        if (portal) next.set(key, portal);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }, { skipInitialization: false }), [editor]);
   useEffect(() => {
     editor.getEditorState().read(() => {
       for (const node of $nodesOfType(ComposerSkillNode)) {
@@ -1252,7 +1281,7 @@ function LocalizedCapabilityLabelsPlugin() {
       }
     });
   }, [editor, locale]);
-  return null;
+  return <>{Array.from(icons.values())}</>;
 }
 
 function ImperativeHandlePlugin(props: { editorRef: ForwardedRef<LexicalPromptEditorHandle>; canAcceptPromptSuggestion: boolean }) {

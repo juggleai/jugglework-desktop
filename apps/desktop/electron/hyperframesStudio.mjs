@@ -124,7 +124,7 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
         const { turnId, projectId } = input;
         assertCaller();
         const answer = await dialog.showMessageBox(owner, {
-          type: 'question', message: '导出 HyperFrames 视频？',
+          type: 'question', message: '将当前宣传视频导出为 MP4？',
           detail: `项目：${projectId}\n工作区：${workspaceId}\n会话：${sessionId}\n轮次：${turnId}`,
           buttons: ['取消', '导出'], defaultId: 0, cancelId: 0, noLink: true,
         });

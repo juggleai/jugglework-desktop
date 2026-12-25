@@ -2,6 +2,7 @@
 import { prepareWorkflowDraft } from "../surface/composer-state-store";
 import { requestComposerFocus } from "../surface/composer/focus-request";
 import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -447,7 +448,7 @@ export function SessionPage(props: SessionPageProps) {
   const generatedScopeKey = generatedPreview && generatedPreview.scope === generationScopeKey
     ? generatedPreview.projectKey : null;
   const hyperFramesScopeKey = generatedScopeKey ?? canaryScopeKey;
-  const hyperFramesLabel = generatedScopeKey && generatedPreview && !("video" in generatedPreview) ? "HyperFrames" : t("session.hyperframes_preview");
+  const hyperFramesLabel = generatedScopeKey && generatedPreview && !("video" in generatedPreview) ? t("hyperframes.title") : t("session.hyperframes_preview");
   const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
   const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion");
   const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
@@ -606,7 +607,7 @@ export function SessionPage(props: SessionPageProps) {
       const show = () => {
         const old = usePanelTabStore.getState().sessions[generationSession]?.tabs.filter(tab => tab.type === "hyperframes" && tab.projectKey?.startsWith("generated:"));
         for (const tab of old ?? []) if (tab.id !== `hyperframes:${projectKey}`) closeTab(generationSession, tab.id);
-        openTab(generationSession, { id: `hyperframes:${projectKey}`, type: "hyperframes", label: project ? "HyperFrames" : t("session.hyperframes_preview"), projectKey });
+        openTab(generationSession, { id: `hyperframes:${projectKey}`, type: "hyperframes", label: project ? t("hyperframes.title") : t("session.hyperframes_preview"), projectKey });
         setCurrentSidePanel("panel");
       };
       if (project && !auto) {
@@ -1586,7 +1587,8 @@ export function SessionPage(props: SessionPageProps) {
           if (!panelRailActive || !hyperFramesScopeKey || tab.projectKey !== hyperFramesScopeKey) return null;
           if (generatedScopeKey && generatedPreview && 'pending' in generatedPreview) return (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm" role="status">
-              <strong>HyperFrames</strong>
+              <HyperFramesIcon className="size-10" />
+              <strong>{t("hyperframes.title")}</strong>
               {generatedPreview.failed ? <>
                 <p>{t('session.hyperframes_project_failed')}</p>
                 <button type="button" className="rounded-lg bg-gray-3 px-3 py-2" onClick={() => void openHyperFramesResult(generatedPreview.pending, false)}>{t('session.hyperframes_retry')}</button>

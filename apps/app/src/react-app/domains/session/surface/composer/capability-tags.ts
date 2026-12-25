@@ -8,11 +8,19 @@
 
 import { gameTemplateGuidance } from "../../../../shell/juggleGameHandoff";
 import { t } from "@/i18n";
+import { officePluginFromTokenName } from "./office-plugin";
 
 /** 能力标签的种类：本地技能、云端（未安装）技能、扩展、MCP 服务。 */
 export type ComposerCapabilityKind = "skill" | "cloud-skill" | "extension" | "mcp" | "cloud-mcp";
 
 export function localizedCapabilityLabel(kind: ComposerCapabilityKind, name: string) {
+  if (isHyperFramesExtension(kind, name)) return t("hyperframes.title");
+  if (isGameExtension(kind, name)) return t("navigation.jugglegame");
+  if (kind === "extension") {
+    if (name === "JuggleMotion") return t("navigation.jugglemotion");
+    const office = officePluginFromTokenName(name);
+    if (office) return t(`composer.office_${office}`);
+  }
   return kind === "skill" && name === "web-clone" ? t("web_clone.title") : undefined;
 }
 
@@ -22,9 +30,13 @@ function isGameExtension(kind: ComposerCapabilityKind, name: string) {
 
 export const hyperFramesToken = composerCapabilityToken("extension", "HyperFrames");
 
+export function isHyperFramesExtension(kind: ComposerCapabilityKind, name: string) {
+  return kind === "extension" && name === "HyperFrames";
+}
+
 /** Local project extensions do not require Cloud MCP. */
 export function needsCloudPreflight(kind: ComposerCapabilityKind, name: string) {
-  if (kind === "extension") return !isGameExtension(kind, name) && name !== "HyperFrames";
+  if (kind === "extension") return !isGameExtension(kind, name) && !isHyperFramesExtension(kind, name);
   return kind === "cloud-skill" || kind === "cloud-mcp";
 }
 

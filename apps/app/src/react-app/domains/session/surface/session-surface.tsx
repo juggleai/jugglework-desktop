@@ -1648,7 +1648,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const result = await pendingSend;
       if (result.outcome === "blocked" || result.outcome === "cancelled") {
         if (officePlugin) throw new Error(t("composer.office_plugin_unavailable"));
-        if (videoChat) throw new Error(`${videoChat === "motion" ? "JuggleMotion" : "HyperFrames"} 消息未发送，请检查会话状态后重试。`);
+        if (videoChat) throw new Error(`${videoChat === "motion" ? "JuggleMotion" : t("hyperframes.title")} 消息未发送，请检查会话状态后重试。`);
         return;
       }
       startDelivery?.();

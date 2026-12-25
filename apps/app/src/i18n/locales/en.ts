@@ -554,6 +554,7 @@ export default {
   "composer.plus_menu_section_plugins": "Plugins",
   "composer.motion_chat_description": "Send the next message to JuggleMotion",
   "composer.motion_chat_clear": "Clear JuggleMotion selection",
+  "hyperframes.title": "HyperFrames",
   "composer.hyperframes_clear": "Clear HyperFrames selection",
   "composer.hyperframes_reselect": "Select HyperFrames from the Plugins menu or remove the tag before sending.",
   "composer.hyperframes_installing": "Checking the renderer",

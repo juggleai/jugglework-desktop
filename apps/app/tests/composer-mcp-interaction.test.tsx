@@ -145,7 +145,7 @@ async function updateComposer(overrides: Partial<Props>) {
 
 const hfTag = "[extension HyperFrames]";
 const hfMenu = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(node =>
-  node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  node.findAllByType("span").some(span => span.children.includes(t("hyperframes.title"))))!;
 async function insertHyperFrames() {
   const draft = props.draft;
   await act(async () => hfMenu().props.onClick());
@@ -156,16 +156,20 @@ async function insertHyperFrames() {
 }
 
 test("HyperFrames is first in dev plugins without a session renderer or canary", async () => {
+  const locale = getLocaleSnapshot();
   const bridge = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
   Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: { hyperframesMenuVisible: true } });
   try {
+    setLocale("zh");
     await render({ onSendMotionChat: mock(noop) });
     const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!;
     const first = plugins.findAllByProps({ role: "menuitemcheckbox" })[0]!;
-    expect(first.findAllByType("span").some(span => span.children.includes("HyperFrames"))).toBe(true);
+    expect(first.findAllByType("span").some(span => span.children.includes("宣传视频助手"))).toBe(true);
+    expect(first.findByType("img").props.src).toContain("hyperframes.png");
     await insertHyperFrames();
     expect(sendButton().props.disabled).toBe(true);
   } finally {
+    await act(async () => { setLocale(locale); });
     if (bridge) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", bridge);
     else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
   }
@@ -209,9 +213,7 @@ test("HyperFrames inline tag cannot fall back to chat or queue; deleting it canc
   const onSend = mock(noop), onQueue = mock(noop);
   await render({ draft: "keep this draft", hyperFramesModeAvailable: true, onSend, onQueue });
   const menu = () => renderer.root.findByProps({ "aria-haspopup": "menu" });
-  const choice = () => renderer.root.findAllByType("section")
-    .find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!
-    .findAllByProps({ role: "menuitemcheckbox" }).find(node => node.findAllByType("span").some(span => span.children.includes("HyperFrames")))!;
+  const choice = hfMenu;
   expect(choice().props["aria-checked"]).toBe(false);
   await insertHyperFrames();
   const status = renderer.root.findByProps({ role: "status" });

@@ -133,6 +133,8 @@ import {
   type ComposerCapabilityKind,
   localizedCapabilityLabel,
 } from "@/react-app/domains/session/surface/composer/capability-tags"
+import { pluginTagIcon, pluginTagIconClass } from "@/react-app/domains/session/surface/composer/plugin-tag-icon"
+import { officePluginTokenName } from "@/react-app/domains/session/surface/composer/office-plugin"
 import { useLocale } from "@/i18n/use-locale"
 import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
@@ -786,6 +788,7 @@ type UserMessageProps = {
 
 function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean }) {
   useLocale()
+  const icon = pluginTagIcon(props.kind, props.name)
   const label = localizedCapabilityLabel(props.kind, props.name)
     ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
@@ -793,6 +796,7 @@ function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; plug
       className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.pluginStyle ? "extension" : props.kind)}`}
       title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${label}`}
     >
+      {icon && <span aria-hidden="true" className={pluginTagIconClass}>{icon}</span>}
       {label}
     </span>
   )
@@ -872,8 +876,9 @@ const UserMessage = React.memo(
     for (const item of displayParts) {
       for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
     }
-    if (officePlugin) pluginChips.set(`office:${officePlugin}`, { kind: "extension", name: t(`composer.office_${officePlugin}`) });
-    if (motionPlugin) pluginChips.set("motion", { kind: "extension", name: t("navigation.jugglemotion") });
+    for (const name of [officePlugin && officePluginTokenName(officePlugin), motionPlugin && "JuggleMotion"]) {
+      if (name) pluginChips.set(JSON.stringify(["extension", name]), { kind: "extension", name });
+    }
     const hasContent = inlineParts.length > 0
 
     if (!hasContent) return null

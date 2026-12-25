@@ -52,7 +52,7 @@ test('native cancel is safe; confirmed version submits once without browser head
   f.answer = () => ({ response: 0 });
   assert.deepEqual(await f.run(), { cancelled: true });
   assert.equal(f.calls.length, 0);
-  assert.equal(f.dialogs[0].message, '导出 HyperFrames 视频？');
+  assert.equal(f.dialogs[0].message, '将当前宣传视频导出为 MP4？');
   assert.doesNotMatch(f.dialogs[0].detail, /版本|revision/i);
   assert.ok(f.dialogs[0].detail.includes(projectId));
   assert.equal(f.dialogs[0].defaultId, f.dialogs[0].cancelId);
