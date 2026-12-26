@@ -2,9 +2,11 @@
 import { expect, mock, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 import type { CodeReviewWorkbenchRequest } from "../src/app/lib/desktop";
+import { useUiStateStore } from "../src/react-app/shell/ui-state-store";
 
 const endpoint = { workspaceId: "local", isRemote: false };
 const dispatch = mock(async (input: unknown) => ({ result: input }));
+mock.module("../src/react-app/shell/app-navigation-rail", () => ({ APP_NAVIGATION_RAIL_WIDTH: 48 }));
 mock.module("../src/react-app/domains/reviews/use-review-workspace-endpoint", () => ({
   useReviewWorkspaceEndpoint: () => ({ endpoint, loading: false, error: null }),
 }));
@@ -20,8 +22,12 @@ test("subscribes before mount, fences requests, updates bounds and closes when h
   let listener: ((request: CodeReviewWorkbenchRequest) => void) | undefined;
   let mountId = "";
   const opened = Promise.withResolvers<void>();
-  const document = Object.assign(new EventTarget(), { hidden: false, body: {}, querySelectorAll: () => [] });
-  const box = { left: 52, right: 500, top: 44, bottom: 300 };
+  let hints: unknown[] = [];
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, body: { style: { removeProperty: () => {} } }, documentElement: { dataset: {}, getAttribute: () => null },
+    querySelectorAll: (selector: string) => selector.startsWith("[data-app-rail-tooltip]") ? hints : [],
+  });
+  const box = { left: 53, right: 500, top: 45, bottom: 300 };
   const bridge = {
     invokeDesktop: mock(async (command: string, workspaceId?: string) => {
       if (command === "workspaceSetSelected" && workspaceId === "local") { selectedId = workspaceId; return; }
@@ -37,6 +43,7 @@ test("subscribes before mount, fences requests, updates bounds and closes when h
       await opened.promise;
     }),
     codeReviewWorkbenchBounds: mock(async () => {}),
+    codeReviewWorkbenchRailHint: mock(async () => {}),
     codeReviewWorkbenchClose: mock(async () => {}),
     codeReviewWorkbenchReply: mock(async () => {}),
   };
@@ -54,16 +61,43 @@ test("subscribes before mount, fences requests, updates bounds and closes when h
   try {
     await act(async () => { tree = TestRenderer.create(<DownloadedReviewWorkbench workspaceId="local" reviewId="r1"
       onOpenConnection={() => {}} onOpenReviewSession={() => {}} />,
-    { createNodeMock: () => ({ isConnected: true, getBoundingClientRect: () => box }) }); });
+    { createNodeMock: element => element.props["data-testid"] === "downloaded-review-workbench"
+      ? { isConnected: true, getBoundingClientRect: () => box } : null }); });
     await act(async () => { await Bun.sleep(5); });
-    expect(bridge.codeReviewWorkbenchMount).toHaveBeenCalledWith({ mountId, workspaceId: "local", reviewId: "r1", bounds: { x: 52, y: 44, width: 448, height: 256 } });
+    const slot = tree!.root.findByProps({ "data-testid": "downloaded-review-workbench" });
+    expect(slot.findByProps({ role: "status" })).toBeDefined();
+    expect(tree!.root.findByProps({ "data-app-secondary-sidebar-toggle": true })).toBeDefined();
+    const sidebarOpen = useUiStateStore.getState().sidebarOpen;
+    expect(bridge.codeReviewWorkbenchMount).toHaveBeenCalledWith({ mountId, workspaceId: "local", reviewId: "r1", bounds: { x: 53, y: 45, width: 447, height: 255 }, layout: { sidebarOpen, sidebarWidth: 256 } });
     expect(mountId).toMatch(/^[a-f0-9-]{36}$/);
     expect(bridge.invokeDesktop).toHaveBeenCalledWith("workspaceSetSelected", "local");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(bridge.codeReviewWorkbenchReply).toHaveBeenCalledWith({ mountId, requestId: "during-mount", result: "connection" });
     box.right = 600;
     await act(async () => { opened.resolve(); await Bun.sleep(5); });
-    expect(bridge.codeReviewWorkbenchBounds).toHaveBeenCalledWith(mountId, { x: 52, y: 44, width: 548, height: 256 });
+    expect(slot.findAllByProps({ role: "status" })).toHaveLength(0);
+    expect(bridge.codeReviewWorkbenchBounds).toHaveBeenCalledWith(mountId, { x: 53, y: 45, width: 547, height: 255 }, { sidebarOpen, sidebarWidth: 256 });
+    await act(async () => { useUiStateStore.getState().toggleSidebar(); });
+    await act(async () => { await Bun.sleep(5); });
+    expect(bridge.codeReviewWorkbenchBounds).toHaveBeenLastCalledWith(mountId, { x: 53, y: 45, width: 547, height: 255 }, { sidebarOpen: !sidebarOpen, sidebarWidth: 256 });
+    expect(bridge.codeReviewWorkbenchMount).toHaveBeenCalledTimes(1);
+    const hintRect = { left: 10, right: 45, top: 70, bottom: 98, height: 28 };
+    const hint = {
+      dataset: { appRailTooltip: "Code Review" }, getClientRects: () => [hintRect],
+      getBoundingClientRect: () => hintRect, setAttribute: mock(() => {}), removeAttribute: mock(() => {}),
+    };
+    const boundsCalls = bridge.codeReviewWorkbenchBounds.mock.calls.length;
+    hints = [hint];
+    await act(async () => { window.dispatchEvent(new Event("resize")); await Bun.sleep(5); });
+    expect(bridge.codeReviewWorkbenchRailHint).not.toHaveBeenCalled();
+    hintRect.right = 160;
+    await act(async () => { window.dispatchEvent(new Event("resize")); await Bun.sleep(5); });
+    expect(bridge.codeReviewWorkbenchRailHint).toHaveBeenLastCalledWith(mountId, { label: "Code Review", centerY: 39, dark: expect.any(Boolean) });
+    expect(bridge.codeReviewWorkbenchBounds).toHaveBeenCalledTimes(boundsCalls);
+    hints = [];
+    await act(async () => { window.dispatchEvent(new Event("resize")); await Bun.sleep(5); });
+    expect(bridge.codeReviewWorkbenchRailHint).toHaveBeenLastCalledWith(mountId, null);
+    expect(hint.removeAttribute).toHaveBeenCalledWith("data-review-mirrored-rail-hint");
     const oldListener = listener!;
     await act(async () => { document.hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
     expect(bridge.codeReviewWorkbenchClose).toHaveBeenCalledWith(mountId);

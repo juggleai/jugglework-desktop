@@ -11,7 +11,7 @@ export function createDesktopPluginHost() {
   function close(id) { instances.get(id)?.dispose(); }
   function closeAll() { for (const instance of instances.values()) instance.dispose(); }
 
-  async function open({ id, title, owner, assets, assertCurrent, show = true, guestBridge, embeddedBounds }) {
+  async function open({ id, title, owner, assets, assertCurrent, show = true, guestBridge, embeddedBounds, embeddedRadius = 0 }) {
     assertCurrent();
     close(id);
     const nonce = randomUUID();
@@ -78,6 +78,7 @@ export function createDesktopPluginHost() {
       const y = Math.min(requestedBounds.y, height);
       const bounds = { x, y, width: Math.min(requestedBounds.width, width - x), height: Math.min(requestedBounds.height, height - y) };
       view.setBounds(bounds);
+      if (embeddedRadius) view.setBorderRadius(Math.min(embeddedRadius, Math.floor(Math.min(bounds.width, bounds.height) / 2)));
       view.setVisible(show && bounds.width > 0 && bounds.height > 0);
     };
     const instance = { window, contents, dispose, ...(embedded ? { setBounds(bounds) {

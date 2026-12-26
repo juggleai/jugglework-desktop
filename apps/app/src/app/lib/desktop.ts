@@ -79,6 +79,7 @@ export type DesktopPluginCatalog = {
 };
 
 export type CodeReviewWorkbenchBounds = { x: number; y: number; width: number; height: number };
+export type CodeReviewWorkbenchLayout = { sidebarOpen: boolean; sidebarWidth: number };
 export type CodeReviewWorkbenchRequest = { mountId: string; requestId: string; input: unknown };
 
 // ---------------------------------------------------------------------------
@@ -99,8 +100,9 @@ declare global {
       desktopPluginUninstall?: (id: string) => Promise<void>;
       codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;
       codeReviewPluginOpen?: (workspaceId: string, snapshot: import("@jugglework/types/reviews").ReviewWorkbenchSnapshot) => Promise<void>;
-      codeReviewWorkbenchMount?: (scope: { mountId: string; workspaceId: string; reviewId: string | null; bounds: CodeReviewWorkbenchBounds }) => Promise<void>;
-      codeReviewWorkbenchBounds?: (mountId: string, bounds: CodeReviewWorkbenchBounds) => Promise<void>;
+      codeReviewWorkbenchMount?: (scope: { mountId: string; workspaceId: string; reviewId: string | null; bounds: CodeReviewWorkbenchBounds; layout: CodeReviewWorkbenchLayout }) => Promise<void>;
+      codeReviewWorkbenchBounds?: (mountId: string, bounds: CodeReviewWorkbenchBounds, layout: CodeReviewWorkbenchLayout) => Promise<void>;
+      codeReviewWorkbenchRailHint?: (mountId: string, hint: { label: string; centerY: number; dark: boolean } | null) => Promise<void>;
       codeReviewWorkbenchClose?: (mountId: string) => Promise<void>;
       codeReviewWorkbenchOnRequest?: (listener: (request: CodeReviewWorkbenchRequest) => void) => () => void;
       codeReviewWorkbenchReply?: (reply: { mountId: string; requestId: string; result?: unknown; error?: string }) => Promise<void>;
