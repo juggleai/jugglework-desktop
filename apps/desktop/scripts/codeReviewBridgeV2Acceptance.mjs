@@ -1,15 +1,17 @@
-// Run with the repository's Windows x64 Electron (see fixture README).
+// Run with the repository's Electron (see fixture README).
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { app, BrowserWindow, ipcMain, WebContentsView } from 'electron';
+import { zipSync } from 'fflate';
+import { createSignedDesktopPluginRelease } from './signDesktopPlugin.mjs';
 import { prepareFullCodeReviewInstallation } from '../electron/codeReviewPlugin.mjs';
 import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CDN as cdn } from '../electron/desktopPluginCatalog.mjs';
 import { createDesktopPluginRegistry } from '../electron/desktopPluginRegistry.mjs';
@@ -18,7 +20,10 @@ import { createCodeReviewWorkbenchHost } from '../electron/codeReviewWorkbenchHo
 import { registerCodeReviewWorkbenchIPC } from '../electron/codeReviewWorkbenchIPC.mjs';
 
 const target = `${process.platform}-${process.arch}`;
-assert.equal(target, 'win32-x64');
+assert.ok(['win32-x64', 'darwin-arm64'].includes(target));
+const localWorkbench = process.env.CODE_REVIEW_ACCEPTANCE_LOCAL_WORKBENCH;
+assert.ok(target !== 'darwin-arm64' || path.isAbsolute(localWorkbench ?? ''), 'Provide a locally built Mac workbench');
+assert.ok(!localWorkbench || target === 'darwin-arm64', 'Local test package is only supported by the Mac harness');
 const renderer = process.env.CODE_REVIEW_ACCEPTANCE_RENDERER;
 const tempParent = process.env.CODE_REVIEW_ACCEPTANCE_TEMP;
 assert.ok(path.isAbsolute(renderer ?? '') && path.isAbsolute(tempParent ?? ''), 'Set both acceptance paths (see README)');
@@ -36,6 +41,7 @@ const state = { selectedId: workspaceId, workspaces: [{ id: workspaceId, workspa
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const preload = fileURLToPath(new URL('../electron/preload.mjs', import.meta.url));
 const key = readFileSync(new URL('../electron/desktop-plugin-release-public.pem', import.meta.url));
+let localRelease;
 const run = promisify(execFile);
 const downloads = new Map();
 let owner;
@@ -51,7 +57,7 @@ const server = createServer(async (req, res) => {
   catch { res.end(); }
 });
 const host = createDesktopPluginHost();
-const workbench = createCodeReviewWorkbenchHost({ host, registry: { resolve: (...args) => activeRegistry.resolve(...args) }, getTrustKey: () => key, target });
+const workbench = createCodeReviewWorkbenchHost({ host, registry: { resolve: (...args) => activeRegistry.resolve(...args) }, getTrustKey: () => localRelease?.trustedPublicKey ?? key, target });
 const ipc = registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner: () => owner,
   isTrustedAppUrl: url => url.split('#')[0] === appUrl, readWorkspaceState: async () => state,
   readPolicy: async () => ({}), isBlocked: () => false });
@@ -66,16 +72,18 @@ ipcMain.handle('jugglework:desktop', (event, command) => {
 function catalog(registry, version) {
   const catalogUrl = 'https://code-review-acceptance.invalid/catalog.json';
   const base = `${cdn}/desktop-plugins/v1/${publisher}/${id}/${version}/${target}`;
-  return createDesktopPluginCatalog({ catalogUrl, downloadOrigin: cdn, registry, target, trustedPublicKey: key,
+  const candidate = version === '1.0.2' ? localRelease : undefined;
+  return createDesktopPluginCatalog({ catalogUrl, downloadOrigin: cdn, registry, target, trustedPublicKey: candidate?.trustedPublicKey ?? key,
     requiresRuntimeProof: value => value === id, onChanged: () => ipc.invalidate(),
     async fetcher(url, options) {
       if (url.href === catalogUrl) return Response.json({ schemaVersion: 1, entries: [{ id, name: 'Code Review', version, target,
         archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` }] });
       assert.ok(['package.zip', 'release.json', 'release.sig'].some(name => url.href === `${base}/${name}`));
       assert.equal(options.redirect, 'error');
+      if (candidate) return new Response({ 'package.zip': candidate.archive, 'release.json': candidate.manifestBytes, 'release.sig': candidate.signature }[url.pathname.split('/').at(-1)]);
       if (!downloads.has(url.href)) {
         // Windows curl uses the machine TLS trust store; do not follow redirects or use curlrc.
-        const { stdout } = await run('curl.exe', ['-q', '--fail', '--silent', '--show-error', '--max-time', '35', url.href],
+        const { stdout } = await run(process.platform === 'win32' ? 'curl.exe' : '/usr/bin/curl', ['-q', '--fail', '--silent', '--show-error', '--max-time', '35', url.href],
           { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, signal: options.signal });
         downloads.set(url.href, stdout);
         console.log(`CDN ${version} ${url.pathname.split('/').at(-1)}: ${stdout.length} bytes`);
@@ -83,6 +91,22 @@ function catalog(registry, version) {
       return new Response(downloads.get(url.href));
     },
   });
+}
+
+async function buildLocalRelease() {
+  const files = Object.create(null);
+  for (const name of ['index.html', 'review-plugin.json', ...(await readdir(path.join(localWorkbench, 'assets'))).sort().map(name => `assets/${name}`)]) {
+    files[name] = await readFile(path.join(localWorkbench, name));
+  }
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const release = createSignedDesktopPluginRelease({ archive: Buffer.from(zipSync(files)), expected: { publisher, id, version: '1.0.2', target }, key: privateKey, trustedPublicKey: publicKey });
+  const out = path.join(temp, 'local-test-release');
+  await mkdir(out);
+  for (const [name, data] of Object.entries({ 'package.zip': release.archive, 'release.json': release.manifestBytes, 'release.sig': release.signature, 'test-public.pem': publicKey.export({ type: 'spki', format: 'pem' }) })) {
+    await writeFile(path.join(out, name), data, { flag: 'wx' });
+  }
+  console.log(`Local test release: ${out}`);
+  return release;
 }
 
 async function install(registry, version, bridge) {
@@ -224,6 +248,7 @@ try {
   await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
   appUrl = `http://127.0.0.1:${server.address().port}/index.html`;
   console.log(`Electron ${process.versions.electron} ${target}; isolated temp ${temp}`);
+  if (localWorkbench) localRelease = await buildLocalRelease();
   const errors = [];
   for (const label of ['fresh', 'upgrade']) {
     try {
@@ -242,10 +267,11 @@ try {
         const { createRequire } = await import('node:module');
         const require = createRequire(preload);
         const fflate = pathToFileURL(require.resolve('fflate')).href;
+        const historicalVerifier = pathToFileURL(await realpath(path.join(folder, 'desktopPluginPackage.mjs'))).href;
         // Node loader hook applies only to this temporary historical verifier's dependency.
         const { registerHooks } = await import('node:module');
         const hook = registerHooks({ resolve(specifier, context, next) {
-          return specifier === 'fflate' && context.parentURL === pathToFileURL(path.join(folder, 'desktopPluginPackage.mjs')).href
+          return specifier === 'fflate' && context.parentURL === historicalVerifier
             ? { url: fflate, shortCircuit: true } : next(specifier, context);
         } });
         try {
@@ -266,7 +292,7 @@ try {
     }
   }
   if (errors.length) throw new Error(`${errors.length} acceptance path(s) failed`);
-  console.log('PASS Windows x64 Code Review Bridge v2 acceptance');
+  console.log(`PASS ${target} Code Review Bridge v2 acceptance`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
