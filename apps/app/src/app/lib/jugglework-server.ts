@@ -1317,12 +1317,17 @@ export type JuggleWorkSessionGroupState = {
   assignments: Record<string, string>;
 };
 
+/** Pinned sessions of one workspace, newest pin first. `pinnedAt` is epoch ms. */
+export type JuggleWorkSessionPinState = {
+  pins: { sessionId: string; pinnedAt: number }[];
+};
+
 export type JuggleWorkSessionGroupEvent = {
   id: string;
   seq: number;
   workspaceId: string;
   type: "session_groups.updated";
-  action: "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported";
+  action: "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported" | "pinned" | "unpinned";
   groupId?: string;
   sessionId?: string;
   timestamp: number;
@@ -2881,6 +2886,24 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         baseUrl,
         `/workspace/${encodeURIComponent(workspaceId)}/session-groups/${encodeURIComponent(groupId)}${destinationGroupId ? `?destinationGroupId=${encodeURIComponent(destinationGroupId)}` : ""}`,
         { token, hostToken, method: "DELETE", timeoutMs: timeouts.config },
+      ),
+    getSessionPins: (workspaceId: string) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins`,
+        { token, hostToken, timeoutMs: timeouts.sessionRead },
+      ),
+    setSessionPinned: (workspaceId: string, sessionId: string, pinned: boolean) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins/${encodeURIComponent(sessionId)}`,
+        { token, hostToken, method: pinned ? "PUT" : "DELETE", timeoutMs: timeouts.config },
+      ),
+    importSessionPins: (workspaceId: string, sessionIds: string[]) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins/import`,
+        { token, hostToken, method: "POST", body: { sessionIds }, timeoutMs: timeouts.config },
       ),
     listSessionGroupEvents: (workspaceId: string, options?: { since?: number }) => {
       const query = typeof options?.since === "number" ? `?since=${options.since}` : "";

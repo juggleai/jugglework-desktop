@@ -8,6 +8,7 @@
  * collapsed state. Components import it directly with selectors, avoiding
  * context/prop drilling.
  */
+import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -58,16 +59,38 @@ type SessionGroupSyncStatus = {
   deferredServerSync?: SessionGroupDeferredServerSync;
 };
 
+/**
+ * Pins are owned by the workspace's local server (`/workspace/:id/session-pins`).
+ * The store mirrors them per workspace, newest pin first.
+ */
+export type SessionPinEntry = { sessionId: string; pinnedAt: number };
+
+type SessionPinSyncHandler = {
+  setPinned: (workspaceId: string, sessionId: string, pinned: boolean) => Promise<SessionPinEntry[] | null>;
+};
+
 type SessionManagementState = {
   /** Kept with the imported settings so clearing a pin/archive survives reloads. */
   gameImports?: Record<string, { sessions: string[]; archived: Record<string, number> }>;
+  /**
+   * Local-only pins. The main sidebar store no longer writes here once server
+   * pins are wired (they are migrated once, then cleared); JuggleGame stores
+   * still use it because their sessions are not tied to a server workspace.
+   */
   pinnedIds: string[];
+  /** Server-backed pins per workspace, newest first. */
+  pinsByWorkspace: Record<string, SessionPinEntry[]>;
   orderByWorkspace: Record<string, string[]>;
   groupsByWorkspace: Record<string, WorkspaceGroupState>;
 };
 
 type SessionManagementActions = {
-  togglePin: (sessionId: string) => void;
+  /**
+   * Pin or unpin a session. With a workspace and a wired server handler this is
+   * an optimistic server write; otherwise it toggles the local-only pin list.
+   */
+  togglePin: (sessionId: string, workspaceId?: string) => void;
+  replaceWorkspacePins: (workspaceId: string, pins: SessionPinEntry[]) => void;
   reorderSessions: (workspaceId: string, sessionIds: string[]) => void;
   assignGroup: (workspaceId: string, sessionId: string, groupId: string | null) => void;
   createGroup: (workspaceId: string, label: string) => void;
@@ -89,6 +112,43 @@ const sessionGroupSyncStatusByWorkspace: Record<string, SessionGroupSyncStatus> 
 
 export function setSessionGroupSyncHandler(handler: SessionGroupSyncHandler | null): void {
   sessionGroupSyncHandler = handler;
+}
+
+let sessionPinSyncHandler: SessionPinSyncHandler | null = null;
+/** Pending pin writes per workspace; server reads wait until they settle. */
+const pendingPinWritesByWorkspace: Record<string, number> = {};
+const deferredPinStateByWorkspace: Record<string, SessionPinEntry[] | undefined> = {};
+
+export function setSessionPinSyncHandler(handler: SessionPinSyncHandler | null): void {
+  sessionPinSyncHandler = handler;
+}
+
+/** Apply a server pin read unless a local write is still in flight. */
+export function applySessionPinServerState(workspaceId: string, pins: SessionPinEntry[]): void {
+  if ((pendingPinWritesByWorkspace[workspaceId] ?? 0) > 0) {
+    deferredPinStateByWorkspace[workspaceId] = pins;
+    return;
+  }
+  useSessionManagementStore.getState().replaceWorkspacePins(workspaceId, pins);
+}
+
+function finishPinWrite(
+  workspaceId: string,
+  serverIds: SessionPinEntry[] | null,
+  rollback: () => void,
+): void {
+  pendingPinWritesByWorkspace[workspaceId] = Math.max(0, (pendingPinWritesByWorkspace[workspaceId] ?? 1) - 1);
+  if ((pendingPinWritesByWorkspace[workspaceId] ?? 0) > 0) {
+    if (serverIds) deferredPinStateByWorkspace[workspaceId] = serverIds;
+    return;
+  }
+  const latest = serverIds ?? deferredPinStateByWorkspace[workspaceId];
+  deferredPinStateByWorkspace[workspaceId] = undefined;
+  if (latest) {
+    useSessionManagementStore.getState().replaceWorkspacePins(workspaceId, latest);
+  } else {
+    rollback();
+  }
 }
 
 function syncStatus(workspaceId: string): SessionGroupSyncStatus {
@@ -174,18 +234,65 @@ export const createSessionManagementStore = (storageKey: string, initialPins: st
   persist(
     (set, get) => ({
       pinnedIds: initialPins,
+      pinsByWorkspace: {},
       orderByWorkspace: {},
       groupsByWorkspace: {},
 
-      togglePin: (sessionId) =>
+      togglePin: (sessionId, workspaceId) => {
+        const handler = storageKey === "jugglework.react.sessionManagement" ? sessionPinSyncHandler : null;
+        const serverPinned = workspaceId
+          ? (get().pinsByWorkspace[workspaceId] ?? []).some((pin) => pin.sessionId === sessionId)
+          : false;
+        // A legacy local pin that has not been migrated yet is unpinned locally.
+        if (!workspaceId || !handler || (!serverPinned && get().pinnedIds.includes(sessionId))) {
+          set((state) => {
+            const idx = state.pinnedIds.indexOf(sessionId);
+            return {
+              pinnedIds:
+                idx >= 0
+                  ? state.pinnedIds.filter((id) => id !== sessionId)
+                  : [...state.pinnedIds, sessionId],
+            };
+          });
+          return;
+        }
+        const before = get().pinsByWorkspace[workspaceId] ?? [];
+        const existing = before.find((pin) => pin.sessionId === sessionId);
+        const pinned = !existing;
+        // Newest pin first, matching the server order.
+        const optimistic = pinned
+          ? [{ sessionId, pinnedAt: Date.now() }, ...before]
+          : before.filter((pin) => pin.sessionId !== sessionId);
+        set((state) => ({
+          pinsByWorkspace: { ...state.pinsByWorkspace, [workspaceId]: optimistic },
+        }));
+        pendingPinWritesByWorkspace[workspaceId] = (pendingPinWritesByWorkspace[workspaceId] ?? 0) + 1;
+        const rollback = () => set((state) => {
+          const current = state.pinsByWorkspace[workspaceId] ?? [];
+          const restored = pinned
+            ? current.filter((pin) => pin.sessionId !== sessionId)
+            : current.some((pin) => pin.sessionId === sessionId)
+              ? current
+              : [...current, existing!].sort((a, b) => b.pinnedAt - a.pinnedAt);
+          return { pinsByWorkspace: { ...state.pinsByWorkspace, [workspaceId]: restored } };
+        });
+        void handler.setPinned(workspaceId, sessionId, pinned).then(
+          (ids) => finishPinWrite(workspaceId, ids, rollback),
+          (error) => {
+            console.warn("[session-pins] server sync failed", error);
+            finishPinWrite(workspaceId, null, rollback);
+          },
+        );
+      },
+
+      replaceWorkspacePins: (workspaceId, pins) =>
         set((state) => {
-          const idx = state.pinnedIds.indexOf(sessionId);
-          return {
-            pinnedIds:
-              idx >= 0
-                ? state.pinnedIds.filter((id) => id !== sessionId)
-                : [...state.pinnedIds, sessionId],
-          };
+          const current = state.pinsByWorkspace[workspaceId];
+          if (current && current.length === pins.length && current.every((pin, index) =>
+            pin.sessionId === pins[index]!.sessionId && pin.pinnedAt === pins[index]!.pinnedAt)) {
+            return state;
+          }
+          return { pinsByWorkspace: { ...state.pinsByWorkspace, [workspaceId]: pins.map((pin) => ({ ...pin })) } };
         }),
 
       reorderSessions: (workspaceId, sessionIds) =>
@@ -348,7 +455,8 @@ export const createSessionManagementStore = (storageKey: string, initialPins: st
         set((state) => {
           const { [workspaceId]: _o, ...orderRest } = state.orderByWorkspace;
           const { [workspaceId]: _g, ...groupsRest } = state.groupsByWorkspace;
-          return { orderByWorkspace: orderRest, groupsByWorkspace: groupsRest };
+          const { [workspaceId]: _p, ...pinsRest } = state.pinsByWorkspace;
+          return { orderByWorkspace: orderRest, groupsByWorkspace: groupsRest, pinsByWorkspace: pinsRest };
         }),
     }),
     {
@@ -366,11 +474,38 @@ export const useSessionManagementStore = createSessionManagementStore("jugglewor
 const EMPTY_PINNED = new Set<string>();
 const EMPTY_ORDER: string[] = [];
 
+const EMPTY_PINS_BY_WORKSPACE: Record<string, SessionPinEntry[]> = {};
+
+/**
+ * All pinned session IDs in display order: server pins across workspaces,
+ * oldest pin first (the sidebar's historical order), then any local-only pins.
+ */
+export function orderedPinnedSessionIds(
+  state: Pick<SessionManagementState, "pinnedIds" | "pinsByWorkspace">,
+): string[] {
+  const serverPins = Object.values(state.pinsByWorkspace ?? EMPTY_PINS_BY_WORKSPACE)
+    .flat()
+    .sort((a, b) => a.pinnedAt - b.pinnedAt || a.sessionId.localeCompare(b.sessionId));
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const id of [...serverPins.map((pin) => pin.sessionId), ...state.pinnedIds]) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+export function usePinnedSessionList(useStore = useSessionManagementStore): string[] {
+  const local = useStore((s) => s.pinnedIds);
+  const byWorkspace = useStore((s) => s.pinsByWorkspace ?? EMPTY_PINS_BY_WORKSPACE);
+  return useMemo(() => orderedPinnedSessionIds({ pinnedIds: local, pinsByWorkspace: byWorkspace }), [byWorkspace, local]);
+}
+
 export function usePinnedSessionIds(useStore = useSessionManagementStore): Set<string> {
-  const ids = useStore((s) => s.pinnedIds);
-  // Derive a Set; reference-stable when the array is the same object.
+  const ids = usePinnedSessionList(useStore);
   // Consumers only need membership checks so Set is ideal.
-  return ids.length ? new Set(ids) : EMPTY_PINNED;
+  return useMemo(() => (ids.length ? new Set(ids) : EMPTY_PINNED), [ids]);
 }
 
 export function useSessionOrder(workspaceId: string, useStore = useSessionManagementStore): string[] {

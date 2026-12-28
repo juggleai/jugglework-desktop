@@ -58,6 +58,10 @@ const OPERATION_NAMES = new Set([
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.list",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
 ]);
 const MUTATION_OPERATIONS = new Set([
   "session.create",
@@ -68,6 +72,9 @@ const MUTATION_OPERATIONS = new Set([
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
 ]);
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "rejected", "expired", "cancelled"]);
 // Older control planes may report a delayed or duplicate command lifecycle as
@@ -471,6 +478,13 @@ function validRequest(value) {
     case "session.permission-mode.set": return desktopRemoteOperationRequestSchema.safeParse(value).success;
     case "session.abort": return hasExactKeys(args, ["workspaceId", "sessionId", "expectedRunId"]) && isIdentifier(args.workspaceId) &&
       isIdentifier(args.sessionId) && isIdentifier(args.expectedRunId);
+    case "session.pin.list": return hasExactKeys(args, ["workspaceId"]) && isIdentifier(args.workspaceId);
+    case "session.pin.set": return hasExactKeys(args, ["workspaceId", "sessionId", "pinned"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && typeof args.pinned === "boolean";
+    case "session.archive": return hasExactKeys(args, ["workspaceId", "sessionId", "archived"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && typeof args.archived === "boolean";
+    case "session.delete": return hasExactKeys(args, ["workspaceId", "sessionId"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId);
     case "session.pending.cancel": return hasExactKeys(args, ["workspaceId", "sessionId", "pendingOperationId"]) &&
       isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && isIdentifier(args.pendingOperationId);
     case "interaction.permission.reply": return hasExactKeys(args, ["workspaceId", "sessionId", "interactionId", "response"]) &&

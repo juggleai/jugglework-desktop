@@ -235,6 +235,41 @@ async function readSession(client, workspaceId, sessionId, signal) {
 }
 
 /**
+ * Validate a session-pins response from the local server and project it into
+ * the remote contract (newest pin first).
+ * @param {unknown} response
+ * @param {"session.pin.list" | "session.pin.set"} operation
+ */
+export function remoteSessionPinsResult(response, operation) {
+  if (!response || typeof response !== "object" || Array.isArray(response) ||
+      !Array.isArray(/** @type {Record<string, unknown>} */ (response).pins)) {
+    throw new RemoteControlOperationExecutionError("internal_error");
+  }
+  const pins = /** @type {unknown[]} */ (/** @type {Record<string, unknown>} */ (response).pins).map((pin) => {
+    const record = /** @type {Record<string, unknown>} */ (pin);
+    return { sessionId: record?.sessionId, pinnedAt: record?.pinnedAt };
+  });
+  try {
+    return desktopRemoteOperationResultSchema.parse({ operation, payloadVersion: 1, result: { pins } }).result;
+  } catch {
+    throw new RemoteControlOperationExecutionError("internal_error");
+  }
+}
+
+/**
+ * Confirm the session exists and belongs to the authorized workspace before a
+ * per-session management write.
+ */
+async function authorizedSessionTarget(workspaceStore, client, workspaceId, sessionId, signal) {
+  const workspace = await authorizedWorkspace(workspaceStore, client, workspaceId, signal);
+  const session = await readSession(client, workspace.id, sessionId, signal);
+  if (session.id !== sessionId || canonicalPath(session.directory) !== workspace.path) {
+    throw new RemoteControlOperationExecutionError("session_not_found");
+  }
+  return workspace;
+}
+
+/**
  * Builds concrete mutation registrations for session.prompt and session.abort.
  *
  * @param {{
@@ -259,6 +294,12 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
     validateArguments,
     execute,
   });
+  /** Archive and delete need PATCH/DELETE; a client without them fails closed. */
+  const writeMethod = (name) => {
+    const method = managedRuntimeClient[name];
+    if (typeof method !== "function") throw new RemoteControlOperationExecutionError("internal_error");
+    return method.bind(managedRuntimeClient);
+  };
 
   return [
     registration("session.create", (value) => {
@@ -450,6 +491,70 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
         if (!response || typeof response !== "object" || responseRecord.pendingOperationId !== args.pendingOperationId ||
           !["cancelled", "already_cancelled", "not_cancellable"].includes(responseRecord.status)) throw new TypeError("Invalid cancel response.");
         return desktopRemoteOperationResultSchema.parse({ operation: "session.pending.cancel", payloadVersion: 1, result: responseRecord }).result;
+      } catch (error) {
+        mapClientError(error, "session_not_found");
+      }
+    }),
+    registration("session.pin.set", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, sessionId: identifierSchema, pinned: z.boolean() }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedSessionTarget(workspaceStore, managedRuntimeClient, args.workspaceId, args.sessionId, signal);
+        assertMutationGeneration(signal);
+        const pathname = `/workspace/${encodeURIComponent(workspace.id)}/session-pins/${encodeURIComponent(args.sessionId)}`;
+        const response = args.pinned
+          ? await managedRuntimeClient.putJson(pathname, {}, { signal })
+          : await writeMethod("deleteJson")(pathname, { signal });
+        assertMutationGeneration(signal);
+        return remoteSessionPinsResult(response, "session.pin.set");
+      } catch (error) {
+        mapClientError(error, "session_not_found");
+      }
+    }),
+    registration("session.archive", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, sessionId: identifierSchema, archived: z.boolean() }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedSessionTarget(workspaceStore, managedRuntimeClient, args.workspaceId, args.sessionId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("patchJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(args.sessionId)}`,
+          { archived: args.archived },
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        const item = response && typeof response === "object" ? /** @type {Record<string, any>} */ (response).item : null;
+        if (!item || typeof item !== "object" || item.id !== args.sessionId) throw new TypeError("Invalid archive response.");
+        const archivedAt = item.time && typeof item.time === "object" ? item.time.archived : undefined;
+        const archived = typeof archivedAt === "number" && archivedAt > 0;
+        if (archived !== args.archived) throw new TypeError("Archive state was not applied.");
+        return desktopRemoteOperationResultSchema.parse({
+          operation: "session.archive", payloadVersion: 1, result: { sessionId: args.sessionId, archived },
+        }).result;
+      } catch (error) {
+        mapClientError(error, "session_not_found");
+      }
+    }),
+    registration("session.delete", (value) => {
+      parseArguments(value, ["workspaceId", "sessionId"]);
+      return Object.freeze({ workspaceId: String(value.workspaceId), sessionId: String(value.sessionId) });
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedSessionTarget(workspaceStore, managedRuntimeClient, args.workspaceId, args.sessionId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("deleteJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(args.sessionId)}`,
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        if (!response || typeof response !== "object" || /** @type {Record<string, unknown>} */ (response).ok !== true) {
+          throw new TypeError("Invalid delete response.");
+        }
+        return desktopRemoteOperationResultSchema.parse({
+          operation: "session.delete", payloadVersion: 1, result: { sessionId: args.sessionId, deleted: true },
+        }).result;
       } catch (error) {
         mapClientError(error, "session_not_found");
       }

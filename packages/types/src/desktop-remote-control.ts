@@ -181,6 +181,10 @@ export const desktopRemoteOperationValues = [
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.list",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
 ] as const
 
 export const desktopRemoteOperationSchema = z.enum(desktopRemoteOperationValues)
@@ -190,6 +194,7 @@ export const desktopRemoteReadOperationValues = [
   "workspace.list",
   "session.list",
   "session.snapshot",
+  "session.pin.list",
 ] as const satisfies readonly DesktopRemoteOperation[]
 
 export const desktopRemoteMutationOperationValues = [
@@ -201,6 +206,9 @@ export const desktopRemoteMutationOperationValues = [
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
 ] as const satisfies readonly DesktopRemoteOperation[]
 
 export const desktopRemoteDescendantOperationValues = [
@@ -351,6 +359,10 @@ export const desktopRemoteRequiredFeatureGatesByOperation = {
     "sessionMutation",
     "interactions",
   ],
+  "session.pin.list": ["enrollment", "readOnlyControl"],
+  "session.pin.set": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.archive": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.delete": ["enrollment", "readOnlyControl", "sessionMutation"],
 } as const satisfies Record<
   DesktopRemoteOperation,
   readonly (keyof Omit<DesktopRemoteFeatureGates, "schemaVersion">)[]
@@ -1016,6 +1028,40 @@ const sessionPendingCancelRequestSchema = z
       .strict(),
   })
   .strict()
+// Session management. session.pin.list is workspace-scoped like session.list;
+// the per-session operations are bound to one session like session.abort.
+const sessionPinListRequestSchema = z
+  .object({
+    operation: z.literal("session.pin.list"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema }).strict(),
+  })
+  .strict()
+const sessionPinSetRequestSchema = z
+  .object({
+    operation: z.literal("session.pin.set"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({ workspaceId: identifierSchema, sessionId: identifierSchema, pinned: z.boolean() })
+      .strict(),
+  })
+  .strict()
+const sessionArchiveRequestSchema = z
+  .object({
+    operation: z.literal("session.archive"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({ workspaceId: identifierSchema, sessionId: identifierSchema, archived: z.boolean() })
+      .strict(),
+  })
+  .strict()
+const sessionDeleteRequestSchema = z
+  .object({
+    operation: z.literal("session.delete"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema, sessionId: identifierSchema }).strict(),
+  })
+  .strict()
 const permissionReplyRequestSchema = z
   .object({
     operation: z.literal("interaction.permission.reply"),
@@ -1106,6 +1152,10 @@ export const desktopRemoteOperationRequestSchema = z.union([
     sessionPendingCancelRequestSchema,
     permissionReplyRequestSchema,
     questionReplyRequestSchema,
+    sessionPinListRequestSchema,
+    sessionPinSetRequestSchema,
+    sessionArchiveRequestSchema,
+    sessionDeleteRequestSchema,
   ]),
   z.union([
     sessionSnapshotV2RequestSchema,
@@ -1125,7 +1175,36 @@ const interactionResolutionResultSchema = z
   })
   .strict()
 
+/** A session pin. `pinnedAt` is epoch milliseconds; lists are newest first. */
+export const desktopRemoteSessionPinSchema = z
+  .object({ sessionId: identifierSchema, pinnedAt: z.number().int().nonnegative() })
+  .strict()
+export type DesktopRemoteSessionPin = z.infer<typeof desktopRemoteSessionPinSchema>
+const sessionPinsResultSchema = z
+  .object({ pins: z.array(desktopRemoteSessionPinSchema).max(1_000) })
+  .strict()
+
 export const desktopRemoteOperationResultSchema = z.union([
+    z.object({
+      operation: z.literal("session.pin.list"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionPinsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.pin.set"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionPinsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.archive"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: z.object({ sessionId: identifierSchema, archived: z.boolean() }).strict(),
+    }).strict(),
+    z.object({
+      operation: z.literal("session.delete"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: z.object({ sessionId: identifierSchema, deleted: z.literal(true) }).strict(),
+    }).strict(),
     z
       .object({
         operation: z.literal("session.create"),

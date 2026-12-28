@@ -149,6 +149,25 @@ export function createManagedRuntimeClient({
   }
 
   /**
+   * @param {string} pathname
+   * @param {unknown} body
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<unknown>}
+   */
+  async function patchJson(pathname, body, options = {}) {
+    return requestJson("PATCH", pathname, body, options);
+  }
+
+  /**
+   * @param {string} pathname
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<unknown>} Parsed JSON, or null for 204 No Content.
+   */
+  async function deleteJson(pathname, options = {}) {
+    return requestJson("DELETE", pathname, null, options);
+  }
+
+  /**
    * Main 私有：用本机 host 权限写入会话权限模式。只放行这一条路径，
    * 调用方无法借此访问其他 host API，也不回退到 client 权限。
    * @param {string} pathname
@@ -163,7 +182,7 @@ export function createManagedRuntimeClient({
   }
 
   /**
-   * @param {"GET" | "POST" | "PUT"} method
+   * @param {"GET" | "POST" | "PUT" | "PATCH" | "DELETE"} method
    * @param {string} pathname
    * @param {unknown} body
    * @param {{ signal?: AbortSignal }} [options]
@@ -267,5 +286,5 @@ export function createManagedRuntimeClient({
     }
   }
 
-  return Object.freeze({ getJson, postJson, putJson, postHostJson, putHostPermissionMode });
+  return Object.freeze({ getJson, postJson, putJson, patchJson, deleteJson, postHostJson, putHostPermissionMode });
 }

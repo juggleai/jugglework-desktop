@@ -143,6 +143,7 @@ import type { FlattenedSessionRow, RecentSessionEntry, SessionListItem, SessionT
 import {
   useSessionManagementStore,
   usePinnedSessionIds,
+  usePinnedSessionList,
   useSessionOrder,
   useWorkspaceGroups,
   type SessionGroupDefinition,
@@ -274,7 +275,7 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
   if (variant === "dropdown") {
     return (
       <>
-        <DropdownMenuItem onClick={() => store.getState().togglePin(sessionId)}>
+        <DropdownMenuItem onClick={() => store.getState().togglePin(sessionId, workspaceId)}>
           {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
           {isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
         </DropdownMenuItem>
@@ -353,7 +354,7 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
 
   return (
     <>
-      <ContextMenuItem onClick={() => store.getState().togglePin(sessionId)}>
+      <ContextMenuItem onClick={() => store.getState().togglePin(sessionId, workspaceId)}>
         {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
         {isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
       </ContextMenuItem>
@@ -673,6 +674,7 @@ function SessionActions({ className, sessionId, workspaceId, isPinned, isArchive
 type SessionHoverQuickActionsProps = {
   className?: string;
   sessionId: string;
+  workspaceId: string;
   isPinned: boolean;
   isArchived: boolean;
   relativeTime: string | null;
@@ -682,6 +684,7 @@ type SessionHoverQuickActionsProps = {
 function SessionHoverQuickActions({
   className,
   sessionId,
+  workspaceId,
   isPinned,
   isArchived,
   relativeTime,
@@ -704,7 +707,7 @@ function SessionHoverQuickActions({
         aria-label={isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
         onClick={(event) => {
           event.stopPropagation();
-          store.getState().togglePin(sessionId);
+          store.getState().togglePin(sessionId, workspaceId);
         }}
       >
         {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
@@ -1299,7 +1302,7 @@ function WorkspaceListBody(props: AppSidebarProps) {
   React.useEffect(() => {
     if (!props.embeddedList) useWorkspaceIndicatorStore.getState().setLocalWorkspaceIndicator(localWorkspaceIndicator);
   }, [localWorkspaceIndicator]);
-  const pinnedIds = useSessionManagementStore((state) => state.pinnedIds);
+  const pinnedIds = usePinnedSessionList(useSessionManagementStore);
   const pinnedSessions = React.useMemo(() => {
     const sessionsById = new Map<string, GlobalPinnedSessionEntry>();
     for (const group of workspaceSessionGroupsInScope) {
@@ -3354,6 +3357,7 @@ function SessionMenuItem({
       />
       <SessionHoverQuickActions
         sessionId={session.id}
+        workspaceId={workspaceId}
         isPinned={isPinned}
         isArchived={isArchived}
         relativeTime={relativeTime}

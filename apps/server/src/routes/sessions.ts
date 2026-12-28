@@ -41,6 +41,14 @@ import {
   type SessionGroupDefinition,
   type SessionGroupState,
 } from "../session-groups.js";
+import {
+  forgetSessionPin,
+  importSessionPins,
+  normalizeSessionPinId,
+  readSessionPins,
+  SessionPinLimitError,
+  setSessionPinned,
+} from "../session-pins.js";
 import type { ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
 import { SessionPendingOperationError, type SessionPendingOperationStore } from "../session-pending-operations.js";
 import type { SessionModelPreferenceStore } from "../session-model-preferences.js";
@@ -1060,6 +1068,58 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     return jsonResponse({ state: result.state, updatedAt: result.updatedAt });
   });
 
+  // Session pins live next to session groups in the runtime SQLite database so
+  // the desktop sidebar and remote clients read the same pinned list.
+  addRoute(routes, "GET", "/workspace/:id/session-pins", "client", async (ctx) => {
+    const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
+    return jsonResponse(await readSessionPins(config, workspace.id));
+  });
+
+  addRoute(routes, "PUT", "/workspace/:id/session-pins/:sessionId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = normalizeSessionPinId(ctx.params.sessionId);
+    if (!sessionId) throw new ApiError(400, "invalid_payload", "sessionId is required");
+    try {
+      const result = await setSessionPinned(config, workspace.id, sessionId, true);
+      sessionGroupEvents.record(workspace.id, "pinned", { sessionId });
+      return jsonResponse(result);
+    } catch (error) {
+      if (error instanceof SessionPinLimitError) throw new ApiError(409, "pin_limit_reached", error.message);
+      throw error;
+    }
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/session-pins/:sessionId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = normalizeSessionPinId(ctx.params.sessionId);
+    if (!sessionId) throw new ApiError(400, "invalid_payload", "sessionId is required");
+    const result = await setSessionPinned(config, workspace.id, sessionId, false);
+    sessionGroupEvents.record(workspace.id, "unpinned", { sessionId });
+    return jsonResponse(result);
+  });
+
+  // One-time migration of the desktop's old localStorage pins. Only adds.
+  addRoute(routes, "POST", "/workspace/:id/session-pins/import", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    if (!Array.isArray(body.sessionIds)) throw new ApiError(400, "invalid_payload", "sessionIds must be an array");
+    const requested = [...new Set(body.sessionIds.map(normalizeSessionPinId).filter(Boolean))];
+    // The old localStorage pins were global, so keep only this workspace's sessions.
+    const existing = requested.length
+      ? new Set((await listWorkspaceSessions(workspace, {}) ?? []).map((session) => session.id))
+      : new Set<string>();
+    const sessionIds = requested.filter((sessionId) => existing.has(sessionId));
+    const result = await importSessionPins(config, workspace.id, sessionIds);
+    sessionGroupEvents.record(workspace.id, "pinned");
+    return jsonResponse(result);
+  });
+
   addRoute(routes, "GET", "/workspace/:id/session-groups/events", "client", async (ctx) => {
     const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
     const sinceRaw = ctx.url.searchParams.get("since");
@@ -1876,6 +1936,8 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     } catch {
       // Session-owned state cleanup must never fail the engine deletion.
     }
+    await forgetSessionPin(config, workspace.id, sessionId);
+    sessionGroupEvents.record(workspace.id, "unpinned", { sessionId });
 
     return jsonResponse({ ok: true });
   });

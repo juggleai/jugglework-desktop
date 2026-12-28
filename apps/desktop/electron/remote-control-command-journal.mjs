@@ -47,6 +47,9 @@ const MUTATION_OPERATIONS = new Set([
   "session.abort",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
 ]);
 const ROOT_KEYS = ["schemaVersion", "entries"];
 const ENTRY_KEYS = [
