@@ -4346,8 +4346,10 @@ async function changeCodeReviewContext(update) {
 }
 function getDesktopPluginCatalog() {
   return desktopPluginCatalog ??= createDesktopPluginCatalog({
-    catalogUrl: app.isPackaged ? OFFICIAL_DESKTOP_PLUGIN_CATALOG : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
-    ...(packagedWorkshop || (isDevMode && !app.isPackaged) ? { mapEntries: withWorkshopRelease } : {}),
+    catalogUrl: app.isPackaged
+      ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
+      : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
+    ...(isDevMode && !app.isPackaged ? { mapEntries: withWorkshopRelease } : {}),
     ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env }),
     downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
     trustedPublicKey: getDesktopPluginTrustKey(),
