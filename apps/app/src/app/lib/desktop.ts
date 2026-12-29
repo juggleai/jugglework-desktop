@@ -68,6 +68,7 @@ export type BrowserProxyState = {
 
 export type DesktopPluginCatalog = {
   configured: boolean;
+  remoteFailed?: boolean;
   entries: {
     id: string;
     name: string;
@@ -75,6 +76,7 @@ export type DesktopPluginCatalog = {
     installedVersion: string | null;
     /** Local package verification by Electron main, including for offline entries. */
     verifiedInstalled?: boolean;
+    enabled?: boolean;
     includesHyperFrames?: boolean;
   }[];
 };
@@ -98,6 +100,7 @@ declare global {
       ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
       ollamaInstall?: () => Promise<"installed" | "external">;
       desktopPluginInstall?: (id: string, version: string) => Promise<void>;
+      desktopPluginSetEnabled?: (id: string, enabled: boolean) => Promise<void>;
       desktopPluginUninstall?: (id: string) => Promise<void>;
       codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;
       codeReviewPluginOpen?: (workspaceId: string, snapshot: import("@jugglework/types/reviews").ReviewWorkbenchSnapshot) => Promise<void>;

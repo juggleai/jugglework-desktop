@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Eye, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
 import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,12 +29,13 @@ type Props = {
   onTerminal?: () => void;
   onExtensions: () => void;
   onMotion?: () => void;
+  onDesignPreview?: () => void;
   onGame?: () => void;
   onHyperFrames?: () => void;
   hyperFramesLabel?: string;
 };
 
-export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame, onHyperFrames, hyperFramesLabel }: Props) {
+export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame, onHyperFrames, hyperFramesLabel,onDesignPreview }: Props) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -48,6 +49,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
   };
   const tools = [
     { label: t("session_files.entry"), icon: Folders, open: onFiles },
+    ...(onDesignPreview?[{label:t('session.design_preview'),icon:Eye,open:onDesignPreview}]:[]),
     { label: t("terminal.title"), icon: Terminal, open: onTerminal },
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),

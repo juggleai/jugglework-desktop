@@ -55,6 +55,8 @@ import { WebsearchTool } from "@/components/tools/websearch"
 import { useMessageList, useSessionErrorMessage } from "@/components/chat/message-list-provider"
 import { SessionErrorMessage } from "@/components/chat/session-error-message"
 import { ArtifactCards, ArtifactDeliveryStatus } from "@/components/chat/artifact"
+import { useDesignChat } from '@/react-app/domains/design/session-design'
+import { designResult } from '@/react-app/domains/design/turn-result'
 import { artifactsFromDelivery, artifactsWithTurnDiffs, canDisplayArtifact, useArtifacts } from "@/lib/artifacts"
 import { useArtifactActions } from "@/react-app/domains/session/artifacts/artifact-actions-provider"
 import { useFileDeliveries } from "@/react-app/domains/session/artifacts/file-deliveries-provider"
@@ -134,6 +136,7 @@ import {
 import { pluginTagIcon, pluginTagIconClass } from "@/react-app/domains/session/surface/composer/plugin-tag-icon"
 import { officePluginTokenName } from "@/react-app/domains/session/surface/composer/office-plugin"
 import { useLocale } from "@/i18n/use-locale"
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo"
 import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
 import { HistoryMessageEditor } from "@/react-app/domains/session/surface/history-message-editor"
@@ -765,10 +768,10 @@ type UserMessageProps = {
   isStreaming: boolean
 }
 
-function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean }) {
+function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean; designPlugin?: boolean }) {
   useLocale()
-  const icon = pluginTagIcon(props.kind, props.name)
-  const label = localizedCapabilityLabel(props.kind, props.name)
+  const icon = props.designPlugin ? desktopPluginLogo("juggledesign", "size-4") : pluginTagIcon(props.kind, props.name)
+  const label = props.designPlugin ? t("navigation.juggledesign") : localizedCapabilityLabel(props.kind, props.name)
     ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
     <span
@@ -851,12 +854,15 @@ const UserMessage = React.memo(
       const text = validSelection?.text ?? (typeof metadata?.cloudDocSourceText === "string" ? metadata.cloudDocSourceText : part.text);
       return { part, ...splitMessagePluginText(text), selection: validSelection };
     });
-    const pluginChips = new Map<string, { kind: ComposerCapabilityKind; name: string }>();
+    const pluginChips = new Map<string, { kind: ComposerCapabilityKind; name: string; designPlugin?: boolean }>();
     for (const item of displayParts) {
       for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
     }
     for (const name of [officePlugin && officePluginTokenName(officePlugin), motionPlugin && "JuggleMotion"]) {
       if (name) pluginChips.set(JSON.stringify(["extension", name]), { kind: "extension", name });
+    }
+    if (message.role === "user" && message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.designPlugin === true)) {
+      pluginChips.set(JSON.stringify(["extension", "JuggleDesign"]), { kind: "extension", name: "JuggleDesign", designPlugin: true });
     }
     const hasContent = inlineParts.length > 0
 
@@ -1244,6 +1250,9 @@ function MessageGroup({
   while (userMessageIndex > 0 && messages[userMessageIndex - 1]?.role !== "user") userMessageIndex -= 1
   userMessageIndex = messages[userMessageIndex - 1]?.role === "user" ? userMessageIndex - 1 : -1
   const turnId = messages[userMessageIndex]?.id
+  const design = useDesignChat()
+  const result = React.useMemo(() => designResult(turnMessages,turnId),[turnMessages,turnId])
+  const designRow = result && design?.artifact(result)
   const deliveries = useFileDeliveries()
   const delivery = deliveries?.data?.turns.find((turn) => turn.turnId === turnId)
   const candidates = useArtifacts(turnMessages, { includeTargetFallbacks: false, deliverablesOnly: true, stableOrder: true })
@@ -1378,7 +1387,7 @@ function MessageGroup({
       </div>
       {turnId && <CloudDocsTurnCard client={client} workspaceId={workspaceId} sessionId={sessionId} messageId={turnId} busy={cloudDocsBusy || isStreaming} />}
       {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
-      {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
+      {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} designRow={designRow} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
       {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
       <WorkflowResults turns={turnMessages} messages={messages} />
       <GeneratedImageResultList messages={items.map((item) => item.message)} />

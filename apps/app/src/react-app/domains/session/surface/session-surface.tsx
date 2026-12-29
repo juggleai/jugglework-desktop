@@ -103,6 +103,8 @@ import { SessionDebugPanel } from "./debug-panel";
 import { captureSessionHistoryEdit, deriveContextEstimationMessages, deriveRenderedSessionMessages, resolveRenderedSessionSnapshot } from "./session-render-state";
 import { useLocal } from "@/react-app/kernel/local-provider";
 import { isAttachmentFileReadable, resolveAttachmentFileMetadata, materializeComposerAttachment } from "@/react-app/domains/session/sync/attachment-file-part";
+import { SessionDesign } from '../../design/session-design';
+import { designResult } from '../../design/turn-result';
 import { deriveSessionRenderModel } from "@/react-app/domains/session/sync/transition-controller";
 import { useSessionScrollController } from "./scroll-controller";
 import { useSessionScrollStore } from "./scroll-store";
@@ -1563,6 +1565,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     submission: ComposerSubmissionOptions = { delivery: "start" },
     videoChat?: "motion" | "hyperframes",
     officePlugin?: OfficePluginKind,
+    designTask?: {instruction:string;messageID:string;accepted():void},
   ) => {
     if (officePlugin && (props.taskSubmissionDisabled || !officePluginsAvailable || chatStreaming || imageGeneration || videoGeneration || props.selectedAgent?.trim().toLowerCase() === "plan")) {
       throw new Error(t("composer.office_plugin_unavailable"));
@@ -1573,6 +1576,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const text = stripOfficePluginTokens(originalDraft).trim();
     if (!videoChat && !text && attachments.length === 0) return;
     const nextDraft = buildDraft(text, attachments);
+    if (designTask) {
+      if (fileHost || props.isRemoteWorkspace || props.isSandboxWorkspace || chatStreaming || imageGeneration || videoGeneration || attachments.length || nextDraft.command || nextDraft.mode === 'shell' || props.selectedAgent?.toLowerCase()==='plan') throw Error('请在可编辑的本地会话中发送纯文本设计需求。');
+      submission = {delivery:'start',messageID:designTask.messageID,syntheticText:designTask.instruction};
+    }
     if (imageGeneration && (imageIssue || !validImagePrompt(nextDraft) || !nextDraft.imageGeneration || submission.delivery === "steer")) {
       toast.warning(t(imageIssue ?? "image.prompt"));
       return;
@@ -1647,6 +1654,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       }
       const result = await pendingSend;
       if (result.outcome === "blocked" || result.outcome === "cancelled") {
+        if (designTask) throw Error('设计任务未发送，请重试。');
         if (officePlugin) throw new Error(t("composer.office_plugin_unavailable"));
         if (videoChat) throw new Error(`${videoChat === "motion" ? "视频动效工坊" : t("hyperframes.title")} 消息未发送，请检查会话状态后重试。`);
         return;
@@ -1673,6 +1681,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
           .filter((attachment) => !retainedIds.has(attachment.id))
           .forEach(revokeAttachmentPreview);
       }
+      designTask?.accepted();
     } catch (nextError) {
       if (imageGeneration && nextError instanceof ImageReceiptUnknown) rememberImageReceipt(imageGeneration, nextDraft);
       if (activeSurfaceIdentityRef.current === surfaceIdentity) {
@@ -2181,6 +2190,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       props.sessionId,
       `${draft}${next.map((attachment) => `[attachment ${attachment.id}]`).join("")}`,
     );
+    return next.length > 0;
   };
 
   /** 点击输入栏文件时建立工作区副本，并在当前会话右侧打开；不发送消息。 */
@@ -2860,6 +2870,19 @@ export function SessionSurface(props: SessionSurfaceProps) {
 
   return (
     <DevProfiler id="SessionSurface">
+    <SessionDesign client={props.client} workspace={props.workspaceId} session={props.sessionId}
+      submit={async instruction=>{
+        let accepted=false;
+        const messageID=createMotionChatTurnId();
+        await submitComposerDraft({delivery:'start'},undefined,undefined,{instruction,messageID,accepted:()=>{accepted=true}});
+        if(!accepted)throw Error('设计任务未发送。');
+        return messageID;
+      }}
+      turnId={indexTurn??undefined} result={designResult(renderedMessages,indexTurn??undefined)}
+      streaming={chatStreaming}
+      model={props.selectedModel} images={imageGenerationModels}
+      enabled={!fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace && !!props.sessionId && !!props.workspaceId}
+      draft={draft.replace(/\[attachment [^\]]+\]/g, '').trim()} attach={file => !!handleAttachFiles([file])}>
     <div
       data-session-surface-id={props.sessionId}
       onPointerDownCapture={handleFindSurfaceInteraction}
@@ -3279,6 +3302,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       {/* Error display moved inline into the session conversation area */}
       {props.developerMode ? <SessionDebugPanel model={model} snapshot={snapshot} /> : null}
     </div>
+    </SessionDesign>
     </DevProfiler>
   );
 }

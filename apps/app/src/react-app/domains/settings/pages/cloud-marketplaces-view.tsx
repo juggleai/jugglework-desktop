@@ -288,6 +288,7 @@ const desktopPackageLabels = {
   "code-review": ["desktop_plugins.code_review", "desktop_plugins.code_review_description"],
   "toon-factory": ["desktop_plugins.toon_factory", "desktop_plugins.toon_factory_description"],
   jugglegame: ["navigation.jugglegame", "desktop_plugins.jugglegame_description"],
+  juggledesign: ["navigation.juggledesign", "desktop_plugins.juggledesign_description"],
   [VIDEO_WORKSHOP_PLUGIN_ID]: ["navigation.jugglemotion", "desktop_plugins.jugglemotion_description"],
 } as const;
 
@@ -1593,6 +1594,11 @@ function DesktopPackageActions({ row, packages }: { row: DesktopPackageRow; pack
   const busy = packages.operation?.id === row.entry.id;
   const preview = row.entry.id !== "web-clone" && !packages.development && row.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID;
   return <>
+    {row.entry.id === "juggledesign" && row.status === "installed" && (
+      <Button size="sm" variant="outline" disabled={packages.disabled} onClick={() => void packages.run(row.entry.enabled ? "disable" : "enable", row.entry)}>
+        {t(row.entry.enabled ? "project_extensions.disable" : "project_extensions.enable")}
+      </Button>
+    )}
     {row.status !== "installed" ? <Button size="sm" disabled={packages.disabled} onClick={() => void packages.run("install", row.entry)}>
       {busy && packages.operation?.action === "install" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
       {busy && packages.operation?.action === "install" ? t("marketplace.lifecycle_installing")

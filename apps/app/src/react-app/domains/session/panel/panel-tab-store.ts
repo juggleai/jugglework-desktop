@@ -18,7 +18,16 @@ export type ArtifactPanelTab = {
   preview: OpenTargetPreview;
 }
 
-export type PanelTab = BrowserPanelTab | ArtifactPanelTab | ToolPanelTab;
+export type DesignPanelTab = {
+  id: string;
+  type: "design";
+  label: string;
+  workspaceId: string;
+  designId: string;
+  getHost: () => HTMLElement | null;
+};
+
+export type PanelTab = BrowserPanelTab | ArtifactPanelTab | ToolPanelTab | DesignPanelTab;
 
 export type SessionPanelState = {
   tabs: PanelTab[];
@@ -414,10 +423,14 @@ export function useSessionPanelState(sessionId: string): SessionPanelState {
   return usePanelTabStore((state) => state.sessions[sessionId] ?? EMPTY_SESSION);
 }
 
-export function useActivePanelTab(sessionId: string): PanelTab | null {
+export function inPanelWorkspace(tab: PanelTab, workspaceId: string | null) {
+  return tab.type !== "design" || tab.workspaceId === workspaceId;
+}
+
+export function useActivePanelTab(sessionId: string, workspaceId?: string | null): PanelTab | null {
   return usePanelTabStore((state) => {
     const session = state.sessions[sessionId] ?? EMPTY_SESSION;
-
-    return session.tabs.find((tab) => tab.id === session.activeTabId) ?? session.tabs[0] ?? null;
+    const visible = (tab: PanelTab) => workspaceId === undefined || inPanelWorkspace(tab, workspaceId);
+    return session.tabs.find((tab) => tab.id === session.activeTabId && visible(tab)) ?? session.tabs.find(visible) ?? null;
   });
 }

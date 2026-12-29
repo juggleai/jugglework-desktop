@@ -1608,6 +1608,9 @@ export function clearJuggleWorkServerSettings() {
   }
 }
 
+export type DesignSummary = { id: string; title: string; revision: number; thumbnail: string; updatedAt: number };
+type DesignDocument = import('../../react-app/domains/design/project').DesignProject;
+type RevisionAPI = import('../../react-app/domains/design/revision-plan').RevisionClient['reviseDesign'];
 export class JuggleWorkServerError extends Error {
   status: number;
   code: string;
@@ -2399,6 +2402,16 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
   return {
     baseUrl,
     token,
+    reviseDesign: (workspace:string, body:Parameters<RevisionAPI>[1], signal:AbortSignal) =>
+      requestJson<Awaited<ReturnType<RevisionAPI>>>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/revise`, {token, hostToken, method:'POST', body, signal, timeoutMs:110000}),
+    planDesign: (workspace: string, body: import('../../react-app/domains/design/layout').PlanRequest, signal: AbortSignal) =>
+      requestJson<{plan: import('../../react-app/domains/design/layout').Plan}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/plan`, {token, hostToken, method:'POST', body, signal, timeoutMs:110000}),
+    listDesigns: (workspace: string, session: string, signal?: AbortSignal) =>
+      requestJson<{items: DesignSummary[]}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs?sessionId=${encodeURIComponent(session)}`, {token, hostToken, signal}),
+    readDesign: (workspace: string, session: string, id: string) =>
+      requestJson<{summary: DesignSummary; project: DesignDocument}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/${encodeURIComponent(id)}?sessionId=${encodeURIComponent(session)}`, {token, hostToken}),
+    saveDesign: (workspace: string, id: string, body: {sessionId:string; expectedRevision:number; project:DesignDocument; thumbnail:string}) =>
+      requestJson<{summary: DesignSummary}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/${encodeURIComponent(id)}`, {token, hostToken, method:'POST', body, timeoutMs:60000}),
     health: () =>
       requestJson<{ ok: boolean; version: string; uptimeMs: number }>(baseUrl, "/health", { token, hostToken, timeoutMs: timeouts.health }),
     status: () => requestJson<JuggleWorkServerDiagnostics>(baseUrl, "/status", { token, hostToken, timeoutMs: timeouts.status }),

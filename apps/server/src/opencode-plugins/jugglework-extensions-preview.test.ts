@@ -726,6 +726,7 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_artifact_generate",
       "jugglework_artifact_register",
       "jugglework_context",
+      "jugglework_design_apply",
       "jugglework_execute",
       "jugglework_image_generate",
       "jugglework_image_models_list",

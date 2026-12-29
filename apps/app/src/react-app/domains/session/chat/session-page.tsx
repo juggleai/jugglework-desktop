@@ -84,7 +84,8 @@ import type { SessionCloudMcpMaintenanceState } from "../../connections/use-sess
 import { OwDotTicker } from "../../../shell/dot-ticker";
 import { useReactRenderWatchdog } from "../../../shell/react-render-watchdog";
 import { useShellConfig } from "../../../shell/shell-config";
-import { type SidePanelItem, useUiStateStore } from "../../../shell/ui-state-store";
+import { GLOBAL_VOICE_SIDE_PANEL_KEY, type SidePanelItem, useUiStateStore } from "../../../shell/ui-state-store";
+import { DesignPanelHost, useDesignPreview } from "../../design/panel-bridge";
 
 import { isElectronRuntime } from "../../../../app/utils";
 import { desktopHostPlatform } from "../../../../app/lib/desktop";
@@ -117,7 +118,6 @@ const STARTUP_SKELETON_ROWS = [
   { id: "middle", titleWidth: "56%", bodyWidth: "88%" },
   { id: "final", titleWidth: "36%", bodyWidth: "74%" },
 ];
-const GLOBAL_VOICE_SIDE_PANEL_KEY = "__jugglework_voice__";
 // TIPS: 「项目设置」面板只放分组卡片（连接器/技能等明细都在弹窗里），
 // 用独立的窄宽度，不跟随浏览器面板记忆的宽度，避免默认打开过宽。
 const EMPTY_TRANSCRIPT_TARGETS: OpenTarget[] = [];
@@ -473,7 +473,8 @@ export function SessionPage(props: SessionPageProps) {
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
     : undefined;
   const sidePanelSessionId = actionSessionId ?? (rootMotionId ? `motion:${JSON.stringify([props.selectedWorkspaceId, rootMotionId])}` : null);
-  const activePanelTab = useActivePanelTab(sidePanelSessionId ?? "");
+  const previewDesign=useDesignPreview(props.runtimeWorkspaceId,sidePanelSessionId);
+  const activePanelTab = useActivePanelTab(sidePanelSessionId ?? "", props.runtimeWorkspaceId);
   const scopeKey = storyboardKey(props.selectedWorkspaceId ?? "", actionSessionId ?? "");
   const target = props.motionEditorTarget;
   const requestedId = target && target.workspaceId === props.selectedWorkspaceId && target.sessionId === actionSessionId
@@ -515,7 +516,7 @@ export function SessionPage(props: SessionPageProps) {
   const filesPanelExpanded = filesRailActive && filesPanelFullscreen && Boolean(sidePanelSessionId);
   const [expandedBrowserSession, setExpandedBrowserSession] = useState<string>();
   const browserPanelExpanded = panelRailActive && (activePanelTab?.type === "launcher" || activePanelTab?.type === "browser"
-    || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen || (activePanelTab?.type === "hyperframes" && !!generatedScopeKey?.startsWith("generated:project:")))
+    || activePanelTab?.type === "design" || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen || (activePanelTab?.type === "hyperframes" && !!generatedScopeKey?.startsWith("generated:project:")))
     && !!sidePanelSessionId && expandedBrowserSession === sidePanelSessionId;
   useEffect(() => {
     if (!browserPanelExpanded) setExpandedBrowserSession(undefined);
@@ -1687,6 +1688,7 @@ export function SessionPage(props: SessionPageProps) {
           closeTab(sidePanelSessionId, tab.id);
           if (!usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.length) closeRightPane();
         };
+        if (tab.type === "design") return surfaceVisible ? <DesignPanelHost tab={tab} /> : null;
         if (tab.type === "files") return <div className="min-h-0 flex-1 overflow-hidden">{filesContent}</div>;
         if (tab.type === "terminal") return canOpenTerminal && actionSessionId && <div className="min-h-0 flex-1 overflow-hidden"><TerminalDock
           workspaceId={props.runtimeWorkspaceId ?? ""}
@@ -1715,6 +1717,9 @@ export function SessionPage(props: SessionPageProps) {
           usePanelTabStore.getState().replaceLauncher(sidePanelSessionId, tabId, { id, type, label, projectKey });
         };
         return <ToolsLauncher
+          onDesignPreview={previewDesign ? async()=>{
+            if(await previewDesign() && !empty && usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.some(tab=>tab.id===tabId&&tab.type==='launcher'))closeTab(sidePanelSessionId,tabId);
+          }:undefined}
           onOpenUrl={actionSessionId && isElectronRuntime() && window.__JUGGLEWORK_ELECTRON__?.browser?.createTab ? url => {
             ensureLauncher();
             return openBrowserFromLauncher(tabId, url);

@@ -142,6 +142,28 @@ test("legacy animation and combined workshop share a card and keep legacy manage
   expect(text()).toContain(t("jugglemotion.legacy"));
 });
 
+test("JuggleDesign can be installed, disabled, enabled and removed offline", async () => {
+  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1.0.0", installedVersion: null as string | null, verifiedInstalled: false, enabled: false };
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: true,
+    desktopPluginCatalog: async () => ({ configured: false, entries: [{ ...entry }] }),
+    desktopPluginInstall: async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = entry.enabled = true; },
+    desktopPluginSetEnabled: async (id: string, enabled: boolean) => { if (id === entry.id) entry.enabled = enabled; },
+    desktopPluginUninstall: async () => { entry.installedVersion = null; entry.verifiedInstalled = entry.enabled = false; },
+  } });
+  const click = (label: string) => act(async () => renderer!.root.findAllByType("button").find(b => b.props["aria-label"] === label || b.children.includes(label))!.props.onClick());
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
+  expect(renderer!.root.findByProps({ "data-desktop-plugin-logo": entry.id })).toBeTruthy();
+  await click(t("marketplace.install_plugin"));
+  await render({ detailRequest: { id: "desktop-package:juggledesign", nonce: 1 }, desktopPluginManagementDisabled: false });
+  await click(t("project_extensions.disable"));
+  expect(entry.enabled).toBe(false);
+  await click(t("project_extensions.enable"));
+  expect(entry.enabled).toBe(true);
+  await click(t("marketplace.uninstall_plugin"));
+  expect(entry.installedVersion).toBeNull();
+});
+
 test("HyperFrames uses verified package installation and removal, not the chat flag", async () => {
   const entry = { id: "hyperframes", name: "HyperFrames", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: false };
   const install = mock(async () => { entry.verifiedInstalled = true; });

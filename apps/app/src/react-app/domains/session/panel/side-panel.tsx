@@ -10,6 +10,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  PanelsTopLeft,
   Plus,
   RotateCw,
   Settings2,
@@ -33,6 +34,7 @@ import { ArtifactIcon } from "../artifacts/artifact-icon";
 import { ArtifactPanel } from "../artifacts/artifact-panel";
 import {
   type BrowserPanelTab,
+  inPanelWorkspace,
   usePanelTabStore,
   type PanelTab as PanelTabEntry,
   useActivePanelTab,
@@ -149,6 +151,8 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             )
           ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
+          ) : tab.type === "design" ? (
+            <PanelsTopLeft />
           ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <HyperFramesIcon /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
@@ -428,9 +432,10 @@ export function SidePanel({
   onNewTab,
 }: SidePanelProps) {
   const { tabs: sessionTabs } = useSessionPanelState(sessionId);
-  const tabs = React.useMemo(() => sessionTabs.filter(tab => tab.type !== "hyperframes" ||
-    (hyperFramesScopeKey && tab.projectKey === hyperFramesScopeKey)), [sessionTabs, hyperFramesScopeKey]);
-  const selectedTab = useActivePanelTab(sessionId);
+  const tabs = React.useMemo(() => sessionTabs.filter(tab => inPanelWorkspace(tab, workspaceId) &&
+    (tab.type !== "hyperframes" || (hyperFramesScopeKey && tab.projectKey === hyperFramesScopeKey))),
+    [sessionTabs, workspaceId, hyperFramesScopeKey]);
+  const selectedTab = useActivePanelTab(sessionId, workspaceId);
   const activeTab = selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
   const isBrowserAvailable = Boolean(getElectronBrowser());
   const [emptyLauncherId] = React.useState(() => `launcher:${crypto.randomUUID()}`);
@@ -441,7 +446,7 @@ export function SidePanel({
   const { closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
   const closePanelTab = (tab: PanelTabEntry) => {
     closeTab(tab);
-    if (tab.type !== "browser" && !usePanelTabStore.getState().sessions[sessionId]?.tabs.length) onClose();
+    if (tab.type !== "browser" && tabs.length === 1) onClose();
   };
 
   const seedArtifactOverflowControlAction = React.useMemo<JuggleWorkControlAction | null>(() => {
@@ -657,7 +662,7 @@ export function SidePanel({
               </PanelTabList>
             </div>
             {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
-              || activeTab?.type === "motion" || activeTab?.type === "game" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
+              || activeTab?.type === "design" || activeTab?.type === "motion" || activeTab?.type === "game" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
               || (isBrowserAvailable && activeTab?.type === "browser") ? (
               <Button
                 variant="ghost"

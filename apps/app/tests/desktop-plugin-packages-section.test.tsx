@@ -24,6 +24,28 @@ function AvailabilityProbe() {
   return <output data-reviews={plugins.allows("reviews")} data-toon={plugins.allows("toon-factory")} data-game={plugins.allows("jugglegame")} />;
 }
 
+test("design availability requires local verification, enablement and built-in permission", async () => {
+  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1", installedVersion: "1", verifiedInstalled: true, enabled: true };
+  function Probe() {
+    return <output data-design={useDesktopPluginAvailability().allows("juggledesign")} />;
+  }
+  async function check(change: Partial<typeof entry>, allowed = true, development = true) {
+    const bridge = { desktopPluginDevelopment: development, desktopPluginCatalog: async () => ({ configured: false, entries: [{ ...entry, ...change }] }) };
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { __JUGGLEWORK_ELECTRON__: bridge } });
+    await act(async () => {
+      view?.unmount();
+      view = TestRenderer.create(<SessionDesktopConfigProvider config={{ allowBuiltInExtensions: allowed }}><Probe /></SessionDesktopConfigProvider>);
+    });
+    return view!.root.findByType("output").props["data-design"];
+  }
+  expect(await check({})).toBe(true);
+  expect(await check({}, false)).toBe(false);
+  expect(await check({}, true, false)).toBe(false);
+  expect(await check({ verifiedInstalled: false })).toBe(false);
+  expect(await check({ enabled: false })).toBe(false);
+  expect(await check({ installedVersion: "0" })).toBe(false);
+});
+
 function VideoWorkshopProbe() {
   const plugins = useDesktopPluginAvailability();
   return <output data-video-workshop={plugins.allows("jugglemotion")} />;

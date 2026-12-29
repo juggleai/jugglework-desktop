@@ -398,8 +398,7 @@ describe("desktop session shell layout", () => {
     expect(topbar).not.toMatch(/aria-label="(Browser|Extensions)"|aria-label=\{t\("(session_files.entry|terminal.title)"\)\}/);
     expect(topbar).toContain('aria-label="Voice Mode"');
     expect(topbar).toContain('mac:titlebar-no-drag');
-    expect(sessionPage).toContain('onClick={toolsPanelActive ? closeRightPane : openToolsPane}');
-    expect(sessionPage).toContain('if (activePanelTab) setCurrentSidePanel("panel")');
+    expect(sessionPage).toContain('onClick={toolsPanelActive ? closeRightPane : () => setCurrentSidePanel("panel")}');
     expect(sessionPage).toContain('windows:mr-[138px]');
     expect(sessionPage).toContain('windows:pr-0');
   });
@@ -446,8 +445,10 @@ describe("desktop session shell layout", () => {
     const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
     const tabs = panel.slice(panel.indexOf("<PanelTabList"), panel.indexOf("</PanelTabList>"));
     expect(tabs).toMatch(/<SidePanelTab[\s\S]*onClick=\{onNewTab\}[\s\S]*aria-label=\{t\("session.tools_new_tab"\)\}/);
-    expect(panel).toContain('const activeTab = useActivePanelTab(sessionId)');
+    expect(panel).toContain('useActivePanelTab(sessionId, workspaceId)');
     const trailing = panel.slice(panel.indexOf("</PanelTabList>"));
+    expect(trailing).toContain('activeTab?.type === "design"');
+    expect(sessionPage).toContain('activePanelTab?.type === "design"');
     expect(trailing).toContain('activeTab?.type === "browser"');
     expect(trailing).toMatch(/onClick=\{onToggleFullscreen\}[\s\S]*fullscreen \? <Minimize2[\s\S]*: <Maximize2/);
     expect(panel).not.toContain('<PanelRight');

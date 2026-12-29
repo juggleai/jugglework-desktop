@@ -17,6 +17,7 @@ export function isVerifiedVideoWorkshop(entry: DesktopPluginCatalog["entries"][n
 }
 
 export function isInstalledDesktopPlugin(entry: DesktopPluginCatalog["entries"][number]) {
+  if (entry.id === "juggledesign") return entry.verifiedInstalled === true && !!entry.version && entry.installedVersion === entry.version;
   if (entry.id === "hyperframes") return entry.verifiedInstalled === true && Boolean(entry.installedVersion);
   return entry.id === VIDEO_WORKSHOP_PLUGIN_ID ? isVerifiedVideoWorkshop(entry) : Boolean(entry.installedVersion);
 }
@@ -103,8 +104,11 @@ export function useDesktopPluginAvailability() {
     development,
     reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
     pending: refresh !== undefined && status === "initial",
-    allows: (view: DesktopPluginView | "web-clone" | "hyperframes") => (
-      status === "ready" && (view === "jugglemotion"
+    allows: (view: DesktopPluginView | "web-clone" | "hyperframes" | "juggledesign") => (
+      status === "ready" && (view === "juggledesign"
+        ? development && !restricted && catalog?.entries.some(entry =>
+          entry.id === view && isInstalledDesktopPlugin(entry) && entry.enabled === true) === true
+        : view === "jugglemotion"
         ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
         : view === "hyperframes" ? !restricted && catalog?.entries.some(entry =>
           (isVerifiedVideoWorkshop(entry) && entry.includesHyperFrames === true) ||

@@ -37,13 +37,14 @@ import type { ComposerPastePart } from "../composer-state-store";
 import { LexicalPromptEditor, type LexicalPromptEditorHandle } from "./editor";
 import type { OfficeComposerGroup } from "./office-selection-draft";
 import { listRunningAppsForMention } from "./app-mentions";
-import type { ComposerMentionKind } from "./mention-encoding";
+import { encodeComposerMentionValue, type ComposerMentionKind } from "./mention-encoding";
 import {
   buildCapabilityInstruction,
   composerCapabilityToken,
   composerCapabilityTagClassName,
   hyperFramesToken,
   localizedCapabilityLabel,
+  replaceComposerCapabilityTokens,
   resolveMcpCapabilitySelection,
   type ComposerCapabilityKind,
 } from "./capability-tags";
@@ -74,6 +75,7 @@ import {
   type VoiceDictationSnapshot,
 } from "./voice-dictation";
 
+import { useDesignChat } from '../../../design/session-design';
 const SketchDialog = lazy(() =>
   import("./sketch/sketch-dialog").then((module) => ({ default: module.SketchDialog })),
 );
@@ -101,6 +103,7 @@ type PlusMenuEntry =
   | { kind: "goal"; id: "goal"; label: string; description: string }
   | { kind: "extension"; id: string; label: string; description: string; extension: McpDirectoryInfo }
   | { kind: "workshop"; id: "workshop"; label: string; description: string }
+  | { kind: "design-chat"; id: "design-chat"; label: string; description: string }
   | { kind: "motion-chat"; id: "motion-chat"; label: string; description: string }
   | { kind: "hyperframes"; id: "hyperframes"; label: string; description: string }
   | { kind: "plugin-file"; id: string; label: string; description: string; file: CloudImportedPluginFile }
@@ -537,18 +540,21 @@ export function ReactSessionComposer(props: ComposerProps) {
   const officeConflict = motionModeConflict || props.restrictedHost || props.selectedAgent?.trim().toLowerCase() === "plan";
   const draftOffice = officePluginInDraft(props.draft);
   const activeOffice = props.onSendOffice && !officeConflict ? draftOffice : undefined;
+  const design = useDesignChat();
+  const designConflict = Boolean(officeConflict || draftOffice || activeMotionSelection || hyperFramesSelected || tagged);
+  const designLocked = Boolean(design?.active || design?.pending);
   const lastEditRequest = useRef(props.hyperFramesEditRequest ?? 0);
   useLayoutEffect(() => {
     const request = props.hyperFramesEditRequest;
     if (!request || request <= lastEditRequest.current) return;
     lastEditRequest.current = request;
-    if (!editKey || motionModeConflict || activeOffice) {
+    if (!editKey || motionModeConflict || activeOffice || designLocked) {
       toast.info(t("composer.hyperframes_text_only"));
       return;
     }
     if (activeMotionSelection) setMotionSelection(null);
     setHyperFramesSelection({ sessionId: props.sessionId }, true);
-  }, [props.hyperFramesEditRequest, editKey, props.sessionId, motionModeConflict, activeOffice, activeMotionSelection]);
+  }, [props.hyperFramesEditRequest, editKey, props.sessionId, motionModeConflict, activeOffice, activeMotionSelection, designLocked]);
   const [openingAttachment, setOpeningAttachment] = useState(false);
   const plusItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [cloudDocItems, setCloudDocItems] = useState<MentionItem[]>([]);
@@ -747,9 +753,28 @@ export function ReactSessionComposer(props: ComposerProps) {
   }, [activeOffice, draftOffice, props.draft, props.onDraftChange]);
 
   const description = stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, "").trim();
-  const canSend = description.length > 0 || props.attachments.length > 0;
+  const canSend = !design?.pending && (description.length > 0 || props.attachments.length > 0);
   const handleSubmit = useCallback(async () => {
     if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled || pendingHyperFrames.current) return;
+    // Click, Enter and Ctrl/Cmd+Enter must never fall through to chat or its queue.
+    const followUp = design?.hasContext && !design.active && !designConflict && !props.busy && !description.startsWith('/') && !description.startsWith('!') && !props.attachments.length && !props.officeGroups?.length &&
+      !Object.keys(props.mentions).some(value => props.draft.includes(`@${encodeComposerMentionValue(value)}`)) && !/\[(?:attachment|cloud-doc|pasted text) [^\]]+\]/.test(props.draft) &&
+      replaceComposerCapabilityTokens(props.draft, () => '') === props.draft;
+    if (design && (design.active || followUp)) {
+      if (designConflict || props.busy || pendingMotionSelection.current || pendingOffice.current) {
+        toast.info("请先结束当前任务或退出其他模式，再向图文工作台发送需求。");
+        return;
+      }
+      if (props.attachments.length || props.officeGroups?.length ||
+          Object.keys(props.mentions).some(value => props.draft.includes(`@${encodeComposerMentionValue(value)}`)) ||
+          /\[(?:attachment|cloud-doc|pasted text) [^\]]+\]/.test(props.draft) ||
+          replaceComposerCapabilityTokens(props.draft, () => "") !== props.draft) {
+        toast.warning("图文工作台仅支持纯文本，请移除附件、引用或插件标签，或退出图文工作台。");
+        return;
+      }
+      if (description) await design.send(description);
+      return;
+    }
     if (tagged && !hyperFramesSelected) { toast.error(t("composer.hyperframes_reselect")); return; }
     if (hyperFramesSelected) {
       if (!hyperFramesInstalled || !props.onSendHyperFrames) { toast.error(t("composer.hyperframes_generation_unavailable")); return; }
@@ -814,7 +839,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       return;
     }
     void props.onSend();
-  }, [runtimeState, hyperFramesInstalled, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
+  }, [design, designConflict, props.draft, props.onDraftChange, props.mentions, props.officeGroups, runtimeState, hyperFramesInstalled, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
@@ -827,10 +852,10 @@ export function ReactSessionComposer(props: ComposerProps) {
   }, [props.onDraftChange, props.attachments, tagged, hyperFramesSelection, editKey]);
 
   const slashCommandQuery = getSlashCommandQuery(props.draft);
-  const slashOpenNext = slashCommandQuery !== null;
+  const slashOpenNext = !designLocked && slashCommandQuery !== null;
   const slashQuery = slashCommandQuery ?? "";
   const mentionMatch = props.restrictedHost ? null : props.draft.match(/@([^\s@]*)$/);
-  const mentionOpenNext = Boolean(mentionMatch);
+  const mentionOpenNext = !designLocked && Boolean(mentionMatch);
   const mentionQuery = mentionMatch?.[1] ?? "";
   const plusMenuAgents = useMemo(
     () => agents.filter((agent) => isNonDefaultAgent(agent) && agent.name.trim().toLowerCase() !== "build"),
@@ -903,6 +928,10 @@ export function ReactSessionComposer(props: ComposerProps) {
       id: "motion-chat" as const,
       label: t(combinedWorkshop ? "jugglemotion.storyboard" : "navigation.jugglemotion"),
       description: t(motionModeConflict ? "composer.motion_chat_mode_conflict" : "composer.motion_chat_description"),
+    }] : []),
+    ...(design && !props.compact && !props.restrictedHost ? [{
+      kind: "design-chat" as const, id: "design-chat" as const, label: "图文工作台",
+      description: design.active ? "退出图文工作台" : designConflict ? "请先退出其他模式" : "用文字新建或修改设计",
     }] : []),
     ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
     ...composerExtensions.map((extension) => ({
@@ -1299,7 +1328,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   const mentionFiltered = [...regularMentions, ...cloudDocItems];
   const activeMenu = slashOpen ? "slash" : mentionOpen ? "mention" : null;
   const activeItems = activeMenu === "slash" ? slashFiltered : activeMenu === "mention" ? mentionFiltered : [];
-  const promptSuggestion = !props.disabled && props.draft.length === 0 && !props.attachments.length &&
+  const promptSuggestion = !designLocked && !props.disabled && props.draft.length === 0 && !props.attachments.length &&
     !Object.keys(props.mentions).length && !props.pastedText.length && !props.officeGroups?.length && !props.queuedCount
     ? props.promptSuggestion || null : null;
 
@@ -1443,8 +1472,21 @@ export function ReactSessionComposer(props: ComposerProps) {
     insertCapabilityTag(selection.kind, entry.name, selection.prompt);
   };
 
+  // Enter/Tab selects directly without going through the disabled menu button.
+  const blockedByDesign = (entry: PlusMenuEntry) => entry.kind === "design-chat"
+    ? !design || design.pending || (!design.active && designConflict)
+    : designLocked && entry.kind !== "mcp-management";
+
   // 普通函数（非 useCallback）：需要始终读取当前渲染的 fileInput 绑定。
   const activatePlusEntry = (entry: PlusMenuEntry) => {
+    if (blockedByDesign(entry)) return;
+    if (entry.kind === "design-chat") {
+      if (!design) return;
+      setPlusMenuOpen(false);
+      if (design.active) design.exit();
+      else design.launch();
+      return;
+    }
     if (entry.kind === "workshop") {
       if (motionModeConflict) return;
       if (draftOffice || tagged) props.onDraftChange(stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, ""));
@@ -1817,7 +1859,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   const index = flatIndex++;
                   const attachmentAction = entry.kind === "file" || entry.kind === "sketch";
                   const unavailableMcp = entry.kind === "mcp" && (entry.status !== "connected" || entry.entry.workspaceEnabled === false);
-                  const disabled = unavailableMcp || (
+                  const disabled = unavailableMcp || blockedByDesign(entry) || (
                     entry.kind === "image-generation" || entry.kind === "video-generation"
                       ? false
                       : attachmentAction
@@ -1825,7 +1867,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                         : entry.kind === "motion-chat" ? motionModeConflict
                            : entry.kind === "office-plugin" ? officeConflict : entry.kind === "agent" && props.busy
                   );
-                  const selected = entry.kind === "agent"
+                  const selected = entry.kind === "design-chat" ? Boolean(design?.active) : entry.kind === "agent"
                     ? entry.name === null ? !props.selectedAgent : props.selectedAgent === entry.name
                     : entry.kind === "goal"
                       ? Boolean(props.goalMode)
@@ -1835,8 +1877,9 @@ export function ReactSessionComposer(props: ComposerProps) {
                          ? Boolean(props.videoGeneration)
                            : entry.kind === "office-plugin" ? activeOffice === entry.id
                              : entry.kind === "hyperframes" ? hyperFramesSelected : entry.kind === "workshop" ? Boolean(activeMotionSelection?.auto) : entry.kind === "motion-chat" && Boolean(activeMotionSelection && !activeMotionSelection.auto);
-                  const isToggle = entry.kind === "motion-chat" || entry.kind === "office-plugin" || entry.kind === "hyperframes";
-                  const disabledTitle = attachmentAction && disabled
+                  const isToggle = entry.kind === "design-chat" || entry.kind === "motion-chat" || entry.kind === "office-plugin" || entry.kind === "hyperframes";
+                  const disabledTitle = designLocked && blockedByDesign(entry) ? "请先退出图文工作台"
+                    : attachmentAction && disabled
                     ? props.attachmentsDisabledReason ?? t("composer.attachments_unavailable")
                     : entry.kind === "mcp" && disabled
                       ? entry.description
@@ -1860,6 +1903,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                     >
                       <span className="flex size-5 shrink-0 items-center justify-center text-gray-10">
                         {entry.kind === "file" ? <Paperclip size={18} strokeWidth={1.8} /> : null}
+                         {entry.kind === "design-chat" ? desktopPluginLogo('juggledesign','size-5') : null}
                          {entry.kind === "office-plugin" ? <OfficePluginIcon kind={entry.id} size={18} /> : null}
                         {entry.kind === "sketch" ? <PenLine size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "image-generation" ? <ImagePlus size={18} strokeWidth={1.8} /> : null}
@@ -2073,6 +2117,16 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>
           ) : null}
 
+          {design?.active && (
+            <div className="flex min-w-0 items-center px-4 pt-3">
+              <div className={composerCapabilityTagClassName("extension")}>
+                {desktopPluginLogo('juggledesign','size-3.5 mr-1')}图文工作台
+                <button type="button" aria-label="退出图文工作台" title="退出图文工作台" disabled={design.pending}
+                  className="ml-1 rounded-full hover:bg-orange-4" onMouseDown={event => event.preventDefault()}
+                  onClick={() => design.exit()}><X size={14} /></button>
+              </div>
+            </div>
+          )}
            {activeMotionSelection ? (
             <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
               <div className={composerCapabilityTagClassName("extension")}>
@@ -2256,7 +2310,8 @@ export function ReactSessionComposer(props: ComposerProps) {
               mentions={props.mentions}
               pastedText={props.pastedText}
               disabled={props.disabled}
-              placeholder={props.compact && props.compactPlaceholder ? props.compactPlaceholder : props.goalMode
+              placeholder={design?.active ? "描述想创作的作品或要修改的内容…"
+                : props.compact && props.compactPlaceholder ? props.compactPlaceholder : props.goalMode
                 ? t("composer.goal_placeholder")
                 : props.videoGeneration
                 ? t("composer.video_generation_placeholder")

@@ -138,6 +138,8 @@ import { readInteractionSnapshot, registerInteractionRoutes } from "./routes/int
 import { registerSessionPermissionRoutes } from "./routes/session-permissions.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerMotionReferenceRoutes } from "./routes/motion-reference.js";
+import { registerDesignRoutes } from "./routes/designs.js";
+import { createDesignPlan, reviseDesign } from "./design-plan.js";
 import { isLocalReferenceServer, ReferenceJobs } from "./motion-reference/jobs.js";
 import { analyzeReference, type ReferenceMediaTools } from "./motion-reference/analyze.js";
 import { registerReviewRoutes, registerReviewWorkflowRoutes } from "./routes/reviews.js";
@@ -3636,6 +3638,30 @@ function createRoutes(
     sessionImages: imageGeneration.sessionImages,
   });
 
+  const verifyWorkspaceSession = async (workspace: WorkspaceInfo, sessionId: string, signal: AbortSignal, unavailableCode: string) => {
+    const connection = resolveWorkspaceOpencodeConnection(config, workspace);
+    if (!connection.baseUrl?.trim()) throw new ApiError(503, "opencode_unconfigured", "当前工作区未连接会话引擎");
+    const result = await createWorkspaceOpencodeClient(config, workspace).session.get({ sessionID: sessionId }, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    }).catch(() => null);
+    if (!result || (result.response.status !== 404 && !result.response.ok)) {
+      throw new ApiError(503, unavailableCode, "无法验证当前会话");
+    }
+    const session = result.data;
+    if (!session || session.id !== sessionId || typeof session.directory !== "string" || !isAbsolute(session.directory) ||
+        resolve(session.directory) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
+      throw new ApiError(404, "session_not_found", "Session not found in workspace");
+    }
+  };
+  registerDesignRoutes({
+    routes, config, jsonResponse, ensureWritable, requireClientScope, resolveWorkspaceWithoutBootstrap,
+    plan: (workspace, input, signal) => createDesignPlan(createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }), input, signal),
+    revise: (workspace, input, signal) => reviseDesign(createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }), input, signal),
+    verifySession: (workspace, sessionId, signal) => verifyWorkspaceSession(workspace, sessionId, signal, "design_session_unavailable"),
+    history: async (workspace, sessionID, signal) => unwrapOpencodeResult(
+      await createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }).session.messages(
+        { sessionID, limit: 50 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) }), "/session/message"),
+  });
   registerWorkspaceRoutes({
     routes,
     config,
@@ -3651,21 +3677,7 @@ function createRoutes(
     requireVideoWorkshop,
     motionChat: motionReferenceJobs && {
       jobs: motionReferenceJobs,
-      verifySession: async (workspace, sessionId, signal) => {
-        const connection = resolveWorkspaceOpencodeConnection(config, workspace);
-        if (!connection.baseUrl?.trim()) throw new ApiError(503, "opencode_unconfigured", "当前工作区未连接会话引擎");
-        const result = await createWorkspaceOpencodeClient(config, workspace).session.get({ sessionID: sessionId }, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-        }).catch(() => null);
-        if (!result || (result.response.status !== 404 && !result.response.ok)) {
-          throw new ApiError(503, "motion_chat_session_unavailable", "无法验证当前会话");
-        }
-        const session = result.data;
-        if (!session || session.id !== sessionId || typeof session.directory !== "string" || !isAbsolute(session.directory) ||
-            resolve(session.directory) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
-          throw new ApiError(404, "session_not_found", "Session not found in workspace");
-        }
-      },
+      verifySession: (workspace, sessionId, signal) => verifyWorkspaceSession(workspace, sessionId, signal, "motion_chat_session_unavailable"),
     },
     prepareWorkspaceRemoval: async (workspace) => {
       await reconcileWorkspaceActiveRunsForMutation(workspace, AbortSignal.timeout(5_000));

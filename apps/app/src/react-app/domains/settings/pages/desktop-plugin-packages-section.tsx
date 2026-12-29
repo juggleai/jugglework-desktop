@@ -8,13 +8,16 @@ import { isVerifiedVideoWorkshop, readDesktopPluginBridge, useDesktopPluginCatal
 
 export type CatalogEntry = DesktopPluginCatalog["entries"][number];
 
-export function desktopPluginActionError(action: "refresh" | "install" | "uninstall", error: unknown) {
+type PluginAction = "refresh" | "install" | "uninstall" | "enable" | "disable";
+
+export function desktopPluginActionError(action: PluginAction, error: unknown) {
   const message = error instanceof Error ? error.message : "";
   if (/\bDESKTOP_PLUGIN_POLICY_DENIED\b/.test(message)) return "management_disabled";
   if (/\bDESKTOP_PLUGIN_SKILL_CONFLICT\b/.test(message)) return "skill_conflict";
   if (/\bDESKTOP_PLUGIN_BUSY\b/.test(message)) return "operation_busy";
   if (message.includes("Official desktop plugin release changed")) return "release_changed";
   if (message.includes("Official desktop package download failed")) return "download_failed";
+  if (action === "enable" || action === "disable") return "toggle_failed";
   return action === "refresh" ? "catalog_failed" : action === "install" ? "install_failed" : "uninstall_failed";
 }
 
@@ -24,18 +27,22 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
   const canManage = managementDisabled !== undefined && typeof bridge?.desktopPluginInstall === "function" && typeof bridge?.desktopPluginUninstall === "function";
   const { catalog, status, refresh } = useDesktopPluginCatalog(canManage ? bridge : undefined);
   const [actionError, setError] = useState<ReturnType<typeof desktopPluginActionError> | null>(null);
-  const [operation, setOperation] = useState<{ action: "refresh" | "install" | "uninstall"; id?: string } | null>(null);
+  const [operation, setOperation] = useState<{ action: PluginAction; id?: string } | null>(null);
   const inFlight = useRef(false);
-  const error = actionError ?? (status === "failed" ? "catalog_failed" : null);
+  const error = actionError ?? (status === "failed" || catalog?.remoteFailed ? "catalog_failed" : null);
 
-  const run = async (action: "refresh" | "install" | "uninstall", entry?: CatalogEntry) => {
+  const run = async (action: PluginAction, entry?: CatalogEntry) => {
     if (!bridge?.desktopPluginInstall || !bridge.desktopPluginUninstall || !refresh || inFlight.current) return;
     if (action !== "refresh" && (!entry || managementDisabled || status !== "ready" ||
-      (!catalog?.configured && !(action === "uninstall" && isVerifiedVideoWorkshop(entry))))) return;
+      (!catalog?.configured && !(development && entry.id === "juggledesign") && !(action === "uninstall" && isVerifiedVideoWorkshop(entry))))) return;
     inFlight.current = true;
     setOperation({ action, id: entry?.id });
     setError(null);
     try {
+      if (entry && (action === "enable" || action === "disable")) {
+        if (!development || entry.id !== "juggledesign" || !bridge.desktopPluginSetEnabled) throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
+        await bridge.desktopPluginSetEnabled(entry.id, action === "enable");
+      }
       if (entry && action === "install") await bridge.desktopPluginInstall(entry.id, entry.version);
       if (entry && action === "uninstall") await bridge.desktopPluginUninstall(entry.id);
       if (entry?.id === "web-clone" && action !== "refresh") window.dispatchEvent(new CustomEvent("jugglework-reload-required", { detail: { reason: "skills" } }));
@@ -50,8 +57,9 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
     }
   };
 
-  const catalogEntries = catalog?.configured ? catalog.entries : catalog?.entries.filter(isVerifiedVideoWorkshop) ?? [];
-  const entries = status === "failed" ? catalogEntries.filter(entry => entry.id !== VIDEO_WORKSHOP_PLUGIN_ID) : catalogEntries;
+  const catalogEntries = catalog?.entries.filter(entry => entry.id === "juggledesign" ? development
+    : catalog.configured || isVerifiedVideoWorkshop(entry)) ?? [];
+  const entries = status === "failed" ? catalogEntries.filter(entry => entry.id !== VIDEO_WORKSHOP_PLUGIN_ID && entry.id !== "juggledesign") : catalogEntries;
   return {
     development, entries, configured: catalog?.configured === true,
     visible: Boolean(refresh && (development || catalog?.configured || catalogEntries.length)),

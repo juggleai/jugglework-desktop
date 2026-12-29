@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 export const PERSISTED_UI_STATE_KEY = "jugglework:ui-state:v1";
+export const GLOBAL_VOICE_SIDE_PANEL_KEY = "__jugglework_voice__";
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const LEGACY_WORKSPACE_LEFT_SIDEBAR_WIDTH_KEY = "jugglework.workspace-shell.left-width.v1";
 const LEGACY_WORKSPACE_RIGHT_SIDEBAR_EXPANDED_KEY = "jugglework.workspace-shell.right-expanded.v3";

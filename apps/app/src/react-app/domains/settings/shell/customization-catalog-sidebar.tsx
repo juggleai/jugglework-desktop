@@ -76,7 +76,8 @@ export function globalCustomizationInstalledItems(input: {
     ...(input.desktopPluginEntries ?? []).filter(isInstalledDesktopPlugin)
       .filter(entry => entry.id !== "hyperframes" || !input.desktopPluginEntries?.some(item => item.id === "jugglemotion" && isInstalledDesktopPlugin(item)))
       .map((entry) => ({
-      id: desktopPluginDetailId(entry.id), name: entry.id === "hyperframes" || entry.id === "jugglemotion" ? t("navigation.jugglemotion") : entry.id === "web-clone" ? t("web_clone.title") : entry.name, section: "plugins" as const, source: "public" as const,
+      id: desktopPluginDetailId(entry.id), name: entry.id === "juggledesign" ? t("navigation.juggledesign")
+        : entry.id === "hyperframes" || entry.id === "jugglemotion" ? t("navigation.jugglemotion") : entry.id === "web-clone" ? t("web_clone.title") : entry.name, section: "plugins" as const, source: "public" as const,
     })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,

@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { AppWindow, Globe, Mic, MonitorCog } from "lucide-react";
+import { AppWindow, Globe, Mic, MonitorCog, PenTool } from "lucide-react";
 import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { CodeReviewRailIcon, JuggleGameRailIcon, JuggleMotionRailIcon } from "./navigation-rail-icons";
 
@@ -12,6 +12,7 @@ export function desktopPluginLogo(id: string, className: string, active = false)
     : id === "toon-factory" ? <img src={toonFactoryLogo} alt="" className="size-full object-contain" />
     : id === "jugglegame" ? <JuggleGameRailIcon active={active} />
     : id === "jugglemotion" ? <JuggleMotionRailIcon active={active} />
+    : id === "juggledesign" ? <PenTool strokeWidth={1.8} />
     : id === "jugglework-browser" ? <AppWindow strokeWidth={1.8} />
     : id === "web-clone" ? <Globe />
     : id === "computer-use" ? <MonitorCog strokeWidth={1.8} />

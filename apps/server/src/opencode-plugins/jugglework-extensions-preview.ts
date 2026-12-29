@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, join, sep } from "node:path";
 import { homedir, platform } from "node:os";
 import { z } from "zod";
+import { designApplyArgs } from "../designs.js";
 import { hasMotionChanges, motionChanges, motionProjectSettings, motionStructure } from "../motion-project.js";
 import { responseLanguageInstruction } from "@jugglework/types/response-language";
 import { sessionPlan } from "../workflows/session-plan.js";
@@ -1597,6 +1598,26 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       async execute(rawArgs: unknown, context: OpenCodeContext) {
         const args = imageGenerateArgsSchema.parse(rawArgs);
         return JSON.stringify(await callLocalExtension("openai-image-generation", "image_generate", args, { ...factoryContext, ...normalizeOpenCodeContext(context) }), null, 2);
+      },
+    },
+    jugglework_design_apply: {
+      description: "Optional design write for a current [jugglework:design:v1] context. Context alone is NOT a request. Never call for discussion, advice, unrelated or ambiguous requests. Only for a user-requested edit use action=revise and changed fields; for a new design use action=create and supply copy and styling. Call at most once. Use #RRGGBB colors, pixel positions, text-free visualPrompt. For keyword colors use changes.highlights, one {field: title|subtitle|detail, text: exact substring, color: #RRGGBB} per keyword, retaining other highlights. Never ask for internal markers or retry writes.",
+      args: designApplyArgs.shape,
+      async execute(raw: unknown, context: unknown) {
+        const args = designApplyArgs.parse(raw);
+        const caller = normalizeOpenCodeContext(context);
+        const { sessionID, messageID, directory } = caller;
+        if (!isRecord(context) || !sessionID || !messageID || !directory || !isAbsolute(directory) ||
+            (factoryContext.directory && factoryContext.directory !== directory)) throw new Error("Design requires a local tool context");
+        const signal = context.abort instanceof AbortSignal ? context.abort : undefined;
+        const matches = (await listJuggleWorkWorkspaces(signal)).filter(item => item.path === directory);
+        const workspace = matches[0];
+        if (matches.length !== 1 || !workspace || workspace.workspaceType !== "local" || workspace.hidden ||
+            [caller.workspaceId, caller.workspaceID, factoryContext.workspaceId, factoryContext.workspaceID].some(id => id && id !== workspace.id))
+          throw new Error("Design workspace mismatch");
+        return JSON.stringify(await postJson(`/workspace/${encodeURIComponent(workspace.id)}/designs/apply`, {
+          sessionId: sessionID, messageId: messageID, callId: context.callID, ...args,
+        }, signal));
       },
     },
     jugglework_motion_chat_plan: {

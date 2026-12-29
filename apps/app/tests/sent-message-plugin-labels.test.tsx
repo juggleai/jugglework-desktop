@@ -8,6 +8,7 @@ import { officePluginInstruction } from "../src/react-app/domains/session/surfac
 import { officePluginDisplayPart } from "../src/react-app/domains/session/sync/office-plugin-display";
 import { fallbackCapabilityPrompt, hyperFramesToken } from "../src/react-app/domains/session/surface/composer/capability-tags";
 import { draftToParts } from "../src/react-app/domains/session/sync/draft-parts";
+import { snapshotToUIMessages } from "../src/react-app/domains/session/sync/usechat-adapter";
 
 mock.module("../src/react-app/domains/session/surface/history-message-editor", () => ({ HistoryMessageEditor: () => null }));
 mock.module("../src/components/chat/user-message-text", () => ({ UserMessageText: ({ text }: { text: string }) => <span>{text}</span> }));
@@ -34,6 +35,46 @@ function renderSentMessages(turns?: { type: "text"; text: string }[][]) {
     </MessageListProvider>,
   );
 }
+
+const designText = '[jugglework:design:v1]\n{"id":"private-design-id","revision":0,"index":0,"mode":"create"}\n内部提示词';
+
+function designHistory(role: "user" | "assistant", text: string, synthetic = true) {
+  const sessionID = "ses_design", messageID = "msg_design";
+  return snapshotToUIMessages({ session: { id: sessionID }, messages: [{
+    info: { id: messageID, sessionID, role, time: { created: 1 } },
+    parts: [
+      { id: "body", sessionID, messageID, type: "text", text: "设计一张海报" },
+      { id: "marker", sessionID, messageID, type: "text", text, synthetic },
+    ],
+  }], status: { type: "idle" }, todos: [] } as never)[0]!.parts;
+}
+
+test("design chip precedes the user text once and keeps synthetic content out of history", () => {
+  for (const text of [designText, designText.replaceAll("\n", "\r\n")]) {
+    const parts = designHistory("user", text);
+    expect(parts).toContainEqual(officePluginDisplayPart({ id: "marker", synthetic: true, text })!);
+    expect(JSON.stringify(parts)).not.toMatch(/jugglework:design|private-design-id|内部提示词/);
+    const html = renderSentMessages(JSON.parse(JSON.stringify([parts])));
+    expect(html.match(/data-desktop-plugin-logo="juggledesign"/g)).toHaveLength(1);
+    const label = html.indexOf(`>${t("navigation.juggledesign")}</span>`);
+    expect(label).toBeGreaterThan(-1);
+    expect(label).toBeLessThan(html.indexOf("设计一张海报"));
+  }
+});
+
+test('改稿只显示用户原文，不展示插件标签和内部参数',()=>{
+  const parts=designHistory('user',designText.replace('create','revise').replace('"revision":0','"revision":1'))
+  expect(parts).toMatchObject([{text:'设计一张海报'}])
+})
+
+test("assistant, ignored, malformed and manually typed design markers never activate the chip", () => {
+  expect(designHistory("assistant", designText)).toMatchObject([{ text: "设计一张海报" }]);
+  expect(officePluginDisplayPart({ id: "marker", synthetic: true, ignored: true, text: designText })).toBeNull();
+  for (const text of ["prefix\n" + designText, "[jugglework:design:v1]\n{", designText.replace('"index":0,', '')]) {
+    expect(designHistory("user", text)).toMatchObject([{ text: "设计一张海报" }]);
+  }
+  expect(designHistory("user", designText, false)).toMatchObject([{ text: "设计一张海报" }, { text: designText }]);
+});
 
 test("only the initial HyperFrames message keeps its shared label after serialization", async () => {
   const prompt = fallbackCapabilityPrompt("extension", "HyperFrames");
