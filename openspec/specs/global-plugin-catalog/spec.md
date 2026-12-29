@@ -5,6 +5,18 @@ Define the global plugin catalog, plugin composition and source classification, 
 
 ## Requirements
 
+### Requirement: Distinguish bundled Office tools from optional JuggleDesign
+
+The desktop catalog SHALL distinguish bundled Office tools from the optional signed JuggleDesign declaration, subject to built-in extension policy.
+
+#### Scenario: Bundled Office tools
+- **WHEN** the desktop public plugin catalog is available
+- **THEN** Documents, Spreadsheets and Presentations appear as installed without download or uninstall actions
+
+#### Scenario: Install JuggleDesign on demand
+- **WHEN** a user installs JuggleDesign in development or packaged desktop builds
+- **THEN** the desktop downloads and verifies the signed universal declaration before exposing the local design editor, ignoring legacy development activation records
+
 ### Requirement: Plugin components are not duplicated as top-level catalog items
 
 The standalone Skills catalog and its Installed shortcuts SHALL exclude skills owned by a plugin package. Ownership SHALL be determined by server-provided exact-path provenance from the active host registry or workspace plugin ledger, never by display name. Plugin-owned skills remain available to the runtime and visible inside their plugin detail. Standalone same-name skills with different paths remain visible.

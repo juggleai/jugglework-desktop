@@ -74,7 +74,7 @@ export function editsFor(doc:Design, changes:Changes):Edit[] {
   if (highlights !== undefined) {
     if (!validHighlights(highlights)) throw Error('文字高亮修改值无效')
     if (JSON.stringify(highlights) !== JSON.stringify(doc.highlights ?? [])) {
-      const summary = highlights.map(h => `${labels[h.field]}「${h.text}」${h.color}`).join('、')
+      const summary = highlights.map(h => `${labels[h.field]}「${h.text}」${h.color ?? ''}${h.bold === undefined ? '' : h.bold ? '加粗' : '取消加粗'}`).join('、')
       edits.push({label:`文字高亮：${summary || '清除'}`,patch:{highlights}})
     }
   }

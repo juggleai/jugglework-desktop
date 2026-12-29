@@ -7,7 +7,7 @@ export type Design = {
   title: string
   subtitle: string
   detail: string
-  highlights?: { field: 'title' | 'subtitle' | 'detail'; text: string; color: string }[]
+  highlights?: { field: 'title' | 'subtitle' | 'detail'; text: string; color?: string; bold?: boolean }[]
   layout: 'left' | 'center'
   width: number
   height: number
@@ -24,22 +24,26 @@ const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' })
 
 export function validHighlights(value: unknown): value is NonNullable<Design['highlights']> {
   return Array.isArray(value) && value.length <= 32 && value.every(h => h &&
-    Object.keys(h).length === 3 && ['title', 'subtitle', 'detail'].includes(h.field) &&
+    Object.keys(h).every(k => ['field','text','color','bold'].includes(k)) && ['title', 'subtitle', 'detail'].includes(h.field) &&
     typeof h.text === 'string' && h.text.length <= 128 && /\S/.test(h.text) &&
-    typeof h.color === 'string' && /^#[\da-f]{6}$/i.test(h.color))
+    (h.color !== undefined || h.bold !== undefined) &&
+    (h.bold === undefined || typeof h.bold === 'boolean') &&
+    (h.color === undefined || (typeof h.color === 'string' && /^#[\da-f]{6}$/i.test(h.color))))
 }
 
-function linePainter(ctx: CanvasRenderingContext2D, design: Design, key: Exclude<Layer, 'logo'>) {
+function linePainter(ctx: CanvasRenderingContext2D, design: Design, key: Exclude<Layer, 'logo'>, px: number) {
   const rules = validHighlights(design.highlights) && design.highlights.filter(h => h.field === key)
   if (!rules || !rules.length) return (line: string, x: number, y: number) => ctx.fillText(line, x, y)
 
   // Match before wrapping. Keep skipped whitespace in the source offsets; later rules win overlaps.
   const source = design[key].replace(/[\r\n]/g, '')
   const colors = new Array<string>(source.length).fill('#fff')
+  const bold = new Array<boolean>(source.length).fill(false)
   for (const rule of rules) {
     const word = rule.text.replace(/[\r\n]/g, '')
     for (let at = source.indexOf(word); at >= 0; at = source.indexOf(word, at + word.length)) {
-      colors.fill(rule.color, at, at + word.length)
+      if (rule.color !== undefined) colors.fill(rule.color, at, at + word.length)
+      if (rule.bold !== undefined) bold.fill(rule.bold, at, at + word.length)
     }
   }
   let cursor = 0
@@ -52,11 +56,22 @@ function linePainter(ctx: CanvasRenderingContext2D, design: Design, key: Exclude
     let start = 0
     function paint(end: number) {
       ctx.fillStyle = colors[offset + start] ?? '#fff'
-      ctx.fillText(line.slice(start, end), left + ctx.measureText(line.slice(0, start)).width, y)
+      const run = line.slice(start, end)
+      const at = left + ctx.measureText(line.slice(0, start)).width
+      // Thicken the original glyph outlines without changing advances or line breaks.
+      if (bold[offset + start]) {
+        ctx.save()
+        ctx.strokeStyle = ctx.fillStyle
+        ctx.lineJoin = 'round'
+        ctx.lineWidth = px * (key === 'title' ? 0.025 : 0.045)
+        ctx.strokeText(run, at, y)
+        ctx.restore()
+      }
+      ctx.fillText(run, at, y)
       start = end
     }
     for (const { index } of graphemes.segment(line)) {
-      if (colors[offset + index] !== colors[offset + start]) paint(index)
+      if (colors[offset + index] !== colors[offset + start] || bold[offset + index] !== bold[offset + start]) paint(index)
     }
     paint(line.length)
     ctx.textAlign = align
@@ -174,7 +189,7 @@ export function render(canvas: HTMLCanvasElement, design: Design, assets: {
     const lines = wrap(ctx, design[key], width - 2 * margin)
     const w = lines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0)
     const step = Math.ceil(px * leading)
-    return { key, font, lines, step, w, h: step * lines.length, gap: index ? gap : 0 }
+    return { key, font, px, lines, step, w, h: step * lines.length, gap: index ? gap : 0 }
   })
 
   // Keep automatic layout independent of drag offsets so moving one layer never reflows another.
@@ -194,7 +209,7 @@ export function render(canvas: HTMLCanvasElement, design: Design, assets: {
     }
     ctx.font = font
     ctx.fillStyle = '#fff'
-    const paint = linePainter(ctx, design, key)
+    const paint = linePainter(ctx, design, key, block.px)
     lines.forEach((line, i) => paint(line, x, box.y + (i + 0.5) * step))
   }
   return { boxes, warnings }

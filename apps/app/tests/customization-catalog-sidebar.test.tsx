@@ -23,6 +23,11 @@ const plugin = (id: string, state: "ready" | "desktop_only" | "needs_signin"): D
 });
 
 describe("global Plugins sidebar", () => {
+  test("lists bundled Office plugins even without downloaded packages", () => {
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], includeOffice: true });
+    expect(items.filter(item => item.source === "public" && item.section === "plugins").map(item => item.id).sort())
+      .toEqual(["office:docx", "office:pptx", "office:xlsx"]);
+  });
   test("shows installed desktop packages and opens the matching public catalog detail", async () => {
     const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
       { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true },

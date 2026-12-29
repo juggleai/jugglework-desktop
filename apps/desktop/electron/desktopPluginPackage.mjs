@@ -2,6 +2,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
+import { assertJuggleDesignManifest, juggleDesignPluginId } from "./juggleDesignDeclaration.mjs";
 
 const MAX_ARCHIVE = 128 * 1024 * 1024;
 const MAX_FILES = 8192;
@@ -39,6 +40,7 @@ export function verifyDesktopPluginManifest({ manifestBytes, signature, trustedP
     typeof expected?.[field] === "string" && expected[field].length > 0 && manifest[field] === expected[field]), "release identity");
   assert(Number.isSafeInteger(manifest.bytes) && manifest.bytes > 0 && manifest.bytes <= MAX_ARCHIVE, "archive size");
   assert(isSha256(manifest.sha256), "archive digest");
+  if (manifest.id === juggleDesignPluginId) assertJuggleDesignManifest(manifest);
   if (manifest.id === hyperFramesRuntimeId) {
     const entry = hyperFramesEntry(manifest.target);
     assert(manifest.publisher === "jugglework" && typeof manifest.version === "string" &&

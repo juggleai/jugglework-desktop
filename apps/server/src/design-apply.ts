@@ -1,7 +1,7 @@
 import type { Message, Part } from "@opencode-ai/sdk/v2";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { designApplyArgs, designId, designInput, getDesign, saveDesign, sessionId } from "./designs.js";
+import { designApplyArgs, designId, designInput, getDesign, maxDesignHighlights, saveDesign, sessionId } from "./designs.js";
 import { ApiError } from "./errors.js";
 import type { WorkspaceInfo } from "./types.js";
 
@@ -50,15 +50,25 @@ export async function applyDesign(workspace: WorkspaceInfo, input: Input, messag
   };
   const page = index === 0 ? project : project.extraPages?.[index - 1];
   if (!page) throw new ApiError(400, "invalid_design_page", "Page not found");
-  const { visualPrompt, positions, ...fields } = changes;
+  const { visualPrompt, positions, highlights, ...fields } = changes;
   for (const point of Object.values(positions ?? {})) {
     if (!point || point.x < 0 || point.x > page.width || point.y < 0 || point.y > page.height)
       throw new ApiError(400, "invalid_design_position", "Position outside canvas");
   }
   Object.assign(page, fields);
-  for (const { field, text } of changes.highlights ?? []) {
+  for (const { field, text } of highlights ?? []) {
     if (!page[field].replace(/[\r\n]/g, "").includes(text.replace(/[\r\n]/g, "")))
       throw new ApiError(400, "invalid_design_highlight", "Highlight must match text in the specified field");
+  }
+  if (highlights) {
+    const merged = new Map<string, typeof highlights[number]>();
+    for (const item of highlights.length ? [...page.highlights ?? [], ...highlights] : []) {
+      const key = `${item.field}:${item.text}`;
+      merged.set(key, { ...merged.get(key), ...item });
+    }
+    if (merged.size > maxDesignHighlights)
+      throw new ApiError(400, "invalid_design_highlight", `At most ${maxDesignHighlights} highlights per page`);
+    page.highlights = [...merged.values()];
   }
   Object.assign(page.positions, positions);
   if (visualPrompt !== undefined) project.visualPrompt = visualPrompt;

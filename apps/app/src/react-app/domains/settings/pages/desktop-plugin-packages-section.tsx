@@ -4,11 +4,15 @@ import { useRef, useState } from "react";
 import type { DesktopPluginCatalog } from "@/app/lib/desktop";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { isVerifiedVideoWorkshop, readDesktopPluginBridge, useDesktopPluginCatalog, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
+import { isInstalledDesktopPlugin, isVerifiedVideoWorkshop, readDesktopPluginBridge, useDesktopPluginCatalog, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
 
 export type CatalogEntry = DesktopPluginCatalog["entries"][number];
 
-type PluginAction = "refresh" | "install" | "uninstall" | "enable" | "disable";
+type PluginAction = "refresh" | "install" | "uninstall";
+
+function canUninstallOffline(entry: CatalogEntry) {
+  return isVerifiedVideoWorkshop(entry) || (entry.id === "juggledesign" && isInstalledDesktopPlugin(entry));
+}
 
 export function desktopPluginActionError(action: PluginAction, error: unknown) {
   const message = error instanceof Error ? error.message : "";
@@ -17,7 +21,6 @@ export function desktopPluginActionError(action: PluginAction, error: unknown) {
   if (/\bDESKTOP_PLUGIN_BUSY\b/.test(message)) return "operation_busy";
   if (message.includes("Official desktop plugin release changed")) return "release_changed";
   if (message.includes("Official desktop package download failed")) return "download_failed";
-  if (action === "enable" || action === "disable") return "toggle_failed";
   return action === "refresh" ? "catalog_failed" : action === "install" ? "install_failed" : "uninstall_failed";
 }
 
@@ -34,15 +37,11 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
   const run = async (action: PluginAction, entry?: CatalogEntry) => {
     if (!bridge?.desktopPluginInstall || !bridge.desktopPluginUninstall || !refresh || inFlight.current) return;
     if (action !== "refresh" && (!entry || managementDisabled || status !== "ready" ||
-      (!catalog?.configured && !(development && entry.id === "juggledesign") && !(action === "uninstall" && isVerifiedVideoWorkshop(entry))))) return;
+      (!catalog?.configured && !(action === "uninstall" && canUninstallOffline(entry))))) return;
     inFlight.current = true;
     setOperation({ action, id: entry?.id });
     setError(null);
     try {
-      if (entry && (action === "enable" || action === "disable")) {
-        if (!development || entry.id !== "juggledesign" || !bridge.desktopPluginSetEnabled) throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
-        await bridge.desktopPluginSetEnabled(entry.id, action === "enable");
-      }
       if (entry && action === "install") await bridge.desktopPluginInstall(entry.id, entry.version);
       if (entry && action === "uninstall") await bridge.desktopPluginUninstall(entry.id);
       if (entry?.id === "web-clone" && action !== "refresh") window.dispatchEvent(new CustomEvent("jugglework-reload-required", { detail: { reason: "skills" } }));
@@ -50,15 +49,14 @@ export function useDesktopPluginPackages(managementDisabled: boolean | undefined
     } catch (error) {
       setError(desktopPluginActionError(action, error));
       // A failed IPC can still have changed installation state before returning.
-      if (development || entry?.id === "web-clone" || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
+      if (development || entry?.id === "juggledesign" || entry?.id === "web-clone" || entry?.id === VIDEO_WORKSHOP_PLUGIN_ID) await refresh();
     } finally {
       inFlight.current = false;
       setOperation(null);
     }
   };
 
-  const catalogEntries = catalog?.entries.filter(entry => entry.id === "juggledesign" ? development
-    : catalog.configured || isVerifiedVideoWorkshop(entry)) ?? [];
+  const catalogEntries = catalog?.entries.filter(entry => catalog.configured || canUninstallOffline(entry)) ?? [];
   const entries = status === "failed" ? catalogEntries.filter(entry => entry.id !== VIDEO_WORKSHOP_PLUGIN_ID && entry.id !== "juggledesign") : catalogEntries;
   return {
     development, entries, configured: catalog?.configured === true,

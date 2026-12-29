@@ -9,7 +9,7 @@ import type { WorkspaceInfo } from './types.js';
 
 const highlights = ['灵感','效率'].map(text => ({field:'title', text, color:'#ff0000'}));
 test('native highlights restrict fields, literal text, colors and count', () => {
-  for (const invalid of [{field:'logo'}, {text:'  '}, {text:'a'.repeat(129)}, {color:'red'}, {html:'x'}]) {
+  for (const invalid of [{field:'logo'}, {text:'  '}, {text:'a'.repeat(129)}, {color:'red'}, {color:undefined}, {bold:'false'}, {html:'x'}]) {
     expect(designApplyArgs.safeParse({changes:{highlights:[{...highlights[0],...invalid}]}}).success).toBe(false);
   }
   expect(designApplyArgs.safeParse({changes:{highlights:Array(33).fill(highlights[0])}}).success).toBe(false);
@@ -38,11 +38,27 @@ test('native highlight revisions preserve page data and remain valid revise inpu
     expect(reviseInput.safeParse({sessionId:sessionID,model:{providerID:'p',modelID:'m'},instruction:'放大标题',notes:[],page}).success).toBe(true);
     await apply(3,{highlights:[],detail:'AI 智能工作台 · 让灵感与效率一同升起'});
     expect((await getDesign(workspace,sessionID,id)).project?.highlights).toEqual([]);
-    const words=highlights.map(item=>({...item,field:'detail'}));
+    const words=highlights.map(item=>({...item,field:'detail' as const}));
     await apply(4,{highlights:words});
     expect((await getDesign(workspace,sessionID,id)).project).toMatchObject({detail:'AI 智能工作台 · 让灵感与效率一同升起',highlights:words});
     const purple=words.map(word=>({...word,color:'#9333EA'}));
     await apply(5,{highlights:purple});
     expect((await getDesign(workspace,sessionID,id)).project).toMatchObject({detail:'AI 智能工作台 · 让灵感与效率一同升起',highlights:purple});
+    const readHighlights = async () => (await getDesign(workspace,sessionID,id)).project?.highlights;
+    const inspiration = {field:'detail',text:'灵感'} as const;
+    await apply(6,{highlights:[{...inspiration,bold:true}]});
+    expect(await readHighlights()).toEqual([{...purple[0],bold:true},purple[1]]);
+    const green = {...inspiration,color:'#00AA66'};
+    const titleWord = {field:'title',text:'效率',bold:true} as const;
+    await apply(7,{highlights:[green,titleWord]});
+    expect(await readHighlights()).toEqual([{...green,bold:true},purple[1],titleWord]);
+    await apply(8,{highlights:[{...inspiration,bold:false}]});
+    expect(await readHighlights()).toEqual([{...green,bold:false},purple[1],titleWord]);
+
+    const more = Array.from({length:30},(_,i)=>({field:'subtitle',text:`词${i}`,bold:true}));
+    await apply(9,{subtitle:more.map(item=>item.text).join(' '),highlights:more.slice(0,29)});
+    await expect(apply(10,{highlights:more.slice(29)})).rejects.toThrow('32');
+    await apply(10,{highlights:[{...titleWord,bold:false}]});
+    expect(await readHighlights()).toHaveLength(32);
   } finally { await rm(path,{recursive:true,force:true}); }
 });

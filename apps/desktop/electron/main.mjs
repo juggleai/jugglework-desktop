@@ -314,7 +314,7 @@ import { createSharedElectronRenderer, hyperFramesReleaseAllowed, createDevShare
 import { registerHyperframesStudio } from './hyperframesStudio.mjs';
 import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
 import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
-import { withJuggleDesign } from "./juggleDesignPlugin.mjs";
+import { juggleDesignPluginId, prepareJuggleDesignInstallation, readJuggleDesignVerifiedState } from "./juggleDesignPlugin.mjs";
 import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
 import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
 import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
@@ -4292,6 +4292,7 @@ const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath(
       case "jugglegame": return prepareJuggleGameInstallation(directory, input);
       case WEB_CLONE_ID: return prepareWebCloneInstallation(directory, input);
       case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
+      case juggleDesignPluginId: return prepareJuggleDesignInstallation(directory, input);
       case "toon-factory": return prepareToonFactoryInstallation(directory, input);
       case "hyperframes-runtime": return prepareHyperFramesRuntimeInstallation(directory, input);
       case hyperFramesPluginId: return prepareHyperFramesInstallation(directory, input);
@@ -4346,7 +4347,7 @@ async function changeCodeReviewContext(update) {
   try { return await update(); } finally { codeReviewContextWrites--; }
 }
 function getDesktopPluginCatalog() {
-  return desktopPluginCatalog ??= withJuggleDesign(createDesktopPluginCatalog({
+  return desktopPluginCatalog ??= createDesktopPluginCatalog({
     catalogUrl: app.isPackaged
       ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
       : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
@@ -4358,8 +4359,9 @@ function getDesktopPluginCatalog() {
     target: desktopPluginTarget,
     requiresRuntimeProof: () => true,
     readVideoWorkshopStatus: getVideoWorkshopStatus,
+    readJuggleDesignStatus: () => verifiedPluginStatus(readJuggleDesignVerifiedState),
     readHyperFramesStatus: getLegacyHyperFramesStatus,
-  }), { isDevMode, isPackaged: app.isPackaged, root: path.join(app.getPath("userData"), "desktop-plugins", "local-dev-v1") });
+  });
 }
 
 const studio = registerHyperframesStudio({
@@ -4452,11 +4454,6 @@ ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) =
     await getDesktopPluginCatalog().install(id, version, authorize);
     if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
   });
-});
-if (isDevMode && !app.isPackaged) ipcMain.handle("jugglework:desktop-plugin:set-enabled", async (event, id, enabled) => {
-  const authorize = () => authorizeDesktopPlugins(event, true);
-  await authorize();
-  await mutateDownloadedPlugin(id, () => getDesktopPluginCatalog().setEnabled(id, enabled, authorize));
 });
 ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
   const authorize = () => authorizeDesktopPlugins(event, true);

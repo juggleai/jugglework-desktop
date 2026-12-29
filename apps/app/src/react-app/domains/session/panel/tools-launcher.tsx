@@ -1,9 +1,14 @@
 import { useState } from "react";
-import { ArrowRight, Eye, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
+
+function DesignIcon({ className }: { className: string }) {
+  return desktopPluginLogo("juggledesign", className);
+}
 
 export function parseToolUrl(value: string, allowLocalHtml = false) {
   const input = value.trim();
@@ -49,7 +54,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
   };
   const tools = [
     { label: t("session_files.entry"), icon: Folders, open: onFiles },
-    ...(onDesignPreview?[{label:t('session.design_preview'),icon:Eye,open:onDesignPreview}]:[]),
+    ...(onDesignPreview ? [{ label: t("navigation.juggledesign"), icon: DesignIcon, open: onDesignPreview }] : []),
     { label: t("terminal.title"), icon: Terminal, open: onTerminal },
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),
@@ -73,7 +78,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
         </form>}
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-muted-foreground">{t("session.tools_open")}</h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(76px,1fr))] gap-2">
+          <div className={`grid gap-2 ${onDesignPreview ? "grid-cols-[repeat(auto-fit,minmax(96px,1fr))]" : "grid-cols-[repeat(auto-fit,minmax(76px,1fr))]"}`}>
             {tools.map(({ label, icon: Icon, open }) => <Button key={label} type="button" title={label} variant="ghost" disabled={!open} onClick={open}
               className="h-auto min-w-0 flex-col items-start gap-2 rounded-2xl bg-muted/70 px-3 py-3 text-left hover:bg-muted">
               <Icon className="size-4" aria-hidden /><span className="max-w-full truncate">{label}</span>

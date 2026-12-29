@@ -42,7 +42,7 @@ function Cover({item,client,workspace,session}:Pick<Props,'client'|'workspace'|'
 }
 export function SessionDesign(props:Props){
   const plugins=useDesktopPluginAvailability()
-  return props.enabled && plugins.development && plugins.allows('juggledesign') ? <LocalDesign key={JSON.stringify([props.workspace,props.session])} {...props}/> : <>{props.children}</>
+  return props.enabled && plugins.allows('juggledesign') ? <LocalDesign key={JSON.stringify([props.workspace,props.session])} {...props}/> : <>{props.children}</>
 }
 
 function LocalDesign({client,workspace,session,draft,children,model,images,submit,streaming,result,turnId}:Props){

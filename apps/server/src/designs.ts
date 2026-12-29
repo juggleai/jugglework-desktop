@@ -25,10 +25,12 @@ const title = z.string().max(4096);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const highlight = z.strictObject({
   field: z.enum(["title", "subtitle", "detail"]),
-  text: z.string().max(128).regex(/\S/), color,
-});
+  text: z.string().max(128).regex(/\S/),
+  color: color.optional(), bold: z.boolean().optional(),
+}).refine(item => item.color !== undefined || item.bold !== undefined, "Provide color or bold");
+export const maxDesignHighlights = 32;
 export const designPage = z.strictObject({
-  highlights: z.array(highlight).max(32).optional(),
+  highlights: z.array(highlight).max(maxDesignHighlights).optional(),
   title, subtitle: z.string().max(4096), detail: z.string().max(32768), layout: z.enum(["left", "center"]),
   width: z.int().positive().max(8192), height: z.int().positive().max(8192),
   accent: z.string().max(128), background: z.string().max(128),

@@ -128,6 +128,19 @@ async function render(next: Partial<CloudMarketplacesViewProps> = {}) {
   });
 }
 
+test("bundled Office cards are installed without a package catalog and respect policy", async () => {
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {} });
+  await render({ source: "public", searchValue: "office" });
+  const cards = () => renderer!.root.findAllByType(ExtensionCard);
+  for (const kind of ["docx", "xlsx", "pptx"] as const) {
+    expect(cards().some(card => card.props.name === t(`composer.office_${kind}`) && card.props.connected)).toBe(true);
+  }
+  await render({ searchValue: "xlsx" });
+  expect(cards()).toHaveLength(1);
+  await render({ builtInExtensionsDisabled: true });
+  expect(cards()).toHaveLength(0);
+});
+
 test("legacy animation and combined workshop share a card and keep legacy management", async () => {
   Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
     desktopPluginCatalog: async () => ({ configured: true, entries: ["hyperframes", "jugglemotion"].map(id => ({
@@ -142,26 +155,48 @@ test("legacy animation and combined workshop share a card and keep legacy manage
   expect(text()).toContain(t("jugglemotion.legacy"));
 });
 
-test("JuggleDesign can be installed, disabled, enabled and removed offline", async () => {
-  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1.0.0", installedVersion: null as string | null, verifiedInstalled: false, enabled: false };
+test.each([true, false])("JuggleDesign uses standard install and uninstall actions (development=%s)", async (development) => {
+  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1.0.0", installedVersion: null as string | null, verifiedInstalled: false };
+  const install = mock(async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = true; });
+  const uninstall = mock(async () => { entry.installedVersion = null; entry.verifiedInstalled = false; });
   Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
-    desktopPluginDevelopment: true,
+    desktopPluginDevelopment: development,
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...entry }] }),
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
+  } });
+  const action = (label: string) => renderer!.root.findAllByType("button").find(b => b.props["aria-label"] === label || b.children.includes(label));
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
+  expect(renderer!.root.findByType(ExtensionCard).props).toMatchObject({ connected: false, preview: false });
+  expect(install).not.toHaveBeenCalled();
+  await act(async () => action(t("marketplace.install_plugin"))!.props.onClick());
+  expect(install).toHaveBeenCalledWith(entry.id, entry.version);
+  await render({ detailRequest: { id: "desktop-package:juggledesign", nonce: 1 }, desktopPluginManagementDisabled: false });
+  expect(renderer!.root.findByType(ExtensionDetailModal).props).toMatchObject({ connected: true, preview: false });
+  expect(text()).not.toContain(t("desktop_plugins.description"));
+  expect(action(t("project_extensions.enable"))).toBeUndefined();
+  expect(action(t("project_extensions.disable"))).toBeUndefined();
+  await act(async () => action(t("marketplace.uninstall_plugin"))!.props.onClick());
+  expect(uninstall).toHaveBeenCalledWith(entry.id);
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
+});
+
+test.each([true, false])("offline JuggleDesign only allows verified removal (development=%s)", async (development) => {
+  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: true };
+  const install = mock(async () => {});
+  const uninstall = mock(async () => { entry.installedVersion = null; entry.verifiedInstalled = false; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginDevelopment: development,
     desktopPluginCatalog: async () => ({ configured: false, entries: [{ ...entry }] }),
-    desktopPluginInstall: async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = entry.enabled = true; },
-    desktopPluginSetEnabled: async (id: string, enabled: boolean) => { if (id === entry.id) entry.enabled = enabled; },
-    desktopPluginUninstall: async () => { entry.installedVersion = null; entry.verifiedInstalled = entry.enabled = false; },
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
   } });
   const click = (label: string) => act(async () => renderer!.root.findAllByType("button").find(b => b.props["aria-label"] === label || b.children.includes(label))!.props.onClick());
   await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
   expect(renderer!.root.findByProps({ "data-desktop-plugin-logo": entry.id })).toBeTruthy();
-  await click(t("marketplace.install_plugin"));
-  await render({ detailRequest: { id: "desktop-package:juggledesign", nonce: 1 }, desktopPluginManagementDisabled: false });
-  await click(t("project_extensions.disable"));
-  expect(entry.enabled).toBe(false);
-  await click(t("project_extensions.enable"));
-  expect(entry.enabled).toBe(true);
+  await act(async () => renderer!.root.findByType(ExtensionCard).props.onClick());
   await click(t("marketplace.uninstall_plugin"));
-  expect(entry.installedVersion).toBeNull();
+  expect(uninstall).toHaveBeenCalledWith(entry.id);
+  expect(renderer!.root.findAllByType(ExtensionCard)).toHaveLength(0);
+  expect(install).not.toHaveBeenCalled();
 });
 
 test("HyperFrames uses verified package installation and removal, not the chat flag", async () => {
@@ -220,10 +255,11 @@ test("installs Ollama from the public card without opening its setup", async () 
   const button = renderer!.root.findByProps({ "aria-label": t("marketplace.install_plugin") });
   await act(async () => button.props.onClick());
   expect(install).toHaveBeenCalledTimes(1);
-  expect(renderer!.root.findByType(ExtensionCard).props.actionLabel).toBeUndefined();
+  const ollama = renderer!.root.findAllByType(ExtensionCard).find(card => card.props.name === "Ollama")!;
+  expect(ollama.props.actionLabel).toBeUndefined();
   expect(renderer!.root.findAllByProps({ "aria-label": t("marketplace.install_plugin") })).toHaveLength(0);
   expect(renderer!.root.findAllByType(ExtensionDetailModal)).toHaveLength(0);
-  await act(async () => renderer!.root.findByType(ExtensionCard).props.onClick());
+  await act(async () => ollama.props.onClick());
   expect(text()).toContain(".local/share/JuggleWork/ollama/bin/ollama");
 });
 const text = () => JSON.stringify(renderer!.toJSON());
@@ -261,7 +297,8 @@ test("downloadable desktop plugins share the Computer Use cards and detail workf
   } });
   await render({ desktopPluginManagementDisabled: false, plainCards: true, uniformCardHeight: true,
     builtInEntries: [{ id: "computer-use", name: "Computer Use", description: "Computer Use", oauth: false }] });
-  const cards = () => renderer!.root.findAllByType(ExtensionCard);
+  const officeNames = [t("composer.office_docx"), t("composer.office_xlsx"), t("composer.office_pptx")];
+  const cards = () => renderer!.root.findAllByType(ExtensionCard).filter(card => !officeNames.includes(card.props.name));
   const actions = (label: string) => renderer!.root.findAllByType("button").filter(button => button.props["aria-label"] === label || button.children.includes(label));
   expect(cards().map(card => card.props.name)).toEqual(["Computer Use", t("desktop_plugins.code_review"), t("desktop_plugins.toon_factory"), t("navigation.jugglegame")]);
   entries.forEach(({ id }, index) => {
@@ -296,7 +333,7 @@ test("Video Workshop uses the packaged catalog to install and remove under its C
   try {
     setLocale("zh");
     await render({ desktopPluginManagementDisabled: false, builtInEntries: [] });
-    const card = () => renderer!.root.findByType(ExtensionCard);
+    const card = () => renderer!.root.findAllByType(ExtensionCard).find(item => item.props.name === t("navigation.jugglemotion"))!;
     const action = (label: string) => renderer!.root.findAllByType("button").find(button => button.props["aria-label"] === label || button.children.includes(label))!;
     expect(card().props.name).toBe("视频动效工坊");
     expect(card().props.connected).toBe(false);

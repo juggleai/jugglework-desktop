@@ -1,23 +1,35 @@
-.jd-studio { container-type:inline-size; width:100%; height:100%; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; background:#fff; color:#24262e; font:14px/1.45 system-ui; color-scheme:light }
+.jd-studio {
+  color-scheme:inherit;
+  --jd-line:light-dark(#e3e5eb,#36373c);
+  --jd-control:light-dark(#f2f3f7,#2b2c31);
+  --jd-action:light-dark(#5144cf,#6757d6);
+  --jd-focus:light-dark(#5144cf,#b1a6ff);
+  --jd-warning:light-dark(#a13110,#ffb595);
+  container-type:inline-size; width:100%; height:100%; min-width:0; min-height:0;
+  overflow:auto; overscroll-behavior:contain; font:14px/1.45 system-ui;
+  background:light-dark(#fff,#191a1d); color:light-dark(#24262e,#eeeef1);
+}
 .jd-studio, .jd-studio * { box-sizing:border-box }
 .jd-studio, .jd-studio fieldset, .jd-studio label { display:flex; flex-direction:column }
 .jd-studio header, .jd-studio fieldset div { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
-.jd-studio header { flex:none; padding:14px 18px; border-bottom:1px solid #eee }
+.jd-studio header { flex:none; padding:14px 18px; border-bottom:1px solid var(--jd-line) }
 .jd-studio header small { margin-right:auto }
-.jd-studio small { color:#606576 }
+.jd-studio small,.jd-studio ::placeholder { color:light-dark(#606576,#b0b2bd) }
 .jd-studio .jd-body { display:flex; min-height:220px; flex:1 }
-.jd-studio section { flex:1; min-width:0; min-height:0; display:grid; grid-template:100% / 100%; place-items:center; padding:24px; background:#eef0f5 }
-.jd-studio canvas { max-height:100%; max-width:100%; width:auto; height:auto; touch-action:none; cursor:move; box-shadow:0 14px 32px #19203c30 }
+.jd-studio section { flex:1; min-width:0; min-height:0; display:grid; grid-template:100% / 100%; place-items:center; padding:24px; background:light-dark(#eef0f5,#101113) }
+.jd-studio canvas { max-height:100%; max-width:100%; width:auto; height:auto; touch-action:none; cursor:move; box-shadow:0 0 0 1px light-dark(#0001,#fff2),0 14px 32px light-dark(#19203c30,#0007) }
 .jd-studio fieldset { width:min(300px,42%); min-width:0; min-height:0; margin:0; border:0; padding:18px; overflow:auto; gap:14px }
 .jd-studio fieldset > * { flex-shrink:0 }
 .jd-studio label { gap:5px; font-size:13px; min-width:0; flex:1 }
-.jd-studio button,.jd-studio textarea,.jd-studio select { min-width:0; max-width:100%; background:#f2f3f7; border-radius:8px; padding:7px 10px; font:inherit }
+.jd-studio :where(button,textarea,select,input:not([type]),input[type=text],input[type=number]) { min-width:0; max-width:100%; background:var(--jd-control); color:inherit; border-radius:8px; padding:7px 10px; font:inherit }
+.jd-studio :focus-visible { outline:2px solid var(--jd-focus); outline-offset:2px }
 .jd-studio textarea { resize:vertical }
-.jd-studio button:enabled:hover { filter:brightness(.94) }
+.jd-studio button:enabled:hover { background:light-dark(#e5e6ed,#393a42) }
 .jd-studio button:disabled { opacity:.45 }
-.jd-studio button[aria-pressed=true],.jd-studio .jd-primary { color:white; background:#5144cf }
-.jd-studio input { max-width:100%; accent-color:#5144cf }
-.jd-studio footer { padding:10px 18px; color:#a13110; background:#fff3ec; overflow-wrap:anywhere }
+.jd-studio button[aria-pressed=true],.jd-studio .jd-primary { color:white; background:var(--jd-action) }
+.jd-studio button:is([aria-pressed=true],.jd-primary):enabled:hover { background:light-dark(#4336bb,#705fe0) }
+.jd-studio input { max-width:100%; accent-color:var(--jd-action) }
+.jd-studio footer { padding:10px 18px; color:var(--jd-warning); background:light-dark(#fff3ec,#38251f); overflow-wrap:anywhere }
 .jd-studio fieldset[hidden]{display:none}
 .jd-studio .jd-preview>fieldset,.jd-preview .jd-sheet span{display:none}
 .jd-studio .jd-preview>section{flex:1}
@@ -40,8 +52,8 @@
   .jd-studio section { flex:0 0 46%; padding:12px }
   .jd-studio fieldset { flex:1; width:100%; padding:12px; gap:10px }
 }
-.jd-ai { padding:10px; border:1px solid #dddaf9; border-radius:12px; min-width:0; overflow-wrap:anywhere }
-.jd-ai summary { cursor:pointer; font-weight:600; color:#4537b2 }
+.jd-ai { padding:10px; border:1px solid light-dark(#dddaf9,#49435f); border-radius:12px; min-width:0; overflow-wrap:anywhere }
+.jd-ai summary { cursor:pointer; font-weight:600; color:light-dark(#4537b2,#c3baff) }
 .jd-ai > :not(summary) { display:block; margin-top:9px; width:100% }
 .jd-ai > label textarea { display:block; width:100%; margin-top:4px }
-.jd-ai [role=alert] { color:#a13110 }
+.jd-ai [role=alert] { color:var(--jd-warning) }

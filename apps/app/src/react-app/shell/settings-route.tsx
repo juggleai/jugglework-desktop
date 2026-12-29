@@ -2517,6 +2517,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   );
   const desktopPluginEntries = desktopPluginCatalogStatus === "ready" ? desktopPluginCatalog?.entries : undefined;
   const customizationInstalledItems = useMemo(() => globalCustomizationInstalledItems({
+    includeOffice: Boolean(desktopPluginInventoryEnabled && readDesktopPluginBridge()),
     ollamaInstalled,
     desktopPluginEntries,
     plugins: extensionsSnapshot.cloudOrgPlugins,
@@ -2552,7 +2553,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         url: item.builtInEntry?.url,
       })),
     ],
-  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, desktopPluginEntries, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, ollamaInstalled, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
+  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, desktopPluginEntries, desktopPluginInventoryEnabled, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, ollamaInstalled, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
   usePublishAppNavigationPluginItems(props.pluginCatalogOnly ? customizationInstalledItems : null);
   const workspaceVisiblePlugins = useMemo<WorkspacePluginRow[]>(() => {
     const catalogPlugins = customizationInstalledItems.filter((item) => item.section === "plugins").flatMap((item) => {

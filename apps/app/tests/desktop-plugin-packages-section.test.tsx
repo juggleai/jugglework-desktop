@@ -40,7 +40,12 @@ test("design availability requires local verification, enablement and built-in p
   }
   expect(await check({})).toBe(true);
   expect(await check({}, false)).toBe(false);
-  expect(await check({}, true, false)).toBe(false);
+  expect(await check({ enabled: undefined }, true, false)).toBe(true);
+  expect(await check({ enabled: false }, true, false)).toBe(false);
+  expect(await check({ verifiedInstalled: false }, true, false)).toBe(false);
+  expect(await check({ installedVersion: "0" }, true, false)).toBe(false);
+  expect(await check({}, false, false)).toBe(false);
+  expect(await check({ enabled: undefined })).toBe(true);
   expect(await check({ verifiedInstalled: false })).toBe(false);
   expect(await check({ enabled: false })).toBe(false);
   expect(await check({ installedVersion: "0" })).toBe(false);

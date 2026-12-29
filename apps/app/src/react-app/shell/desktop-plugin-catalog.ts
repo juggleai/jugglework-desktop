@@ -106,8 +106,8 @@ export function useDesktopPluginAvailability() {
     pending: refresh !== undefined && status === "initial",
     allows: (view: DesktopPluginView | "web-clone" | "hyperframes" | "juggledesign") => (
       status === "ready" && (view === "juggledesign"
-        ? development && !restricted && catalog?.entries.some(entry =>
-          entry.id === view && isInstalledDesktopPlugin(entry) && entry.enabled === true) === true
+        ? !restricted && catalog?.entries.some(entry =>
+          entry.id === view && isInstalledDesktopPlugin(entry) && entry.enabled !== false) === true
         : view === "jugglemotion"
         ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
         : view === "hyperframes" ? !restricted && catalog?.entries.some(entry =>

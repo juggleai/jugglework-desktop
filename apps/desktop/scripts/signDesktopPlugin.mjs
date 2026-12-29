@@ -10,7 +10,8 @@ import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWork
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperframesId]);
+import { juggleDesignPluginId, juggleDesignVersion } from "../electron/juggleDesignDeclaration.mjs";
+const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperframesId, juggleDesignPluginId]);
 
 async function main() {
   const { values: args } = parseArgs({ options: Object.fromEntries(
@@ -23,6 +24,7 @@ async function main() {
   if (args.id === "toon-factory" && args.target === "universal") throw new Error("Toon Factory requires a platform-specific target");
   if (args.id === hyperFramesRuntimeId && args.target === "universal") throw new Error("HyperFrames requires a platform-specific target");
   if (args.id === hyperframesId && args.target !== "universal") throw new Error("hyperframes requires a universal target");
+  if (args.id === juggleDesignPluginId && (args.target !== "universal" || args.version !== juggleDesignVersion)) throw new Error("Invalid JuggleDesign release coordinates");
   const keyFile = process.env.JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE;
   if (!keyFile || !path.isAbsolute(keyFile)) throw new Error("Set JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE to an absolute private-key path outside the checkout");
   const resolvedKey = await realpath(keyFile);

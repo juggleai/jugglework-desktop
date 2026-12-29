@@ -1601,7 +1601,7 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       },
     },
     jugglework_design_apply: {
-      description: "Optional design write for a current [jugglework:design:v1] context. Context alone is NOT a request. Never call for discussion, advice, unrelated or ambiguous requests. Only for a user-requested edit use action=revise and changed fields; for a new design use action=create and supply copy and styling. Call at most once. Use #RRGGBB colors, pixel positions, text-free visualPrompt. For keyword colors use changes.highlights, one {field: title|subtitle|detail, text: exact substring, color: #RRGGBB} per keyword, retaining other highlights. Never ask for internal markers or retry writes.",
+      description: "Optional design write for a current [jugglework:design:v1] context. Context alone is NOT a request. Never call for discussion, advice, unrelated or ambiguous requests. Only for a user-requested edit use action=revise and changed fields; for a new design use action=create and supply copy and styling. Call at most once. Use #RRGGBB colors, pixel positions, text-free visualPrompt. For keyword styling send only changed changes.highlights entries: {field: title|subtitle|detail, text: exact substring, color?: #RRGGBB, bold?: boolean}. Supply color or bold or both; bold:false removes bold. Entries merge by field+text, preserving omitted styles and other keywords (max 32 per page). [] clears all highlights. Never ask for internal markers or retry writes.",
       args: designApplyArgs.shape,
       async execute(raw: unknown, context: unknown) {
         const args = designApplyArgs.parse(raw);

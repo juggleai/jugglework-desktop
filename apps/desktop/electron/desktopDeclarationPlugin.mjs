@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
 
-const declarationFile = "capability.json";
+const defaultDeclarationFile = "capability.json";
 const proofDirectory = ".runtime-proof";
 const publisher = "jugglework";
 
@@ -32,7 +32,7 @@ async function assertDirectoryContents(directory, names, prefix = "PLUGIN") {
 }
 
 // The generic staging step has already verified the signature, ZIP and inventory.
-export async function prepareDeclaration({ validate, maxBytes, prefix }, directory, { expected, manifestBytes, signature, trustedPublicKey }) {
+export async function prepareDeclaration({ validate, maxBytes, prefix, declarationFile = defaultDeclarationFile }, directory, { expected, manifestBytes, signature, trustedPublicKey }) {
   const manifest = verifyDesktopPluginManifest({ expected, manifestBytes, signature, trustedPublicKey });
   await assertDirectoryContents(directory, [declarationFile], prefix);
   validate(manifest, await readBounded(path.join(directory, declarationFile), maxBytes, prefix));
@@ -44,7 +44,7 @@ export async function prepareDeclaration({ validate, maxBytes, prefix }, directo
 }
 
 /** Main-process only. Revalidate the active local installation per call, including offline. */
-export async function readDeclarationState({ id, validate, maxBytes }, { registry, target, trustedPublicKey }) {
+export async function readDeclarationState({ id, validate, maxBytes, declarationFile = defaultDeclarationFile }, { registry, target, trustedPublicKey }) {
   const unavailable = { verifiedInstalled: false, installedVersion: null };
   try {
     const entry = await registry.resolve(publisher, id);

@@ -1,9 +1,10 @@
 import { hyperFramesRuntimeId, verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
 import { resolveInstalledHyperFramesRuntime } from "./hyperframesRuntimeInstaller.mjs";
 import { videoWorkshopPluginId, videoWorkshopPluginName } from "./videoWorkshopPlugin.mjs";
+import { juggleDesignPluginId, juggleDesignVersion, readJuggleDesignVerifiedState } from "./juggleDesignPlugin.mjs";
 import { hyperFramesPluginId, readHyperFramesVerifiedState } from "./hyperframesPlugin.mjs";
 
-const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperFramesPluginId]);
+const PLUGINS = new Set(["toon-factory", "code-review", "jugglegame", "web-clone", videoWorkshopPluginId, juggleDesignPluginId, hyperFramesRuntimeId, hyperFramesPluginId]);
 const PUBLISHER = "jugglework";
 const versionPattern = /^\d+\.\d+\.\d+$/;
 export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api/v1/desktop-plugins";
@@ -52,6 +53,7 @@ async function boundedFetch(url, limit, fetcher) {
 export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefined, trustedPublicKey, registry, target, fetcher = fetch,
   requiresRuntimeProof = (_id) => false, onChanged = (_id) => {}, mapEntries = entries => entries,
   readVideoWorkshopStatus = async () => ({ verifiedInstalled: false, installedVersion: null }),
+  readJuggleDesignStatus = () => readJuggleDesignVerifiedState({ registry, target, trustedPublicKey }),
   readHyperFramesStatus = () => readHyperFramesVerifiedState({ registry, target, trustedPublicKey }) }) {
   const catalog = catalogUrl && trustedPublicKey ? httpsUrl(catalogUrl) : null;
   const pinnedOrigin = downloadOrigin ? httpsUrl(downloadOrigin).origin : null;
@@ -79,6 +81,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
       if (!PLUGINS.has(entry?.id) || (entry.target !== target && entry.target !== "universal")) continue;
       if (entry.id === hyperFramesRuntimeId && (entry.target === "universal" || entry.target !== target)) continue;
       if (entry.id === hyperFramesPluginId && entry.target !== "universal") continue;
+      if (entry.id === juggleDesignPluginId && (entry.target !== "universal" || entry.version !== juggleDesignVersion)) continue;
       if (typeof entry.version !== "string" || entry.version.trim() !== entry.version || !versionPattern.test(entry.version) ||
         typeof entry.name !== "string" || entry.name.length < 1 || entry.name.length > 100) throw new Error("Invalid official desktop plugin release");
       for (const key of Object.keys(objectNames)) assetUrl(entry, key);
@@ -93,6 +96,7 @@ export function createDesktopPluginCatalog({ catalogUrl, downloadOrigin = undefi
 
   const declarations = new Map([
     [videoWorkshopPluginId, { name: videoWorkshopPluginName, read: readVideoWorkshopStatus }],
+    [juggleDesignPluginId, { name: "JuggleDesign", read: readJuggleDesignStatus }],
     [hyperFramesPluginId, { name: "HyperFrames", read: readHyperFramesStatus }],
   ]);
   async function localEntries(selected = new Map()) {
