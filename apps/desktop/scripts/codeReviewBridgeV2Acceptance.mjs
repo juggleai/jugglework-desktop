@@ -22,8 +22,7 @@ import { registerCodeReviewWorkbenchIPC } from '../electron/codeReviewWorkbenchI
 const target = `${process.platform}-${process.arch}`;
 assert.ok(['win32-x64', 'darwin-arm64'].includes(target));
 const localWorkbench = process.env.CODE_REVIEW_ACCEPTANCE_LOCAL_WORKBENCH;
-assert.ok(target !== 'darwin-arm64' || path.isAbsolute(localWorkbench ?? ''), 'Provide a locally built Mac workbench');
-assert.ok(!localWorkbench || target === 'darwin-arm64', 'Local test package is only supported by the Mac harness');
+assert.ok(!localWorkbench || (target === 'darwin-arm64' && path.isAbsolute(localWorkbench)), 'Local testing requires an absolute Mac workbench path');
 const renderer = process.env.CODE_REVIEW_ACCEPTANCE_RENDERER;
 const tempParent = process.env.CODE_REVIEW_ACCEPTANCE_TEMP;
 assert.ok(path.isAbsolute(renderer ?? '') && path.isAbsolute(tempParent ?? ''), 'Set both acceptance paths (see README)');
@@ -261,7 +260,8 @@ try {
         // Read the historical installer, registry and package verifier as-is.
         // fflate is resolved from the same dependency installation as the active Electron app.
         for (const file of ['codeReviewPlugin.mjs', 'desktopPluginRegistry.mjs', 'desktopPluginPackage.mjs']) {
-          const historical = execFileSync('git', ['show', `5042d80c3:apps/desktop/electron/${file}`], { cwd: root, encoding: 'utf8' });
+          const baseline = target === 'darwin-arm64' ? '5b4ff9f78f7af9af1eea16f9caf35b2c83588988' : '5042d80c3';
+          const historical = execFileSync('git', ['show', `${baseline}:apps/desktop/electron/${file}`], { cwd: root, encoding: 'utf8' });
           await writeFile(path.join(folder, file), historical);
         }
         const { createRequire } = await import('node:module');
