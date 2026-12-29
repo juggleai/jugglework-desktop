@@ -15,7 +15,6 @@ type Props = {
   editRequest?:object
   draft: string
   close(): void
-  attach(file: File): Promise<void>
   initialProject?: DesignProject
   initialRevision: number
   saveProject: (expectedRevision: number, project: DesignProject, thumbnail: string) => Promise<number>
@@ -60,7 +59,7 @@ function thumbnail(source: HTMLCanvasElement) {
   return preview.toDataURL('image/jpeg', 0.8)
 }
 
-export default function Studio({ view, initialIndex, onPage, editRequest, ai, draft, close, attach, initialProject = initial, initialRevision, saveProject, onDirty, saveCopy }: Props & { ai:AIContext; saveCopy(project:DesignProject,thumbnail:string):Promise<void> }) {
+export default function Studio({ view, initialIndex, onPage, editRequest, ai, draft, close, initialProject = initial, initialRevision, saveProject, onDirty, saveCopy }: Props & { ai:AIContext; saveCopy(project:DesignProject,thumbnail:string):Promise<void> }) {
   const [editing,setEditing]=useState(false)
   const [chatPlan,setChatPlan]=useState<{plan:Plan;brief:string}|undefined>(()=>{
     const prompt=(initialProject as DesignProject).visualPrompt
@@ -147,16 +146,14 @@ export default function Studio({ view, initialIndex, onPage, editRequest, ai, dr
     }
   }
 
-  async function output(toChat: boolean) {
+  async function output() {
     await save()
     const source = canvas.current
     if (!source) return
     const blob = await new Promise<Blob>((resolve, reject) => source.toBlob(b => b ? resolve(b) : reject(Error('导出失败'))))
     if (!canvas.current) return
-    const file = new File([blob], `JuggleDesign-${Date.now()}.png`, { type: 'image/png' })
-    if (toChat) { await attach(file); if (canvas.current) close(); return }
     const link = document.createElement('a')
-    link.download = file.name; link.href = URL.createObjectURL(file); link.click()
+    link.download = `JuggleDesign-${Date.now()}.png`; link.href = URL.createObjectURL(blob); link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
   }
 
@@ -182,13 +179,16 @@ export default function Studio({ view, initialIndex, onPage, editRequest, ai, dr
     }}>
     <header><strong>设计预览</strong><small>{busy ? '处理中' : dirty || !revision ? '未保存' : `已保存 · v${revision}`}</small>
       <button type="button" aria-pressed={editing} onClick={()=>setEditing(!editing)}>{editing?'收起编辑':'编辑'}</button>
+      {editing && <>
       <button type="button" disabled={busy || !past.length} onClick={() => { redo([book,...future]); switchBook(past[past.length-1]!); history(past.slice(0,-1)) }}>撤销</button>
       <button type="button" disabled={busy || !future.length} onClick={() => { history([...past,book]); switchBook(future[0]!); redo(future.slice(1)) }}>重做</button>
-      <button type="button" disabled={pending} onClick={() => run(save)}>保存</button>
-      {revision > 0 && <button type="button" disabled={pending} onClick={() => run(async () => saveCopy(pack(book),await cover()))}>另存副本</button>}
+      </>}
+      {dirty && error && <>
+        <button type="button" disabled={pending} onClick={() => run(save)}>重试保存</button>
+        <button type="button" disabled={pending} onClick={() => run(async () => saveCopy(pack(book),await cover()))}>另存副本</button>
+      </>}
       {pages.length > 1 && <button type="button" disabled={pending} onClick={() => run(async () => { await save(); await exportPages(pages) })}>全部 ZIP</button>}
-      <button type="button" disabled={invalid} onClick={() => run(() => output(true))}>添加到会话</button>
-      <button type="button" className="jd-primary" disabled={invalid} onClick={() => run(() => output(false))}>下载 PNG</button>
+      <button type="button" className="jd-primary" disabled={invalid} onClick={() => run(output)}>下载 PNG</button>
       <button type="button" disabled={busy} onClick={exit} aria-label="关闭">✕</button>
     </header>
     {editing && <nav className="jd-tabs" aria-label="设计工具">{['设计','改稿','页面与品牌','批量'].map(t => <button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}<small>{index+1} / {pages.length} 页</small></nav>}

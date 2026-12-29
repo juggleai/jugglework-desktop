@@ -2882,7 +2882,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       streaming={chatStreaming}
       model={props.selectedModel} images={imageGenerationModels}
       enabled={!fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace && !!props.sessionId && !!props.workspaceId}
-      draft={draft.replace(/\[attachment [^\]]+\]/g, '').trim()} attach={file => !!handleAttachFiles([file])}>
+      draft={draft.replace(/\[attachment [^\]]+\]/g, '').trim()}>
     <div
       data-session-surface-id={props.sessionId}
       onPointerDownCapture={handleFindSurfaceInteraction}

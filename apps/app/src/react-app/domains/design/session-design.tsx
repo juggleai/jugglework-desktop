@@ -13,7 +13,7 @@ import {toast} from '@/components/ui/sonner'
 import type {designResult} from './turn-result'
 
 const Studio=lazy(()=>import('./studio'))
-type Props=AIContext & {enabled:boolean;children:ReactNode;draft:string;attach(file:File):boolean;submit(instruction:string):Promise<string>;streaming:boolean;result?:ReturnType<typeof designResult>;turnId?:string}
+type Props=AIContext & {enabled:boolean;children:ReactNode;draft:string;submit(instruction:string):Promise<string>;streaming:boolean;result?:ReturnType<typeof designResult>;turnId?:string}
 type Editor={id:string;revision:number;project?:DesignProject;index?:number;editing?:boolean}
 type Controls={active:boolean;pending:boolean;launch():void;exit():void;hasContext:boolean;send(text:string):Promise<void>;artifact(result:NonNullable<ReturnType<typeof designResult>>):ReactNode}
 const Context=createContext<Controls|null>(null)
@@ -45,7 +45,7 @@ export function SessionDesign(props:Props){
   return props.enabled && plugins.development && plugins.allows('juggledesign') ? <LocalDesign key={JSON.stringify([props.workspace,props.session])} {...props}/> : <>{props.children}</>
 }
 
-function LocalDesign({client,workspace,session,draft,attach,children,model,images,submit,streaming,result,turnId}:Props){
+function LocalDesign({client,workspace,session,draft,children,model,images,submit,streaming,result,turnId}:Props){
   const [items,setItems]=useState<DesignSummary[]>([])
   const panel=useDesignPanel(session,workspace)
   const scope=JSON.stringify([workspace,session])
@@ -83,12 +83,12 @@ function LocalDesign({client,workspace,session,draft,attach,children,model,image
   const [refresh,setRefresh]=useState(0)
   const [selected,setSelected]=useState(false)
   const [target,watch]=useState<{turnId:string;origin:string|null}|null>(null)
-  const active=useRef(false),latest=useRef({attach,panel,editors})
+  const active=useRef(false),latest=useRef({panel,editors})
   useEffect(()=>{if(error){toast.error(error);setError('')}},[error])
   useLayoutEffect(()=>{
-    active.current=true;latest.current={attach,panel,editors}
+    active.current=true;latest.current={panel,editors}
     return ()=>{active.current=false}
-  },[attach,panel,editors])
+  },[panel,editors])
   async function send(text:string){
     if(pending||streaming||!text.trim())return
     const slot=currentId?slots.get(currentId):undefined
@@ -196,7 +196,6 @@ function LocalDesign({client,workspace,session,draft,attach,children,model,image
             setRefresh(v=>v+1)
             if(latest.current.editors[editor.id]===editor)mount({id,revision:summary.revision,project})
           }}
-          attach={async file=>{if(!active.current||latest.current.panel.activeId!==editor.id||!latest.current.attach(file))throw Error('未能添加附件，请下载 PNG')}}
           saveProject={async(expectedRevision,project,thumbnail)=>{
             const {summary}=await client.saveDesign(workspace,editor.id,{sessionId:session,expectedRevision,project,thumbnail}).catch(e=>{
               if(e?.status===409)throw Error('工作区已有新版本。当前修改仍保留，请另存为副本。')
