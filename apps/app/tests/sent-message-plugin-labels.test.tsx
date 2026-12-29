@@ -46,7 +46,7 @@ test("only the initial HyperFrames message keeps its shared label after serializ
   expect(first[1]).toMatchObject({ type: "text", text: prompt, metadata: { composerTextSource: "capability" } });
   const original = getLocaleSnapshot();
   try {
-    for (const [locale, name] of [["zh", "宣传视频助手"], ["en", "HyperFrames"]] as const) {
+    for (const [locale, name] of [["zh", "视频动效工坊"], ["en", "HyperFrames"]] as const) {
       setLocale(locale);
       const html = renderSentMessages(JSON.parse(JSON.stringify([first, next])));
       expect(html.match(/data-testid="sent-message-plugin-labels"/g)).toHaveLength(1);
