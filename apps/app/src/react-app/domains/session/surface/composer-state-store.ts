@@ -31,6 +31,7 @@ export type ComposerCapabilityPart = {
 };
 
 export type ComposerSessionState = {
+  imageGeneration?: ComposerDraft["imageGeneration"];
   draft: string;
   attachments: ComposerAttachment[];
   mentions: Record<string, ComposerMentionKind>;
@@ -80,6 +81,7 @@ export type ComposerStateStore = {
   /** 清理引用；主动删除解除选区绑定，模型失效或切换文件保留重选状态。 */
   clearOfficeReferences: (sessionId: string, epoch: number, referenceIds: string[], reason?: "remove" | "invalidate") => boolean;
   consumeOfficeSend: (sessionId: string, instructionId: string) => void;
+  setImageMode: (sessionId: string, value: ComposerDraft["imageGeneration"] | null) => void;
   setDraft: (sessionId: string, draft: string) => void;
   setAttachments: (sessionId: string, attachments: ComposerAttachment[]) => void;
   setMentions: (sessionId: string, mentions: Record<string, ComposerMentionKind>) => void;
@@ -149,6 +151,7 @@ function composerStateFromDraft(draft: ComposerDraft): ComposerSessionState {
     }
   }
   return {
+    ...(draft.imageGeneration ? { imageGeneration: draft.imageGeneration } : {}),
     draft: draft.text,
     attachments: draft.attachments,
     mentions,
@@ -260,6 +263,9 @@ export const useComposerStateStore = create<ComposerStateStore>((set, get) => ({
     if (current.officeSend !== instructionId) return state;
     return { sessions: { ...state.sessions, [sessionId]: { ...current, officeSend: null } } };
   }),
+  setImageMode: (sessionId, value) => set((state) => ({
+    sessions: { ...state.sessions, [sessionId]: { ...getWritableSession(state, sessionId), imageGeneration: value ?? undefined } },
+  })),
   setDraft: (sessionId, draft) => set((state) => {
     const current = getWritableSession(state, sessionId);
     if (current.draft === draft) return state;

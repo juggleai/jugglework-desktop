@@ -14,6 +14,7 @@ import { useComposerStateStore } from "../surface/composer-state-store";
 import { mergeImageGenerationSystemContext } from "../surface/composer/image-generation";
 import { mergeVideoGenerationSystemContext } from "../surface/composer/video-generation";
 import { buildJuggleWorkEnvSystemContext } from "./env-context";
+import { submitImageDraft } from "./image-submission";
 import { draftToParts } from "./draft-parts";
 import { claimSessionSubmission } from "./submission-guard";
 import { detectResponseLanguage } from "./response-language";
@@ -87,6 +88,17 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
     // TIPS: 后台队列同样持有并验证Office引用；预检失败保留完整草稿，不降级成纯文本。
     finishOffice = useComposerStateStore.getState().holdOfficeSubmission(sessionId, office.officeSelectionRefs ?? []);
     if (office.officeSelectionRefs?.length) await host.validateOfficeSelections(input.endpoint?.workspaceId ?? workspaceId, sessionId, office.officeSelectionRefs);
+    if (draft.imageGeneration?.sessionImageJobs) {
+      if (submission.delivery === "steer" || submission.editHistory || !input.endpoint) throw new Error(t("image.prompt"));
+      const endpoint = input.endpoint;
+      const available = () => input.isCurrent() && input.validateGeneration() &&
+        (!draft.imageGeneration?.managedScope || managedProviderConfirmationCurrent(scopeEpoch));
+      return await input.cloudSubmit({
+        skipGate: true, sessionId, validateBeforeSend: available,
+        send: () => submitImageDraft(draft, endpoint.client, endpoint.workspaceId, sessionId, available),
+      });
+    }
+    if (draft.imageGeneration && draft.attachments.length) throw new Error(t("image.incompatible"));
     const prepared = await input.prepare();
     if ("outcome" in prepared) return prepared;
     const { model, variant } = prepared;

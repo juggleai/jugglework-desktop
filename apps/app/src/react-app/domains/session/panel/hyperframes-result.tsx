@@ -1,4 +1,5 @@
 import * as React from "react"
+import { HyperFramesIcon } from "@/components/icons/hyperframes-icon"
 import type { DynamicToolUIPart } from "ai"
 import type { JuggleWorkServerClient } from "@/app/lib/jugglework-server"
 
@@ -108,11 +109,12 @@ export function HyperFramesResultCard({ result, zh }: CardProps) {
   return (
     <button type="button" disabled={!open} onClick={() => open?.(result, false)}
       className="flex w-full items-center gap-3 rounded-xl border p-3 text-left text-sm enabled:hover:bg-muted disabled:opacity-60">
+      <HyperFramesIcon className="size-8" />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">{project ? (zh ? "HyperFrames 工程已更新" : "HyperFrames project ready") : (zh ? "HyperFrames 视频已生成" : "HyperFrames video ready")}</span>
+        <span className="block font-medium">{project ? (zh ? "宣传视频助手 · 工程已更新" : "HyperFrames project ready") : (zh ? "宣传视频助手 · 视频已生成" : "HyperFrames video ready")}</span>
         <span className="block truncate text-xs text-muted-foreground" title={detail}>{detail}</span>
       </span>
-      <span>{project ? (zh ? "打开工程" : "Open project") : (zh ? "打开视频" : "Open video")}</span>
+      <span className="shrink-0">{project ? (zh ? "打开工程" : "Open project") : (zh ? "打开视频" : "Open video")}</span>
     </button>
   )
 }

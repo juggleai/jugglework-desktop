@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 const prefix = "jugglework:code-review-workbench-host:";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const denied = () => new Error("DESKTOP_PLUGIN_REVIEW_CONTEXT_REVOKED");
+function reviewLayout(value) {
+  if (typeof value?.sidebarOpen !== "boolean" || !Number.isSafeInteger(value.sidebarWidth) || value.sidebarWidth < 0 || value.sidebarWidth > 2000) {
+    throw new Error("DESKTOP_PLUGIN_INVALID_LAYOUT");
+  }
+  return { sidebarOpen: value.sidebarOpen, sidebarWidth: value.sidebarWidth };
+}
 
 export function registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner, isTrustedAppUrl,
   readWorkspaceState, readPolicy, isBlocked }) {
@@ -25,16 +31,17 @@ export function registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner, i
 
   ipcMain.handle(`${prefix}mount`, async (event, input) => {
     const { owner, frame } = assertSender(event);
-    const { mountId, workspaceId, reviewId, bounds } = input ?? {};
+    const { mountId, workspaceId, reviewId, bounds, layout } = input ?? {};
     const url = frame.url;
     const route = new URL(url).hash.match(/^#\/workspace\/([^/?]+)\/reviews(?:\/([^/?]+))?\/?(?:\?.*)?$/);
     if (typeof mountId !== "string" || !uuid.test(mountId) || !route || decodeURIComponent(route[1]) !== workspaceId ||
         (route[2] ? decodeURIComponent(route[2]) : null) !== reviewId) throw denied();
     if (isBlocked()) throw denied();
+    const initialLayout = reviewLayout(layout);
     invalidate();
     const contents = owner.webContents;
     const onNavigation = (details, _url, _inPlace, main) => { if (details.isMainFrame ?? main) invalidate(); };
-    const state = { mountId, pending: new Map(), cleanup() {
+    const state = { mountId, layout: initialLayout, pending: new Map(), cleanup() {
       contents.removeListener("did-start-navigation", onNavigation);
       contents.removeListener("render-process-gone", invalidate);
       contents.removeListener("destroyed", invalidate);
@@ -61,7 +68,7 @@ export function registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner, i
       state.mount = await workbench.mount({ owner, bounds, assertScope, async dispatch(request, context) {
         await authorize();
         context.assertCurrent();
-        if (request?.method === "bootstrap" && Object.keys(request).length === 1) return { workspaceId, reviewId };
+        if (request?.method === "bootstrap" && Object.keys(request).length === 1) return { workspaceId, reviewId, layout: state.layout };
         const requestId = randomUUID();
         const result = await new Promise((resolve, reject) => {
           const abort = () => reject(denied());
@@ -90,11 +97,26 @@ export function registerCodeReviewWorkbenchIPC({ ipcMain, workbench, getOwner, i
     assertSender(event);
     if (active?.mountId === mountId) invalidate();
   });
-  ipcMain.handle(`${prefix}bounds`, (event, mountId, bounds) => {
+  ipcMain.handle(`${prefix}bounds`, (event, mountId, bounds, layout) => {
     assertSender(event);
     if (active?.mountId !== mountId) throw denied();
     active.assertScope();
+    const next = reviewLayout(layout);
     active.mount?.setBounds(bounds);
+    if (active.layout.sidebarOpen !== next.sidebarOpen || active.layout.sidebarWidth !== next.sidebarWidth) {
+      active.layout = next;
+      active.mount?.contents.send(`${prefix}layout`, next);
+    }
+  });
+  ipcMain.handle(`${prefix}rail-hint`, (event, mountId, hint) => {
+    assertSender(event);
+    if (!active || active.mountId !== mountId) throw denied();
+    active.assertScope();
+    if (hint !== null && (typeof hint?.label !== "string" || !hint.label || hint.label.length > 256 ||
+      !Number.isSafeInteger(hint.centerY) || typeof hint.dark !== "boolean")) return;
+    active.mount?.contents.send(`${prefix}rail-hint`, hint === null ? null : {
+      label: hint.label, centerY: hint.centerY, dark: hint.dark,
+    });
   });
   ipcMain.handle(`${prefix}reply`, (event, input) => {
     assertSender(event);

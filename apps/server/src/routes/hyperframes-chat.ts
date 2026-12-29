@@ -71,6 +71,8 @@ function historyTarget(store: HyperFramesProjectStore, scope: ProjectScope, curr
 
 /** Trusted host verifies the rendered media and must stop work on abort. */
 export interface HyperFramesRenderer {
+  /** Live host authorization, independent of encoder preflight. */
+  available?(): Promise<boolean>;
   preflight(signal: AbortSignal): Promise<boolean>;
   previewVerified?(revision: ReturnType<HyperFramesProjectStore["read"]>, signal: AbortSignal): Promise<z.infer<typeof previewSchema>>;
   renderVerified(revision: ReturnType<HyperFramesProjectStore["read"]>, signal: AbortSignal): Promise<{
@@ -137,6 +139,16 @@ export function registerHyperFramesChat(routes: Route[], deps: {
   const shutdown = new AbortController();
   let active: Promise<Response> | undefined;
   let invocation: { nonce: string; controller: AbortController } | undefined;
+  async function requireAvailable(signal: AbortSignal) {
+    const { renderer } = deps;
+    if (renderer.available) {
+      let allowed: boolean;
+      try { allowed = await renderer.available(); }
+      catch { throw denied(); }
+      if (allowed !== true) throw denied();
+    }
+    signal.throwIfAborted();
+  }
   async function save(request: Request, signal: AbortSignal) {
     const input = await readInput(request, AbortSignal.any([signal, AbortSignal.timeout(5000)]), inputSchema);
     invocation = { nonce: input.nonce, controller: new AbortController() };
@@ -148,7 +160,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
     signal.throwIfAborted();
     const db = await deps.openStore(directory);
     try {
-      signal.throwIfAborted();
+      await requireAvailable(signal);
       const { turnId } = verifiedTurn(messages, input, deps.deliveries);
       if (!db.store.claimSubmission(scope, turnId)) throw new ApiError(409, "hyperframes_duplicate", "Turn already submitted");
       const { projectId, revision } = db.store.createForSubmission(scope, turnId, files);
@@ -165,7 +177,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
       if (!current) return json({ changed: false, current: null });
       const history = await deps.messages({ ...scope, directory }, signal);
       const target = historyTarget(db.store, scope, current, history);
-      signal.throwIfAborted();
+      await requireAvailable(signal);
       if (target?.turnId === current.turnId) return json({ changed: false, current });
       db.store.restoreSubmission(scope, target);
       return json({ changed: true, current: db.store.currentSubmission(scope) });
@@ -186,7 +198,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
       revisionData = db.store.readSubmission(scope, current.turnId);
     }
     finally { db.close(); }
-    signal.throwIfAborted();
+    await requireAvailable(signal);
     if (!revisionData || revisionData.projectId !== projectId || revisionData.revision !== current.revision) throw denied();
     if (action === "source") {
       const index = revisionData.files.find(file => file.path === "index.html");
@@ -196,7 +208,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
     if (action === "preview") {
       if (!deps.renderer.previewVerified) throw new ApiError(503, "hyperframes_unavailable", "Preview unavailable");
       const preview = await deps.renderer.previewVerified(revisionData, signal);
-      signal.throwIfAborted();
+      await requireAvailable(signal);
       return json({ ...previewSchema.parse(preview), ...current });
     }
     // Only a native host request after confirmation can reach encoding. The original run may be finished.
@@ -212,7 +224,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
     const output = staged.review(scope, staged.proof.id);
     if (!renderKey.trim() || output.length < 16 || output.length > 16 * 1024 * 1024 || output.toString("latin1", 4, 8) !== "ftyp") throw denied();
     if (await deps.directory(scope, signal) !== directory) throw denied();
-    signal.throwIfAborted();
+    await requireAvailable(signal);
     const folder = join(directory, "artifacts");
     await mkdir(folder, { recursive: true });
     if (await realpath(folder) !== folder) throw denied();
@@ -225,7 +237,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
       finally { await file.close(); }
       if (await realpath(target) !== target) throw denied();
       const observed = await deps.inspect(workspaceId, path);
-      signal.throwIfAborted();
+      await requireAvailable(signal);
       if (!observed?.exists || observed.value !== path || observed.size !== output.length ||
           registry.list(sessionId).turns.find(t => t.turnId === turnId)?.runIds.at(-1) !== runId) throw denied();
       const key = `generated:${path}`;
@@ -253,7 +265,7 @@ export function registerHyperFramesChat(routes: Route[], deps: {
     authorize(ctx);
     if (active || shutdown.signal.aborted) throw new ApiError(409, "hyperframes_busy", "HyperFrames unavailable");
     const signal = AbortSignal.any([ctx.request.signal, shutdown.signal, AbortSignal.timeout(300_000)]);
-    active = operation(ctx.request, signal);
+    active = requireAvailable(signal).then(() => operation(ctx.request, signal));
     try { return await active; }
     catch (error) {
       if (signal.aborted || invocation?.controller.signal.aborted) throw new ApiError(504, "hyperframes_cancelled", "HyperFrames cancelled or timed out");

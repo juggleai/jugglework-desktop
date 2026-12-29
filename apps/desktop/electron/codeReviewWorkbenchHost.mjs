@@ -38,7 +38,8 @@ export function createCodeReviewWorkbenchHost({ host, registry, getTrustKey, tar
       assertCurrent();
       assets = await readFullCodeReviewAssets(entry, getTrustKey(), target);
       assertCurrent();
-      return await host.open({ id: codeReviewPluginId, owner, assets, assertCurrent, embeddedBounds: bounds,
+      // AppInsetSurface uses an 18px radius and a 1px border; clip the native content at the inner edge.
+      return await host.open({ id: codeReviewPluginId, owner, assets, assertCurrent, embeddedBounds: bounds, embeddedRadius: 17,
         guestBridge: { preload, bind: options => bindCodeReviewPluginTransport({ ...options,
           async dispatch(request, transport) {
             const assertAuthorized = () => { transport.assertCurrent(); assertCurrent(); };

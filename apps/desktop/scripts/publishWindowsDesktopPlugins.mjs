@@ -3,22 +3,25 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { createQshellAdapter } from "./qiniu-release/qshell.mjs";
+import { loadHyperframesRelease } from "./hyperframesDevCatalog.mjs";
 
 const { values } = parseArgs({ options: {
-  releases: { type: "string" }, "code-review": { type: "string" },
+  releases: { type: "string" }, "code-review": { type: "string" }, hyperframes: { type: "string" },
   "toon-factory": { type: "string" }, jugglegame: { type: "string" }, upload: { type: "boolean" },
 } });
 const ids = ["code-review", "toon-factory", "jugglegame"];
-if (!path.isAbsolute(values.releases ?? "") || ids.some(id => !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(values[id] ?? ""))) {
-  throw new Error("Required: --releases <absolute-dir> --code-review <version> --toon-factory <version> --jugglegame <version> [--upload]");
+const windows = values.hyperframes === undefined || ids.some(id => values[id] !== undefined);
+if (!path.isAbsolute(values.releases ?? "") || (windows && ids.some(id => !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(values[id] ?? "")))) {
+  throw new Error("Required: --releases <absolute-dir> (--code-review <version> --toon-factory <version> --jugglegame <version> | --hyperframes <version>) [--upload]");
 }
 const mime = { "package.zip": "application/zip", "release.sig": "application/octet-stream", "release.json": "application/json" };
 const origin = "https://downloads.jugglework.cn";
 const trustedPublicKey = await readFile(new URL("../electron/desktop-plugin-release-public.pem", import.meta.url));
 
-// Validate all six official signatures before touching Qiniu.
-const objects = [];
-for (const target of ["win32-x64", "win32-arm64"]) {
+// Validate every selected release before touching Qiniu.
+const objects = values.hyperframes === undefined ? [] :
+  (await loadHyperframesRelease(values.releases, values.hyperframes, trustedPublicKey)).objects;
+for (const target of windows ? ["win32-x64", "win32-arm64"] : []) {
   for (const id of ids) {
     const version = values[id];
     const prefix = `desktop-plugins/v1/jugglework/${id}/${version}/${target}`;
@@ -32,9 +35,9 @@ for (const target of ["win32-x64", "win32-arm64"]) {
   }
 }
 
-const qiniu = createQshellAdapter({ bucket: "jugglework" });
-const missing = [];
 if (values.upload) {
+  const qiniu = createQshellAdapter({ bucket: "jugglework" });
+  const missing = [];
   // Refuse conflicts before the first write; exact existing bytes allow a retry
   // after a partial upload. fput itself is still invoked without overwrite.
   for (const object of objects) {

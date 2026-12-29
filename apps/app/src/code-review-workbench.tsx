@@ -1,7 +1,8 @@
 /** @jsxImportSource react */
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import type { CodeReviewWorkbenchLayout } from "@/app/lib/desktop";
 import { Toaster, toast } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ReviewPageSurface } from "@/react-app/domains/reviews/review-page";
@@ -11,14 +12,15 @@ import { initLocale } from "@/i18n";
 import type { ResolvedWorkspaceEndpoint } from "@/app/lib/workspace-endpoint";
 import "@/app/index.css";
 
-type Bridge = { version: number; request(input: object): Promise<unknown> };
+type Bridge = { version: number; request(input: object): Promise<unknown>; onLayout(listener: (layout: CodeReviewWorkbenchLayout) => void): () => void };
 const bridge = (window as Window & { juggleworkCodeReview?: Bridge }).juggleworkCodeReview;
 const root = document.getElementById("root")!;
 const noop = () => {};
 bootstrapTheme();
 initLocale();
 
-function mount(workspaceId: string, initialReviewId: string | null, request: Bridge["request"]) {
+function mount(workspaceId: string, initialReviewId: string | null, initialLayout: CodeReviewWorkbenchLayout, bridge: Bridge) {
+  const request = (input: object) => bridge.request(input);
   const send = (method: string, reviewId?: string, input?: unknown) => request({ method, reviewId, input });
   // The workspace parameter is never sent back to the host. All review calls
   // are scoped by the host, and only explicitly supported methods are exposed.
@@ -43,8 +45,10 @@ function mount(workspaceId: string, initialReviewId: string | null, request: Bri
   const query = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   function Workbench() {
     const [reviewId, setReviewId] = useState(initialReviewId);
+    const [layout, setLayout] = useState(initialLayout);
+    useLayoutEffect(() => bridge.onLayout(setLayout), []);
     const showError = (error: unknown) => toast.error(error instanceof Error ? error.message : "Code Review request failed.");
-    return <ReviewPageSurface workspaceId={workspaceId} reviewId={reviewId} active embeddedWorkbench
+    return <ReviewPageSurface workspaceId={workspaceId} reviewId={reviewId} active embeddedWorkbench hostLayout={layout}
       workspace={{ endpoint, error: null, loading: false }} onSelectReview={id => {
         void request({ method: "selectReview", reviewId: id }).then(() => setReviewId(id), showError);
       }}
@@ -62,8 +66,8 @@ function mount(workspaceId: string, initialReviewId: string | null, request: Bri
 }
 
 void (async () => {
-  if (!bridge || bridge.version !== 1) throw new Error("Unsupported Code Review bridge");
-  const state = await bridge.request({ method: "bootstrap" }) as { workspaceId?: unknown; reviewId?: unknown };
-  if (typeof state?.workspaceId !== "string" || !state.workspaceId) throw new Error("Code Review workspace unavailable");
-  mount(state.workspaceId, typeof state.reviewId === "string" ? state.reviewId : null, input => bridge.request(input));
+  if (!bridge || bridge.version !== 2) throw new Error("Unsupported Code Review bridge");
+  const state = await bridge.request({ method: "bootstrap" }) as { workspaceId?: unknown; reviewId?: unknown; layout?: CodeReviewWorkbenchLayout };
+  if (typeof state?.workspaceId !== "string" || !state.workspaceId || !state.layout) throw new Error("Code Review workspace unavailable");
+  mount(state.workspaceId, typeof state.reviewId === "string" ? state.reviewId : null, state.layout, bridge);
 })().catch(() => { root.textContent = "代码审查暂不可用 / Code Review unavailable"; });

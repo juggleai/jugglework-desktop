@@ -119,7 +119,7 @@ async function smokeFullTransport() {
     assertScope() { if (!scopeActive) throw new Error("FIXTURE_CONTEXT_REVOKED"); }, async dispatch(input, context) {
         context.assertCurrent();
         lifetime = context.signal;
-        if (input.method === "bootstrap") return { workspaceId: "alpha" };
+        if (input.method === "bootstrap") return { workspaceId: "alpha", layout: { sidebarOpen: true, sidebarWidth: 256 } };
         if (input.method === "openConnection") {
           assert.deepEqual(input, { method: "openConnection" });
           connectionSettingsRequests++;
@@ -158,7 +158,7 @@ async function smokeFullTransport() {
         clearInterval(timer); resolve(result);
       } }, 50);
     })`);
-    assert.deepEqual(result, { setup: true, desktop: "undefined", version: 1 });
+    assert.deepEqual(result, { setup: true, desktop: "undefined", version: 2 });
     await mounted.contents.executeJavaScript(`Array.from(document.querySelectorAll('[data-testid="review-github-setup"] button'))
       .find(button => ['Open Connect settings','打开连接设置'].includes(button.textContent.trim())).click()`);
     const inboxRendered = await mounted.contents.executeJavaScript(`new Promise(resolve => {
@@ -190,7 +190,7 @@ async function smokeFullTransport() {
     readPolicy: async () => policy, isBlocked: () => false });
   try {
     const mountId = "01234567-89ab-4def-8123-456789abcdef";
-    const input = { mountId, workspaceId: "alpha", reviewId: null, bounds };
+    const input = { mountId, workspaceId: "alpha", reviewId: null, bounds, layout: { sidebarOpen: true, sidebarWidth: 256 } };
     await assert.rejects(run(`window.__JUGGLEWORK_ELECTRON__.codeReviewWorkbenchMount(${JSON.stringify({ ...input, workspaceId: "beta" })})`), /REVIEW_CONTEXT_REVOKED/);
     await run(`(() => {
       const bridge = window.__JUGGLEWORK_ELECTRON__;
@@ -206,7 +206,9 @@ async function smokeFullTransport() {
     assert.ok(guest);
     assert.equal(await guest.executeJavaScript(`window.juggleworkCodeReview.request({method:'connection'}).then(value => value.state)`), "not_connected");
     assert.ok(await run(`window.fixtureRequestCount >= 1`));
-    await run(`window.__JUGGLEWORK_ELECTRON__.codeReviewWorkbenchBounds(${JSON.stringify(mountId)}, {x:10,y:20,width:300,height:200})`);
+    assert.equal(await guest.executeJavaScript(`document.querySelector('[data-app-secondary-sidebar-top-controls], [data-app-inset-surface]') === null`), true);
+    await run(`window.__JUGGLEWORK_ELECTRON__.codeReviewWorkbenchBounds(${JSON.stringify(mountId)}, {x:10,y:20,width:300,height:200}, {sidebarOpen:false,sidebarWidth:224})`);
+    assert.deepEqual(await guest.executeJavaScript(`new Promise(resolve => window.juggleworkCodeReview.onLayout(resolve))`), { sidebarOpen: false, sidebarWidth: 224 });
     assert.deepEqual(owner.contentView.children.find(view => view.webContents === guest)?.getBounds(), { x: 10, y: 20, width: 300, height: 200 });
     await run(`window.fixtureUnsubscribe(); window.__JUGGLEWORK_ELECTRON__.codeReviewWorkbenchClose(${JSON.stringify(mountId)})`);
     assert.equal(owner.contentView.children.some(view => view.webContents === guest), false);

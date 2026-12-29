@@ -62,6 +62,7 @@ import { AppSecondarySidebarResizeHandle } from "@/react-app/shell/app-secondary
 import { AppSecondarySidebarTopControls } from "@/react-app/shell/app-secondary-sidebar-top-controls";
 import { ListPanelHeader } from "@/react-app/shell/list-panel-header";
 import { useUiStateStore } from "@/react-app/shell/ui-state-store";
+import type { CodeReviewWorkbenchLayout } from "@/app/lib/desktop";
 import { appInsetSidebarCssWidth, useWorkspaceShellLayout } from "@/react-app/shell/workspace-shell-layout";
 import type { OpenCreateWorkspace } from "@/react-app/domains/workspace/types";
 import type { ReviewConnectionStatus } from "@jugglework/types/reviews";
@@ -900,13 +901,15 @@ export function ReviewPageSurface(props: ReviewPageProps & {
   /** The isolated workbench delegates account dialogs to the desktop host. */
   hostConnection?: (input: { connectionId?: string; refresh: () => void }) => void;
   embeddedWorkbench?: boolean;
+  hostLayout?: CodeReviewWorkbenchLayout;
 }) {
   const queryClient = useQueryClient();
-  const sidebarOpen = useUiStateStore((state) => state.sidebarOpen);
+  const localSidebarOpen = useUiStateStore((state) => state.sidebarOpen);
+  const sidebarOpen = props.hostLayout?.sidebarOpen ?? localSidebarOpen;
   const toggleSidebar = useUiStateStore((state) => state.toggleSidebar);
   const { leftSidebarResizing, leftSidebarWidth, startLeftSidebarResize } = useWorkspaceShellLayout({ expandedRightWidth: 520 });
   const pageStyle = {
-    "--jugglework-left-sidebar-width": appInsetSidebarCssWidth(leftSidebarWidth),
+    "--jugglework-left-sidebar-width": props.hostLayout ? `${props.hostLayout.sidebarWidth}px` : appInsetSidebarCssWidth(leftSidebarWidth),
   } as CSSProperties;
   const [query, setQuery] = useState("");
   const [expandedSections, setExpandedSections] = useState<ReviewInboxSectionKey[]>(["pinned", "authored"]);
@@ -1037,30 +1040,8 @@ export function ReviewPageSurface(props: ReviewPageProps & {
   const tabQuery = tab === "changes" ? files : tab === "checks" ? checks : tab === "threads" ? threads : detail;
   useEffect(() => setTab("summary"), [props.reviewId]);
 
-  return (
-    <div
-      className="flex h-full min-h-0 w-full overflow-hidden bg-dls-sidebar mac:titlebar-drag"
-      style={pageStyle}
-      data-testid="review-page"
-      data-workspace-id={props.workspaceId}
-    >
-      {!props.embeddedWorkbench && <AppNavigationRail
-        workspaceId={props.workspaceId}
-        reviewsActive
-        onOpenAccount={props.onOpenAccount}
-        onOpenHome={props.onOpenHome}
-        onOpenApps={props.onOpenApps}
-        onOpenChat={props.onOpenChat}
-        onOpenReviews={() => undefined}
-        onOpenSettings={props.onOpenSettings}
-        onOpenTaskSearch={props.onOpenTaskSearch}
-        onOpenCreateWorkspace={props.onOpenCreateWorkspace}
-      />}
-      <AppSecondarySidebarTopControls
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={toggleSidebar}
-      />
-      <AppInsetSurface className="relative" testId="review-inset-surface">
+  const content = (
+    <>
         {workspace.loading || connection.isLoading ? <ConnectedState loading /> : connection.data?.state !== "ready" ? props.embeddedWorkbench ? (
           <ConnectedState connection={connection.data} error={workspace.error ?? (connection.error instanceof Error ? connection.error.message : null)}
             onConnect={() => props.hostConnection?.({ connectionId: connection.data?.connectionId, refresh: () => { void connection.refetch(); } })}
@@ -1139,13 +1120,35 @@ export function ReviewPageSurface(props: ReviewPageProps & {
           sidebarOpen={sidebarOpen}
           />
         )}
-        {connection.data?.state === "ready" && sidebarOpen ? (
+        {!props.embeddedWorkbench && connection.data?.state === "ready" && sidebarOpen ? (
           <AppSecondarySidebarResizeHandle
             resizing={leftSidebarResizing}
             onPointerDown={startLeftSidebarResize}
           />
         ) : null}
-      </AppInsetSurface>
+    </>
+  );
+  if (props.embeddedWorkbench) return (
+    <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-background" style={pageStyle} data-testid="review-page" data-workspace-id={props.workspaceId}>
+      {content}
+    </div>
+  );
+  return (
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-dls-sidebar mac:titlebar-drag" style={pageStyle} data-testid="review-page" data-workspace-id={props.workspaceId}>
+      <AppNavigationRail
+        workspaceId={props.workspaceId}
+        reviewsActive
+        onOpenAccount={props.onOpenAccount}
+        onOpenHome={props.onOpenHome}
+        onOpenApps={props.onOpenApps}
+        onOpenChat={props.onOpenChat}
+        onOpenReviews={() => undefined}
+        onOpenSettings={props.onOpenSettings}
+        onOpenTaskSearch={props.onOpenTaskSearch}
+        onOpenCreateWorkspace={props.onOpenCreateWorkspace}
+      />
+      <AppSecondarySidebarTopControls sidebarOpen={sidebarOpen} onToggleSidebar={toggleSidebar} />
+      <AppInsetSurface className="relative" testId="review-inset-surface">{content}</AppInsetSurface>
     </div>
   );
 }

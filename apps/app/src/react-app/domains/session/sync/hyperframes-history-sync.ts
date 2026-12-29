@@ -51,7 +51,7 @@ export function prepareHyperFramesHistorySync(workspaceId: string, sessionId: st
         window.dispatchEvent(new CustomEvent("hyperframes-history-sync", { detail: { workspaceId, sessionId, current } }));
       }
     }).catch(() => {
-      if (active()) toast.error("聊天历史已更新，但 HyperFrames 文件未恢复。");
+      if (active()) toast.error("聊天历史已更新，但宣传视频工程文件未恢复。");
     });
     return pending;
   };

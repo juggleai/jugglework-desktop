@@ -15,7 +15,7 @@ export default defineConfig({
     name: "code-review-workbench-descriptor",
     generateBundle() {
       this.emitFile({ type: "asset", fileName: "review-plugin.json", source: JSON.stringify({
-        kind: "code-review-workbench", bridgeVersion: 1, entry: "index.html",
+        kind: "code-review-workbench", bridgeVersion: 2, entry: "index.html",
       }) });
     },
   }],
@@ -25,8 +25,8 @@ export default defineConfig({
     target: "esnext",
     outDir: fileURLToPath(new URL("../../plugins/code-review/dist-workbench", import.meta.url)),
     emptyOutDir: true,
-    // The shared navigation imports this logo; the signed workbench permits no standalone image assets.
-    assetsInlineLimit: (filePath) => filePath.replaceAll("\\", "/").endsWith("/assets/toon.png"),
+    // Inline shared navigation logos without widening the signed asset allowlist.
+    assetsInlineLimit: (filePath) => /\/(?:assets\/toon|components\/icons\/hyperframes)\.png$/.test(filePath.replaceAll("\\", "/")),
     rollupOptions: { input: fileURLToPath(new URL("./code-review-workbench/index.html", import.meta.url)) },
   },
 });

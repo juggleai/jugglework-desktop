@@ -118,7 +118,7 @@ async function readFullReviewBundle(directory, manifest) {
   const files = fullInventory(manifest);
   if (!(await lstat(path.join(directory, "assets"))).isDirectory()) throw new Error("DESKTOP_PLUGIN_INVALID_FILE");
   const descriptor = JSON.parse((await readVerifiedReviewAsset(directory, files.find(file => file.path === fullDescriptorPath))).toString("utf8"));
-  if (descriptor?.kind !== "code-review-workbench" || descriptor.bridgeVersion !== 1 || descriptor.entry !== "index.html") {
+  if (descriptor?.kind !== "code-review-workbench" || descriptor.bridgeVersion !== 2 || descriptor.entry !== "index.html") {
     throw new Error("DESKTOP_PLUGIN_UNSUPPORTED_REVIEW_BRIDGE");
   }
   const assets = new Map();

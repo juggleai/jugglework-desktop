@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { studio, type StudioValue } from './hyperframes-project';
+import { t } from '@/i18n';
+import { useLocale } from '@/i18n/use-locale';
 
 export function HyperFramesStudio({ value }: { value: StudioValue }) {
   return <Player key={JSON.stringify([value.workspaceId,value.sessionId,value.projectId])} value={value} />;
@@ -15,7 +17,7 @@ function Player({ value }: { value: StudioValue }) {
   const lock = useRef(false);
   const time = Math.min(position,duration);
   const index = Math.min(frames.length-1,Math.floor(time*fps));
-  const zh = typeof document === 'undefined' || !document.documentElement.lang.startsWith('en');
+  const zh = useLocale() === 'zh';
   const label = (cn:string,en:string) => zh ? cn : en;
   useEffect(() => {
     seek(t => t >= duration ? 0 : t);
@@ -48,7 +50,7 @@ function Player({ value }: { value: StudioValue }) {
   const toggle = () => { if (time >= duration) seek(0); play(!playing); };
   return <section className="flex h-full min-h-0 flex-col gap-3 p-3 text-sm text-gray-12">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <strong>HyperFrames</strong>
+      <strong>{t('hyperframes.title')}</strong>
       <button type="button" disabled={busy || !!exports[revision]} onClick={confirmExport}
         className="rounded-lg bg-gray-12 px-3 py-2 text-gray-1 disabled:opacity-50">
         {busy ? label('等待确认或导出中…','Confirming or exporting…') : exports[revision] ? label('已导出','Exported') : label('导出 MP4','Export MP4')}

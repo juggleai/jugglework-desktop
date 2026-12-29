@@ -21,8 +21,13 @@ The desktop client SHALL render the existing Code Review workflow from a verifie
 - **WHEN** the user opens Code Review from navigation after installing a compatible full-workbench package
 - **THEN** the review surface renders from the installed package and offers the existing GitHub connection setup or connected review workflow, without launching a read-only preview or substituting the built-in review page
 
+#### Scenario: Lay out the embedded Code Review workbench
+- **WHEN** the desktop opens a full-workbench package supporting bridge version 2
+- **THEN** the host renders the navigation, top toolbar, and rounded outer frame, and the isolated view renders only the review content
+- **AND** expanding, collapsing, or resizing the inbox updates the embedded layout without remounting the workbench
+
 #### Scenario: Incompatible package or revoked context
-- **WHEN** the package does not implement the supported full-workbench contract, or its workspace, account, or organization context is revoked
+- **WHEN** the package does not implement the supported full-workbench contract (including bridge version 1), or its workspace, account, or organization context is revoked
 - **THEN** the host does not grant or continue to honor full-workbench permissions for that instance
 
 ### Requirement: Desktop releases omit bundled workbench fallbacks

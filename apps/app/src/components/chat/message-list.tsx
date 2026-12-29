@@ -1,3 +1,4 @@
+import { ImageActions, ImageTurnCard, ImageTurnsContext } from "./session-image-turn";
 import { Box, Cloud, Info } from "lucide-react";
 import { submittedTaskModelNotices, type ModelSwitch } from "./model-switch-notices";
 import { UserMessageText } from "./user-message-text";
@@ -19,7 +20,6 @@ import {
   Check,
   ChevronRight,
   Copy,
-  Film,
   Download,
   FileIcon,
   LoaderCircle,
@@ -82,7 +82,6 @@ import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge"
 import { GeneratedImageResultCard } from "@/components/chat/generated-image-result-card"
 import { generatedImageResultsFromMessages } from "@/components/chat/generated-image-result"
 import { GeneratedVideoResultCard } from "@/components/chat/generated-video-result-card"
-import { useMotionHandoff } from "./motion-handoff"
 import { generatedVideoJobsForMessageScope } from "@/components/chat/generated-video-result"
 import { Image } from "@/components/ui/image"
 import {
@@ -132,6 +131,8 @@ import {
   type ComposerCapabilityKind,
   localizedCapabilityLabel,
 } from "@/react-app/domains/session/surface/composer/capability-tags"
+import { pluginTagIcon, pluginTagIconClass } from "@/react-app/domains/session/surface/composer/plugin-tag-icon"
+import { officePluginTokenName } from "@/react-app/domains/session/surface/composer/office-plugin"
 import { useLocale } from "@/i18n/use-locale"
 import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
@@ -633,8 +634,6 @@ interface CopyMessageButtonProps {
 }
 
 function CopyMessageButton({ messages }: CopyMessageButtonProps) {
-  const { workspaceId, sessionId } = useMessageList()
-  const handoff = useMotionHandoff(workspaceId, sessionId)
   const [copied, setCopied] = React.useState(false)
   const text = React.useMemo(() => getMessagesText(messages), [messages])
 
@@ -657,22 +656,6 @@ function CopyMessageButton({ messages }: CopyMessageButtonProps) {
   }
 
   return (
-    <>
-    {handoff && <MessageAction tooltip="将选中文案交给视频工坊">
-      <Button variant="ghost" size="icon-xs" aria-label="将选中文案交给视频工坊"
-        onMouseDown={event => event.preventDefault()}
-        onClick={() => {
-          const selection = window.getSelection()
-          const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null
-          const node = range?.commonAncestorContainer
-          const messageId = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-message-id]")?.dataset.messageId
-          if (!range || range.collapsed || !messages.some(message => message.id === messageId) || !selection?.toString().trim()) {
-            toast.error("请先在这条消息内选中要使用的文案。")
-            return
-          }
-          handoff({ text: selection.toString().trim() })
-        }}><Film /></Button>
-    </MessageAction>}
     <MessageAction tooltip={copied ? t("session.message_copied") : t("session.message_copy")}>
       <Button
         variant="ghost"
@@ -683,7 +666,6 @@ function CopyMessageButton({ messages }: CopyMessageButtonProps) {
         {copied ? <Check /> : <Copy />}
       </Button>
     </MessageAction>
-    </>
   )
 }
 
@@ -785,6 +767,7 @@ type UserMessageProps = {
 
 function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean }) {
   useLocale()
+  const icon = pluginTagIcon(props.kind, props.name)
   const label = localizedCapabilityLabel(props.kind, props.name)
     ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
@@ -792,6 +775,7 @@ function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; plug
       className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.pluginStyle ? "extension" : props.kind)}`}
       title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${label}`}
     >
+      {icon && <span aria-hidden="true" className={pluginTagIconClass}>{icon}</span>}
       {label}
     </span>
   )
@@ -871,8 +855,9 @@ const UserMessage = React.memo(
     for (const item of displayParts) {
       for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
     }
-    if (officePlugin) pluginChips.set(`office:${officePlugin}`, { kind: "extension", name: t(`composer.office_${officePlugin}`) });
-    if (motionPlugin) pluginChips.set("motion", { kind: "extension", name: t("navigation.jugglemotion") });
+    for (const name of [officePlugin && officePluginTokenName(officePlugin), motionPlugin && "JuggleMotion"]) {
+      if (name) pluginChips.set(JSON.stringify(["extension", name]), { kind: "extension", name });
+    }
     const hasContent = inlineParts.length > 0
 
     if (!hasContent) return null
@@ -1053,10 +1038,10 @@ const MessageComponent = React.memo(
     }
 
     return (
-      <UserMessage
-        message={message}
-        isStreaming={isStreaming}
-      />
+      <>
+        <UserMessage message={message} isStreaming={isStreaming} />
+        <ImageTurnCard messageId={message.id} />
+      </>
     )
   }
 )
@@ -1191,14 +1176,23 @@ function WorkflowResults({ turns, messages }: { turns: UIMessage[]; messages: UI
 }
 
 function GeneratedImageResultList({ messages }: { messages: UIMessage[] }) {
+  const context = React.useContext(ImageTurnsContext)
   const results = React.useMemo(() => generatedImageResultsFromMessages(messages), [messages])
-  if (results.length === 0) return null
+  const jobs = context?.turns.filter(turn => turn.origin === "agent"
+    && messages.some(message => message.id === turn.request.messageId)
+    && !results.some(result => result.path === turn.artifact?.path)) ?? []
+  if (!results.length && !jobs.length) return null
 
   return (
     <div className="mx-auto mt-4 grid w-full max-w-5xl gap-3 px-3 md:px-8">
-      {results.map((result) => (
-        <GeneratedImageResultCard key={result.path} result={result} />
-      ))}
+      {jobs.map(turn => <ImageTurnCard key={turn.id} messageId={turn.request.messageId} />)}
+      {results.map(result => {
+        const turn = context?.turns.find(item => item.artifact?.path === result.path)
+        return <div key={result.path}>
+          <GeneratedImageResultCard result={result} />
+          {turn && <ImageActions turn={turn} />}
+        </div>
+      })}
     </div>
   )
 }

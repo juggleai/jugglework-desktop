@@ -155,3 +155,25 @@ export function supportsImageGenerationMode(capabilities: ImageGenerationCapabil
   if (mode === "image-to-image") return capabilities?.imageToImage === true
   return capabilities?.multiImageToImage === true
 }
+
+/** Public turn data only. References are ordered workspace paths with pinned content. */
+export type SessionImageRequest = {
+  clientRequestId: string
+  messageId: string
+  prompt: string
+  model: VideoModelRef
+  aspectRatio: "auto" | "1:1" | "3:2" | "2:3"
+  style: "auto" | "photographic" | "illustration" | "anime" | "3d"
+  references: { path: string; digest: string }[]
+}
+export type SessionImageTurn = {
+  id: string
+  origin: "composer" | "agent"
+  request: SessionImageRequest
+  mode: ImageGenerationMode
+  status: "running" | "completed" | "failed" | "submission_unknown"
+  phase: string
+  size?: string
+  artifact?: { path: string; mimeType: string; bytes: number; digest?: string }
+  error?: { code: string; message: string }
+}

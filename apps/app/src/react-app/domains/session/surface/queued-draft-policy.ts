@@ -7,7 +7,7 @@ export function resolveComposerSubmitAction(busy: boolean): ComposerSubmitAction
 }
 
 export function canSteerQueuedDraft(draft: ComposerDraft): boolean {
-  return draft.mode === "prompt" && !draft.command;
+  return draft.mode === "prompt" && !draft.command && !draft.imageGeneration;
 }
 
 export function shouldDrainQueuedTask(input: {

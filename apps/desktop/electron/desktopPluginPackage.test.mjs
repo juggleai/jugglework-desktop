@@ -69,17 +69,17 @@ test("full review asset reader serves only verified files from a compatible bund
     "review-plugin.json": Buffer.from(JSON.stringify({ kind: "code-review-workbench", bridgeVersion, entry: "index.html" })),
   });
   const read = entry => readFullCodeReviewAssets(entry, publicKey, "darwin-arm64");
-  await registry.install(fixture(bundle(1)));
+  await registry.install(fixture(bundle(2)));
   const full = await registry.resolve(release.publisher, release.id);
   const assets = await read(full);
   assert.deepEqual([...assets.keys()], ["/index.html", "/assets/review.js"]);
   assert.deepEqual(Buffer.from(assets.get("/index.html").body), html);
-  await assert.rejects(registry.install(fixture(bundle(2))), /UNSUPPORTED_REVIEW_BRIDGE/);
+  await assert.rejects(registry.install(fixture(bundle(1))), /UNSUPPORTED_REVIEW_BRIDGE/);
   await assert.rejects(registry.install(fixture({ "index.html": html })), /UNSUPPORTED_REVIEW_BUNDLE/);
   assert.deepEqual(await registry.resolve(release.publisher, release.id), full);
   const previewRegistry = createDesktopPluginRegistry(path.join(root, "preview"), { prepareInstallation: prepareCodeReviewInstallation });
-  await assert.rejects(previewRegistry.install(fixture(bundle(1))), /UNSUPPORTED_REVIEW_BUNDLE/);
-  await writeFile(path.join(full.directory, "assets/review.js"), Buffer.alloc(bundle(1)["assets/review.js"].length, 32));
+  await assert.rejects(previewRegistry.install(fixture(bundle(2))), /UNSUPPORTED_REVIEW_BUNDLE/);
+  await writeFile(path.join(full.directory, "assets/review.js"), Buffer.alloc(bundle(2)["assets/review.js"].length, 32));
   await assert.rejects(read(full), /ASSET_MISMATCH/);
 });
 

@@ -3626,6 +3626,7 @@ function createRoutes(
     createOpenAiRealtimeVoiceSession,
     getVoiceRealtimeStatus,
     mediaGeneration,
+    sessionImages: imageGeneration.sessionImages,
   });
 
   registerWorkspaceRoutes({
@@ -3704,6 +3705,7 @@ function createRoutes(
   });
 
   const sessionRoutes = registerSessionRoutes({
+    sessionImages: imageGeneration.sessionImages,
     routes,
     config,
     env,

@@ -128,6 +128,35 @@ async function render(next: Partial<CloudMarketplacesViewProps> = {}) {
   });
 }
 
+test("HyperFrames uses verified package installation and removal, not the chat flag", async () => {
+  const entry = { id: "hyperframes", name: "HyperFrames", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: false };
+  const install = mock(async () => { entry.verifiedInstalled = true; });
+  const uninstall = mock(async () => { entry.verifiedInstalled = false; entry.installedVersion = null; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    hyperframesChatEnabled: true, desktopPluginDevelopment: true,
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...entry }] }),
+    desktopPluginInstall: install, desktopPluginUninstall: uninstall,
+  } });
+  const action = (label: string) => renderer!.root.findAllByType("button").find(button => button.props["aria-label"] === label || button.children.includes(label))!;
+  const cards = () => renderer!.root.findAllByType(ExtensionCard).filter(card => card.props.name === t("hyperframes.title"));
+  await render({ searchValue: t("hyperframes.title"), desktopPluginManagementDisabled: false });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0].props.connected).toBe(false);
+  expect(install).not.toHaveBeenCalled();
+  expect(cards()[0].findByType("img").props.src).toContain("hyperframes.png");
+  await act(async () => action(t("marketplace.install_plugin")).props.onClick());
+  expect(install).toHaveBeenCalledWith("hyperframes", "1.0.0");
+  await render({ searchValue: "hyperframes" });
+  expect(cards()[0].props.connected).toBe(true);
+  await render({ detailRequest: { id: "desktop-package:hyperframes", nonce: 1 } });
+  const page = renderer!.root.findByProps({ "data-testid": "detail-page" });
+  expect(page.findByType("h1").children).toContain(t("hyperframes.title"));
+  expect(text()).toContain(t("hyperframes.usage"));
+  await act(async () => action(t("marketplace.uninstall_plugin")).props.onClick());
+  expect(uninstall).toHaveBeenCalledWith("hyperframes");
+  expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
+});
+
 test("lists Ollama as not installed in the public catalog and keeps its configuration accessible", async () => {
   await render({
     builtInEntries: [...props.builtInEntries!, { id: "ollama", name: "Ollama", oauth: false }],

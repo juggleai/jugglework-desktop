@@ -44,12 +44,40 @@ test("only the initial HyperFrames message keeps its shared label after serializ
     { type: "text", text: "Slow down" },
   ] }, "/project", "ses", null);
   expect(first[1]).toMatchObject({ type: "text", text: prompt, metadata: { composerTextSource: "capability" } });
-  const html = renderSentMessages(JSON.parse(JSON.stringify([first, next])));
-  expect(html.match(/data-testid="sent-message-plugin-labels"/g)).toHaveLength(1);
-  expect(html.match(/>HyperFrames<\/span>/g)).toHaveLength(1);
-  expect(html.indexOf(">HyperFrames</span>")).toBeLessThan(html.indexOf("Sunrise"));
-  expect(html).toContain("Slow down");
-  expect(html).not.toContain(hyperFramesToken);
+  const original = getLocaleSnapshot();
+  try {
+    for (const [locale, name] of [["zh", "宣传视频助手"], ["en", "HyperFrames"]] as const) {
+      setLocale(locale);
+      const html = renderSentMessages(JSON.parse(JSON.stringify([first, next])));
+      expect(html.match(/data-testid="sent-message-plugin-labels"/g)).toHaveLength(1);
+      expect(html.match(/<img[^>]*hyperframes\.png/g)).toHaveLength(1);
+      expect(html.split(`>${name}</span>`)).toHaveLength(2);
+      expect(html.indexOf(`>${name}</span>`)).toBeLessThan(html.indexOf("Sunrise"));
+      expect(html).toContain("Slow down");
+      expect(html).not.toContain(hyperFramesToken);
+    }
+  } finally { setLocale(original); }
+});
+
+test("Office and workshop tags keep their icons and localized labels in message history", () => {
+  const original = getLocaleSnapshot();
+  try {
+    setLocale("zh");
+    for (const [kind, color] of [["docx", "blue"], ["xlsx", "green"], ["pptx", "amber"]] as const) {
+      const html = renderSentMessages([[{ type: "text", text: "制作报告" },
+        officePluginDisplayPart({ id: kind, synthetic: true, text: officePluginInstruction(kind) })!]]);
+      expect(html).toContain(`text-${color}-600`);
+      expect(html).toContain(`>${t(`composer.office_${kind}`)}</span>`);
+      expect(html).not.toContain("jw-office:");
+    }
+    const game = renderSentMessages([[{ type: "text", text: "[extension JuggleGame] 做个小游戏" }]]);
+    expect(game).toContain('data-desktop-plugin-logo="jugglegame"');
+    expect(game).toContain(">游戏工坊</span>");
+    const html = renderSentMessages();
+    for (const id of ["jugglemotion", "web-clone", "jugglework-browser"]) {
+      expect(html.split(`data-desktop-plugin-logo="${id}"`)).toHaveLength(2);
+    }
+  } finally { setLocale(original); }
 });
 
 test("sent plugin labels share one bubble and precede its body", () => {

@@ -1,6 +1,6 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import {
   IMAGE_GENERATION_MODES,
   parseImageGenerationCapabilities,
@@ -70,7 +70,7 @@ const generateSchema = z.object({
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function workspaceForContext(config: ServerConfig, context: Record<string, unknown>): WorkspaceInfo {
+export function workspaceForContext(config: ServerConfig, context: Record<string, unknown>): WorkspaceInfo {
   const workspaceId = typeof context.workspaceId === "string" ? context.workspaceId.trim() : typeof context.workspaceID === "string" ? context.workspaceID.trim() : "";
   const directory = typeof context.directory === "string" ? resolve(context.directory) : typeof context.worktree === "string" ? resolve(context.worktree) : "";
   const matches = config.workspaces.filter((workspace) => workspaceId ? workspace.id === workspaceId : Boolean(directory) && (directory === resolve(workspace.path) || directory.startsWith(`${resolve(workspace.path)}${sep}`)));
@@ -180,16 +180,21 @@ async function credential(model: ImageModelDescriptor, config: ServerConfig, env
   throw new ApiError(400, "image_credential_missing", "The configured image provider credential is unavailable.");
 }
 
-async function readReferences(workspace: WorkspaceInfo, paths: string[], mode: ImageGenerationMode) {
+async function readReferences(workspace: WorkspaceInfo, paths: string[], mode: ImageGenerationMode, limits?: ImageGenerationCapabilities["inputImage"]) {
+  if (limits?.maxCount && paths.length > limits.maxCount) throw new ApiError(400, "image_reference_count_invalid", "Too many references for this model.");
   if (mode === "text-to-image" && paths.length) throw new ApiError(400, "image_references_unexpected", "Text-to-image does not accept reference images.");
   if (mode === "image-to-image" && paths.length !== 1) throw new ApiError(400, "image_reference_count_invalid", "Image-to-image requires exactly one reference image.");
   if (mode === "multi-image-to-image" && (paths.length < 2 || paths.length > 16)) throw new ApiError(400, "image_reference_count_invalid", "Multi-image-to-image requires 2 to 16 reference images.");
   return Promise.all(paths.map(async (relativePath) => {
     const path = safeWorkspaceFile(workspace.path, relativePath);
-    const bytes = await readFile(path);
+    const bytes = await readWorkspaceArtifact({
+      workspaceRoot: workspace.path, relativePath, maxBytes: MAX_INPUT_IMAGE_BYTES,
+      pathError: "invalid_path", artifactError: "invalid_reference",
+    }).catch(() => { throw new ApiError(400, "image_reference_invalid", "Reference missing, unsafe or larger than 25 MB."); });
+    if (limits?.maxBytes && bytes.byteLength > limits.maxBytes) throw new ApiError(413, "image_reference_too_large", "Reference exceeds model size limit.");
     if (bytes.byteLength > MAX_INPUT_IMAGE_BYTES) throw new ApiError(413, "image_reference_too_large", "Reference image exceeds the 25 MB limit.");
     const mimeType = imageMime(bytes);
-    if (!mimeType || !ALLOWED_IMAGE_MIME.has(mimeType)) throw new ApiError(400, "image_reference_invalid", "Reference image must be PNG, JPEG, or WebP.");
+    if (!mimeType || !ALLOWED_IMAGE_MIME.has(mimeType) || (limits?.mimeTypes.length && !limits.mimeTypes.includes(mimeType))) throw new ApiError(400, "image_reference_invalid", "Reference image must be PNG, JPEG, or WebP.");
     return { bytes, mimeType, filename: basename(path) };
   }));
 }
@@ -216,7 +221,7 @@ async function callImageProvider(model: ImageModelDescriptor, apiKey: string, in
       form.set("prompt", input.prompt);
       form.set("output_format", "png");
       if (input.size) form.set("size", input.size);
-      for (const reference of references) form.append("image[]", new Blob([reference.bytes], { type: reference.mimeType }), reference.filename);
+      for (const reference of references) form.append("image[]", new Blob([new Uint8Array(reference.bytes)], { type: reference.mimeType }), reference.filename);
       response = await externalFetch(`${model.baseURL}/images/edits`, { method: "POST", signal: controller.signal, headers: { Authorization: `Bearer ${apiKey}` }, body: form,
         ...(beforeDispatch ? { redirect: "error" } : {}) }, beforeDispatch);
     }
@@ -259,6 +264,7 @@ async function publishImage(workspace: WorkspaceInfo, bytes: Uint8Array, request
   const output = safeWorkspaceFile(workspace.path, relativePath);
   const temporary = `${output}.${randomUUID()}.tmp`;
   await mkdir(dirname(output), { recursive: true });
+  if (await realpath(dirname(output)) !== resolve(await realpath(workspace.path), "artifacts")) throw new ApiError(400, "invalid_path", "Invalid image output directory.");
   try { await writeFile(temporary, bytes, { flag: "wx" }); await rename(temporary, output); } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   return { path: relativePath, bytes: bytes.byteLength, mimeType };
 }
@@ -287,33 +293,53 @@ export async function callOpenAiImageGenerationExtensionAction(config: ServerCon
     if (action !== "status" || config.workspaces.length === 0) throw error;
     workspace = { ...config.workspaces[0], path: resolve(config.workspaces[0].path) };
   }
-  const credentials = createWorkspaceProviderCredentialResolver({ config, env });
-  const scopeCurrent = credentials.capture(workspace.id);
   const models = await configuredImageModels(config, env, workspace);
   if (action === "status") return { ok: true, extensionId: OPENAI_IMAGE_GENERATION_EXTENSION_ID, action, result: { configured: models.length > 0, connected: models.some((model) => model.availability === "ready"), models: models.map(publicImageModelDescriptor) }, context };
   if (action === "image_models_list") {
     const mode = IMAGE_GENERATION_MODES.includes(args.mode as ImageGenerationMode) ? args.mode as ImageGenerationMode : undefined;
     const ready = models.filter((model) => model.availability === "ready" && (!mode || supportsImageGenerationMode(model.capabilities, mode)));
-    return { ok: true, extensionId: OPENAI_IMAGE_GENERATION_EXTENSION_ID, action, result: { models: ready.map(publicImageModelDescriptor) }, context };
+    return { ok: true, extensionId: OPENAI_IMAGE_GENERATION_EXTENSION_ID, action, result: { sessionImageJobs: true, models: ready.map(publicImageModelDescriptor) }, context };
   }
   if (action === "image_generate") {
-    const parsed = generateSchema.safeParse(args);
-    if (!parsed.success) throw new ApiError(400, "invalid_image_generation_payload", "Invalid image generation payload.", parsed.error.flatten());
-    const ready = models.filter((model) => model.availability === "ready" && supportsImageGenerationMode(model.capabilities, parsed.data.mode));
-    const selected = parsed.data.model ? ready.find((model) => model.ref.providerID === parsed.data.model?.providerID && model.ref.modelID === parsed.data.model?.modelID) : ready[0];
-    if (!selected) return { ok: false, error: "no_image_model_available", mode: parsed.data.mode, message: "No configured ready image model supports the requested mode." };
-    const beforeDispatch = isManagedProvider(selected.ref.providerID, selected.providerConfig) ? () => {
-      if (!scopeCurrent()) throw new ApiError(403, "managed_provider_scope_unavailable", "Managed model scope is unavailable.");
-    } : undefined;
-    const references = await readReferences(workspace, parsed.data.sourceImagePaths, parsed.data.mode);
-    beforeDispatch?.();
-    const apiKey = await credential(selected, config, env, workspace).catch((error: unknown) => {
-      beforeDispatch?.();
-      throw error;
-    });
-    const payload = await callImageProvider(selected, apiKey, parsed.data, references, beforeDispatch);
-    const artifact = await publishImage(workspace, await resultBytes(payload), parsed.data.filename);
-    return { ok: true, extensionId: OPENAI_IMAGE_GENERATION_EXTENSION_ID, action, path: artifact.path, result: { artifact, model: selected.ref, mode: parsed.data.mode }, context };
+    const prepared = await prepareImageGeneration(config, env, workspace, args, models);
+    if (!prepared) return { ok: false, error: "no_image_model_available", mode: args.mode ?? "text-to-image", message: "No configured ready image model supports the requested mode." };
+    const artifact = await prepared.execute();
+    return { ok: true, extensionId: OPENAI_IMAGE_GENERATION_EXTENSION_ID, action, path: artifact.path, result: { artifact, model: prepared.model, mode: prepared.mode }, context };
   }
   return null;
+}
+
+// Validate and read each reference once, before acknowledging a conversation turn.
+// The returned closure owns the exact bytes until dispatch. Credentials never enter the job record.
+export async function prepareImageGeneration(config: ServerConfig, env: EnvService, workspace: WorkspaceInfo,
+  args: Record<string, unknown>, discovered?: ImageModelDescriptor[]) {
+  const credentials = createWorkspaceProviderCredentialResolver({ config, env });
+  const scopeCurrent = credentials.capture(workspace.id);
+  const models = discovered ?? await configuredImageModels(config, env, workspace);
+  const parsed = generateSchema.safeParse(args);
+  if (!parsed.success) throw new ApiError(400, "invalid_image_generation_payload", "Invalid image generation payload.", parsed.error.flatten());
+  const ready = models.filter((model) => model.availability === "ready" && supportsImageGenerationMode(model.capabilities, parsed.data.mode));
+  const selected = parsed.data.model ? ready.find((model) => model.ref.providerID === parsed.data.model?.providerID && model.ref.modelID === parsed.data.model?.modelID) : ready[0];
+  if (!selected) return null;
+  const beforeDispatch = isManagedProvider(selected.ref.providerID, selected.providerConfig) ? () => {
+    if (!scopeCurrent()) throw new ApiError(403, "managed_provider_scope_unavailable", "Managed model scope is unavailable.");
+  } : undefined;
+  const references = await readReferences(workspace, parsed.data.sourceImagePaths, parsed.data.mode, selected.capabilities.inputImage);
+  beforeDispatch?.();
+  const apiKey = await credential(selected, config, env, workspace).catch((error: unknown) => {
+    beforeDispatch?.();
+    throw error;
+  });
+  return {
+    model: selected.ref,
+    mode: parsed.data.mode,
+    hashes: references.map(ref => createHash("sha256").update(ref.bytes).digest("hex")),
+    async execute(filename = parsed.data.filename, onSaving?: (digest: string) => void) {
+      beforeDispatch?.();
+      const payload = await callImageProvider(selected, apiKey, parsed.data, references, beforeDispatch);
+      const bytes = await resultBytes(payload);
+      onSaving?.(createHash("sha256").update(bytes).digest("hex"));
+      return publishImage(workspace, bytes, filename);
+    },
+  };
 }

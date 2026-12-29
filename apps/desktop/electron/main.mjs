@@ -219,24 +219,21 @@ async function initializeHyperFrames() {
     return;
   }
   let probing = true;
-  const candidate = createDevSharedElectronRenderer({
-    launch,
-    version: app.getVersion(),
-    async authorize() {
-      const owner = mainWindow;
-      // Only the source-free startup probe may use the bootstrap policy.
-      const trusted = () => eligible() && !pluginMutation && !codeReviewContextWrites && owner === mainWindow &&
-        (owner ? !owner.isDestroyed() && !owner.webContents.isDestroyed() && !owner.webContents.isDevToolsOpened() &&
-          !owner.webContents.debugger.isAttached() && isTrustedCodeReviewAppUrl(owner.webContents.getURL()) : probing);
-      if (!trusted()) return false;
-      const policy = await fileWindowDesktopContext.read(owner);
-      return Boolean(trusted() && policy && policy.allowBuiltInExtensions !== false && policy.allowManageExtensions !== false);
-    },
-  });
+  async function authorize() {
+    const owner = mainWindow;
+    // Only the source-free startup probe may use the bootstrap policy.
+    const trusted = () => eligible() && !pluginMutation && !codeReviewContextWrites && owner === mainWindow &&
+      (owner ? !owner.isDestroyed() && !owner.webContents.isDestroyed() && !owner.webContents.isDevToolsOpened() &&
+        !owner.webContents.debugger.isAttached() && isTrustedCodeReviewAppUrl(owner.webContents.getURL()) : probing);
+    if (!trusted() || (!probing && !(await getHyperFramesStatus()).verifiedInstalled)) return false;
+    const policy = await fileWindowDesktopContext.read(owner);
+    return Boolean(trusted() && policy && policy.allowBuiltInExtensions !== false && policy.allowManageExtensions !== false);
+  }
+  const candidate = createDevSharedElectronRenderer({ launch, version: app.getVersion(), authorize });
   const ready = await candidate.preflight(AbortSignal.timeout(30000));
   probing = false;
   if (ready) {
-    hyperFramesRenderer = candidate;
+    hyperFramesRenderer = gateHyperFramesRenderer(candidate, authorize);
     hyperFramesLaunchAllowed = eligible;
   }
   console.info('[HyperFrames] signed local renderer:', ready ? 'ready' : 'preflight failed');
@@ -303,6 +300,7 @@ import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
 import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
 import { prepareHyperFramesRuntimeInstallation } from './hyperframesRuntimeInstaller.mjs';
+import { gateHyperFramesRenderer, hyperFramesPluginId, prepareHyperFramesInstallation, readHyperFramesVerifiedState } from './hyperframesPlugin.mjs';
 import { url as inspectorUrl } from 'node:inspector';
 import { createDevSharedElectronRenderer, hyperFramesDevAllowed } from './hyperframesRuntimeRenderer.mjs';
 import { registerHyperframesStudio } from './hyperframesStudio.mjs';
@@ -314,7 +312,8 @@ import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
 import { codeReviewPluginId, prepareFullCodeReviewInstallation } from "./codeReviewPlugin.mjs";
 import { createCodeReviewWorkbenchHost } from "./codeReviewWorkbenchHost.mjs";
 import { registerCodeReviewWorkbenchIPC } from "./codeReviewWorkbenchIPC.mjs";
-import { DOMESTIC_DESKTOP_PLUGIN_CATALOG, withCodeReviewAcceptanceRelease } from "./codeReviewAcceptanceCatalog.mjs";
+import { DOMESTIC_DESKTOP_PLUGIN_CATALOG } from "./codeReviewAcceptanceCatalog.mjs";
+import { devCatalogOptions } from "./desktopPluginDevCatalog.mjs";
 import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 
 // Production and development builds use separate JuggleWork identifiers so
@@ -4284,6 +4283,7 @@ const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath(
       case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
       case "toon-factory": return prepareToonFactoryInstallation(directory, input);
       case "hyperframes-runtime": return prepareHyperFramesRuntimeInstallation(directory, input);
+      case hyperFramesPluginId: return prepareHyperFramesInstallation(directory, input);
       case codeReviewPluginId: return prepareFullCodeReviewInstallation(directory, input);
       default: throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
     }
@@ -4298,9 +4298,11 @@ function getDesktopPluginTrustKey() {
     throw error;
   }
 }
-async function getVideoWorkshopStatus() {
+const getHyperFramesStatus = () => verifiedPluginStatus(readHyperFramesVerifiedState);
+const getVideoWorkshopStatus = () => verifiedPluginStatus(readVideoWorkshopVerifiedState);
+async function verifiedPluginStatus(readState) {
   try {
-    const status = await readVideoWorkshopVerifiedState(installedPluginOptions());
+    const status = await readState(installedPluginOptions());
     if (!pluginMutation) return status;
   } catch { /* Busy or trust key unavailable. */ }
   return { verifiedInstalled: false, installedVersion: null };
@@ -4331,21 +4333,24 @@ async function changeCodeReviewContext(update) {
 function getDesktopPluginCatalog() {
   return desktopPluginCatalog ??= createDesktopPluginCatalog({
     catalogUrl: app.isPackaged ? OFFICIAL_DESKTOP_PLUGIN_CATALOG : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
-    mapEntries: !app.isPackaged && isDevMode && desktopPluginTarget === "darwin-arm64" && process.env.JUGGLEWORK_CODE_REVIEW_ACCEPTANCE === "1"
-      ? withCodeReviewAcceptanceRelease : undefined,
+    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env }),
     downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
     trustedPublicKey: getDesktopPluginTrustKey(),
     registry: desktopPluginRegistry,
     target: desktopPluginTarget,
     requiresRuntimeProof: () => true,
     readVideoWorkshopStatus: getVideoWorkshopStatus,
+    readHyperFramesStatus: getHyperFramesStatus,
   });
 }
 
 const studio = registerHyperframesStudio({
   ipcMain, dialog, getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
   allowed: () => Boolean(hyperFramesRenderer && hyperFramesLaunchAllowed() && !pluginMutation && !codeReviewContextWrites),
-  authorize: event => authorizeDesktopPlugins(event, true),
+  authorize: async event => {
+    await authorizeDesktopPlugins(event, true);
+    if (!(await getHyperFramesStatus()).verifiedInstalled) throw new Error("DESKTOP_PLUGIN_NOT_INSTALLED");
+  },
   readWorkspaceState: () => workspaceStore.readWorkspaceState(),
   access: id => runtimeManager.hyperframesStudioAccess(id),
 });
@@ -4370,6 +4375,7 @@ async function mutateDownloadedPlugin(id, operation) {
   pluginMutation = true;
   studio.invalidate();
   try {
+    if (id === hyperFramesPluginId) hyperFramesRenderer?.invalidate();
     if (id === "toon-factory") await toonFactoryRuntime.close();
     if (id === "jugglegame") {
       pendingGameLease = null;
@@ -4394,6 +4400,12 @@ ipcMain.handle("jugglework:desktop-plugin:catalog", async event => {
   const catalog = await getDesktopPluginCatalog().list();
   await authorizeDesktopPlugins(event, false);
   return catalog;
+});
+ipcMain.handle("jugglework:desktop-plugin:hyperframes-status", async event => {
+  await authorizeDesktopPlugins(event, false);
+  const status = await getHyperFramesStatus();
+  await authorizeDesktopPlugins(event, false);
+  return status;
 });
 ipcMain.handle("jugglework:desktop-plugin:video-workshop-status", async event => {
   await authorizeDesktopPlugins(event, false);

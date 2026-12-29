@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Film,
-  Layers3,
   Folders,
   Gamepad2,
   Globe,
@@ -28,6 +27,7 @@ import {
 } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "../../../../i18n";
+import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 
 import { ArtifactIcon } from "../artifacts/artifact-icon";
 import { ArtifactPanel } from "../artifacts/artifact-panel";
@@ -149,7 +149,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             )
           ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
-          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <Layers3 /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
+          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <HyperFramesIcon /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose

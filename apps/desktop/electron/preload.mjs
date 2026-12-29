@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   } : {}),
   ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
   desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
+  hyperframesPluginStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:hyperframes-status"),
   videoWorkshopStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:video-workshop-status"),
   ollamaStatus: () => ipcRenderer.invoke("jugglework:ollama:status"),
   ollamaInstall: () => ipcRenderer.invoke("jugglework:ollama:install"),
@@ -140,7 +141,8 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   codeReviewPluginAvailable: workspaceId => ipcRenderer.invoke("jugglework:code-review-plugin:available", workspaceId),
   codeReviewPluginOpen: (workspaceId, snapshot) => ipcRenderer.invoke("jugglework:code-review-plugin:open", workspaceId, snapshot),
   codeReviewWorkbenchMount: input => ipcRenderer.invoke("jugglework:code-review-workbench-host:mount", input),
-  codeReviewWorkbenchBounds: (mountId, bounds) => ipcRenderer.invoke("jugglework:code-review-workbench-host:bounds", mountId, bounds),
+  codeReviewWorkbenchBounds: (mountId, bounds, layout) => ipcRenderer.invoke("jugglework:code-review-workbench-host:bounds", mountId, bounds, layout),
+  codeReviewWorkbenchRailHint: (mountId, hint) => ipcRenderer.invoke("jugglework:code-review-workbench-host:rail-hint", mountId, hint),
   codeReviewWorkbenchClose: mountId => ipcRenderer.invoke("jugglework:code-review-workbench-host:close", mountId),
   codeReviewWorkbenchReply: reply => ipcRenderer.invoke("jugglework:code-review-workbench-host:reply", reply),
   codeReviewWorkbenchOnRequest: listener => {

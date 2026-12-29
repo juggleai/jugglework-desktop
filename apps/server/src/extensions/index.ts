@@ -14,6 +14,7 @@ import {
 } from "./google-workspace.js";
 import {
   callOpenAiImageGenerationExtensionAction,
+  workspaceForContext,
   OPENAI_IMAGE_GENERATION_EXTENSION_ACTIONS,
   OPENAI_IMAGE_GENERATION_EXTENSION_ID,
 } from "./openai-image-generation.js";
@@ -44,7 +45,7 @@ export function listExperimentalExtensionActions(extensionId: string, connectSna
   return actions.filter((action) => action.extensionId !== GOOGLE_WORKSPACE_EXTENSION_ID || action.action === "status");
 }
 
-export async function callExperimentalExtensionAction(config: ServerConfig, env: EnvService, input: unknown, connectSnapshot?: ConnectSnapshot, mediaGeneration?: MediaGenerationExtensionRuntime) {
+export async function callExperimentalExtensionAction(config: ServerConfig, env: EnvService, input: unknown, connectSnapshot?: ConnectSnapshot, mediaGeneration?: MediaGenerationExtensionRuntime, sessionImages?: import("../media-generation/session-images.js").SessionImages) {
   if (!isRecord(input)) {
     throw new ApiError(400, "invalid_payload", "Expected extension action call payload");
   }
@@ -79,6 +80,9 @@ export async function callExperimentalExtensionAction(config: ServerConfig, env:
   }
 
   if (extensionId === OPENAI_IMAGE_GENERATION_EXTENSION_ID) {
+    if (sessionImages && action === "image_generate" && typeof context.sessionId === "string" && typeof context.messageId === "string") {
+      return sessionImages.agent(workspaceForContext(config, context), context.sessionId, context.messageId, args);
+    }
     const result = await callOpenAiImageGenerationExtensionAction(config, env, action, args, context);
     if (result) return result;
   }

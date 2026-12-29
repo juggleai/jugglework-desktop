@@ -180,7 +180,7 @@ export class ImageGenerationRepository {
   }
   close() { this.database.close(); }
 
-  claim(input: { workspaceId: string; clientRequestId: string; requestHash: string; model: VideoModelRef; mode: ImageGenerationMode; now?: number }): { job: ImageGenerationJob; created: boolean } {
+  claim(input: { workspaceId: string; clientRequestId: string; requestHash: string; model: VideoModelRef; mode: ImageGenerationMode; turn?: { sessionId: string; messageId: string; request: unknown }; now?: number }): { job: ImageGenerationJob; created: boolean } {
     return this.database.transaction(() => {
       const existing = this.getByRequest(input.workspaceId, input.clientRequestId);
       if (existing) {
@@ -195,8 +195,37 @@ export class ImageGenerationRepository {
         id, input.workspaceId, input.clientRequestId, input.requestHash,
         input.model.providerID, input.model.modelID, input.mode, now, now,
       ]);
+      if (input.turn) this.database.run(
+        "INSERT INTO session_image_turns(job_id, workspace_id, session_id, message_id, request_json, phase) VALUES (?,?,?,?,?,?)",
+        [id, input.workspaceId, input.turn.sessionId, input.turn.messageId, JSON.stringify(input.turn.request), "admitting"],
+      );
       return { job: this.get(id)!, created: true };
     });
+  }
+
+  sessionTurns(workspaceId: string, sessionId: string) {
+    type TurnRow = ImageJobRow & { job_id: string; message_id: string; request_json: string; phase: string; digest: string | null };
+    return this.database.all<TurnRow>(
+      `SELECT t.job_id, t.message_id, t.request_json, t.phase, t.digest, j.*
+       FROM session_image_turns t JOIN image_generation_jobs j ON j.id = t.job_id
+       WHERE t.workspace_id = ? AND t.session_id = ? ORDER BY t.rowid`,
+      [workspaceId, sessionId],
+    ).map(row => ({ ...row, job: imageJobFromRow(row) }));
+  }
+
+  forgetTurns(workspaceId: string, sessionId: string, messageId?: string) {
+    this.database.run("DELETE FROM session_image_turns WHERE workspace_id = ? AND session_id = ?" +
+      (messageId ? " AND message_id = ?" : ""), messageId ? [workspaceId, sessionId, messageId] : [workspaceId, sessionId]);
+  }
+
+  recoverSavedImage(id: string, artifact: ImageArtifact) {
+    this.database.run(`UPDATE image_generation_jobs SET status = 'completed', artifact_json = ?,
+      error_code = NULL, error_message = NULL, updated_at = ? WHERE id = ? AND status = 'submission_unknown'`,
+      [JSON.stringify(artifact), Date.now(), id]);
+  }
+
+  phase(id: string, phase: "generating" | "saving" | "rejected", digest?: string) {
+    this.database.run("UPDATE session_image_turns SET phase = ?, digest = ? WHERE job_id = ?", [phase, digest ?? null, id]);
   }
 
   get(id: string): ImageGenerationJob | null {
