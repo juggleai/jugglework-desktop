@@ -181,7 +181,7 @@ test("HyperFrames only appears after verified installation and disappears on uni
     await act(async () => refresh());
     const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!;
     const first = plugins.findAllByProps({ role: "menuitemcheckbox" })[0]!;
-    expect(first.findAllByType("span").some(span => span.children.includes("宣传视频助手"))).toBe(true);
+    expect(first.findAllByType("span").some(span => span.children.includes("视频动效工坊"))).toBe(true);
     expect(first.findByType("img").props.src).toContain("hyperframes.png");
     await insertHyperFrames();
     expect(sendButton().props.disabled).toBe(true);

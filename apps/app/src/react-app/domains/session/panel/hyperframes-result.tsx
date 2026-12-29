@@ -111,7 +111,7 @@ export function HyperFramesResultCard({ result, zh }: CardProps) {
       className="flex w-full items-center gap-3 rounded-xl border p-3 text-left text-sm enabled:hover:bg-muted disabled:opacity-60">
       <HyperFramesIcon className="size-8" />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">{project ? (zh ? "宣传视频助手 · 工程已更新" : "HyperFrames project ready") : (zh ? "宣传视频助手 · 视频已生成" : "HyperFrames video ready")}</span>
+        <span className="block font-medium">{project ? (zh ? "视频动效工坊 · 工程已更新" : "HyperFrames project ready") : (zh ? "视频动效工坊 · 视频已生成" : "HyperFrames video ready")}</span>
         <span className="block truncate text-xs text-muted-foreground" title={detail}>{detail}</span>
       </span>
       <span className="shrink-0">{project ? (zh ? "打开工程" : "Open project") : (zh ? "打开视频" : "Open video")}</span>

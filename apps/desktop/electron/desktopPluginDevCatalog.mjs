@@ -10,7 +10,7 @@ export function devReleaseEntry(id, version, target) {
     throw new Error("Invalid development plugin release");
   }
   const base = `${OFFICIAL_DESKTOP_PLUGIN_CDN}/desktop-plugins/v1/jugglework/${id}/${version}/${target}`;
-  return { id, version, target, name: id === "hyperframes" ? "宣传视频助手" : "游戏工坊",
+  return { id, version, target, name: id === "hyperframes" ? "视频动效工坊" : "游戏工坊",
     archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
 }
 

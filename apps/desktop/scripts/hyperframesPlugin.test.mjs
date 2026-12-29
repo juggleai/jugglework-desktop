@@ -48,7 +48,7 @@ test("verified local release produces one catalog entry and three immutable Qini
   const base = "desktop-plugins/v1/jugglework/hyperframes/1.0.0/universal/";
   const url = `https://downloads.jugglework.cn/${base}`;
   assert.deepEqual(objects.map(o => o.key), ["package.zip", "release.sig", "release.json"].map(name => base + name));
-  assert.deepEqual(catalog, { schemaVersion: 1, entries: [{ id: "hyperframes", name: "宣传视频助手",
+  assert.deepEqual(catalog, { schemaVersion: 1, entries: [{ id: "hyperframes", name: "视频动效工坊",
     target: "universal", version: "1.0.0", archive: url + "package.zip", signature: url + "release.sig", manifest: url + "release.json" }] });
   await assert.rejects(load("1.0.1"), /release identity/);
   await assert.rejects(load("../1.0.0"), /Required/);
