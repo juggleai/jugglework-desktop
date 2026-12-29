@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { timeline, type MotionProject } from './motion-project';
 import { MotionThumbnail } from './motion-thumbnail';
 import { motionDesign } from './motion-stage';
@@ -11,9 +11,11 @@ type Props = {
   playing: boolean;
   disabled: boolean;
   onSeek: (frame: number) => void;
-  onEdit: (patch: { sceneId: string; moveTo?: number; frames?: number }) => void;
+  filmstrip?: string[];
+  onOpenComposition?: (source: NonNullable<MotionProject["scenes"][number]["composition"]>, sceneId: string) => void;
+  onEdit?: (patch: { sceneId: string; moveTo?: number; frames?: number }) => void;
   loadAsset?: (path: string) => Promise<Blob>;
-  onVolume: (volume: number) => void;
+  onVolume?: (volume: number) => void;
 };
 
 type Drag = {
@@ -32,7 +34,15 @@ function clock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
-export function MotionTimeline({ project, frame, playing, disabled, onSeek, onEdit, loadAsset, onVolume }: Props) {
+const Filmstrip = memo(function Filmstrip({ frames, cells }: { frames: string[]; cells: number }) {
+  return <div className="flex h-full">
+    {Array.from({ length: cells }, (_, i) =>
+      <img key={i} className="min-w-0 flex-1 object-cover" alt="" draggable={false}
+        src={'data:image/jpeg;base64,' + frames[Math.floor(i * frames.length / cells)]} />)}
+  </div>;
+});
+
+export function MotionTimeline({ project, frame, playing, disabled, onSeek, filmstrip, onOpenComposition, onEdit, loadAsset, onVolume }: Props) {
   const { fps, aspectRatio } = project;
   const design = motionDesign(aspectRatio);
   const trackHeight = 48;
@@ -90,7 +100,7 @@ export function MotionTimeline({ project, frame, playing, disabled, onSeek, onEd
 
   function update(event: PointerEvent, finish: boolean) {
     const active = drag.current;
-    if (disabled || !active || active.pointer !== event.pointerId) return;
+    if (!onEdit || disabled || !active || active.pointer !== event.pointerId) return;
     const { index, resize } = active;
     const shot = shots[index];
     const delta = position(event) - active.origin;
@@ -147,14 +157,21 @@ export function MotionTimeline({ project, frame, playing, disabled, onSeek, onEd
           {shots.map((shot, index) => {
             const frames = preview?.index === index ? preview.frames ?? shot.frames : shot.frames;
             const pixels = frames * scale;
+            const cells = Math.min(filmstrip?.length ?? 0, 24, Math.ceil(pixels / thumbnailWidth));
             const current = frame >= shot.start && frame < shot.end;
             return <div key={shot.id} style={{ position: 'relative', flex: `0 0 ${pixels}px`, minWidth: 0 }}>
               <button type="button" aria-label={`${shot.title}，${frames} 帧`} aria-current={current} disabled={disabled}
-                title={`${shot.title} · ${frames} 帧\n${shortcuts}`} onPointerDown={e => begin(e, index, false)}
-                onClick={e => { if (!disabled && (!e.detail || !suppressClick.current)) onSeek(shot.start); }}
+                title={`${shot.composition ? "动效 · " : ""}${shot.title} · ${frames} 帧\n${onEdit ? shortcuts : "点击定位"}`} onPointerDown={onEdit ? e => begin(e, index, false) : undefined}
+                onDoubleClick={shot.composition && onOpenComposition ? () => {
+                  if (!disabled && !suppressClick.current) onOpenComposition(shot.composition!, shot.id);
+                } : undefined}
+                onClick={e => { if (!onEdit && e.detail) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    seek((e.clientX - rect.left) / rect.width);
+                  } else if (!disabled && (!e.detail || !suppressClick.current)) onSeek(shot.start); }}
                 onKeyDown={e => {
                   if (e.key === 'Escape') return cancel();
-                  if (disabled || drag.current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+                  if (!onEdit || disabled || drag.current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
                   e.preventDefault();
                   e.stopPropagation();
                   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -165,30 +182,30 @@ export function MotionTimeline({ project, frame, playing, disabled, onSeek, onEd
                     if (next !== frames) onEdit({ sceneId: shot.id, frames: next });
                   }
                 }} style={{ position: 'relative', display: 'block', width: '100%', height: '100%', minWidth: 0,
-                  touchAction: 'none', padding: 0, border: 0, borderRadius: 5, overflow: 'hidden', cursor: 'grab',
+                  touchAction: 'none', padding: 0, border: 0, borderRadius: 5, overflow: 'hidden', cursor: onEdit ? 'grab' : 'crosshair',
                   background: current ? '#385aac' : '#364259', color: 'white', opacity: preview?.index === index ? .7 : 1 }}>
-                <span style={{ display: 'block', width: '100%', maxWidth: thumbnailWidth, pointerEvents: 'none' }}>
+                {filmstrip ? <Filmstrip frames={filmstrip} cells={cells}/> : <span style={{ display: 'block', width: '100%', maxWidth: thumbnailWidth, pointerEvents: 'none' }}>
                   <MotionThumbnail scene={shot} aspectRatio={aspectRatio} fps={fps} loadAsset={loadAsset} />
-                </span>
+                </span>}
                 <span style={{ position: 'absolute', inset: 0, boxShadow: current ? 'inset 0 0 0 2px #80bcff' : 'inset 0 0 0 1px #ffffff33',
                   display: 'flex', alignItems: 'center', paddingLeft: pixels > 115 ? thumbnailWidth + 7 : 0, whiteSpace: 'nowrap' }}>
-                  {pixels > 115 && `${frames} 帧`}
+                  {filmstrip && <span className="rounded bg-black/70 px-1">动效</span>}{shot.composition && "动效 "}{!filmstrip && pixels > 115 && `${frames} 帧`}
                 </span>
               </button>
-              <span aria-label={`调整${shot.title}时长`} title="拖动调整时长" onPointerDown={e => begin(e, index, true)}
+              {onEdit && <span aria-label={`调整${shot.title}时长`} title="拖动调整时长" onPointerDown={e => begin(e, index, true)}
                 style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: '30%', maxWidth: 10, cursor: 'ew-resize',
-                  touchAction: 'none', background: '#ffffff40', borderRadius: 3 }} />
+                  touchAction: 'none', background: '#ffffff40', borderRadius: 3 }} />}
             </div>;
           })}
           {marker !== undefined && <div style={{ position: 'absolute', left: marker * scale, insetBlock: 0, width: 3,
             background: '#52e3bf', pointerEvents: 'none', transform: 'translateX(-50%)' }} />}
         </div>
-        <MotionAudioLane audio={project.audio} volume={project.volume ?? .5} duration={duration} disabled={disabled}
-          loadAsset={loadAsset} onVolume={onVolume} onSeek={seek} />
+        {onVolume && <MotionAudioLane audio={project.audio} volume={project.volume ?? .5} duration={duration} disabled={disabled}
+          loadAsset={loadAsset} onVolume={onVolume} onSeek={seek} />}
         <div aria-hidden="true" style={{ position: 'absolute', top: 0, bottom: 0, left: head, width: 2, zIndex: 5,
           background: '#ff5969', pointerEvents: 'none' }} />
       </div>
     </div>
-    <div style={{ opacity: .65, fontSize: 11, marginTop: 3 }}>{shortcuts}</div>
+    <div style={{ opacity: .65, fontSize: 11, marginTop: 3 }}>{onEdit ? shortcuts + (onOpenComposition && shots.some(s => s.composition) ? " · 双击动效镜头编辑" : "") : "点击轨道定位 · 拖动进度条预览"}</div>
   </section>;
 }

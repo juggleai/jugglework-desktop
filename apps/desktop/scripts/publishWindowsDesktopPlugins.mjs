@@ -3,16 +3,16 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { createQshellAdapter } from "./qiniu-release/qshell.mjs";
-import { loadHyperframesRelease } from "./hyperframesDevCatalog.mjs";
+import { loadHyperframesRelease, loadDevRelease } from "./hyperframesDevCatalog.mjs";
 
 const { values } = parseArgs({ options: {
-  releases: { type: "string" }, "code-review": { type: "string" }, hyperframes: { type: "string" },
+  releases: { type: "string" }, "code-review": { type: "string" }, hyperframes: { type: "string" }, jugglemotion: { type: "string" },
   "toon-factory": { type: "string" }, jugglegame: { type: "string" }, upload: { type: "boolean" },
 } });
 const ids = ["code-review", "toon-factory", "jugglegame"];
-const windows = values.hyperframes === undefined || ids.some(id => values[id] !== undefined);
+const windows = (values.hyperframes === undefined && values.jugglemotion === undefined) || ids.some(id => values[id] !== undefined);
 if (!path.isAbsolute(values.releases ?? "") || (windows && ids.some(id => !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(values[id] ?? "")))) {
-  throw new Error("Required: --releases <absolute-dir> (--code-review <version> --toon-factory <version> --jugglegame <version> | --hyperframes <version>) [--upload]");
+  throw new Error("Required: --releases <absolute-dir> (--code-review <version> --toon-factory <version> --jugglegame <version> | --hyperframes <version> | --jugglemotion <version>) [--upload]");
 }
 const mime = { "package.zip": "application/zip", "release.sig": "application/octet-stream", "release.json": "application/json" };
 const origin = "https://downloads.jugglework.cn";
@@ -21,6 +21,9 @@ const trustedPublicKey = await readFile(new URL("../electron/desktop-plugin-rele
 // Validate every selected release before touching Qiniu.
 const objects = values.hyperframes === undefined ? [] :
   (await loadHyperframesRelease(values.releases, values.hyperframes, trustedPublicKey)).objects;
+if (values.jugglemotion !== undefined) {
+  objects.push(...(await loadDevRelease(values.releases, "jugglemotion", values.jugglemotion, "universal", trustedPublicKey)).objects);
+}
 for (const target of windows ? ["win32-x64", "win32-arm64"] : []) {
   for (const id of ids) {
     const version = values[id];

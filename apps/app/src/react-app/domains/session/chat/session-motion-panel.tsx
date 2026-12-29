@@ -1,6 +1,8 @@
 /** @jsxImportSource react */
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { MotionTransport } from './motion-transport';
+import type { StudioValue } from '../panel/hyperframes-project';
+import { type animationAsset, type AnimationAssetClient, pinAnimation, exportFilm } from '../panel/animation-clip';
 import { MotionStage } from './motion-stage';
 import { MotionTimeline } from './motion-timeline';
 import { MotionEditorShell } from './motion-editor-shell';
@@ -15,12 +17,19 @@ export function sessionMotionProjectId(workspace?: { workspaceType?: string; pro
   }
 }
 
-type ExpansionProps = { expanded?: boolean; onToggleExpanded?: () => void };
+type ExpansionProps = {
+  editing?: { sceneId: string; revision: number; insert?: boolean };
+  onFinish?: () => void;
+  onStandalone?: () => void;
+  initialScene?: string;
+  onCreateAnimation?: (sceneId: string, revision: number) => void;
+  onOpenComposition?: (source: NonNullable<MotionProject["scenes"][number]["composition"]>, sceneId: string, revision: number) => void; expanded?: boolean; onToggleExpanded?: () => void };
 
-export function WorkspaceMotionPanel({client, workspaceId, projectId, expanded, onToggleExpanded, download, sessionBusy=false}: ExpansionProps & {
+export function WorkspaceMotionPanel({sessionId, editing, onFinish, onStandalone, scope, animation, initialScene, onCreateAnimation, onOpenComposition, client, workspaceId, projectId, expanded, onToggleExpanded, download, sessionBusy=false}: ExpansionProps & {
+  sessionId?: string; scope?: string; animation?: StudioValue;
   sessionBusy?:boolean;
   download?: (path:string) => Promise<void>;
-  client: Pick<JuggleWorkServerClient, 'motionProject' | 'motionExport' | 'motionAssets' | 'motionImport' | 'motionBlob'> | null;
+  client: AnimationAssetClient & Pick<JuggleWorkServerClient, 'motionProject' | 'motionExport' | 'motionAssets' | 'motionBlob'> | null;
   workspaceId?: string | null; projectId: string;
 }) {
   const [attempt, retry] = useState(0);
@@ -28,36 +37,46 @@ export function WorkspaceMotionPanel({client, workspaceId, projectId, expanded, 
   const [assets, setAssets] = useState<string[]>([]);
   const readLatest = useCallback(async () => {
     if (!client || !workspaceId) return;
-    return parseMotionProject(JSON.stringify(await client.motionProject(workspaceId)), projectId);
-  }, [client, workspaceId, projectId]);
+    return parseMotionProject(JSON.stringify(await client.motionProject(workspaceId, undefined, scope)), projectId);
+  }, [client, workspaceId, scope, projectId]);
   const acceptLatest = useCallback((latest:MotionProject) => {
     setProject(latest);
-    if (client && workspaceId) void client.motionAssets(workspaceId).then(({paths})=>setAssets(paths)).catch(()=>{});
-  },[client,workspaceId]);
+    if (client && workspaceId) void client.motionAssets(workspaceId, scope).then(({paths})=>setAssets(paths)).catch(()=>{});
+  },[client,workspaceId,scope]);
   useEffect(() => {
     setProject(undefined);
     if (!client || !workspaceId) return;
     let active = true;
-    client.motionAssets(workspaceId).then(({paths}) => { if (active) setAssets(paths); }).catch(() => { if (active) setAssets([]); });
-    client.motionProject(workspaceId).then(data => {
+    client.motionAssets(workspaceId, scope).then(({paths}) => { if (active) setAssets(paths); }).catch(() => { if (active) setAssets([]); });
+    client.motionProject(workspaceId, undefined, scope).then(data => {
       if (active) setProject(parseMotionProject(JSON.stringify(data), projectId));
     }).catch(() => { if (active) setProject(null); });
     return () => { active = false; };
-  }, [client, workspaceId, projectId, attempt]);
-  if (project && client && workspaceId) return <SessionMotionPanel project={project} expanded={expanded} onToggleExpanded={onToggleExpanded}
+  }, [client, workspaceId, scope, projectId, attempt]);
+  if (project && client && workspaceId) return <SessionMotionPanel initialScene={initialScene} onCreateAnimation={onCreateAnimation}
+    animation={animation} materialize={animation ? () => pinAnimation(animation) : undefined}
+    editing={editing} onFinish={onFinish} onStandalone={onStandalone}
+    onOpenComposition={onOpenComposition} project={project} expanded={expanded} onToggleExpanded={onToggleExpanded}
     onRefresh={() => retry(n => n + 1)}
     sessionBusy={sessionBusy} readLatest={readLatest} acceptLatest={acceptLatest}
-    assets={assets} loadAsset={path => client.motionBlob(workspaceId,path)} importAsset={async file => {
-      const path = await client.motionImport(workspaceId,file);
-      setAssets(old => [path,...old]);
+    assets={assets} loadAsset={path => client.motionBlob(workspaceId, path, scope)} importAsset={async file => {
+      const path = await client.motionImport(workspaceId, file, scope);
+      setAssets(old => old.includes(path) ? old : [path,...old]);
       return path;
     }}
     edit={async command => {
-      const saved = parseMotionProject(JSON.stringify(await client.motionProject(workspaceId, command)), projectId);
+      const saved = parseMotionProject(JSON.stringify(await client.motionProject(workspaceId, command, scope)), projectId);
       setProject(saved);
       return saved;
     }}
-    download={download} renderJob={command => client.motionExport(workspaceId, command)}/>;
+    download={download} renderJob={async command => {
+      if (command?.action === "start" && project.scenes.some(scene => scene.composition?.kind === "html")) {
+        if (!sessionId) throw Error("请在动效工程所在会话中导出");
+        await exportFilm(workspaceId, sessionId, projectId, command.revision, !!scope);
+        return client.motionExport(workspaceId, undefined, scope);
+      }
+      return client.motionExport(workspaceId, command, scope);
+    }}/>;
   return <section className="space-y-3 p-4 text-sm">
     {project === null ? <><p role="alert">无法读取分镜，请检查 motion.json 的格式和工程 ID。</p>
       <button onClick={() => retry(n => n + 1)}>重试</button></> : <p>正在加载视频工程…</p>}
@@ -112,16 +131,30 @@ function ExportBar({project, renderJob, download, locked}: {project: MotionProje
   </div>;
 }
 
-export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefresh, edit, renderJob, download, assets=[], loadAsset, importAsset, sessionBusy=false, readLatest, acceptLatest}: ExpansionProps & {
+export function SessionMotionPanel({editing, onFinish, onStandalone, initialScene, onCreateAnimation, animation, materialize, onOpenComposition, project, expanded, onToggleExpanded, onRefresh, edit, renderJob, download, assets=[], loadAsset, importAsset, sessionBusy=false, readLatest, acceptLatest}: ExpansionProps & {
+  animation?: StudioValue;
+  materialize?: () => Promise<Awaited<ReturnType<typeof animationAsset | typeof pinAnimation>> | undefined>;
   sessionBusy?:boolean; readLatest?:()=>Promise<MotionProject|undefined>; acceptLatest?:(latest:MotionProject)=>void;
   assets?:string[]; loadAsset?:(path:string)=>Promise<Blob>; importAsset?:(file:File)=>Promise<string>;
   download?: (path:string) => Promise<void>;
   project: MotionProject; onRefresh?: () => void;
   edit?: (command: MotionCommand) => Promise<MotionProject>; renderJob?: RenderJob;
 }) {
-  const scenes = useMemo(() => timeline(project), [project]);
+  // Drafts participate in playback without writing a placeholder to motion.json.
+  const projected = useMemo(() => {
+    if (!editing?.insert || editing.revision !== project.revision || !animation) return project;
+    const index = project.scenes.findIndex(s => s.id === editing.sceneId);
+    if (index < 0) return project;
+    const scenes = project.scenes.slice();
+    scenes.splice(index + 1, 0, { id: "", title: "动效草稿", frames: Math.max(1, Math.round(animation.duration * project.fps)) });
+    return { ...project, scenes };
+  }, [project, editing, animation]);
+  const inserting = projected !== project;
+  const scenes = useMemo(() => timeline(projected), [projected]);
   const total = scenes.at(-1)?.end ?? 0;
-  const [frame, seek] = useState(0);
+  const [position, seek] = useState(() => scenes.find(s => s.id === initialScene)?.start ?? 0);
+  const frame = Math.min(position, total - 1);
+  const [speed, setSpeed] = useState(1);
   const [playing, play] = useState(false);
   const active = scenes.find(s => frame >= s.start && frame < s.end);
   const { fps } = project;
@@ -134,6 +167,11 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
   const [external, setExternal] = useState(false);
   const wasRunning = useRef(sessionBusy);
   const cursor = useRef(frame);
+  useEffect(() => {
+    if (!editing || dirty || editing.revision !== project.revision) return;
+    const target = scenes.find(s => s.id === (inserting ? "" : editing.sceneId));
+    if (target) { play(false); seek(target.start); }
+  }, [editing, animation, scenes, inserting, project.revision, dirty]);
   cursor.current = frame;
   useEffect(() => {
     const finished = wasRunning.current && !sessionBusy;
@@ -171,6 +209,16 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
       if (typeof window !== 'undefined') window.removeEventListener('focus',check);
     };
   },[sessionBusy,project,scenes,dirty,busy,external,readLatest,acceptLatest]);
+  async function applyClip(insert: boolean) {
+    if (!active || !materialize || locked || sessionBusy) return;
+    play(false); setBusy(true); setNotice('正在准备动效…');
+    try {
+      const clip = await materialize();
+      if (!clip) { setNotice('已取消'); return; }
+      await save({ ...version, sceneId: inserting ? editing!.sceneId : active.id, ...clip, append: insert, ...(insert ? { insertAfter: true } : {}) });
+    } catch { setNotice('动效关联失败，请检查动效来源和工程版本。'); }
+    finally { setBusy(false); }
+  }
   async function save(command: MotionCommand) {
     if (!edit || busy) return;
     play(false); setBusy(true); setNotice('');
@@ -180,23 +228,24 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
       const next = timeline(saved);
       const target = next.find(scene => scene.id === id);
       const offset = active && active.id === id ? frame - active.start : 0;
-      if ('operation' in command) {
+      if ('operation' in command || ('insertAfter' in command && command.insertAfter)) {
         const index = scenes.findIndex(s=>s.id===command.sceneId);
-        const selected = command.operation === 'delete' ? Math.min(index,next.length-1) : index+1;
+        const selected = 'operation' in command && command.operation === 'delete' ? Math.min(index,next.length-1) : index+1;
         seek(next[selected]?.start ?? 0);
       } else seek(target ? target.start + Math.min(offset, target.frames - 1) : Math.min(frame,(next.at(-1)?.end ?? 1)-1));
       setDraft(undefined);
       setDirty(false);
+      onFinish?.();
       setNotice('已保存');
     } catch (e) { setNotice(e instanceof Error ? e.message : '保存失败，请刷新'); }
     finally { setBusy(false); }
   }
   useEffect(() => {
     if (!playing) return;
-    const start = performance.now() - frame * 1000 / fps;
+    const start = performance.now() - frame * 1000 / (fps * speed);
     let request: number;
     function tick(now: number) {
-      const next = Math.floor((now - start) * fps / 1000);
+      const next = Math.floor((now - start) * fps * speed / 1000);
       seek(Math.max(0, Math.min(next, total - 1)));
       if (next >= total) play(false);
       else request = requestAnimationFrame(tick);
@@ -204,17 +253,22 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
     request = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(request);
     // Capture the starting frame once per playback; seeking always pauses first.
-  }, [playing, fps, total]);
+  }, [playing, fps, total, speed]);
   const scene = active && {...active,...draft};
+  const preview = animation && editing && editing.revision === project.revision && active?.id === (inserting ? "" : editing.sceneId)
+    ? animation : undefined;
   const ratio = project.aspectRatio ?? '16:9';
   const short = project.resolution ?? 720;
   const long = short === 720 ? 1280 : 1920;
   return <MotionEditorShell aspectRatio={ratio} expanded={expanded} onToggleExpanded={onToggleExpanded} header={<>
       <span className="truncate">分镜预览 · v{project.revision}</span>
+      {editing && <button disabled={locked} onClick={() => { play(false); if (inserting) seek(scenes.find(s => s.id === editing.sceneId)?.start ?? 0); onFinish?.(); }}>返回分镜</button>}
+      {editing && <span>{editing.revision !== project.revision ? "分镜已变化，请重新选择镜头" : animation ? `动效草稿 · v${animation.revision}` : editing.insert ? "请在会话中描述动效" : "加载动效…"}</span>}
+      {animation && onStandalone && <button disabled={locked} onClick={onStandalone}>独立动效</button>}
       {edit && <button disabled={locked} onClick={() => save({...version, undo:true})}>撤销</button>}
       {onRefresh && <button disabled={locked} onClick={onRefresh}>刷新</button>}
     </>}
-    canvas={scene && <MotionStage aspectRatio={ratio} scene={scene} frame={frame} start={scene.start} fps={fps} playing={playing} audio={project.audio} volume={project.volume} loadAsset={loadAsset}
+    canvas={scene && <MotionStage preview={preview} aspectRatio={ratio} scene={scene} frame={frame} start={scene.start} fps={fps} playing={playing} speed={speed} audio={project.audio} volume={project.volume} loadAsset={loadAsset}
       onImageTransform={edit && !busy ? (id,x,y,width) => {
         const images = scene.images?.map(item=>item.id===id ? {...item,x,y,width} : item);
         if (dirty) setDraft({...draft,title:scene.title,images});
@@ -225,34 +279,36 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
         if (dirty) setDraft({...draft,title:scene.title,layers});
         else void save({...version,sceneId:scene.id,layers});
       } : undefined}
-      onPosition={edit && !busy ? (titleX,titleY) => {
+      onPosition={edit && !busy && !preview ? (titleX,titleY) => {
         if (dirty) setDraft({...draft,title:scene.title,titleX,titleY});
         else void save({...version,sceneId:scene.id,titleX,titleY});
       } : undefined}/>}
-    transport={<div className="flex items-center gap-2 tabular-nums">
-      <button disabled={locked} aria-label={playing ? '暂停' : '播放'} onClick={() => {
-        if (!playing && frame >= total - 1) seek(0);
-        play(!playing);
-      }}>{playing ? <Pause size={16}/> : <Play size={16}/>}</button>
-      <input disabled={locked} className="min-w-0 flex-1" aria-label="播放位置" type="range" min={0} max={total-1} value={frame}
-        onChange={event => { play(false); seek(event.currentTarget.valueAsNumber); }}/>
-      {(frame/fps).toFixed(2)} / {(total/fps).toFixed(2)}s
-    </div>}
+    transport={<MotionTransport playing={playing} play={play} position={frame} end={total-1} fps={fps}
+      duration={total/fps} seek={seek} speed={speed} setSpeed={setSpeed} disabled={locked}/>}
     timeline={<div className="min-w-0 shrink-0">
       {edit && active && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-        {([['insert','新增镜头'],['duplicate','复制镜头'],['split','分割镜头'],['delete','删除镜头']] as const).map(([operation,label]) =>
+        {!editing && ([['insert','新增镜头'],['duplicate','复制镜头'],['split','分割镜头'],['delete','删除镜头']] as const).map(([operation,label]) =>
           <button key={operation} type="button" className="rounded border px-2 py-1 hover:bg-dls-hover disabled:opacity-40"
             disabled={locked || playing || (operation==='delete' ? scenes.length===1 : scenes.length>=100) || (operation==='split' && frame===active.start)}
             title={operation==='split' ? '暂停后将播放头移到镜头内部' : label}
             onClick={()=>save({...version,sceneId:active.id,operation,...(operation==='split'?{atFrame:frame-active.start}:{})})}>{label}</button>)}
+        {animation && materialize ? <>
+          <button type="button" className="rounded border px-2 py-1 disabled:opacity-40" disabled={locked || playing || sessionBusy || (!!editing && !preview) || project.scenes.length >= 100}
+            title="在当前镜头后插入本会话动效" onClick={() => applyClip(true)}>插入动效 · v{animation.revision}</button>
+          {!inserting && <button type="button" className="rounded border px-2 py-1 disabled:opacity-40" disabled={locked || playing || sessionBusy || (!!editing && !preview)}
+            title="保留当前镜头时长、转场和图层" onClick={() => applyClip(false)}>
+            {active.composition?.projectId === animation.projectId ? '更新动效' : '用动效替换画面'}
+          </button>}
+        </> : !editing && onCreateAnimation && <button type="button" className="rounded border px-2 py-1" disabled={locked || playing || sessionBusy}
+          onClick={() => onCreateAnimation(active.id, project.revision)}>创作动效</button>}
         <span>第 {scenes.indexOf(active)+1} 镜 · {frame-active.start+1}/{active.frames} 帧</span>
       </div>}
-      <MotionTimeline project={project} frame={frame} playing={playing} disabled={locked} loadAsset={loadAsset}
+      <MotionTimeline onOpenComposition={onOpenComposition && ((source, id) => onOpenComposition(source, id, project.revision))} project={projected} frame={frame} playing={playing} disabled={locked} loadAsset={loadAsset}
         onSeek={next => {play(false); seek(next);}}
-        onEdit={patch => void save({...version,...patch})}
-        onVolume={volume => { if (active) void save({...version,sceneId:active.id,volume}); }}/>
+        onEdit={inserting ? undefined : patch => void save({...version,...patch})}
+        onVolume={inserting ? undefined : volume => { if (active) void save({...version,sceneId:active.id,volume}); }}/>
     </div>}
-    inspector={<>
+    inspector={inserting ? <p role="status">{notice || "预览满意后点击插入动效，返回分镜可取消。"}</p> : <>
     {active && edit && <fieldset disabled={locked || playing} className="mb-3 flex flex-wrap items-center gap-2 border-b pb-3 text-xs">
       <legend className="mb-2 font-medium">全片设置 · 自动保存</legend>
       <select aria-label="画幅" className="rounded border bg-transparent p-1" value={ratio}
@@ -265,6 +321,10 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
       </select>
       <span className="tabular-nums">{ratio==='16:9'?long:short} × {ratio==='9:16'?long:short}</span>
     </fieldset>}
+    {active?.composition && <div className="flex items-center gap-2">
+      <span>动效 · v{active.composition.revision}</span>
+      {onOpenComposition && <button type="button" disabled={locked} onClick={() => onOpenComposition(active.composition!, active.id, project.revision)}>打开原动效</button>}
+    </div>}
     {notice && <p role="status">{notice}</p>}
     {edit && active && scene && !playing && <MotionImageInspector key={JSON.stringify([active.id,project.revision])} images={scene.images ?? []} assets={assets} disabled={busy}
       upload={importAsset && (async file=>{setBusy(true);try{return await importAsset(file);}finally{setBusy(false);}})}
@@ -325,6 +385,6 @@ export function SessionMotionPanel({project, expanded, onToggleExpanded, onRefre
     </form>}
     {playing && <p>暂停播放后编辑镜头和文字图层。</p>}
     </>}
-    footer={renderJob && <ExportBar project={project} renderJob={renderJob} download={download} locked={locked}/>}
+    footer={renderJob && <ExportBar project={project} renderJob={renderJob} download={download} locked={locked || !!editing}/>}
   />;
 }

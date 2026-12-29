@@ -1,9 +1,9 @@
-// Test bundle only: never sign or modify the installed Electron tree.
+// Share the enclosing host framework. Never modify the source Electron distribution.
 const fs = require('node:fs');
 const path = require('node:path');
 const run = require('node:child_process').execFileSync;
 
-exports.buildHelper = function buildHelper(root, electron, identity = '-') {
+exports.buildHelper = function buildHelper(root, electron, identity = '-', releaseHost) {
   const signed = identity !== '-';
   const flags = signed ? ['--options','runtime','--timestamp'] : ['--timestamp=none'];
   function seal(target, ent) {
@@ -11,7 +11,7 @@ exports.buildHelper = function buildHelper(root, electron, identity = '-') {
     run('/usr/bin/codesign',['--verify','--strict',target]);
   }
   const src = path.resolve(electron, '../..');
-  const host = path.join(root, 'ProbeHost.app/Contents/Frameworks');
+  const host = releaseHost ? path.join(releaseHost, 'Contents/Frameworks') : path.join(root, 'ProbeHost.app/Contents/Frameworks');
   const app = path.join(host, 'HyperFrames.app');
   const dest = path.join(app, 'Contents');
   const exe = path.join(dest, 'MacOS/HyperFrames');
@@ -20,7 +20,7 @@ exports.buildHelper = function buildHelper(root, electron, identity = '-') {
   for (const dir of [modules, frameworks, path.dirname(exe)]) fs.mkdirSync(dir, {recursive:true});
   const library = !signed && process.argv.includes('--local-framework') ? frameworks : host;
   const shared = path.join(src, 'Frameworks');
-  for (const name of fs.readdirSync(shared).filter(n=>n.endsWith('.framework'))) {
+  if (!releaseHost) for (const name of fs.readdirSync(shared).filter(n=>n.endsWith('.framework'))) {
     fs.cpSync(path.join(shared,name),path.join(library,name),{recursive:true,verbatimSymlinks:true,mode:fs.constants.COPYFILE_FICLONE});
     if (signed) {
       const framework = path.join(library,name);
@@ -110,7 +110,7 @@ int main(int argc,char **argv){
   }
   if (signed) require('./hyperframes-encoder-package.cjs').packageEncoder(dest,identity,true);
   sign(app,false);
-  if (signed) {
+  if (signed && !releaseHost) {
     const contents = path.dirname(host);
     for (const dir of ['Resources','MacOS']) fs.mkdirSync(path.join(contents,dir));
     fs.writeFileSync(path.join(contents,'Info.plist'),`<plist version="1.0"><dict>

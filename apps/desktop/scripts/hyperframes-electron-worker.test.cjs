@@ -238,3 +238,14 @@ test('cancellation reaches stalled encoder; capture failure also destroys window
   await assert.rejects(g.renderOnce(html, g.host), /capture failed/);
   assert.equal(g.destroyed, 1);
 });
+
+test('local SVG gradient paints in CSS and shapes require a unique inline gradient', async () => {
+  const art = '<style>.stroke{stroke:url(#sg)}</style><svg><defs><linearGradient id="sg" x1="0" x2="1"><stop offset=".55" stop-color="#7fb2ff"/></linearGradient></defs><path fill="url(#sg)"/></svg>';
+  const ok = fixture();
+  await ok.renderOnce(html + art, ok.host);
+  for (const bad of [art.replace('#sg', '#missing'), art.replace('#sg','//host/paint'), art.replace('id="sg"', 'href="#sg"'),
+    art.replaceAll('linearGradient', 'g'), art + art, art.replace('stroke:', 'background:')]) {
+    const f = fixture();
+    await assert.rejects(f.renderOnce(html + bad, f.host));
+  }
+});

@@ -59,12 +59,12 @@ export async function readDeclarationState({ id, validate, maxBytes }, { registr
     ]);
     const manifest = verifyDesktopPluginManifest({ manifestBytes, signature, trustedPublicKey, expected: entry });
     if (manifest.sha256 !== entry.sha256) return unavailable;
-    validate(manifest, bytes);
+    const capabilities = validate(manifest, bytes);
     // A replacement or uninstall may have committed while the files were being checked.
     const current = await registry.resolve(publisher, id);
     if (current?.directory !== entry.directory || current.runtimeReady !== true || current.sha256 !== entry.sha256 ||
         current.target !== entry.target || current.version !== entry.version) return unavailable;
-    return { verifiedInstalled: true, installedVersion: entry.version };
+    return { verifiedInstalled: true, installedVersion: entry.version, ...capabilities };
   } catch {
     return unavailable;
   }

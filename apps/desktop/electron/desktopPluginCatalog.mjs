@@ -10,6 +10,16 @@ export const OFFICIAL_DESKTOP_PLUGIN_CATALOG = "https://work.juggle.im/jwork/api
 export const OFFICIAL_DESKTOP_PLUGIN_CDN = "https://downloads.jugglework.cn";
 const objectNames = { archive: "package.zip", manifest: "release.json", signature: "release.sig" };
 
+// Older clients only understand the v1 declaration. Honor removal and future catalog releases.
+export function withWorkshopRelease(entries) {
+  return entries.map(entry => {
+    if (entry?.id !== videoWorkshopPluginId || entry.target !== "universal" || entry.version !== "1.0.0") return entry;
+    const version = "2.0.0";
+    const base = `${OFFICIAL_DESKTOP_PLUGIN_CDN}/desktop-plugins/v1/${PUBLISHER}/${videoWorkshopPluginId}/${version}/universal`;
+    return { ...entry, version, archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
+  });
+}
+
 function httpsUrl(value, origin) {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.hash || (origin && origin !== url.origin)) {

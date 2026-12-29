@@ -8,12 +8,16 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Check, ChevronDown, Cloud, Columns2, Ellipsis, Mic2, PanelLeftIcon, PanelRight, Pencil, TextSearch, Trash2, X, Zap } from "lucide-react";
 import { PendingGameBinding, SessionGamePanel, sessionGameProjectId } from "./session-game-panel";
+import { savedStoryboards, storyboardKey } from "@/app/lib/session-storyboards";
+import type { MotionComposition } from "@/app/lib/jugglework-server";
 import { WorkspaceMotionPanel, sessionMotionProjectId } from "./session-motion-panel";
 import { getHyperFramesSessionBridge, resolveHyperFramesSessionScope, useHyperFramesCanaryReady } from "../panel/hyperframes-session-bridge";
 import { SessionHyperFramesPanel } from "../panel/session-hyperframes-panel";
 import { GeneratedHyperFramesPreview, verifiedVideo } from "../panel/hyperframes-playback";
 import type { HyperFramesResult } from "../panel/hyperframes-result";
+import type { ShotTarget } from "../panel/storyboard-import";
 import { HyperFramesStudio } from "../panel/hyperframes-studio";
+import { clipFrames } from "../panel/animation-clip";
 import { HyperFramesEpoch, projectPreview, type StudioValue } from "../panel/hyperframes-project";
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
@@ -219,7 +223,12 @@ export type SessionPageSurfaceProps = Omit<
 
 export type SessionPageProps = {
   embedded?: boolean;
-  motionEditorTarget?: { workspaceId: string; projectId: string } | null;
+  animationIntent?: { workspaceId: string; sessionId: string } | null;
+  onAnimationIntentConsumed?: () => void;
+  animationTarget?: (MotionComposition & { shot?: ShotTarget }) | null;
+  onAnimationTargetChange?: (source: (MotionComposition & { shot?: ShotTarget }) | null) => void;
+  onReturnToShot?: (shot: ShotTarget) => void;
+  motionEditorTarget?: { shot?: ShotTarget; workspaceId: string; projectId: string; sessionId: string } | null;
   onMotionEditorTargetConsumed?: () => void;
   selectedSessionId: string | null;
   selectedWorkspaceId: string;
@@ -436,12 +445,18 @@ export function SessionPage(props: SessionPageProps) {
   const generationSession = hyperFramesScope?.sessionId === actionSessionId ? hyperFramesScope?.sessionId : undefined;
   const generationScopeKey = generationWorkspace && generationSession ? JSON.stringify([generationWorkspace, generationSession]) : null;
   const generationEpoch = useRef<HyperFramesEpoch | null>(null);
+  const [studioMode, setStudioMode] = useState(false);
+  const [appliedShot, setAppliedShot] = useState<ShotTarget>();
+  const [shotTarget, setShotTarget] = useState<ShotTarget | undefined>();
   const [editRequest, setEditRequest] = useState<{scope: string; serial: number} | null>(null);
   const [generatedPreview, setGeneratedPreview] = useState<({ scope: string; projectKey: string } &
     ({ value: StudioValue } | { video: Blob } | { pending: HyperFramesResult; failed: boolean })) | null>(null);
   useLayoutEffect(() => {
     generationEpoch.current = generationScopeKey ? new HyperFramesEpoch(generationScopeKey) : null;
     setGeneratedPreview(null);
+    setShotTarget(undefined);
+    setAppliedShot(undefined);
+    setStudioMode(false);
     return () => { generationEpoch.current = null; };
   }, [generationScopeKey]);
   // Only the separate, explicit smoke-test entry can show a reference MP4.
@@ -453,13 +468,25 @@ export function SessionPage(props: SessionPageProps) {
   const hyperFramesLabel = generatedScopeKey && generatedPreview && !("video" in generatedPreview) ? t("hyperframes.title") : t("session.hyperframes_preview");
   const gameKey = gameProjectId && props.selectedSessionId && JSON.stringify([props.selectedWorkspaceId, gameProjectId, props.selectedSessionId]);
   const motionEnabled = pluginAvailability.allows("jugglemotion");
-  const motionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
+  const rootMotionId = motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime()
     ? sessionMotionProjectId(props.workspaces.find(item => item.id === props.selectedWorkspaceId)
         ?? props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === props.selectedWorkspaceId)?.workspace)
     : undefined;
-  const motionKey = motionId && JSON.stringify([props.selectedWorkspaceId, motionId]);
-  const sidePanelSessionId = actionSessionId ?? (motionKey ? `motion:${motionKey}` : null);
+  const sidePanelSessionId = actionSessionId ?? (rootMotionId ? `motion:${JSON.stringify([props.selectedWorkspaceId, rootMotionId])}` : null);
   const activePanelTab = useActivePanelTab(sidePanelSessionId ?? "");
+  const scopeKey = storyboardKey(props.selectedWorkspaceId ?? "", actionSessionId ?? "");
+  const target = props.motionEditorTarget;
+  const requestedId = target && target.workspaceId === props.selectedWorkspaceId && target.sessionId === actionSessionId
+    ? target.projectId : undefined;
+  const requested = requestedId === rootMotionId ? undefined : requestedId;
+  const projects = useMemo(() => savedStoryboards(scopeKey), [scopeKey, requested]);
+  const rootTab = rootMotionId && activePanelTab?.type === "motion" &&
+    activePanelTab.projectKey === JSON.stringify([props.selectedWorkspaceId, rootMotionId]);
+  const sessionProject = !(requestedId && requestedId === rootMotionId) && (!rootTab || requested) && motionEnabled && !props.embedded && isLocalWorkspace && isElectronRuntime() && actionSessionId
+    ? requested ?? projects.find(id => activePanelTab?.type === "motion" &&
+      activePanelTab.projectKey === JSON.stringify([props.selectedWorkspaceId, id])) ?? projects[0] : undefined;
+  const motionId = sessionProject ?? rootMotionId;
+  const motionKey = motionId && JSON.stringify([props.selectedWorkspaceId, motionId]);
   const sessionSidePanel = useUiStateStore((state) => sidePanelSessionId ? state.sidePanelState[sidePanelSessionId] ?? null : null);
   const canOpenTerminal = isLocalWorkspace && Boolean(actionSessionId && props.runtimeWorkspaceId) && isElectronRuntime();
   const activeSidePanel = voiceSidePanelOpen ? "voice" : sessionSidePanel;
@@ -488,7 +515,7 @@ export function SessionPage(props: SessionPageProps) {
   const filesPanelExpanded = filesRailActive && filesPanelFullscreen && Boolean(sidePanelSessionId);
   const [expandedBrowserSession, setExpandedBrowserSession] = useState<string>();
   const browserPanelExpanded = panelRailActive && (activePanelTab?.type === "launcher" || activePanelTab?.type === "browser"
-    || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen)
+    || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen || (activePanelTab?.type === "hyperframes" && !!generatedScopeKey?.startsWith("generated:project:")))
     && !!sidePanelSessionId && expandedBrowserSession === sidePanelSessionId;
   useEffect(() => {
     if (!browserPanelExpanded) setExpandedBrowserSession(undefined);
@@ -593,14 +620,14 @@ export function SessionPage(props: SessionPageProps) {
       if (epoch !== generationEpoch.current) throw new Error(t("composer.hyperframes_generation_unavailable"));
       return { context, start: () => epoch.start(turnId) };
     } : undefined;
-  const openHyperFramesResult = useCallback(async (result: HyperFramesResult, auto: boolean) => {
+  const openHyperFramesResult = useCallback(async (result: HyperFramesResult, auto: boolean, linked?: ShotTarget, pinned?: MotionComposition) => {
       const epoch = generationEpoch.current;
       if (!generationScopeKey || epoch?.key !== generationScopeKey || !generationSession || !generationWorkspace ||
           sidePanelSessionId !== generationSession) {
         if (!auto) toast.error(t("session.hyperframes_restore_failed"));
         return;
       }
-      const current = epoch.open(result, auto, generationWorkspace, generationSession);
+      const current = epoch.open(result, auto, generationWorkspace, generationSession, !!pinned);
       if (!current) return;
       const active = () => generationEpoch.current === epoch && current();
       const { turnId, projectId, revision } = result;
@@ -609,6 +636,17 @@ export function SessionPage(props: SessionPageProps) {
       const show = () => {
         const old = usePanelTabStore.getState().sessions[generationSession]?.tabs.filter(tab => tab.type === "hyperframes" && tab.projectKey?.startsWith("generated:"));
         for (const tab of old ?? []) if (tab.id !== `hyperframes:${projectKey}`) closeTab(generationSession, tab.id);
+        if (project && motionKey) {
+          const target = linked ?? (auto ? shotTarget : undefined);
+          const inFilm = target?.workspaceId === generationWorkspace && target.sessionId === generationSession;
+          if (!auto) setShotTarget(linked);
+          setStudioMode(!inFilm);
+          const key = inFilm ? JSON.stringify([generationWorkspace, target.projectId]) : motionKey;
+          const existing = usePanelTabStore.getState().sessions[generationSession]?.tabs.find(t => t.type === "motion" && t.projectKey === key);
+          openTab(generationSession, existing ?? { id: `motion:${crypto.randomUUID()}`, type: "motion", label: t("jugglemotion.editor"), projectKey: key });
+          setCurrentSidePanel("panel");
+          return;
+        }
         openTab(generationSession, { id: `hyperframes:${projectKey}`, type: "hyperframes", label: project ? t("hyperframes.title") : t("session.hyperframes_preview"), projectKey });
         setCurrentSidePanel("panel");
       };
@@ -621,19 +659,23 @@ export function SessionPage(props: SessionPageProps) {
         const client = props.juggleworkServerClient;
         if (!project && !client) throw new Error('Missing workspace client');
         const preview = project
-          ? { value: await projectPreview({ workspaceId: generationWorkspace, sessionId: generationSession, turnId, projectId, revision }, active) }
+          ? { value: pinned ? await clipFrames(pinned) : await projectPreview({ workspaceId: generationWorkspace, sessionId: generationSession, turnId, projectId, revision }, active) }
           : { video: await verifiedVideo((await client!.downloadWorkspaceFile(generationWorkspace, result.path)).data, result) };
         if (!active()) return;
         setGeneratedPreview({ scope: generationScopeKey, projectKey, ...preview });
         if (auto || !project) show();
       } catch {
         if (active() && project && !auto) {
+          if (linked) {
+            setShotTarget(undefined);
+            toast.error(t("session.hyperframes_project_failed"));
+          }
           setGeneratedPreview({ scope: generationScopeKey, projectKey, pending: result, failed: true });
           return;
         }
         if (active()) toast.error(t(result.kind === "hyperframes-project" ? "session.hyperframes_project_failed" : "session.hyperframes_restore_failed"));
       }
-    }, [generationScopeKey, generationSession, generationWorkspace, props.juggleworkServerClient, sidePanelSessionId, closeTab, openTab, setCurrentSidePanel]);
+    }, [generationScopeKey, generationSession, generationWorkspace, props.juggleworkServerClient, sidePanelSessionId, closeTab, openTab, setCurrentSidePanel, motionKey, shotTarget]);
 
   useEffect(() => {
     if (!generationScopeKey || !generationSession || !generationWorkspace) return;
@@ -686,8 +728,31 @@ export function SessionPage(props: SessionPageProps) {
   }, [props.terminalOpen, changeTerminalOpen, canOpenTerminal, actionSessionId, panelRailActive, activePanelTab, closeTab, openTab, setCurrentSidePanel]);
 
   useLayoutEffect(() => {
+    const intent = props.animationIntent;
+    if (!intent || !surfaceVisible || !generationScopeKey || !chatEnabled) return;
+    props.onAnimationIntentConsumed?.();
+    if (intent.workspaceId === generationWorkspace && intent.sessionId === generationSession) {
+      setEditRequest(previous => ({ scope: generationScopeKey, serial: (previous?.serial ?? 0) + 1 }));
+    }
+  }, [props.animationIntent, props.onAnimationIntentConsumed, surfaceVisible, generationScopeKey, generationWorkspace, generationSession, chatEnabled]);
+
+  useLayoutEffect(() => {
+    const target = props.animationTarget;
+    if (!target || !chatEnabled || !surfaceVisible || generationSession !== target.sessionId ||
+        generationWorkspace !== target.workspaceId || sidePanelSessionId !== generationSession) return;
+    setShotTarget(target.shot);
+    props.onAnimationTargetChange?.(null);
+    const { projectId, revision, turnId } = target;
+    void openHyperFramesResult({ kind: "hyperframes-project", projectId, revision, turnId }, false, target.shot, target.kind === "html" ? target : undefined);
+  }, [props.animationTarget, props.onAnimationTargetChange, chatEnabled, surfaceVisible, generationSession,
+    generationWorkspace, sidePanelSessionId, openHyperFramesResult]);
+
+  useEffect(() => {
     const target = props.motionEditorTarget;
-    if (!surfaceVisible || !target || target.workspaceId !== props.selectedWorkspaceId || target.projectId !== motionId || !motionKey || !sidePanelSessionId) return;
+    if (!surfaceVisible || !target || target.sessionId !== sidePanelSessionId || target.workspaceId !== props.selectedWorkspaceId || target.projectId !== motionId || !motionKey || !sidePanelSessionId) return;
+    setStudioMode(false);
+    setAppliedShot(target.shot);
+    setShotTarget(undefined);
     const existing = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs.find(tab => tab.type === "motion" && tab.projectKey === motionKey);
     openTab(sidePanelSessionId, existing ?? { id: `motion:${crypto.randomUUID()}`, type: "motion", label: t("jugglemotion.editor"), projectKey: motionKey });
     setCurrentSidePanel("panel");
@@ -1556,6 +1621,52 @@ export function SessionPage(props: SessionPageProps) {
     busy={selectedSessionBusy}
     isRemoteWorkspace={!isLocalWorkspace}
   /> : null;
+  useEffect(() => {
+    if (!motionOpen || !sidePanelSessionId) return;
+    const tabs = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs ?? [];
+    for (const tab of tabs) {
+      if (tab.type === "hyperframes" && tab.projectKey?.startsWith("generated:project:")) closeTab(sidePanelSessionId, tab.id);
+    }
+  }, [motionOpen, sidePanelSessionId, closeTab, generatedScopeKey]);
+  const renderStudio = () => {
+          if (generatedScopeKey && generatedPreview && 'pending' in generatedPreview) return (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm" role="status">
+              <HyperFramesIcon className="size-10" />
+              <strong>{t("hyperframes.title")}</strong>
+              {generatedPreview.failed ? <>
+                <p>{t('session.hyperframes_project_failed')}</p>
+                <button type="button" className="rounded-lg bg-gray-3 px-3 py-2" onClick={() => void openHyperFramesResult(generatedPreview.pending, false)}>{t('session.hyperframes_retry')}</button>
+              </> : t('session.hyperframes_loading')}
+            </div>
+          );
+          if (generatedScopeKey && generatedPreview && !('pending' in generatedPreview)) return "value" in generatedPreview
+            ? <HyperFramesStudio value={generatedPreview.value} expanded={browserPanelExpanded} initial={shotTarget}
+                onEdit={chatEnabled && generationScopeKey ? () => {
+                  setExpandedBrowserSession(undefined);
+                  setEditRequest(previous => ({ scope: generationScopeKey, serial: (previous?.serial ?? 0) + 1 }));
+                } : undefined}
+                onApplied={shot => {
+                  if (!sidePanelSessionId) return;
+                  if (shot.workspaceId !== props.selectedWorkspaceId || shot.sessionId !== generationSession) {
+                    if (shotTarget?.key === shot.key && props.onReturnToShot) {
+                      props.onReturnToShot(shot);
+                      props.sidebar.onOpenSession(shot.workspaceId, shot.sessionId);
+                    }
+                    return;
+                  }
+                  setStudioMode(false);
+                  setShotTarget(undefined);
+                  setAppliedShot(shot);
+                  const { projectId } = shot;
+                  const projectKey = JSON.stringify([props.selectedWorkspaceId, projectId]);
+                  const tabs = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs;
+                  openTab(sidePanelSessionId, tabs?.find(tab => tab.type === "motion" && tab.projectKey === projectKey)
+                    ?? { id: `motion:${crypto.randomUUID()}`, type: "motion", label: t("jugglemotion.editor"), projectKey });
+                }}
+                client={motionEnabled ? props.juggleworkServerClient : null} workspaces={props.workspaces} />
+            : <GeneratedHyperFramesPreview key={generatedScopeKey} video={generatedPreview.video} />;
+    return null;
+  };
   const browserSidePanel = sidePanelSessionId ? (
     <SidePanel
       key={sidePanelSessionId}
@@ -1587,19 +1698,7 @@ export function SessionPage(props: SessionPageProps) {
         if (tab.type === "game") return gameOpen ? <div className="min-h-0 flex-1 overflow-hidden" ref={mountGameHost} /> : null;
         if (tab.type === "hyperframes") {
           if (!panelRailActive || !hyperFramesScopeKey || tab.projectKey !== hyperFramesScopeKey) return null;
-          if (generatedScopeKey && generatedPreview && 'pending' in generatedPreview) return (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm" role="status">
-              <HyperFramesIcon className="size-10" />
-              <strong>{t("hyperframes.title")}</strong>
-              {generatedPreview.failed ? <>
-                <p>{t('session.hyperframes_project_failed')}</p>
-                <button type="button" className="rounded-lg bg-gray-3 px-3 py-2" onClick={() => void openHyperFramesResult(generatedPreview.pending, false)}>{t('session.hyperframes_retry')}</button>
-              </> : t('session.hyperframes_loading')}
-            </div>
-          );
-          if (generatedScopeKey && generatedPreview && !('pending' in generatedPreview)) return "value" in generatedPreview
-            ? <HyperFramesStudio value={generatedPreview.value} />
-            : <GeneratedHyperFramesPreview key={generatedScopeKey} video={generatedPreview.video} />;
+          if (generatedScopeKey) return renderStudio();
           return hyperFramesBridge && hyperFramesScope ? <SessionHyperFramesPanel bridge={hyperFramesBridge} {...hyperFramesScope} /> : null;
         }
         return null;
@@ -1627,7 +1726,7 @@ export function SessionPage(props: SessionPageProps) {
           onMotion={motionKey ? () => replace("motion", t("jugglemotion.editor"), motionKey) : undefined}
           onGame={gameKey ? () => replace("game", t("jugglegame.try_template"), gameKey) : undefined}
           hyperFramesLabel={hyperFramesLabel}
-          onHyperFrames={hyperFramesScopeKey ? () => replace("hyperframes", hyperFramesLabel, hyperFramesScopeKey) : undefined}
+          onHyperFrames={motionKey && generatedScopeKey?.startsWith("generated:project:") ? undefined : hyperFramesScopeKey ? () => replace("hyperframes", hyperFramesLabel, hyperFramesScopeKey) : undefined}
         />;
       }}
     />
@@ -2283,10 +2382,62 @@ export function SessionPage(props: SessionPageProps) {
           </div>
         ) : null}
         {motionOpen && motionId && motionHost && createPortal(
-           <WorkspaceMotionPanel key={JSON.stringify([activePanelTab?.id, motionKey, props.runtimeWorkspaceId, sidePanelSessionId])}
+           <>
+           {projects.length > 0 && (rootMotionId || projects.length > 1) && <select
+             className="mx-3 my-1 max-w-full bg-transparent text-sm" aria-label="选择分镜工程"
+             value={motionId} onChange={event => {
+               if (!sidePanelSessionId) return;
+               const projectKey = JSON.stringify([props.selectedWorkspaceId, event.currentTarget.value]);
+               const tabs = usePanelTabStore.getState().sessions[sidePanelSessionId]?.tabs;
+               openTab(sidePanelSessionId, tabs?.find(tab => tab.type === "motion" && tab.projectKey === projectKey)
+                 ?? { id: `motion:${crypto.randomUUID()}`, type: "motion", label: t("jugglemotion.editor"), projectKey });
+             }}>
+             {rootMotionId && <option value={rootMotionId}>工作区工程</option>}
+             {projects.map((id, i) => <option key={id} value={id}>分镜 {projects.length - i} · {id.slice(0, 8)}</option>)}
+           </select>}
+           {studioMode && generatedScopeKey?.startsWith("generated:project:") ?
+             <div className="flex h-full min-h-0 flex-col">
+               <button className="self-start px-3 py-1 text-sm" onClick={() => { setStudioMode(false); setShotTarget(undefined); }}>← 返回分镜</button>
+               <div className="min-h-0 flex-1">{renderStudio()}</div>
+             </div> :
+           <WorkspaceMotionPanel sessionId={actionSessionId ?? undefined} scope={sessionProject}
+             editing={shotTarget?.projectId === motionId ? shotTarget : undefined}
+             onFinish={() => setShotTarget(undefined)}
+             onStandalone={() => { setStudioMode(true); setShotTarget(undefined); }} key={JSON.stringify([activePanelTab?.id, motionKey, props.runtimeWorkspaceId, sidePanelSessionId])}
              sessionBusy={selectedSessionBusy} expanded={browserPanelExpanded}
+            initialScene={appliedShot?.projectId === motionId ? appliedShot.sceneId : undefined}
+            animation={chatEnabled && generatedScopeKey && generatedPreview && "value" in generatedPreview ? generatedPreview.value : undefined}
+            onCreateAnimation={chatEnabled && generationScopeKey ? async (sceneId, revision) => {
+              const epoch = generationEpoch.current;
+              const host = window.__JUGGLEWORK_ELECTRON__ as { ensureHyperframesRuntime?: () => Promise<boolean> };
+              if (!await host.ensureHyperframesRuntime?.().catch(() => false)) {
+                toast.error(t("composer.hyperframes_install_failed"));
+                return;
+              }
+              if (generationEpoch.current !== epoch) return;
+              setExpandedBrowserSession(undefined);
+              setGeneratedPreview(null);
+              setShotTarget({ workspaceId: props.selectedWorkspaceId!, sessionId: sidePanelSessionId!, key: sessionProject ? "project:" + sessionProject : props.selectedWorkspaceId!, projectId: motionId, sceneId, revision, insert: true });
+              setEditRequest(previous => ({ scope: generationScopeKey, serial: (previous?.serial ?? 0) + 1 }));
+              toast.info("请在会话中描述动效，预览后可插入当前镜头之后。");
+            } : undefined}
+            onOpenComposition={chatEnabled && actionSessionId ? (source, sceneId, revision) => {
+              const origin = props.sidebar.workspaceSessionGroups.find(group => group.workspace.id === source.workspaceId);
+              if (origin?.workspace.workspaceType !== "local" || !origin.sessions.some(session => session.id === source.sessionId)) {
+                toast.info("原动效会话当前不可用，已导入的镜头仍可剪辑和导出。");
+                return;
+              }
+              setExpandedBrowserSession(undefined);
+              props.onAnimationTargetChange?.({ ...source, shot: {
+                workspaceId: props.selectedWorkspaceId!, sessionId: sidePanelSessionId!,
+                key: sessionProject ? "project:" + sessionProject : props.selectedWorkspaceId!, projectId: motionId, sceneId, revision,
+              } });
+              if (source.workspaceId !== generationWorkspace || source.sessionId !== generationSession) {
+                props.sidebar.onOpenSession(source.workspaceId, source.sessionId);
+              }
+            } : undefined}
             client={props.juggleworkServerClient} workspaceId={props.runtimeWorkspaceId} projectId={motionId}
-            download={path => downloadOpenTarget({kind: 'file', value: path, name: path.split('/').pop()!})} />,
+            download={path => downloadOpenTarget({kind: 'file', value: sessionProject ? `artifacts/motion-${sessionProject}/${path}` : path, name: path.split('/').pop()!})} />}</>,
           motionHost,
          )}
          {gameOpen && gameProjectId && gameHost && createPortal(

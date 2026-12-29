@@ -1,5 +1,5 @@
-import type { MotionFont, MotionLayer, MotionImageLayer } from '../../../../app/lib/jugglework-server';
-export type Scene = { id: string; title: string; frames: number; titleX?: number; titleY?: number; media?:string; animation?:'none'|'fade'|'rise'; transition?:'cut'|'fade';
+import type { MotionComposition, MotionFont, MotionLayer, MotionImageLayer } from '../../../../app/lib/jugglework-server';
+export type Scene = { composition?: MotionComposition; id: string; title: string; frames: number; titleX?: number; titleY?: number; media?:string; animation?:'none'|'fade'|'rise'; transition?:'cut'|'fade';
   titleFont?:MotionFont; titleSize?:number; titleColor?:string; layers?:MotionLayer[]; images?:MotionImageLayer[]; mediaOffsetFrames?:number };
 export type MotionProject = { id: string; revision: number; fps: number; scenes: Scene[]; audio?:string; volume?:number;
   aspectRatio?: '16:9' | '9:16' | '1:1'; resolution?: 720 | 1080 };
@@ -18,7 +18,7 @@ export function parseMotionProject(content: string, expectedId: string): MotionP
     ids.add(scene.id);
     return { id: scene.id, title: scene.title, frames: scene.frames, titleX:scene.titleX, titleY:scene.titleY,
       titleFont:scene.titleFont,titleSize:scene.titleSize,titleColor:scene.titleColor,layers:scene.layers,images:scene.images,mediaOffsetFrames:scene.mediaOffsetFrames,
-      media:scene.media, animation:scene.animation, transition:scene.transition };
+      composition:scene.composition, media:scene.media, animation:scene.animation, transition:scene.transition };
   });
   if ((data.aspectRatio !== undefined && !['16:9','9:16','1:1'].includes(data.aspectRatio)) ||
       (data.resolution !== undefined && ![720,1080].includes(data.resolution))) throw Error('MOTION_INVALID_FORMAT');

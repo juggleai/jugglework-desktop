@@ -106,7 +106,10 @@ export function useDesktopPluginAvailability() {
     allows: (view: DesktopPluginView | "web-clone" | "hyperframes") => (
       status === "ready" && (view === "jugglemotion"
         ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
-        : view === "web-clone" || view === "hyperframes" ? !restricted && catalog?.entries.some(entry => entry.id === view && isInstalledDesktopPlugin(entry)) === true
+        : view === "hyperframes" ? !restricted && catalog?.entries.some(entry =>
+          (isVerifiedVideoWorkshop(entry) && entry.includesHyperFrames === true) ||
+          (entry.id === "hyperframes" && isInstalledDesktopPlugin(entry))) === true
+        : view === "web-clone" ? !restricted && catalog?.entries.some(entry => entry.id === view && isInstalledDesktopPlugin(entry)) === true
         : catalog?.configured === true && catalog.entries.some(entry =>
           entry.id === pluginIds[view] && Boolean(entry.installedVersion)))
     ),

@@ -657,7 +657,7 @@ export function SidePanel({
               </PanelTabList>
             </div>
             {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
-              || activeTab?.type === "motion" || activeTab?.type === "game"
+              || activeTab?.type === "motion" || activeTab?.type === "game" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
               || (isBrowserAvailable && activeTab?.type === "browser") ? (
               <Button
                 variant="ghost"

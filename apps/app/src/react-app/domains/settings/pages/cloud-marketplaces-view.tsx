@@ -805,7 +805,7 @@ export function CloudMarketplacesView({
     searchableText: `${plugin.name} ${plugin.description ?? ""}`.toLowerCase(),
   }));
 
-  const desktopPackageRows = desktopPackages.entries.map((entry): DesktopPackageRow => {
+  const packageRows = desktopPackages.entries.map((entry): DesktopPackageRow => {
     const labels = Object.hasOwn(desktopPackageLabels, entry.id)
       ? desktopPackageLabels[entry.id as keyof typeof desktopPackageLabels] : undefined;
     const name = labels ? t(labels[0]) : entry.name;
@@ -815,6 +815,10 @@ export function CloudMarketplacesView({
       status: !installed ? "available" : desktopPackages.configured && entry.installedVersion && entry.installedVersion !== entry.version ? "update_available" : "installed",
       searchableText: `${name} ${entry.name} ${entry.id} ${description}` };
   });
+  const workshop = packageRows.find(row => row.entry.id === VIDEO_WORKSHOP_PLUGIN_ID);
+  const legacyAnimation = packageRows.find(row => row.entry.id === "hyperframes");
+  const desktopPackageRows = packageRows.filter(row => !workshop || row !== legacyAnimation);
+  if (workshop) workshop.searchableText += " HyperFrames 视频工坊";
   const rows = selectMarketplaceRowsBySource<MarketplaceRow>({
     source, isSignedIn, activeOrgId, builtInRows: [...builtInRows, ...desktopPackageRows], cloudRows: [...cloudRows, ...hostRegistryRows], personalRows, orgMcpRows, skillsOnly,
   });
@@ -850,7 +854,8 @@ export function CloudMarketplacesView({
       if (row.source === "cloud") return detailRequest.id === `cloud-plugin:${row.plugin.id}`;
       if (row.source === "host-registry") return detailRequest.id === `cloud-plugin:${row.installation.pluginId}`;
       if (row.source === "personal") return detailRequest.id === row.plugin.id;
-      if (row.source === "desktop-package") return detailRequest.id === marketplaceRowKey(row);
+      if (row.source === "desktop-package") return detailRequest.id === marketplaceRowKey(row) ||
+        (row === workshop && detailRequest.id === desktopPluginDetailId("hyperframes"));
       if (row.source === "built-in") {
         const entryId = row.entry.id ?? row.entry.serverName ?? row.entry.name;
         return detailRequest.id === (extensionItemsByBuiltInId.get(entryId)?.id ?? `builtin:${entryId}`);
@@ -1427,7 +1432,13 @@ export function CloudMarketplacesView({
            connectedLabel={t("marketplace.lifecycle_current")} disconnectedLabel={t("mcp.friendly_status_not_installed")}
            connecting={desktopPackages.operation?.id === detailRow.entry.id} showEnablementCard={false}
            configSlot={<div className="space-y-2 text-sm text-dls-secondary">
-             {detailRow.entry.id === "hyperframes" && <p>{t("hyperframes.usage")}</p>}
+             {(detailRow.entry.id === "hyperframes" || detailRow.entry.id === VIDEO_WORKSHOP_PLUGIN_ID) && <p>{t("hyperframes.usage")}</p>}
+             {detailRow.entry.id === VIDEO_WORKSHOP_PLUGIN_ID && legacyAnimation &&
+               (!detailRow.entry.includesHyperFrames || legacyAnimation.status !== "available") &&
+               <div className="flex flex-wrap items-center gap-2">
+                 <span>{t("jugglemotion.legacy")}</span>
+                 <DesktopPackageActions row={legacyAnimation} packages={desktopPackages} />
+               </div>}
              <p>{t(developmentPlugins ? "desktop_plugins.dev_description" : "desktop_plugins.description")}</p>
               {desktopPackages.configured ? <p>{t("desktop_plugins.available_version", { version: detailRow.entry.version })}</p> : null}
               {detailRow.status !== "available" && detailRow.entry.installedVersion ? <p>{t(developmentPlugins ? "desktop_plugins.dev_installed_version" : "desktop_plugins.installed_version", { version: detailRow.entry.installedVersion })}</p> : null}

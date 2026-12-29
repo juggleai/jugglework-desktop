@@ -188,3 +188,64 @@ test('seek to the second shot, play and release the frame callback on unmount', 
     Object.assign(globalThis, saved);
   }
 });
+
+test('insert animation after current shot, seek to it and double click to edit its source', async () => {
+  const project = releaseTemplate('film');
+  const animation = {workspaceId:'w',sessionId:'s',projectId:'fx',turnId:'one',revision:2,
+    width:320,height:180,duration:2,fps:2,frames:['a','b','c','d']};
+  const composition = {workspaceId:'w',sessionId:'s',projectId:'fx',turnId:'one',revision:2,sha256:'a'.repeat(64)};
+  const clip = {media:'assets/a.mp4',duration:2,composition};
+  const commands: MotionCommand[] = [];
+  let opened: unknown;
+  let cancel = true;
+  function Editor() {
+    const [current, update] = useState(project);
+    return <SessionMotionPanel project={current} animation={animation}
+      materialize={async () => cancel ? undefined : clip}
+      onOpenComposition={(...args) => { opened = args; }}
+      edit={async cmd => {
+        commands.push(cmd);
+        const saved = {...project,revision:2,scenes:[project.scenes[0]!,
+          {id:'fx-shot',title:'动效',frames:60,composition},...project.scenes.slice(1)]};
+        update(saved);
+        return saved;
+      }}/>;
+  }
+  let root!: ReactTestRenderer;
+  try {
+    await act(async () => { root = create(<Editor/>); });
+    const insert = () => root.root.findByProps({title:'在当前镜头后插入本会话动效'}).props.onClick();
+    await act(insert);
+    expect(commands).toHaveLength(0);
+    cancel = false;
+    await act(insert);
+    expect(commands).toEqual([{projectId:'film',revision:1,sceneId:'intro',append:true,insertAfter:true,...clip}]);
+    expect(root.root.findByType(MotionTimeline).props.frame).toBe(90);
+    act(() => root.root.findByProps({'aria-label':'动效，60 帧'}).props.onDoubleClick());
+    expect(opened).toEqual([composition,'fx-shot',2]);
+  } finally { act(() => root?.unmount()); }
+});
+
+test("HTML insertion previews a temporary cut on the film track and only commits the reference on confirmation", async () => {
+  const project = releaseTemplate("film");
+  const animation = { workspaceId:"w", sessionId:"s", projectId:"fx", turnId:"one", revision:2,
+    width:320, height:180, duration:2, fps:2, frames:["a","b","c","d"] };
+  const composition = { kind:"html" as const, workspaceId:"w", sessionId:"s", projectId:"fx",
+    turnId:"one", revision:2, sha256:"a".repeat(64) };
+  const commands: MotionCommand[] = [];
+  let root!: ReactTestRenderer;
+  try {
+    await act(async () => { root = create(<SessionMotionPanel project={project} animation={animation}
+      editing={{sceneId:"intro", revision:1, insert:true}}
+      materialize={async () => ({duration:2,composition})}
+      edit={async command => { commands.push(command); return project; }}/>); });
+    const track = root.root.findByType(MotionTimeline);
+    expect(track.props.frame).toBe(90);
+    expect(track.props.project.scenes.length).toBe(project.scenes.length + 1);
+    expect(root.root.findByProps({ alt:"动效草稿" }).props.src).toContain("base64,a");
+    expect(commands).toHaveLength(0);
+    await act(async () => root.root.findByProps({ title:"在当前镜头后插入本会话动效" }).props.onClick());
+    expect(commands).toEqual([{ projectId:"film", revision:1, sceneId:"intro", append:true,
+      insertAfter:true, duration:2, composition }]);
+  } finally { act(() => root?.unmount()); }
+});

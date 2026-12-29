@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, rename, rmdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { hasMotionChanges, motionChanges, motionMaxBytes, motionProjectId, motionScene, motionStructure,
+import { readMotionAsset } from "./motion-assets.js";
+import { motionComposition, hasMotionChanges, motionChanges, motionMaxBytes, motionProjectId, motionScene, motionStructure,
   motionProjectSettings, readMotionJson, readMotionProject, type MotionProject } from "./motion-project.js";
 
 const revision = z.int().positive();
@@ -10,11 +11,17 @@ const patch = motionChanges.extend({ sceneId: z.string().min(1) });
 const structure = motionStructure.safeExtend({ revision, sceneId: patch.shape.sceneId });
 const edit = z.union([
   z.strictObject({ revision, undo: z.literal(true) }),
+  z.strictObject({
+    revision, sceneId: patch.shape.sceneId, composition: motionComposition,
+    media: z.string().regex(/^assets\/[a-zA-Z0-9_-]+\.mp4$/).optional(),
+    append: z.boolean(), insertAfter: z.literal(true).optional(), duration: z.number().positive().max(10),
+  }),
   structure,
   patch.extend({ revision }).refine(hasMotionChanges),
 ]);
 // History can restore absent optional fields with null.
 const inverse = patch.extend({
+  composition: motionComposition.nullish(),
   mediaOffsetFrames: motionScene.shape.mediaOffsetFrames.nullish(),
   titleFont: patch.shape.titleFont.nullish(),
   titleSize: patch.shape.titleSize.nullish(),
@@ -47,7 +54,7 @@ function restructure(project: MotionProject, index: number, change: z.infer<type
     const at = change.atFrame;
     if (at === undefined || at >= original.frames) throw Error("MOTION_INVALID_EDIT");
     const second = { ...structuredClone(original), id, frames: original.frames - at };
-    if (original.media?.toLowerCase().endsWith(".mp4")) second.mediaOffsetFrames = (original.mediaOffsetFrames ?? 0) + at;
+    if (original.composition?.kind === "html" || original.media?.toLowerCase().endsWith(".mp4")) second.mediaOffsetFrames = (original.mediaOffsetFrames ?? 0) + at;
     scenes.splice(index, 1, { ...original, frames: at }, second);
     return { index, remove: 2, original };
   }
@@ -116,7 +123,28 @@ export async function applyMotionEdit(root: string, projectId: string, command: 
     } else {
       const index = project.scenes.findIndex(s => s.id === change.sceneId);
       if (index < 0) throw Error("MOTION_UNKNOWN_SCENE");
-      if ("operation" in change) stack.push(restructure(project, index, change));
+      if ("append" in change) {
+        if (change.composition.kind === "html" ? !!change.media : !change.media) throw Error("MOTION_INVALID_EDIT");
+        if (change.media) {
+          const bytes = await readMotionAsset(root, change.media);
+          if (createHash("sha256").update(bytes).digest("hex") !== change.composition.sha256) throw Error("MOTION_INVALID_EDIT");
+        }
+        const linked = { media: change.media, composition: change.composition };
+        if (change.append) {
+          const frames = Math.max(1, Math.round(change.duration * project.fps));
+          const position = change.insertAfter ? index + 1 : project.scenes.length;
+          project.scenes.splice(position, 0, { id: randomUUID(), title: "动效", frames, ...linked });
+          stack.push({ index: position, remove: 1 });
+        } else {
+          // Preserve reference cuts, overlays and transitions when replacing a shot.
+          const original = project.scenes[index]!;
+          const updated = { ...original, ...linked };
+          if (!change.media) delete updated.media;
+          if (original.composition?.projectId !== linked.composition.projectId) delete updated.mediaOffsetFrames;
+          project.scenes[index] = updated;
+          stack.push({ index, remove: 1, original });
+        }
+      } else if ("operation" in change) stack.push(restructure(project, index, change));
       else {
         const previous = applyPatch(project, index, change, undo);
         if (!undo) stack.push(previous);
@@ -153,7 +181,11 @@ function applyPatch(project: MotionProject, index: number, change: z.infer<typeo
     project.scenes.splice(index, 1);
     project.scenes.splice(change.moveTo, 0, scene);
   }
-  if (!undo && change.media !== undefined && change.media !== scene.media) {
+  if (!undo && change.media !== undefined && change.media !== (scene.media ?? null)) {
+    if (scene.composition) {
+      previous.composition = scene.composition;
+      delete scene.composition;
+    }
     previous.mediaOffsetFrames = scene.mediaOffsetFrames ?? null;
     if (scene.mediaOffsetFrames !== undefined && change.media?.toLowerCase().endsWith(".mp4")) scene.mediaOffsetFrames = 0;
     else delete scene.mediaOffsetFrames;
@@ -161,6 +193,7 @@ function applyPatch(project: MotionProject, index: number, change: z.infer<typeo
     if (change.mediaOffsetFrames === null) delete scene.mediaOffsetFrames;
     else scene.mediaOffsetFrames = change.mediaOffsetFrames;
   }
+  if (undo && change.composition) scene.composition = change.composition;
   for (const key of motionChanges.keyof().options) {
     if (key === "moveTo") continue;
     const value = change[key];

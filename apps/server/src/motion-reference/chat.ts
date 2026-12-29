@@ -10,6 +10,7 @@ const clean = (value: string) => !/[\p{Cs}\x00-\x1f\x7f]/u.test(value);
 const identifier = z.string().min(1).max(256).regex(/^[A-Za-z0-9_.:-]+$/).refine(value => value !== "." && value !== "..");
 const schema = z.strictObject({
   sessionId: identifier,
+  reuseWorkspace: z.literal(true).optional(),
   requestId: identifier,
   source: z.strictObject({ kind: z.enum(["local", "https"]), value: z.string().trim().min(1).max(4096).refine(clean) }).optional(),
   scenes: z.array(z.strictObject({ title: z.string().trim().min(1).max(96).refine(clean), frames: z.int().min(1).max(108_000) })).min(1).max(100).optional(),

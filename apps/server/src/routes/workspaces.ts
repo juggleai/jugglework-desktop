@@ -107,7 +107,7 @@ async function readMotionImport(config: ServerConfig, input: unknown) {
 type MotionManifestContent = ReturnType<typeof compileReference>;
 
 async function createMotionManifest(root: string, template: unknown, config: ServerConfig, motionImport: unknown,
-  contentOverride?: MotionManifestContent, guard?: () => Promise<void>) {
+  contentOverride?: MotionManifestContent, guard?: () => Promise<void>, id: string = randomUUID()) {
   const lines = typeof template === "string" ? template.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
   if (!contentOverride && (!lines.length || lines.length > 100 || lines.some(line => line.length > 96 || /[\p{Cs}\x00-\x08\x0b-\x1f]/u.test(line)))) {
     throw new ApiError(400, "invalid_payload", "请输入 1 至 100 行有效分镜，每行最多 96 字");
@@ -128,7 +128,6 @@ async function createMotionManifest(root: string, template: unknown, config: Ser
     const current = await lstat(root);
     if (!current.isDirectory() || current.dev !== info.dev || current.ino !== info.ino || await realpath(root) !== root) throw conflict;
   };
-  const id = randomUUID();
   const content = contentOverride ?? { scenes: lines.map((title, index) => ({
     id: `scene-${index + 1}`, title, frames: 120, ...(video && index === 0 ? { media: video.asset.path } : {}),
   })) };
@@ -541,7 +540,13 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
         const pending = registration.then(async () => {
           signal.throwIfAborted();
           await verifyParent();
-          const root = join(parent.path, `motion-${randomUUID()}`);
+          const projectId = randomUUID();
+          const folder = input.reuseWorkspace ? join(parent.path, "artifacts") : parent.path;
+          if (input.reuseWorkspace) {
+            await mkdir(folder, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+            if (!await canonicalDirectory(folder)) throw conflict();
+          }
+          const root = join(folder, `motion-${projectId}`);
           await mkdir(root, { mode: 0o700 });
           const info = await canonicalDirectory(root);
           if (!info) throw conflict();
@@ -551,6 +556,10 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
             if (!current || !sameFile(info, current)) throw conflict();
           };
           try {
+            if (input.reuseWorkspace) {
+              await createMotionManifest(root, undefined, config, undefined, content, guard, projectId);
+              return jsonResponse({ activeId: parent.id, persisted: true, projectId });
+            }
             const response = await createLocalWorkspace(ctx, { folderPath: root }, undefined, { content, guard });
             return response;
           } catch (error) {
@@ -561,7 +570,8 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
         });
         registration = pending.then(() => undefined, () => undefined);
         return pending.then(async response => {
-          const { activeId, persisted } = await response.json() as { activeId: string; persisted: boolean };
+          const { activeId, persisted, projectId } = await response.json() as { activeId: string; persisted: boolean; projectId?: string };
+          if (input.reuseWorkspace && projectId) return { activeId, persisted, motionProjectId: projectId };
           const entry = config.workspaces.find(workspace => workspace.id === activeId);
           if (!entry?.motionProjectId) throw conflict();
           return { activeId, persisted, motionProjectId: entry.motionProjectId };
@@ -575,6 +585,13 @@ export function registerWorkspaceRoutes(options: RegisterWorkspaceRoutesOptions)
       }
       const { activeId, persisted, motionProjectId } = await intent.pending;
       await verifyParent();
+      if (input.reuseWorkspace) {
+        const root = join(parent.path, "artifacts", `motion-${motionProjectId}`);
+        if (!await canonicalDirectory(root) || await detectMotionProject(root) !== motionProjectId) throw conflict();
+        return Response.json({ activeId, projectId: motionProjectId, persisted }, {
+          status: existing ? 200 : 201, headers: { "Cache-Control": "no-store" },
+        });
+      }
       const created = config.workspaces.find(workspace => workspace.id === activeId);
       if (!created || created.hidden || created.workspaceType !== "local" || created.projectType !== "motion" ||
           created.motionProjectId !== motionProjectId || dirname(created.path) !== parent.path ||

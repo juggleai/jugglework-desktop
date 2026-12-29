@@ -53,7 +53,17 @@ async function signMacApplication(options, dependencies = {}) {
   const signApp = dependencies.signApp ?? createRequire(
     require.resolve("electron-builder/package.json"),
   )("app-builder-lib/out/codeSign/macCodeSign.js").sign;
+  const workshop = platform === "darwin-arm64" && path.basename(options.app) === "JuggleWork.app" &&
+    fs.existsSync(path.join(options.app, "Contents/Info.plist")) && options.identity !== "-";
+  if (workshop) {
+    const stage = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "jw-renderer-"));
+    try {
+      require("./hyperframes-electron-helper.cjs").buildHelper(stage, require("electron"), options.identity, options.app);
+    } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  }
   const signed = await signApp(options);
+  if (workshop) require("node:child_process").execFileSync("/usr/bin/codesign", [
+    "--verify", "--deep", "--strict", path.join(options.app, "Contents/Frameworks/HyperFrames.app")]);
   // The outer signer must honor signIgnore. Re-read after it returns so any
   // accidental SDK re-signing fails packaging instead of shipping a stale hash.
   readOfficeEngineManifest(root, platform);

@@ -44,7 +44,17 @@ const visual = z.object({
   animation: z.enum(["none", "fade", "rise"]).optional(),
   transition: z.enum(["cut", "fade"]).optional(),
 });
+export const motionComposition = z.strictObject({
+  kind: z.literal("html").optional(),
+  projectId: z.string().uuid(),
+  workspaceId: z.string().min(1).max(256),
+  sessionId: z.string().min(1).max(256),
+  turnId: z.string().min(1).max(256),
+  revision: z.int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
 export const motionScene = visual.extend({
+  composition: motionComposition.optional(),
   id: z.string().refine(nonempty), title: z.string().refine(nonempty), frames: z.int().positive(),
   mediaOffsetFrames: z.int().nonnegative().optional(),
 }).loose();
@@ -102,6 +112,7 @@ export function motionProjectId(value: unknown): string | undefined {
   const ids = new Set<string>();
   for (const scene of scenes) {
     if (!motionScene.safeParse(scene).success || ids.has(scene.id) || scene.frames > fps * 3600) return;
+    if (scene.composition && (scene.composition.kind === "html" ? !!scene.media : !scene.media?.toLowerCase().endsWith(".mp4"))) return;
     ids.add(scene.id);
   }
   return id;

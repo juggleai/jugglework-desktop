@@ -81,7 +81,7 @@ async function inspect(title, frame, message, action) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
   if (action === 'open') {
-    await until(() => $('h1')?.innerText === '视频工坊' && $('li [title="隔离工程"]'));
+    await until(() => $('h1')?.innerText === '视频动效工坊' && $('li [title="隔离工程"]'));
     $('li [title="隔离工程"]').closest('button').click();
     await until(() => $(seek));
     window.originalPanel = $(panel);

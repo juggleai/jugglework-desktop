@@ -141,7 +141,8 @@ test("restricted host keeps @ text without querying or accepting file and agent 
   expect(props.onInsertMention).not.toHaveBeenCalled();
 });
 const row = (name: string) => rows().find((item) => item.findAllByType("span").some((span) => span.children.includes(name)))!;
-const motionRow = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find((item) => item.findAllByType("span").some((span) => span.children.includes(t("navigation.jugglemotion"))));
+const motionRow = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(item =>
+  item.findAll(node => Boolean(node.props["data-jugglemotion-rail-icon"])).length > 0);
 const motionChipClear = () => renderer.root.findAllByProps({ "aria-label": t("composer.motion_chat_clear") })[0];
 const sendButton = () => renderer.root.findByProps({ title: t("composer.run_task") });
 
@@ -152,7 +153,7 @@ async function updateComposer(overrides: Partial<Props>) {
 
 const hfTag = "[extension HyperFrames]";
 const hfMenu = () => renderer.root.findAllByProps({ role: "menuitemcheckbox" }).find(node =>
-  node.findAllByType("span").some(span => span.children.includes(t("hyperframes.title"))))!;
+  node.findAllByType("span").some(span => span.children.includes(t("jugglemotion.animation")) || span.children.includes(t("hyperframes.title")) && node.findAllByType("img").length > 0))!;
 async function insertHyperFrames() {
   const draft = props.draft;
   await act(async () => hfMenu().props.onClick());
@@ -161,6 +162,31 @@ async function insertHyperFrames() {
   await updateComposer({draft:tagged});
   expect(renderer.root.findAllByProps({ 'data-testid':'composer-hyperframes-selection' })).toHaveLength(0);
 }
+
+test("a verified combined workshop exposes both modes in a single menu", async () => {
+  const original = Object.getOwnPropertyDescriptor(window, "__JUGGLEWORK_ELECTRON__");
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { configurable: true, value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [
+      { ...installedHF, id: "jugglemotion", includesHyperFrames: true },
+    ] }),
+  } });
+  try {
+    const storyboard = mock(noop), animation = mock(noop);
+    await render({ draft: "制作一个 10 秒的科技感 Logo 入场动画，包含粒子聚合和光效", onSendMotionChat: storyboard, onSendHyperFrames: animation });
+    expect(hfMenu()).toBeUndefined();
+    expect(motionRow()).toBeUndefined();
+    await act(async () => row(t("navigation.jugglemotion")).props.onClick());
+    expect(hfMenu()).toBeDefined();
+    expect(motionRow()).toBeDefined();
+    await act(async () => sendButton().props.onClick());
+    expect(animation).toHaveBeenCalledTimes(1);
+    expect(storyboard).not.toHaveBeenCalled();
+    await insertHyperFrames();
+  } finally {
+    if (original) Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", original);
+    else Reflect.deleteProperty(window, "__JUGGLEWORK_ELECTRON__");
+  }
+});
 
 test("HyperFrames only appears after verified installation and disappears on uninstall", async () => {
   const locale = getLocaleSnapshot();
@@ -180,9 +206,11 @@ test("HyperFrames only appears after verified installation and disappears on uni
     verifiedInstalled = true;
     await act(async () => refresh());
     const plugins = renderer.root.findAllByType("section").find(node => node.findAllByType("div").some(div => div.children.includes(t("composer.plus_menu_section_plugins"))))!;
-    const first = plugins.findAllByProps({ role: "menuitemcheckbox" })[0]!;
+    const first = row(t("navigation.jugglemotion"));
+    expect(plugins.findAllByProps({ "aria-expanded": false })).toContain(first);
     expect(first.findAllByType("span").some(span => span.children.includes("视频动效工坊"))).toBe(true);
-    expect(first.findByType("img").props.src).toContain("hyperframes.png");
+    await act(async () => first.props.onClick());
+    expect(hfMenu().findByType("img").props.src).toContain("hyperframes.png");
     await insertHyperFrames();
     expect(sendButton().props.disabled).toBe(true);
     verifiedInstalled = false;
@@ -317,10 +345,12 @@ test("a late HyperFrames admission cannot undo a switch to another plugin", asyn
   const edit = mock(() => new Promise<void>(resolve => { finish = resolve; }));
   const motion = mock(noop);
   await render({ draft: "sunrise", onSendHyperFrames: edit, onSendMotionChat: motion });
+  await act(async () => row(t("navigation.jugglemotion")).props.onClick());
   await insertHyperFrames();
   let pending!: Promise<void>;
   await act(async () => { pending = editorProps.onSubmit({ queue: false }); });
   await act(async () => renderer.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
+  await act(async () => row(t("navigation.jugglemotion")).props.onClick());
   await act(async () => motionRow()!.props.onClick());
   expect(props.onDraftChange).toHaveBeenLastCalledWith(props.draft.replace(hfTag, ""));
   await updateComposer({ draft: "storyboard" });

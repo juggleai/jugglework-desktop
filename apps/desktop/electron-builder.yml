@@ -81,6 +81,7 @@ mac:
   # 使用 builder 实际选定的身份签 SDK、刷新哈希，再封存主应用；不能重复改写 SDK。
   sign: scripts/electron-sign-macos.cjs
   signIgnore:
+    - "/Contents/Frameworks/HyperFrames[.]app(/|$)"
     - "/Contents/Resources/office-engine/"
     # Explicitly signed by our hook before recording post-sign hashes and sealing the app.
     - "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$"

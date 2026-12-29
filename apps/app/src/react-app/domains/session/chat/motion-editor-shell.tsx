@@ -38,6 +38,8 @@ const styles = `
 export function MotionEditorShell(props: {
   expanded?: boolean;
   onToggleExpanded?: () => void;
+  label?: string;
+  previewRatio?: number;
   aspectRatio?: MotionAspectRatio;
   header: ReactNode;
   canvas: ReactNode;
@@ -50,7 +52,7 @@ export function MotionEditorShell(props: {
   const design = motionDesign(props.aspectRatio);
   const toggleLabel = t(expanded ? 'session_files.exit_fullscreen' : 'session_files.fullscreen');
 
-  return <section aria-label="分镜编辑器" className="motion-editor bg-background text-sm text-dls-text">
+  return <section aria-label={props.label ?? "分镜编辑器"} className="motion-editor bg-background text-sm text-dls-text">
     <style>{styles}</style>
     <div className="motion-editor-grid" data-expanded={expanded}>
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-dls-border bg-background py-2">
@@ -61,7 +63,7 @@ export function MotionEditorShell(props: {
         </Button>}
       </header>
       <div className="motion-preview flex items-center justify-center overflow-hidden rounded-xl bg-slate-950">
-        <div style={{ '--motion-ratio': design.width / design.height } as CSSProperties}>{props.canvas}</div>
+        <div style={{ '--motion-ratio': props.previewRatio ?? design.width / design.height } as CSSProperties}>{props.canvas}</div>
       </div>
       <div className="motion-play">{props.transport}</div>
       <div className="motion-tracks border-t border-dls-border pt-3">{props.timeline}</div>

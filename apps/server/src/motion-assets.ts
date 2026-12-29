@@ -1,6 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const limit = 64 * 1024 * 1024;
@@ -56,12 +58,17 @@ async function verifyFile(path: string, stat: Stats) {
 async function readAsset(dir: string, path: string, headerOnly: boolean) {
   const ext = extensionOf(path);
   const target = join(dir, path.slice("assets/".length));
+  return readCheckedFile(target, ext, headerOnly);
+}
+
+async function readCheckedFile(target: string, ext: string, headerOnly: boolean, maximum = limit) {
   const entry = await lstat(target);
-  if (!entry.isFile() || entry.nlink !== 1) throw new Error("Invalid motion asset file");
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size > maximum) throw new Error("Invalid motion asset file");
   const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     await verifyFile(target, stat);
+    if (stat.size > maximum) throw Error("Motion asset too large");
     // Bound reads even if another process appends to the open file.
     const data = Buffer.alloc(headerOnly ? Math.min(12, stat.size) : stat.size);
     for (let pos = 0; pos < data.length;) {
@@ -85,7 +92,11 @@ export async function importMotionAsset(root: string, extension: string, data: B
   checkSignature(extension, data);
   const bytes = Buffer.from(data);
   const dir = await directory(root, true);
-  const name = `${randomUUID()}.${extension}`;
+  if (extension === "mp4") return storeVideo(dir, digest(bytes), () => Promise.resolve({ bytes }));
+  return writeAsset(dir, `${randomUUID()}.${extension}`, bytes);
+}
+
+async function writeAsset(dir: string, name: string, bytes: Buffer) {
   const target = join(dir, name);
   const file = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
@@ -100,6 +111,71 @@ export async function importMotionAsset(root: string, extension: string, data: B
     } catch { /* Never remove a replacement entry. */ }
     throw error;
   } finally { await file.close(); }
+}
+
+const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+const videoWrites = new Map<string, Promise<string>>();
+const run = promisify(execFile);
+type VideoSource = { bytes: Buffer; original?: string };
+
+// Keep a self-contained asset. Clones share blocks until either file is changed,
+// unlike hard links, which would break undo and the single-link safety check.
+async function cloneVideo(original: string, target: string) {
+  if (process.platform === "darwin") {
+    // libuv reports ENOSYS for FICLONE_FORCE on macOS. cp -c uses clonefile.
+    await run("/bin/cp", ["-c", "-n", "-P", original, target], { timeout: 15000 });
+  } else {
+    await copyFile(original, target, constants.COPYFILE_FICLONE_FORCE | constants.COPYFILE_EXCL);
+  }
+}
+
+async function storeVideo(dir: string, hash: string, load: () => Promise<VideoSource>, legacy?: string) {
+  const name = `video-${hash}.mp4`;
+  const target = join(dir, name);
+  const pending = videoWrites.get(target);
+  if (pending) return pending;
+  const write = (async () => {
+    // Never trust filenames or project metadata as a content check.
+    if (legacy && /^assets\/[a-zA-Z0-9_-]+\.mp4$/.test(legacy) && legacy !== "assets/" + name) {
+      const existing = await readAsset(dir, legacy, false).catch(() => null);
+      if (existing && digest(existing) === hash) return legacy;
+    }
+    try {
+      const existing = await readCheckedFile(target, "mp4", false);
+      if (digest(existing) !== hash) throw Error("Modified video asset");
+      return "assets/" + name;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const { bytes, original } = await load();
+    if (!original) return writeAsset(dir, name, bytes);
+    try {
+      await cloneVideo(original, target);
+    } catch {
+      // Unsupported filesystem or cross-device copy. Exclusive create avoids
+      // overwriting any competing file, including a symlink.
+      return writeAsset(dir, name, bytes);
+    }
+    if (digest(await readCheckedFile(target, "mp4", false)) !== hash) throw Error("Video changed during clone");
+    return "assets/" + name;
+  })();
+  videoWrites.set(target, write);
+  try { return await write; } finally { videoWrites.delete(target); }
+}
+
+const animationPath = /^artifacts\/hyperframes-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-r[1-9][0-9]*-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.mp4$/;
+
+export async function importLocalAnimation(root: string, workspace: string, path: string, hash: string, legacy?: string) {
+  if (typeof path !== "string" || !animationPath.test(path) || typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) {
+    throw Error("Invalid animation receipt");
+  }
+  const dir = await directory(root, true);
+  return storeVideo(dir, hash, async () => {
+    const original = join(await realpath(workspace), path);
+    const bytes = await readCheckedFile(original, "mp4", false, 16 * 1024 * 1024);
+    if (bytes.length < 16 || digest(bytes) !== hash) throw Error("Animation checksum mismatch");
+    return { bytes, original };
+  }, legacy);
 }
 
 export async function listMotionAssets(root: string): Promise<string[]> {
