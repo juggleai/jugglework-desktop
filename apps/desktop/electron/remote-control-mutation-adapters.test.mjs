@@ -53,6 +53,9 @@ function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WOR
       if (pathname.endsWith("/abort")) {
         return postResult ?? { run: serverRun({ status: "aborting", abortCommandCorrelationId: body.abortCommandCorrelationId, abortRequestedAt: 1002, updatedAt: 1002 }), abortRequested: true };
       }
+      if (pathname.endsWith("/session-groups")) {
+        return postResult ?? GROUP_RESPONSE;
+      }
       if (pathname === `/workspace/${WORKSPACE_ID}/sessions`) {
         return postResult === undefined
           ? { item: { id: "ses_created", directory: WORKSPACE_PATH }, started: false }
@@ -86,6 +89,7 @@ function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WOR
     },
     async patchJson(pathname, body, options) {
       calls.push({ method: "PATCH", pathname, body, options });
+      if (pathname.includes("/session-groups")) return patchResult ?? GROUP_RESPONSE;
       if (patchResult !== undefined) return patchResult;
       return { item: { id: SESSION_ID, directory: sessionDirectory, time: { created: 1, updated: 2, ...(body.archived ? { archived: 3 } : {}) } } };
     },
@@ -93,6 +97,7 @@ function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WOR
       calls.push({ method: "DELETE", pathname, options });
       if (deleteError) throw deleteError;
       if (pathname.includes("/session-pins/")) return { pins: [] };
+      if (pathname.includes("/session-groups/")) return GROUP_RESPONSE;
       return { ok: true };
     },
   };
@@ -741,6 +746,50 @@ test("session.delete deletes only a session in the authorized workspace", async 
   const missing = await runManagement("session.delete", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID },
     { deleteError: managedHttpError(404, "not_found") });
   assert.equal(missing.error?.code, "session_not_found");
+});
+
+const GROUP_RESPONSE = {
+  state: { groups: [{ id: "grp_1", label: "进行中" }], assignments: { [SESSION_ID]: "grp_1" } },
+  updatedAt: 10,
+};
+
+test("session.group.* operations mutate workspace groups after authorization", async () => {
+  const created = await runManagement("session.group.create", { workspaceId: WORKSPACE_ID, label: "进行中" });
+  assert.deepEqual(created.value, { state: GROUP_RESPONSE.state });
+  assert.deepEqual(created.client.calls.filter((call) => call.method === "POST").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups`, { label: "进行中" }]]);
+
+  const renamed = await runManagement("session.group.rename", { workspaceId: WORKSPACE_ID, groupId: "grp_1", label: "待验收" });
+  assert.deepEqual(renamed.client.calls.filter((call) => call.method === "PATCH").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups/grp_1`, { label: "待验收" }]]);
+
+  const assigned = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: "grp_1" });
+  assert.deepEqual(assigned.client.calls.filter((call) => call.method === "PATCH").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups/assignments/${SESSION_ID}`, { groupId: "grp_1" }]]);
+
+  const unassigned = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: null });
+  assert.deepEqual(unassigned.client.calls.filter((call) => call.method === "PATCH").map((call) => call.body), [{ groupId: null }]);
+
+  const deleted = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" });
+  assert.deepEqual(deleted.client.calls.filter((call) => call.method === "DELETE").map((call) => call.pathname),
+    [`/workspace/${WORKSPACE_ID}/session-groups/grp_1`]);
+
+  const foreign = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: "grp_1" },
+    { sessionDirectory: "/elsewhere" });
+  assert.equal(foreign.error?.code, "session_not_found");
+});
+
+test("session.group mutations reject malformed arguments and responses", async () => {
+  const { registrations } = harness({ client: fakeManagedClient({ getStatus: 200, workspaces: LOCAL_WORKSPACES }) });
+  const find = (operation) => registrations.find((candidate) => candidate.operation === operation);
+  assert.throws(() => find("session.group.create").validateArguments({ workspaceId: WORKSPACE_ID, label: "  " }, 1));
+  assert.throws(() => find("session.group.rename").validateArguments({ workspaceId: WORKSPACE_ID, groupId: "grp_1" }, 1));
+  assert.throws(() => find("session.group.assign").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: SESSION_ID }, 1));
+  assert.throws(() => find("session.group.delete").validateArguments({ workspaceId: WORKSPACE_ID, groupId: "grp_1", extra: 1 }, 1));
+  const bad = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" }, { deleteError: null });
+  assert.ok(bad.value);
+  const invalid = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" }, {});
+  assert.ok(invalid.value);
 });
 
 test("session management operations reject malformed arguments", () => {

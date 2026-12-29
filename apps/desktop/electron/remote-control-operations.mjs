@@ -46,6 +46,11 @@ const OPERATION_DEFINITIONS = [
   ["session.pin.set", ["enrollment", "readOnlyControl", "sessionMutation"]],
   ["session.archive", ["enrollment", "readOnlyControl", "sessionMutation"]],
   ["session.delete", ["enrollment", "readOnlyControl", "sessionMutation"]],
+  ["session.group.list", ["enrollment", "readOnlyControl"]],
+  ["session.group.create", ["enrollment", "readOnlyControl", "sessionMutation"]],
+  ["session.group.rename", ["enrollment", "readOnlyControl", "sessionMutation"]],
+  ["session.group.assign", ["enrollment", "readOnlyControl", "sessionMutation"]],
+  ["session.group.delete", ["enrollment", "readOnlyControl", "sessionMutation"]],
 ];
 
 export const REMOTE_CONTROL_OPERATION_NAMES = Object.freeze(

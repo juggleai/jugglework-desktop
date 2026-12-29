@@ -18,7 +18,7 @@ import {
   RemoteControlOperationExecutionError,
 } from "./remote-control-operations.mjs";
 import { ManagedRuntimeClientError } from "./managed-runtime-client.mjs";
-import { remoteSessionPinsResult } from "./remote-control-mutation-adapters.mjs";
+import { remoteSessionGroupsResult, remoteSessionPinsResult } from "./remote-control-mutation-adapters.mjs";
 
 const MAX_SESSION_LIST_ITEMS = 10_000;
 const SNAPSHOT_MESSAGE_LIMIT = 200;
@@ -639,6 +639,16 @@ export function createRemoteControlReadRegistrations({ workspaceStore, managedRu
         mapClientError(error, "workspace_not_found");
       }
       return remoteSessionPinsResult(response, "session.pin.list");
+    }),
+    registration("session.group.list", (value) => parseArguments(value, ["workspaceId"]), async ({ arguments: args, signal }) => {
+      const workspace = await authorizedWorkspace(workspaceStore, managedRuntimeClient, args.workspaceId);
+      let response;
+      try {
+        response = await managedRuntimeClient.getJson(`/workspace/${encodeURIComponent(workspace.id)}/session-groups`, { signal });
+      } catch (error) {
+        mapClientError(error, "workspace_not_found");
+      }
+      return remoteSessionGroupsResult(response, "session.group.list");
     }),
     registration("session.snapshot", (value, payloadVersion) => {
       const keys = payloadVersion === REMOTE_CONTROL_DESCENDANT_PAYLOAD_VERSION

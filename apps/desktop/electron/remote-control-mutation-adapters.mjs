@@ -256,6 +256,29 @@ export function remoteSessionPinsResult(response, operation) {
   }
 }
 
+const sessionGroupLabelSchema = z.string().trim().min(1).max(120);
+
+/**
+ * Validate a session-groups response from the local server and project it into
+ * the remote contract.
+ * @param {unknown} response
+ * @param {"session.group.list" | "session.group.create" | "session.group.rename" | "session.group.assign" | "session.group.delete"} operation
+ */
+export function remoteSessionGroupsResult(response, operation) {
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    throw new RemoteControlOperationExecutionError("internal_error");
+  }
+  const state = /** @type {Record<string, unknown>} */ (response).state;
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new RemoteControlOperationExecutionError("internal_error");
+  }
+  try {
+    return desktopRemoteOperationResultSchema.parse({ operation, payloadVersion: 1, result: { state } }).result;
+  } catch {
+    throw new RemoteControlOperationExecutionError("internal_error");
+  }
+}
+
 /**
  * Confirm the session exists and belongs to the authorized workspace before a
  * per-session management write.
@@ -535,6 +558,77 @@ export function createRemoteControlMutationRegistrations({ workspaceStore, manag
         }).result;
       } catch (error) {
         mapClientError(error, "session_not_found");
+      }
+    }),
+    registration("session.group.create", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, label: sessionGroupLabelSchema }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedWorkspace(workspaceStore, managedRuntimeClient, args.workspaceId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("postJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/session-groups`,
+          { label: args.label },
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        return remoteSessionGroupsResult(response, "session.group.create");
+      } catch (error) {
+        mapClientError(error, "workspace_not_found");
+      }
+    }),
+    registration("session.group.rename", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, groupId: identifierSchema, label: sessionGroupLabelSchema }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedWorkspace(workspaceStore, managedRuntimeClient, args.workspaceId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("patchJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/session-groups/${encodeURIComponent(args.groupId)}`,
+          { label: args.label },
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        return remoteSessionGroupsResult(response, "session.group.rename");
+      } catch (error) {
+        mapClientError(error, "workspace_not_found");
+      }
+    }),
+    registration("session.group.assign", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, sessionId: identifierSchema, groupId: identifierSchema.nullable() }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedSessionTarget(workspaceStore, managedRuntimeClient, args.workspaceId, args.sessionId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("patchJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/session-groups/assignments/${encodeURIComponent(args.sessionId)}`,
+          { groupId: args.groupId },
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        return remoteSessionGroupsResult(response, "session.group.assign");
+      } catch (error) {
+        mapClientError(error, "session_not_found");
+      }
+    }),
+    registration("session.group.delete", (value) => {
+      const parsed = z.object({ workspaceId: identifierSchema, groupId: identifierSchema }).strict().parse(value);
+      return Object.freeze(parsed);
+    }, async ({ arguments: args, signal }) => {
+      try {
+        const workspace = await authorizedWorkspace(workspaceStore, managedRuntimeClient, args.workspaceId, signal);
+        assertMutationGeneration(signal);
+        const response = await writeMethod("deleteJson")(
+          `/workspace/${encodeURIComponent(workspace.id)}/session-groups/${encodeURIComponent(args.groupId)}`,
+          { signal },
+        );
+        assertMutationGeneration(signal);
+        return remoteSessionGroupsResult(response, "session.group.delete");
+      } catch (error) {
+        mapClientError(error, "workspace_not_found");
       }
     }),
     registration("session.delete", (value) => {

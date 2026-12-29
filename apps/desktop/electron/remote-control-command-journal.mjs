@@ -50,6 +50,10 @@ const MUTATION_OPERATIONS = new Set([
   "session.pin.set",
   "session.archive",
   "session.delete",
+  "session.group.create",
+  "session.group.rename",
+  "session.group.assign",
+  "session.group.delete",
 ]);
 const ROOT_KEYS = ["schemaVersion", "entries"];
 const ENTRY_KEYS = [
