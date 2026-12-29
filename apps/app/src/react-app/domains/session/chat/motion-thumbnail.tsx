@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { HtmlMotionFrame } from "./html-motion-frame";
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Scene } from './motion-project';
 import { MotionImageOverlay } from './motion-image-overlay';
@@ -103,11 +104,12 @@ export function MotionThumbnail({ scene, aspectRatio = '16:9', loadAsset, fps = 
     <MotionImageOverlay key={JSON.stringify([image.id, image.path])} image={image} loadAsset={loadAsset} thumbnail />);
   return <span ref={ref} style={{ display: 'block', position: 'relative', width: '100%', aspectRatio: design.ratio,
     containerType: 'inline-size', overflow: 'hidden', borderRadius: 4, background: 'linear-gradient(135deg,#273650,#121827)', pointerEvents: 'none' }}>
+    {visible && scene.composition?.kind === "html" && <HtmlMotionFrame thumbnail source={scene.composition} seconds={seconds} />}
     {visible && scene.media && loadAsset && <Frame key={`${scene.media}:${seconds}`} seconds={seconds} path={scene.media} loadAsset={loadAsset} />}
     {images(false)}
-    <span style={{ ...motionTextStyle(scene, design), ...(aspectRatio === '16:9' && !scene.images?.length && !scene.layers?.length && scene.titleSize === undefined && {
+    {!scene.composition && <span style={{ ...motionTextStyle(scene, design), ...(aspectRatio === '16:9' && !scene.images?.length && !scene.layers?.length && scene.titleSize === undefined && {
       maxWidth: '96%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, textShadow: '0 1px 4px black',
-    } as const) }}>{scene.title}</span>
+    } as const) }}>{scene.title}</span>}
     {scene.layers?.map(layer => <span key={layer.id} style={motionTextStyle(layer, design)}>{layer.text}</span>)}
     {images(true)}
   </span>;

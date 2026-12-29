@@ -583,7 +583,13 @@ export type MotionExportJob = { revision: number; status: 'running' | 'completed
 export type MotionFont = 'sans' | 'serif' | 'mono';
 export type MotionLayer = {id:string; text:string; x:number; y:number; font:MotionFont; size:number; color:string};
 export type MotionImageLayer = {id:string; path:string; kind:'image'|'logo'|'watermark'; x:number; y:number; width:number; opacity:number; aboveText:boolean};
+export type MotionComposition = {
+  kind?: "html";
+  workspaceId: string; projectId: string; sessionId: string; turnId: string; revision: number; sha256: string;
+};
 export type MotionCommand = { revision: number; projectId: string } & ({ undo: true } | {
+  sceneId: string; composition: MotionComposition; media?: string; append: boolean; insertAfter?: true; duration: number;
+} | {
   sceneId:string; operation:'insert'|'duplicate'|'delete'|'split'; atFrame?:number;
 } | {
   titleFont?:MotionFont; titleSize?:number; titleColor?:string; layers?:MotionLayer[];
@@ -2763,6 +2769,12 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: payload,
         timeoutMs: timeouts.activateWorkspace,
       }),
+    createSessionStoryboard: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
+      requestJson<{ activeId: string; projectId: string; persisted: boolean }>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
+          token, hostToken, method: "POST", body: { ...payload, reuseWorkspace: true }, timeoutMs: 120_000,
+        },
+      ),
     createMotionChatWorkspace: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
       requestJson<{ activeId: string; workspaces: WorkspaceInfo[]; persisted: boolean }>(
         baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
@@ -3633,23 +3645,35 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       if (!response.ok) await readJsonResponse<never>(response);
       return response.blob();
     },
-    motionAssets: (id: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets`, {token,hostToken}),
-    motionBlob: async (id:string, path:string) => {
-      const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}`, {token,hostToken,timeoutMs:60000});
+    motionAssets: (id: string, scope?: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets${scope ? "?project=" + encodeURIComponent(scope) : ""}`, {token,hostToken}),
+    motionBlob: async (id:string, path:string, scope?: string) => {
+      const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}${scope ? "&project=" + encodeURIComponent(scope) : ""}`, {token,hostToken,timeoutMs:60000});
       return new Blob([response.data], {type:response.contentType || 'application/octet-stream'});
     },
-    motionImport: async (id:string, file:File):Promise<string> => {
+    motionImportAnimation: async (id: string, path: string, sha256: string, scope?: string) => {
+      try {
+        const result = await requestJson<{ path: string }>(baseUrl,
+          `/workspace/${encodeURIComponent(id)}/motion/assets/animation${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
+          { token, hostToken, method: "POST", body: { path, sha256 }, timeoutMs: 90000 });
+        return result.path;
+      } catch (error) {
+        // Older embedded servers lack this route. Never bypass validation failures.
+        if (error instanceof JuggleWorkServerError && (error.status === 404 || error.status === 501)) return undefined;
+        throw error;
+      }
+    },
+    motionImport: async (id:string, file:File, scope?: string):Promise<string> => {
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       if (file.size > 64*1024*1024) throw Error('单个素材不能超过 64 MiB');
-      const result = await requestMultipartRaw(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?ext=${encodeURIComponent(ext)}`, {token,hostToken,body:file,timeoutMs:90000});
+      const result = await requestMultipartRaw(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?ext=${encodeURIComponent(ext)}${scope ? "&project=" + encodeURIComponent(scope) : ""}`, {token,hostToken,body:file,timeoutMs:90000});
       if (!result.ok) throw Error('导入失败，请检查素材格式与工程权限');
       return JSON.parse(result.text).path;
     },
-    motionProject: (id: string, command?: MotionCommand) => requestJson<unknown>(baseUrl,
-      `/workspace/${encodeURIComponent(id)}/motion${command ? '/edit' : ''}`,
+    motionProject: (id: string, command?: MotionCommand, scope?: string) => requestJson<unknown>(baseUrl,
+      `/workspace/${encodeURIComponent(id)}/motion${command ? '/edit' : ''}${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
       { token, hostToken, ...(command ? { method: 'POST' as const, body: command } : {}) }),
-    motionExport: (id: string, command?: { action: 'start' | 'cancel'; revision: number; projectId: string }) =>
-      requestJson<{ job: MotionExportJob | null; outputs?: {path:string; revision:number; bytes:number}[] }>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/export`,
+    motionExport: (id: string, command?: { action: 'start' | 'cancel'; revision: number; projectId: string }, scope?: string) =>
+      requestJson<{ job: MotionExportJob | null; outputs?: {path:string; revision:number; bytes:number}[] }>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/export${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
         { token, hostToken, ...(command ? {method: 'POST' as const, body: command} : {}) }),
     readWorkspaceFile: (workspaceId: string, path: string) =>
       requestJson<JuggleWorkWorkspaceFileContent>(

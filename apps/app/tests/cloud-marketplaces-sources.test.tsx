@@ -128,6 +128,20 @@ async function render(next: Partial<CloudMarketplacesViewProps> = {}) {
   });
 }
 
+test("legacy animation and combined workshop share a card and keep legacy management", async () => {
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: ["hyperframes", "jugglemotion"].map(id => ({
+      id, name: id, installedVersion: "1.0.0", version: "1.0.0", verifiedInstalled: true, includesHyperFrames: id === "jugglemotion",
+    })) }),
+    desktopPluginInstall: mock(async () => {}), desktopPluginUninstall: mock(async () => {}),
+  } });
+  await render({ searchValue: "hyperframes", desktopPluginManagementDisabled: false });
+  const cards = renderer!.root.findAllByType(ExtensionCard).filter(card => card.props.name === t("navigation.jugglemotion"));
+  expect(cards).toHaveLength(1);
+  await render({ detailRequest: { id: "desktop-package:hyperframes", nonce: 1 } });
+  expect(text()).toContain(t("jugglemotion.legacy"));
+});
+
 test("HyperFrames uses verified package installation and removal, not the chat flag", async () => {
   const entry = { id: "hyperframes", name: "HyperFrames", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: false };
   const install = mock(async () => { entry.verifiedInstalled = true; });
@@ -262,7 +276,7 @@ test("Video Workshop uses the packaged catalog to install and remove under its C
     await render({ desktopPluginManagementDisabled: false, builtInEntries: [] });
     const card = () => renderer!.root.findByType(ExtensionCard);
     const action = (label: string) => renderer!.root.findAllByType("button").find(button => button.props["aria-label"] === label || button.children.includes(label))!;
-    expect(card().props.name).toBe("视频工坊");
+    expect(card().props.name).toBe("视频动效工坊");
     expect(card().props.connected).toBe(false);
     await act(async () => action(t("marketplace.install_plugin")).props.onClick());
     expect(install).toHaveBeenCalledWith("jugglemotion", "1.0.0");

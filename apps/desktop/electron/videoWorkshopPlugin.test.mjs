@@ -14,7 +14,7 @@ import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState } from
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const identity = { publisher: "jugglework", id: "jugglemotion", version: "1.0.0", target: "universal" };
 const unset = { verifiedInstalled: false, installedVersion: null };
-const verified = installedVersion => ({ verifiedInstalled: true, installedVersion });
+const verified = installedVersion => ({ verifiedInstalled: true, installedVersion, includesHyperFrames: true });
 const release = (expected = identity) => createSignedDesktopPluginRelease({
   archive: buildVideoWorkshopPluginArchive(), expected, key: privateKey, trustedPublicKey: publicKey,
 });
@@ -59,10 +59,10 @@ test("catalog installs and upgrades a signed declaration; local status and unins
   });
   let catalog = makeCatalog();
   const authorize = async () => {};
-  assert.deepEqual((await catalog.list()).entries, [{ id: identity.id, name: "视频工坊", version: "1.0.0", ...unset }]);
+  assert.deepEqual((await catalog.list()).entries, [{ id: identity.id, name: "视频动效工坊", version: "1.0.0", ...unset }]);
   await catalog.install(identity.id, "1.0.0", authorize);
   catalogClaimsInstalled = false;
-  assert.deepEqual((await catalog.list()).entries[0], { id: identity.id, name: "视频工坊", version: "1.0.0", ...verified("1.0.0") });
+  assert.deepEqual((await catalog.list()).entries[0], { id: identity.id, name: "视频动效工坊", version: "1.0.0", ...verified("1.0.0") });
 
   input = release({ ...identity, version: "1.1.0" });
   badSignature = true;
@@ -76,7 +76,7 @@ test("catalog installs and upgrades a signed declaration; local status and unins
   assert.deepEqual(await state({ registry }), verified("1.0.0"));
   await catalog.install(identity.id, "1.1.0", authorize);
 
-  const installedEntry = { id: identity.id, name: "视频工坊", version: "1.1.0", ...verified("1.1.0") };
+  const installedEntry = { id: identity.id, name: "视频动效工坊", version: "1.1.0", ...verified("1.1.0") };
   listed = false;
   assert.deepEqual((await catalog.list()).entries, [installedEntry]);
   online = false;
@@ -88,6 +88,13 @@ test("catalog installs and upgrades a signed declaration; local status and unins
   assert.deepEqual(await state({ registry }), unset);
   await assert.rejects(catalog.list(), /offline/);
   assert.equal(await readFile(project, "utf8"), '{"name":"film"}');
+});
+
+test("legacy declarations retain storyboard access without granting animation", async t => {
+  const registry = createRegistry(await tempRoot(t));
+  const archive = Buffer.from(zipSync({ "capability.json": Buffer.from('{"schemaVersion":1,"capability":"jugglemotion"}\n') }));
+  await registry.install(createSignedDesktopPluginRelease({ archive, expected: identity, key: privateKey, trustedPublicKey: publicKey }));
+  assert.deepEqual(await state({ registry }), { verifiedInstalled: true, installedVersion: identity.version });
 });
 
 test("even a trusted signature cannot authorize extra payload or an expanded declaration", async t => {

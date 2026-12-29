@@ -1,3 +1,5 @@
+import { startMotionExport } from "../motion-export.js";
+import { readMotionProject } from "../motion-project.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -19,7 +21,7 @@ const id = z.string().regex(/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/);
 const inputSchema = z.strictObject({ nonce: z.uuidv4(), workspaceId: id, directory: z.string().refine(isAbsolute), sessionId: id,
   messageId: id, callId: z.string().min(1).max(512).optional(), html: z.string().refine(value => !!value.trim()) });
 type Input = z.infer<typeof inputSchema>;
-const studioSchema = z.strictObject({ action: z.enum(["source", "preview", "export"]), workspaceId: id, sessionId: id,
+const studioSchema = z.strictObject({ action: z.enum(["source", "preview", "export", "pin", "clip-preview", "clip-source"]), workspaceId: id, sessionId: id,
   turnId: id, projectId: z.uuidv4(), revision: z.int().positive() });
 const previewSchema = z.object({ width: z.int().positive(), height: z.int().positive(), duration: z.number().positive(),
   fps: z.number().positive(), frames: z.array(z.base64().startsWith("/9j/")).min(1) });
@@ -134,6 +136,8 @@ export function registerHyperFramesChat(routes: Route[], deps: {
   inspect: ConstructorParameters<typeof FileDeliveryService>[0]["inspect"];
   messages(scope: ProjectScope & { directory: string }, signal: AbortSignal): Promise<History>;
   renderer: HyperFramesRenderer;
+  ffmpeg?: string | null;
+  authorizeFilm?(scope: ProjectScope, scoped: boolean, id: string, signal: AbortSignal): Promise<void>;
   openStore(directory: string): Promise<{ store: HyperFramesProjectStore; close(): void }>;
 }) {
   const shutdown = new AbortController();
@@ -184,28 +188,60 @@ export function registerHyperFramesChat(routes: Route[], deps: {
     } finally { db.close(); }
   }
   async function studio(request: Request, signal: AbortSignal) {
-    const { action, workspaceId, sessionId, turnId, projectId, revision } = await readInput(request,
-      AbortSignal.any([signal, AbortSignal.timeout(5000)]), studioSchema);
+    const input = await readInput(request, AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      z.union([studioSchema, z.strictObject({ action: z.literal("film-export"), workspaceId: id, sessionId: id,
+        projectId: z.uuidv4(), revision: z.int().positive(), scoped: z.boolean() })]));
+    const { action, workspaceId, sessionId, projectId, revision } = input;
     const scope = { workspaceId, sessionId };
     const directory = await deps.directory(scope, signal);
+    if (input.action === "film-export") {
+      if (!deps.authorizeFilm) throw denied();
+      await deps.authorizeFilm(scope, input.scoped, projectId, signal);
+      const root = input.scoped ? join(directory, "artifacts", `motion-${projectId}`) : directory;
+      if (await realpath(root) !== root) throw denied();
+      const film = await readMotionProject(root);
+      if (!film || film.id !== projectId || film.revision !== revision ||
+          !film.scenes.some(scene => scene.composition?.kind === "html")) throw denied();
+      await requireAvailable(signal);
+      if (!await deps.renderer.preflight(signal)) throw denied();
+      await startMotionExport(root, film, deps.ffmpeg, async (clip, cancel) => {
+        const running = AbortSignal.any([cancel, shutdown.signal, AbortSignal.timeout(300_000)]);
+        await requireAvailable(running);
+        if (clip.workspaceId !== workspaceId || clip.sessionId !== sessionId ||
+            await deps.directory(scope, running) !== directory) throw denied();
+        const db = await deps.openStore(directory);
+        let source;
+        try { source = db.store.pinned(scope, clip.turnId); }
+        finally { db.close(); }
+        if (source.projectId !== clip.projectId || source.revision !== clip.revision ||
+            source.manifest.files[0]?.sha256 !== clip.sha256) throw denied();
+        const output = await deps.renderer.renderVerified(source, running);
+        await requireAvailable(running);
+        return output.bytes;
+      });
+      return json({ started: true });
+    }
+    const { turnId } = input;
     const db = await deps.openStore(directory);
     let revisionData, current;
     try {
       const binding = db.store.submissionTarget(scope, turnId);
-      current = db.store.currentSubmission(scope);
+      const pinned = action === "pin" || action === "clip-source" || action === "clip-preview";
+      current = pinned ? binding : db.store.currentSubmission(scope);
       if (binding?.projectId !== projectId || binding.revision !== revision || current?.projectId !== projectId ||
           (action === "export" && (current.turnId !== turnId || current.revision !== revision))) throw denied();
-      revisionData = db.store.readSubmission(scope, current.turnId);
+      revisionData = pinned ? db.store.pinned(scope, turnId, action === "pin") : db.store.readSubmission(scope, current.turnId);
     }
     finally { db.close(); }
     await requireAvailable(signal);
     if (!revisionData || revisionData.projectId !== projectId || revisionData.revision !== current.revision) throw denied();
-    if (action === "source") {
+    if (action === "pin") return json({ sha256: revisionData.manifest.files[0]!.sha256 });
+    if (action === "source" || action === "clip-source") {
       const index = revisionData.files.find(file => file.path === "index.html");
       if (!index) throw denied();
       return json({ html: Buffer.from(index.bytes).toString("utf8") });
     }
-    if (action === "preview") {
+    if (action === "preview" || action === "clip-preview") {
       if (!deps.renderer.previewVerified) throw new ApiError(503, "hyperframes_unavailable", "Preview unavailable");
       const preview = await deps.renderer.previewVerified(revisionData, signal);
       await requireAvailable(signal);

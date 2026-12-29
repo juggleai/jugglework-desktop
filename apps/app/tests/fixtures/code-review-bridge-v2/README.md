@@ -17,18 +17,18 @@ node -e "const r=require('node:child_process').spawnSync(process.argv[1],[proces
 - 使用仓库正式公钥及 CDN 原始清单、签名、ZIP。目录发现使用固定版本的夹具；升级先以 `git show 5042d80c3` 提取的旧 installer/registry/verifier 安装 1.0.1，再用当前实现操作同一个 registry 并打开 1.0.2。
 - 宿主使用真实 `DownloadedReviewWorkbench`、分发逻辑、preload、IPC 和 `WebContentsView`。工作区查询和 GitHub / Den 数据使用本地夹具。UI 断言用 DOM 事件、命中测试和原生视图边界；隐藏窗口不评估动画流畅性，断言测量过渡结束后的宽度。
 
-## Apple Silicon Mac（本地验收，不发布）
+## Apple Silicon Mac（正式签名插件的隔离验收，不发布）
 
 从仓库根目录运行：
 
 ```bash
 acceptance_dir=$(mktemp -d)
-pnpm --dir apps/app exec vite build --config vite.code-review.config.ts --outDir "$acceptance_dir/workbench" &&
 pnpm --dir apps/app exec vite build --config tests/fixtures/code-review-bridge-v2/vite.config.mjs --outDir "$acceptance_dir/renderer" &&
-env -u ELECTRON_RUN_AS_NODE CODE_REVIEW_ACCEPTANCE_TEMP="$acceptance_dir" \
+env -u ELECTRON_RUN_AS_NODE -u CODE_REVIEW_ACCEPTANCE_LOCAL_WORKBENCH CODE_REVIEW_ACCEPTANCE_TEMP="$acceptance_dir" \
   CODE_REVIEW_ACCEPTANCE_RENDERER="$acceptance_dir/renderer" \
-  CODE_REVIEW_ACCEPTANCE_LOCAL_WORKBENCH="$acceptance_dir/workbench" \
   pnpm --dir apps/desktop exec electron scripts/codeReviewBridgeV2Acceptance.mjs
 ```
 
-升级起点是 CDN 上正式签名的 `darwin-arm64` `1.0.1`；目标是本地构建、仅由验收脚本信任的 `1.0.2` 测试包。输出目录 `local-test-release` 含测试公钥，不含私钥；正式客户端不信任该测试签名。脚本只读取旧包，不上传或更新任何公开目录。
+两版均使用 CDN 上的正式签名 `darwin-arm64` 包。升级用桌面 `1.3.2` 发布提交中的 installer/registry/verifier 安装 `1.0.1`，再用当前宿主打开 `1.0.2`。目录仍用夹具固定版本；这不等同于运行打包客户端的应用内升级，也不会写入公开目录。
+
+需要验收本地 workbench 改动时，另用 `vite.code-review.config.ts` 构建并将输出绝对路径传给 `CODE_REVIEW_ACCEPTANCE_LOCAL_WORKBENCH`。此模式仅在独立验收进程信任自生成的测试公钥；正式客户端不信任该签名。

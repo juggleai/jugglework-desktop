@@ -5,12 +5,12 @@ import { OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 
 export function devReleaseEntry(id, version, target) {
   if (typeof version !== "string" || !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(version) ||
-      !(id === "hyperframes" && target === "universal" || id === "jugglegame" &&
+      !((id === "hyperframes" || id === "jugglemotion") && target === "universal" || id === "jugglegame" &&
         typeof target === "string" && /^(universal|(darwin|win32|linux)-(arm64|x64))$/.test(target))) {
     throw new Error("Invalid development plugin release");
   }
   const base = `${OFFICIAL_DESKTOP_PLUGIN_CDN}/desktop-plugins/v1/jugglework/${id}/${version}/${target}`;
-  return { id, version, target, name: id === "hyperframes" ? "视频动效工坊" : "游戏工坊",
+  return { id, version, target, name: id === "jugglegame" ? "游戏工坊" : "视频动效工坊",
     archive: `${base}/package.zip`, manifest: `${base}/release.json`, signature: `${base}/release.sig` };
 }
 

@@ -105,7 +105,7 @@ function bundle(stage, identity, timestamp) {
 }
 
 exports.packageEncoder = function packageEncoder(contents, identity, timestamp = false) {
-  if (typeof identity !== "string" || !identity.startsWith("Developer ID Application:")) {
+  if (typeof identity !== "string" || (!identity.startsWith("Developer ID Application:") && !/^[a-f0-9]{40}$/i.test(identity))) {
     throw new Error("Developer ID Application: signing identity required");
   }
   if (process.platform !== "darwin") throw new Error("macOS required");

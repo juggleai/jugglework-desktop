@@ -78,3 +78,32 @@ test("desktop fetch preserves multipart when the caller passes a Request object"
     (globalThis as typeof globalThis & { window: Window | undefined }).window = previousWindow;
   }
 });
+
+test("desktop fetch forwards the raw MP4 file for storyboard imports without text conversion", async () => {
+  const bytes = Uint8Array.of(0, 0, 0, 32, 102, 116, 121, 112, 105, 115, 111, 109, 255, 128);
+  const file = new File([bytes], "animation.mp4", { type: "video/mp4" });
+  const url = "http://127.0.0.1:54000/workspace/test/motion/assets?ext=mp4";
+  const previousWindow = globalThis.window;
+  const calls: { headers: Record<string, string>; bodyBytes: Uint8Array; body?: string }[] = [];
+  (globalThis as typeof globalThis & { window: Window }).window = {
+    __JUGGLEWORK_ELECTRON__: {
+      invokeDesktop: async (_command: string, _url: string, init: typeof calls[number]) => {
+        calls.push(init);
+        return { status: 200, statusText: "OK", headers: [], body: "" };
+      },
+    },
+  } as unknown as Window;
+  try {
+    await desktopFetch(url, { method: "POST", body: file });
+    await desktopFetch(new Request(url, { method: "POST", body: file }));
+    await desktopFetch(new Request(url, { method: "POST" }), { body: file });
+    expect(calls).toHaveLength(3);
+    for (const init of calls) {
+      expect(init.bodyBytes).toEqual(bytes);
+      expect(init.headers["content-type"]).toBe("video/mp4");
+      expect(init.body).toBeUndefined();
+    }
+  } finally {
+    (globalThis as typeof globalThis & { window: Window | undefined }).window = previousWindow;
+  }
+});

@@ -73,8 +73,10 @@ export function globalCustomizationInstalledItems(input: {
       // Game Workshop's built-in record is not a separate install. Ollama needs a detected local app.
       .filter((plugin) => !(plugin.source === "public" && (plugin.id === "builtin:jugglegame" || (plugin.id === "builtin:ollama" && !input.ollamaInstalled))))
       .map((plugin) => ({ ...plugin, source: plugin.source ?? "personal" as const, section: "plugins" as const })),
-    ...(input.desktopPluginEntries ?? []).filter(isInstalledDesktopPlugin).map((entry) => ({
-      id: desktopPluginDetailId(entry.id), name: entry.id === "hyperframes" ? t("hyperframes.title") : entry.id === "web-clone" ? t("web_clone.title") : entry.name, section: "plugins" as const, source: "public" as const,
+    ...(input.desktopPluginEntries ?? []).filter(isInstalledDesktopPlugin)
+      .filter(entry => entry.id !== "hyperframes" || !input.desktopPluginEntries?.some(item => item.id === "jugglemotion" && isInstalledDesktopPlugin(item)))
+      .map((entry) => ({
+      id: desktopPluginDetailId(entry.id), name: entry.id === "hyperframes" || entry.id === "jugglemotion" ? t("navigation.jugglemotion") : entry.id === "web-clone" ? t("web_clone.title") : entry.name, section: "plugins" as const, source: "public" as const,
     })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,

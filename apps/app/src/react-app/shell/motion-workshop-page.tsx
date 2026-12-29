@@ -12,6 +12,7 @@ type Props = {
   busy: boolean;
   error: string | null;
   onCreate: (template: string) => void;
+  onAnimate?: () => void;
   onOpen: (video: Video) => void;
   referenceClient?: MotionReferenceClient | null;
   onCreateFromReference?: (reference: MotionReferenceSelection) => void;
@@ -23,7 +24,7 @@ const templates = [
   { title: "读书会邀请", scenes: ["最近，哪句话打动了你？", "带上一本喜欢的书", "读一段，聊一聊", "期待在读书会见到你"] },
 ];
 
-export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen, referenceClient, onCreateFromReference }: Props) {
+export function MotionWorkshopPage({ videos, busy, error, onCreate, onAnimate, onOpen, referenceClient, onCreateFromReference }: Props) {
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<typeof templates[number] | null>(null);
   const keyword = query.trim().toLowerCase();
@@ -34,7 +35,10 @@ export function MotionWorkshopPage({ videos, busy, error, onCreate, onOpen, refe
     <div className="mx-auto max-w-4xl space-y-6 px-[clamp(1rem,4%,3rem)] py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">{t("navigation.jugglemotion")}</h1>
-        <Button disabled={busy} onClick={() => onCreate("")}><Plus size={16} />新建视频</Button>
+        <div className="flex gap-2">
+          {onAnimate && <Button variant="outline" disabled={busy} onClick={onAnimate}>{t("jugglemotion.animation")}</Button>}
+          <Button disabled={busy} onClick={() => onCreate("")}><Plus size={16} />新建视频</Button>
+        </div>
       </header>
       {error && <p role="alert" className="break-all text-destructive">{error}</p>}
       {referenceClient && onCreateFromReference &&

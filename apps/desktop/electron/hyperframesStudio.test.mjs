@@ -25,6 +25,7 @@ function fixture() {
       if (channel === 'jugglework:hyperframes:sync-history') f.sync = patch => handler(event, { ...scope, ...patch });
       else {
         assert.equal(channel, 'jugglework:hyperframes:studio');
+        f.raw = request => handler(event, request);
         f.run = patch => handler(event, { ...input, ...patch });
       }
     } },
@@ -37,6 +38,25 @@ function fixture() {
   });
   return Object.assign(f, bridge);
 }
+
+test('HTML linking never encodes and repeated film exports each require native confirmation', async () => {
+  const f = fixture();
+  const sha256 = 'b'.repeat(64);
+  f.respond = () => Response.json({ sha256 });
+  assert.deepEqual(await f.run({ action: 'pin' }), { sha256 });
+  assert.equal(f.dialogs.length, 0);
+  const film = { ...scope, action: 'film-export', projectId, revision: 4, scoped: true };
+  await assert.rejects(f.raw({ ...film, directory: '/tmp' }), denied);
+  await assert.rejects(f.raw({ ...film, sessionId: 'other' }), denied);
+  f.answer = () => ({ response: 0 });
+  assert.deepEqual(await f.raw(film), { cancelled: true });
+  assert.equal(f.calls.length, 1);
+  f.answer = () => ({ response: 1 });
+  f.respond = () => Response.json({ started: true });
+  for (let i = 0; i < 2; i++) assert.deepEqual(await f.raw(film), { started: true });
+  assert.equal(f.dialogs.length, 3);
+  assert.equal(f.calls.length, 3);
+});
 
 test('explicit export failure allows retry after fresh confirmation', async () => {
   const f = fixture();

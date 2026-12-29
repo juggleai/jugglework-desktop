@@ -15,7 +15,8 @@ import type {
 } from "@opencode-ai/sdk/v2/client";
 
 import { captureAnalyticsEvent } from "@/app/lib/analytics";
-import { createLocalWorkspaceForRuntime, registerMotionChatWorkspace } from "@/app/lib/local-workspace-create";
+import { rememberStoryboard, storyboardKey } from "@/app/lib/session-storyboards";
+import { createLocalWorkspaceForRuntime } from "@/app/lib/local-workspace-create";
 import { awaitMotionChatPlan, type MotionChatSource } from "@/app/lib/motion-chat-plan";
 import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import { buildDiagnosticsBundleJson } from "@/app/lib/diagnostics-bundle";
@@ -143,6 +144,9 @@ import { useModelPicker } from "@/react-app/domains/session/modals/use-model-pic
 import { CreateRemoteWorkspaceModal } from "@/react-app/domains/workspace/create-remote-workspace-modal";
 import { CreateWorkspaceModal } from "@/react-app/domains/workspace/create-workspace-modal";
 import { MotionWorkshop } from "./motion-workshop";
+import type { ShotTarget } from "../domains/session/panel/storyboard-import";
+import type { MotionComposition } from "@/app/lib/jugglework-server";
+import { hyperFramesToken } from "../domains/session/surface/composer/capability-tags";
 import { MotionWorkshopPage } from "./motion-workshop-page";
 import { useDesktopPluginAvailability } from "./desktop-plugin-catalog";
 import { MotionReferenceCreateDialog } from "./motion-reference-review";
@@ -1356,9 +1360,13 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     void activateWorkspaceForNavigation(workspaceId);
   }, [activateWorkspaceForNavigation, activatingWorkspaceId, navigateToWorkspaceSession, props.embedded, selectedWorkspaceId, setLegacySelectedWorkspaceId, workspaceActivationErrorId]);
 
-  const [motionEditorTarget, setMotionEditorTarget] = useState<{ workspaceId: string; projectId: string } | null>(null);
+  const [animationTarget, setAnimationTarget] = useState<(MotionComposition & { shot?: ShotTarget }) | null>(null);
+  const [animationIntent, setAnimationIntent] = useState<{ workspaceId: string; sessionId: string } | null>(null);
+  const consumeAnimationIntent = useCallback(() => setAnimationIntent(null), []);
+  const [motionEditorTarget, setMotionEditorTarget] = useState<{ shot?: ShotTarget; workspaceId: string; projectId: string; sessionId: string } | null>(null);
   const consumeMotionEditorTarget = useCallback(() => setMotionEditorTarget(null), []);
-  const motionEnabled = useDesktopPluginAvailability().allows("jugglemotion") && !props.embedded;
+  const workshopPlugins = useDesktopPluginAvailability();
+  const motionEnabled = workshopPlugins.allows("jugglemotion") && !props.embedded;
   const motionEnabledRef = useRef(false);
   useLayoutEffect(() => {
     motionEnabledRef.current = motionEnabled;
@@ -1368,10 +1376,6 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     isLoopbackJuggleWorkServerUrl(client.baseUrl) && juggleworkServerHostInfoState?.running &&
     juggleworkServerHostInfoState.hostToken?.trim() && juggleworkServerHostInfoState.ownerToken?.trim());
   const motionOriginRef = useRef<object | null>(null);
-  const motionRestrictedRef = useRef(false);
-  useLayoutEffect(() => {
-    motionRestrictedRef.current = checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" });
-  }, [checkDesktopRestriction]);
   useLayoutEffect(() => {
     motionOriginRef.current = props.surfaceVisible !== false && motionHostReady ? {} : null;
     return () => { motionOriginRef.current = null; };
@@ -1381,9 +1385,8 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     if (!client || !endpoint || !motionHostReady || !selectedWorkspace?.path ||
         selectedWorkspace.workspaceType !== "local" || selectedWorkspace.hidden || selectedWorkspace.fileAssistantManaged ||
         selectedWorkspace.projectType === "game" || isSandboxWorkspace(selectedWorkspace) || !motionOriginRef.current) {
-      throw new Error("JuggleMotion 需要已连接的本机桌面工作区。");
+      throw new Error("视频动效工坊 需要已连接的本机桌面工作区。");
     }
-    if (motionRestrictedRef.current) throw new Error("组织管理员已限制添加工作区。");
     const origin = motionOriginRef.current;
     const generation = workspaceNavigationGenerationRef.current;
     const mayNavigate = () => motionOriginRef.current === origin && workspaceNavigationGenerationRef.current === generation && paletteSessionId === sessionId;
@@ -1391,7 +1394,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     return () => {
       if (started || !motionEnabledRef.current) return;
       started = true;
-      const status = toast.info("JuggleMotion：正在等待分镜计划…", { duration: Infinity });
+      const status = toast.info("视频动效工坊：正在等待分镜计划…", { duration: Infinity });
       void (async () => {
         try {
           const plan = await awaitMotionChatPlan(
@@ -1399,30 +1402,18 @@ export function SessionRoute(props: SessionRouteProps = {}) {
             sessionId, turnId, sources,
           );
           if (!motionEnabledRef.current) throw new Error(t("jugglemotion.unavailable"));
-          if (motionRestrictedRef.current) throw new Error("组织管理员已限制添加工作区。");
-          toast.info("JuggleMotion：正在创建并登记视频工程…", { id: status, duration: Infinity });
-          const { workspace, persisted } = await registerMotionChatWorkspace(client, endpoint.workspaceId, { sessionId, requestId: turnId, ...plan });
-          const created = mapDesktopWorkspace(workspace);
-          setWorkspaces((current) => current.some((item) => item.id === created.id) ? current : [...current, created]);
-          captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
-          if (mayNavigate()) {
-            workspaceNavigationGenerationRef.current += 1;
-            setMotionEditorTarget({ workspaceId: created.id, projectId: workspace.motionProjectId! });
-            setLegacySelectedWorkspaceId(created.id);
-            writeActiveWorkspaceId(created.id);
-            navigateToWorkspaceSession(created.id, null);
-            void workspaceSetSelected(created.id).catch(() => undefined);
-            void workspaceSetRuntimeActive(created.id).catch(() => undefined);
-            void serializeWorkspaceActivation(() => client.activateWorkspace(created.id, { persist: true })).catch(() => undefined);
-          }
-          if (persisted) toast.success("JuggleMotion 视频工程已创建，可在工作区列表中打开。", { id: status, duration: 5000 });
-          else toast.warning("视频工程已登记，但宿主未确认持久化。", { id: status, duration: 8000 });
+          const result = await client.createSessionStoryboard(endpoint.workspaceId, { sessionId, requestId: turnId, ...plan });
+          if (result.activeId !== endpoint.workspaceId || !result.projectId) throw new Error("视频工程与当前工作区不匹配");
+          const workspaceId = selectedWorkspace.id;
+          rememberStoryboard(storyboardKey(workspaceId, sessionId), result.projectId);
+          if (mayNavigate()) setMotionEditorTarget({ workspaceId, sessionId, projectId: result.projectId });
+          toast.success("分镜已保存到当前工作区的 artifacts 目录。", { id: status, duration: 5000 });
         } catch (error) {
-          toast.error("JuggleMotion 创建失败", { id: status, duration: 10000, description: error instanceof Error && error.name === "TimeoutError" ? "等待 JuggleMotion 计划超时。" : describeWorkspaceCreateError(error) });
+          toast.error("视频动效工坊 创建失败", { id: status, duration: 10000, description: error instanceof Error && error.name === "TimeoutError" ? "等待 视频动效工坊 计划超时。" : describeWorkspaceCreateError(error) });
         }
       })();
     };
-  }, [client, motionHostReady, navigateToWorkspaceSession, paletteSessionId, selectedWorkspace, selectedWorkspaceEndpoint, setLegacySelectedWorkspaceId, setWorkspaces]);
+  }, [client, motionHostReady, paletteSessionId, selectedWorkspace, selectedWorkspaceEndpoint]);
 
   const motionChatEnabled = motionHostReady && props.surfaceVisible !== false && selectedWorkspace?.workspaceType === "local" &&
     !selectedWorkspace.hidden && !selectedWorkspace.fileAssistantManaged && selectedWorkspace.projectType !== "game" &&
@@ -1950,7 +1941,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   );
   useManualSessionPending(selectedCreationKey);
 
-  const handleCreateTaskInWorkspace = useCallback((workspaceId: string, intent?: { groupId?: string; prompt?: string }): Promise<string | null> => {
+  const handleCreateTaskInWorkspace = useCallback((workspaceId: string, intent?: { groupId?: string; prompt?: string; animation?: boolean }): Promise<string | null> => {
     const workspace = workspaces.find((item) => item.id === workspaceId);
     const key = manualSessionCreationKey(endpointForWorkspace(workspace ?? null)?.opencodeBaseUrl ?? baseUrl, workspaceId, endpointForWorkspace(workspace ?? null)?.token);
     return manualSessionCreation.run(key, async () => {
@@ -1987,6 +1978,11 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       );
       createdSessionId = session.id;
       queueGameBinding(workspace, session.id);
+      if (intent?.animation) {
+        const key = `hf:editing:${JSON.stringify([workspaceId, session.id])}`;
+        window.sessionStorage.setItem(key, "draft");
+        saveSessionDraft(workspaceId, session.id, { text: hyperFramesToken + " ", mode: "prompt" });
+      }
       if (intent?.prompt !== undefined) saveSessionDraft(workspaceId, session.id, { text: intent.prompt, mode: "prompt" });
       if (intent?.groupId) sessionManagementStore.getState().assignGroup(workspaceId, session.id, intent.groupId);
       if (workspaceId === selectedWorkspaceId) {
@@ -2700,6 +2696,11 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     <SessionSurfaceVisibilityProvider surfaceVisible={props.surfaceVisible ?? true}>
     <SessionPage
       embedded={props.embedded}
+      animationIntent={animationIntent}
+      onAnimationIntentConsumed={consumeAnimationIntent}
+      animationTarget={animationTarget}
+      onAnimationTargetChange={setAnimationTarget}
+      onReturnToShot={shot => setMotionEditorTarget({ ...shot, shot })}
       motionEditorTarget={motionEnabled ? motionEditorTarget : null}
       onMotionEditorTargetConsumed={consumeMotionEditorTarget}
       selectedSessionId={selectedSessionId}
@@ -2997,6 +2998,17 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     </MotionHandoffContext.Provider>
     {motionEnabled && props.motionHost && createPortal(
       <MotionWorkshopPage
+        onAnimate={workshopPlugins.allows("hyperframes") && selectedWorkspace?.workspaceType === "local" &&
+          !selectedWorkspace.fileAssistantManaged && !isSandboxWorkspace(selectedWorkspace) &&
+          window.__JUGGLEWORK_ELECTRON__?.hyperframesChatEnabled
+          ? () => {
+              if (!selectedSessionId) {
+                void handleCreateTaskInWorkspace(selectedWorkspace.id, { animation: true });
+                return;
+              }
+              setAnimationIntent({ workspaceId: selectedWorkspace.id, sessionId: selectedSessionId });
+              navigateToWorkspaceSession(selectedWorkspace.id, selectedSessionId);
+            } : undefined}
         videos={videos} busy={createWorkspaceBusy} error={createWorkspaceError}
         referenceClient={client && isLoopbackJuggleWorkServerUrl(client.baseUrl) ? client : null}
         onCreateFromReference={reference => {

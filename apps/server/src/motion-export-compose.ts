@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -10,8 +11,10 @@ type ImageLayer = {
   id: string; path: string; kind: "image" | "logo" | "watermark";
   x: number; y: number; width: number; opacity: number; aboveText: boolean;
 };
+type Clip = NonNullable<import("./motion-project.js").MotionProject["scenes"][number]["composition"]>;
+export type RenderHtml = (clip: Clip, signal: AbortSignal) => Promise<Uint8Array>;
 type Scene = {
-  id: string; title: string; frames: number; media?: string;
+  id: string; title: string; frames: number; media?: string; composition?: Clip;
   titleX?: number; titleY?: number;
   titleFont?: Font; titleSize?: number; titleColor?: string;
   layers?: Array<Required<TextRun> & { id: string }>;
@@ -60,12 +63,15 @@ function graph(scene: Scene, fps: number, still: boolean, { width, height, scale
       (still ? `,loop=loop=-1:size=1:start=0` : "")
     : `color=c=0x020617:s=${width}x${height}:r=${fps}`;
   const titleIndex = scene.media ? 1 : 0;
-  const imageIndex = titleIndex + (scene.layers?.length ? 2 : 1);
+  const layerIndex = titleIndex + (scene.composition ? 0 : 1);
+  const imageIndex = layerIndex + (scene.layers?.length ? 1 : 0);
   const filters = [
     `${background},trim=end_frame=${n},setpts=N/(${fps}*TB)[bg]`,
+  ];
+  if (!scene.composition) filters.push(
     `[${titleIndex}:v]format=rgba,loop=loop=-1:size=1:start=0,trim=end_frame=${n}` +
       (a ? `,fade=in:s=0:n=${a}:alpha=1` : "") + "[title]",
-  ];
+  );
   let base = "bg";
   function overlay(source: string, position = "") {
     const out = `mix${filters.length}`;
@@ -85,8 +91,8 @@ function graph(scene: Scene, fps: number, still: boolean, { width, height, scale
     });
   }
   images(false);
-  overlay("title", `x=${x}:y='${y}${rise}':`);
-  if (scene.layers?.length) overlay(`${titleIndex + 1}:v`);
+  if (!scene.composition) overlay("title", `x=${x}:y='${y}${rise}':`);
+  if (scene.layers?.length) overlay(`${layerIndex}:v`);
   images(true);
   // RGB overlays are full range; fade's YUV black is limited-range luma 16.
   filters.push(`[${base}]scale=iw:ih:out_range=tv,format=yuv420p,setrange=limited` +
@@ -94,7 +100,7 @@ function graph(scene: Scene, fps: number, still: boolean, { width, height, scale
   return filters.join(";");
 }
 
-export async function compose(root: string, project: Project, signal: AbortSignal, progress: (value: number) => void, configuredFfmpeg?: string | null) {
+export async function compose(root: string, project: Project, signal: AbortSignal, progress: (value: number) => void, configuredFfmpeg?: string | null, renderHtml?: RenderHtml) {
   // Only an omitted path opts into the fixed development locations. A failed
   // packaged verification (null) or a failed launch must never fall back.
   const ffmpeg = configuredFfmpeg === undefined
@@ -126,6 +132,31 @@ export async function compose(root: string, project: Project, signal: AbortSigna
   try {
     const assets = new Map<string, string[]>();
     let bytes = 0;
+    const checksums = new Map<string, string>();
+    // Only the disposable export snapshot gets a movie. Split clips share one render.
+    for (const scene of scenes) {
+      const { media, composition } = scene;
+      if (composition?.kind === "html") {
+        if (!renderHtml || media) throw new Error("Missing animation renderer");
+        const key = JSON.stringify([composition.workspaceId, composition.sessionId, composition.projectId,
+          composition.turnId, composition.revision, composition.sha256]) + ".mp4";
+        scene.media = key;
+        if (assets.has(key)) continue;
+        signal.throwIfAborted();
+        const data = Buffer.from(await renderHtml(composition, signal));
+        signal.throwIfAborted();
+        bytes += data.length;
+        if (data.length < 16 || data.length > 16 * MiB || bytes > 256 * MiB ||
+            data.toString("latin1", 4, 8) !== "ftyp") throw new Error("Invalid animation render");
+        const file = `asset${assets.size}`;
+        await writeFile(join(dir, file), data, { flag: "wx", mode: 0o600 });
+        assets.set(key, input(file, "mov", fps));
+        continue;
+      }
+      if (!composition) continue;
+      if (!media || (checksums.has(media) && checksums.get(media) !== composition.sha256)) throw new Error("Invalid animation");
+      checksums.set(media, composition.sha256);
+    }
     const paths = scenes.flatMap(s => [s.media, ...(s.images ?? []).map(image => image.path)]);
     for (const path of [...paths, audio]) {
       if (!path || assets.has(path)) continue;
@@ -134,6 +165,9 @@ export async function compose(root: string, project: Project, signal: AbortSigna
       const format = formats.get(path.slice(path.lastIndexOf(".") + 1).toLowerCase());
       bytes += data.length;
       if (!format || !data.length || bytes > 256 * MiB) throw new Error("Invalid assets");
+      if (checksums.has(path) && createHash("sha256").update(data).digest("hex") !== checksums.get(path)) {
+        throw new Error("Animation asset changed");
+      }
       const file = `asset${assets.size}`;
       await writeFile(join(dir, file), data, { flag: "wx", mode: 0o600 });
       assets.set(path, input(file, format, fps));
@@ -144,7 +178,7 @@ export async function compose(root: string, project: Project, signal: AbortSigna
     for (const [i, scene] of scenes.entries()) {
       signal.throwIfAborted();
       if (Date.now() >= deadline) throw new Error("Export timeout");
-      const cards: TextRun[][] = [[{ text: scene.title, x: 0.5, y: 0.5, font: scene.titleFont ?? "sans",
+      const cards: TextRun[][] = scene.composition ? [] : [[{ text: scene.title, x: 0.5, y: 0.5, font: scene.titleFont ?? "sans",
         color: scene.titleColor ?? "#FFFFFF", size: scene.titleSize }]];
       if (scene.layers?.length) cards.push(scene.layers);
       const inputs = [...(scene.media ? assets.get(scene.media)! : [])];

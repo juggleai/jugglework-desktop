@@ -162,12 +162,12 @@ async function verify(executable, exec, helper) {
       if (!/^source=Notarized Developer ID$/m.test(utf8.decode(err))) throw unavailable();
     }
     async function grants(target) {
-      const { out, err } = await exec('/usr/bin/codesign', ['--display', '--verbose=4', '--entitlements', local ? ':-' : '-', target]);
+      const { out, err } = await exec('/usr/bin/codesign', ['--display', '--verbose=4', '--entitlements', helper ? ':-' : '-', target]);
       const info = utf8.decode(err);
       if (helper && (!/^CodeDirectory .*flags=.*\bruntime\b/m.test(info) || !/^Timestamp=.+$/m.test(info) ||
           !info.split('\n').includes(`Executable=${target}`))) throw unavailable();
       const xml = utf8.decode(out).trim();
-      return local ? xml.replace('"https://www.apple.com/DTDs/PropertyList-1.0.dtd"', '"http://www.apple.com/DTDs/PropertyList-1.0.dtd"')
+      return helper ? xml.replace('"https://www.apple.com/DTDs/PropertyList-1.0.dtd"', '"http://www.apple.com/DTDs/PropertyList-1.0.dtd"')
         .replace(machRule.replaceAll('"', '&quot;'), machRule) : xml;
     }
     if (helper) {
@@ -344,6 +344,15 @@ const devResources = fileURLToPath(new URL('../.hyperframes-dev/ProbeHost.app/Co
 
 // The launcher marks only its own Vite instance. Never derive a binary path
 // from the URL, cwd, a configuration override or a renderer request.
+export function hyperFramesReleaseAllowed({ app, env, inspecting }) {
+  return app.isPackaged === true && os.platform() === 'darwin' && os.arch() === 'arm64' && !inspecting &&
+    !env.JUGGLEWORK_ELECTRON_START_URL && !env.ELECTRON_START_URL && !env.ELECTRON_DISABLE_SANDBOX &&
+    env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT === '0' &&
+    !['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address', 'inspect', 'inspect-brk',
+      'inspect-port', 'inspect-wait', 'auto-open-devtools-for-tabs', 'no-sandbox', 'disable-web-security']
+      .some(flag => app.commandLine.hasSwitch(flag));
+}
+
 export function hyperFramesDevAllowed({ app, env, connected, inspecting }) {
   if (app.isPackaged !== false || os.platform() !== 'darwin' || os.arch() !== 'arm64' || connected !== true || inspecting ||
       env.JUGGLEWORK_DEV_MODE !== '1' || env.JUGGLEWORK_HYPERFRAMES_DEV_GENERATION !== '1' || env.NODE_ENV === 'production' ||

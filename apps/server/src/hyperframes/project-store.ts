@@ -85,6 +85,23 @@ export class HyperFramesProjectStore {
     return this.read(scope, row.projectId, row.revision);
   }
 
+  // Keep linked cuts independent of the mutable workspace head. Blobs deduplicate by digest.
+  pinned(scope: ProjectScope, turnId: string, create = false) {
+    const row = this.submissionTarget(scope, turnId);
+    if (!row) throw new Error("hyperframes_revision_not_found");
+    const key = this.key(scope, row.projectId);
+    const { manifest } = this.record(key, row.revision);
+    if (create && this.currentSubmission(scope)?.turnId === turnId) {
+      const verified = this.load(key, row.revision);
+      this.db.transaction(() => {
+        verified.files.forEach((file, index) => this.db.run(
+          "INSERT INTO hyperframes_source_blobs VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+          [...key, manifest.files[index]!.sha256, file.bytes]));
+      });
+    }
+    return { ...row, ...this.load(key, row.revision, { manifest }) };
+  }
+
   restoreSubmission(scope: ProjectScope, target: { turnId: string; html: string } | null) {
     return this.db.transaction(() => {
       const project = this.sessionProject(scope);

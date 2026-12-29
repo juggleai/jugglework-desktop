@@ -190,7 +190,7 @@ function VideoJobCard({ job: initialJob }: { job: GeneratedVideoJob }) {
           job.artifact.bytes <= 64 * 1024 * 1024 ? (
           <Button type="button" variant="outline" size="sm" onClick={() => handoff({
             jobId: job.id, name: job.artifact!.path.slice("artifacts/".length), bytes: job.artifact!.bytes!,
-          })}>导入视频工坊</Button>
+          })}>导入视频动效工坊</Button>
         ) : null}
         {job.artifact && objectUrl ? (
           <Button type="button" variant="ghost" size="sm" onClick={() => downloadObjectUrl(objectUrl, job.artifact!.name)}>

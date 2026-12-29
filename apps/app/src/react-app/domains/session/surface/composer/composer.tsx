@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { workshopMode } from "@/app/lib/workshop-mode";
 import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import { readDenSettings, createDenClient } from "@/app/lib/den";
 import { cloudDocsTenantId, useCloudDocsTenantId } from "@/app/lib/cloud-doc-turn";
@@ -99,6 +100,7 @@ type PlusMenuEntry =
   | { kind: "agent"; id: string; label: string; description: string; name: string | null }
   | { kind: "goal"; id: "goal"; label: string; description: string }
   | { kind: "extension"; id: string; label: string; description: string; extension: McpDirectoryInfo }
+  | { kind: "workshop"; id: "workshop"; label: string; description: string }
   | { kind: "motion-chat"; id: "motion-chat"; label: string; description: string }
   | { kind: "hyperframes"; id: "hyperframes"; label: string; description: string }
   | { kind: "plugin-file"; id: string; label: string; description: string; file: CloudImportedPluginFile }
@@ -469,7 +471,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   const [slashOpen, setSlashOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [plusMenuIndex, setPlusMenuIndex] = useState(0);
-  const [motionSelection, setMotionSelection] = useState<{ sessionId: string } | null>(null);
+  const [motionSelection, setMotionSelection] = useState<{ sessionId: string; auto?: boolean } | null>(null);
   const editKey = props.hyperFramesWorkspace && props.sessionId && !props.restrictedHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace
     ? `hf:editing:${JSON.stringify([props.hyperFramesWorkspace,props.sessionId])}` : null;
   const tagged = props.draft.includes(hyperFramesToken);
@@ -540,7 +542,11 @@ export function ReactSessionComposer(props: ComposerProps) {
     const request = props.hyperFramesEditRequest;
     if (!request || request <= lastEditRequest.current) return;
     lastEditRequest.current = request;
-    if (!editKey || motionModeConflict || activeOffice || activeMotionSelection) return;
+    if (!editKey || motionModeConflict || activeOffice) {
+      toast.info(t("composer.hyperframes_text_only"));
+      return;
+    }
+    if (activeMotionSelection) setMotionSelection(null);
     setHyperFramesSelection({ sessionId: props.sessionId }, true);
   }, [props.hyperFramesEditRequest, editKey, props.sessionId, motionModeConflict, activeOffice, activeMotionSelection]);
   const [openingAttachment, setOpeningAttachment] = useState(false);
@@ -786,7 +792,15 @@ export function ReactSessionComposer(props: ComposerProps) {
       if (pendingMotionSelection.current === activeMotionSelection) return;
       pendingMotionSelection.current = activeMotionSelection;
       try {
-        await props.onSendMotionChat();
+        if (activeMotionSelection.auto && workshopMode(description) === "animation") {
+          if (!hyperFramesInstalled || !props.onSendHyperFrames) {
+            toast.error(t("composer.hyperframes_generation_unavailable"));
+            return;
+          }
+          await props.onSendHyperFrames();
+        } else {
+          await props.onSendMotionChat();
+        }
         setMotionSelection((current) => current === activeMotionSelection ? null : current);
       } catch {
         // The host reports the error; keep the selection for retry.
@@ -874,16 +888,23 @@ export function ReactSessionComposer(props: ComposerProps) {
       ? [{ kind: "goal" as const, id: "goal" as const, label: t("composer.plus_menu_goal"), description: t("composer.plus_menu_goal_description") }]
       : []),
   ], [plusMenuAgentEntries, props.restrictedHost, props.imageGeneration?.sessionImageJobs, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
+  const [workshopExpanded, setWorkshopExpanded] = useState(false);
+  useEffect(() => {
+    if (!plusMenuOpen) setWorkshopExpanded(false);
+  }, [plusMenuOpen]);
+  const combinedWorkshop = showHyperFrames && motionAvailable;
   const plusMenuPluginEntries: PlusMenuEntry[] = [
-    ...(showHyperFrames ? [{ kind: "hyperframes" as const, id: "hyperframes" as const,
-      label: t("hyperframes.title"), description: t(hyperFramesSelected ? "composer.hyperframes_clear" : props.onSendHyperFrames ? "composer.hyperframes_generate" : "composer.hyperframes_generation_unavailable") }] : []),
-    ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
-    ...(motionAvailable ? [{
+    ...(combinedWorkshop ? [{ kind: "workshop" as const, id: "workshop" as const,
+      label: t("navigation.jugglemotion"), description: t("jugglemotion.auto") + (workshopExpanded ? " ▾" : " ▸") }] : []),
+    ...(showHyperFrames && (!combinedWorkshop || workshopExpanded) ? [{ kind: "hyperframes" as const, id: "hyperframes" as const,
+      label: t(combinedWorkshop ? "jugglemotion.animation" : "hyperframes.title"), description: t(hyperFramesSelected ? "composer.hyperframes_clear" : props.onSendHyperFrames ? "composer.hyperframes_generate" : "composer.hyperframes_generation_unavailable") }] : []),
+    ...(motionAvailable && (!combinedWorkshop || workshopExpanded) ? [{
       kind: "motion-chat" as const,
       id: "motion-chat" as const,
-      label: t("navigation.jugglemotion"),
+      label: t(combinedWorkshop ? "jugglemotion.storyboard" : "navigation.jugglemotion"),
       description: t(motionModeConflict ? "composer.motion_chat_mode_conflict" : "composer.motion_chat_description"),
     }] : []),
+    ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
     ...composerExtensions.map((extension) => ({
       kind: "extension" as const,
       id: `extension:${extension.id ?? extension.serverName ?? extension.name}`,
@@ -1424,6 +1445,15 @@ export function ReactSessionComposer(props: ComposerProps) {
 
   // 普通函数（非 useCallback）：需要始终读取当前渲染的 fileInput 绑定。
   const activatePlusEntry = (entry: PlusMenuEntry) => {
+    if (entry.kind === "workshop") {
+      if (motionModeConflict) return;
+      if (draftOffice || tagged) props.onDraftChange(stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, ""));
+      setHyperFramesSelection(null);
+      setMotionSelection({ sessionId: props.sessionId, auto: true });
+      setWorkshopExpanded(current => !current);
+      setPlusMenuIndex(plusMenuAddEntries.length);
+      return;
+    }
     if (entry.kind === "mcp-management") {
       setPlusMenuOpen(false);
       props.onOpenSettings?.();
@@ -1487,7 +1517,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       setPlusMenuOpen(false);
       if (draftOffice || tagged) props.onDraftChange(stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, ""));
       setHyperFramesSelection(null);
-      setMotionSelection((current) => current?.sessionId === props.sessionId ? null : { sessionId: props.sessionId });
+      setMotionSelection((current) => current?.sessionId === props.sessionId && !current.auto ? null : { sessionId: props.sessionId });
       return;
     }
     if (entry.kind === "extension") {
@@ -1804,7 +1834,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                        : entry.kind === "video-generation"
                          ? Boolean(props.videoGeneration)
                            : entry.kind === "office-plugin" ? activeOffice === entry.id
-                             : entry.kind === "hyperframes" ? hyperFramesSelected : entry.kind === "motion-chat" && Boolean(activeMotionSelection);
+                             : entry.kind === "hyperframes" ? hyperFramesSelected : entry.kind === "workshop" ? Boolean(activeMotionSelection?.auto) : entry.kind === "motion-chat" && Boolean(activeMotionSelection && !activeMotionSelection.auto);
                   const isToggle = entry.kind === "motion-chat" || entry.kind === "office-plugin" || entry.kind === "hyperframes";
                   const disabledTitle = attachmentAction && disabled
                     ? props.attachmentsDisabledReason ?? t("composer.attachments_unavailable")
@@ -1821,6 +1851,8 @@ export function ReactSessionComposer(props: ComposerProps) {
                       role={isToggle ? "menuitemcheckbox" : "menuitem"}
                       aria-checked={isToggle ? selected : undefined}
                       disabled={disabled}
+                      aria-expanded={entry.kind === "workshop" ? workshopExpanded : undefined}
+                      style={combinedWorkshop && (entry.kind === "motion-chat" || entry.kind === "hyperframes") ? { paddingLeft: 28 } : undefined}
                       title={disabledTitle ?? entry.description}
                       className={`flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-[13px] px-1.5 py-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gray-7 ${selected || plusMenuIndex === index ? "bg-gray-3 text-gray-12" : "text-gray-11 hover:bg-gray-2/80"} ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
                       onMouseEnter={() => setPlusMenuIndex(index)}
@@ -1832,7 +1864,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                         {entry.kind === "sketch" ? <PenLine size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "image-generation" ? <ImagePlus size={18} strokeWidth={1.8} /> : null}
                          {entry.kind === "video-generation" ? <SquarePlay size={18} strokeWidth={1.8} /> : null}
-                          {entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
+                          {entry.kind === "workshop" || entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
                          {entry.kind === "hyperframes" ? <HyperFramesIcon className="size-5" /> : null}
                         {entry.kind === "agent" ? plusMenuAgentIcon(entry.name) : null}
                         {entry.kind === "goal" ? <GoalIcon size={18} strokeWidth={1.8} className="shrink-0 text-gray-10" /> : null}
@@ -2045,7 +2077,9 @@ export function ReactSessionComposer(props: ComposerProps) {
             <div className={cn("flex min-w-0 items-center px-4 pt-3", props.compact && "px-3")}>
               <div className={composerCapabilityTagClassName("extension")}>
                 <JuggleMotionRailIcon active={false} className="mr-1 size-4" />
-                <span title="JuggleMotion">{t("navigation.jugglemotion")}</span>
+                <span title={t("navigation.jugglemotion")}>{t("navigation.jugglemotion")}{activeMotionSelection.auto
+                  ? " · " + t("jugglemotion.auto") + (description ? " → " + t(workshopMode(description) === "animation" ? "jugglemotion.animation" : "jugglemotion.storyboard") : "")
+                  : combinedWorkshop ? " · " + t("jugglemotion.storyboard") : ""}</span>
                 <button
                   type="button"
                   className="-mr-1 ml-1 inline-flex size-4 items-center justify-center rounded-full hover:bg-orange-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-7"

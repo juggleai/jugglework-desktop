@@ -13,12 +13,18 @@ function normalizeComments(html) {
     (_, start, css, end) => start + css.replace(/\/\*[^<]*?\*\//g, ' ') + end);
 }
 function inspect(html) {
+  const gradients = new Set(), paints = new Set();
+  // Only literal local paint references. Check their targets after parsing all IDs.
+  const checked = typeof html === "string" && html.replace(
+    /(?:^|[;{"'\s])(?:fill|stroke)\s*(?::\s*|=\s*["'])url\(#([A-Za-z_][\w-]*)\)/gi,
+    (_, id) => { paints.add(id); return ' '; });
+
   if (typeof html !== 'string' || Buffer.byteLength(html) > 1024 * 1024 ||
       /[\0\\]|\/\*|@(?:import|font-face)|(?:url|(?:-webkit-)?image-set|image|src|paint)\s*\(|(?:https?|file|blob|data):/i.test(
-        html.replace(/\sclip-path\s*=\s*(["'])url\(#[a-zA-Z_][\w-]*\)\1/g, ' '))) {
+        checked.replace(/\sclip-path\s*=\s*(["'])url\(#[a-zA-Z_][\w-]*\)\1/g, ' '))) {
     throw new Error('Unsupported HTML or asset');
   }
-  const tag = /<(\/?)(html|head|body|title|style|main|section|article|header|footer|div|span|p|h[1-6]|b|i|strong|em|small|br|ul|ol|li|svg|defs|clipPath|g|use|path|circle|rect|line|polygon|ellipse|text)\b/iy;
+  const tag = /<(\/?)(html|head|body|title|style|main|section|article|header|footer|div|span|p|h[1-6]|b|i|strong|em|small|br|ul|ol|li|svg|defs|linearGradient|radialGradient|stop|clipPath|g|use|path|circle|rect|line|polygon|ellipse|text)\b/iy;
   const clips = new Set(), references = new Set(), ids = new Set();
   const shapes = new Set(), uses = [], groups = [];
   const attr = /\s+([a-z][\w-]*)\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'|(\d+(?:\.\d+)?))/iy;
@@ -62,6 +68,12 @@ function inspect(html) {
         pos = attr.lastIndex;
         continue;
       }
+      if (match[2] === 'stop' && /^(offset|stop-color|stop-opacity)$/.test(name) &&
+          !(name in attrs) && /^(?:#[\da-f]{3,8}|[a-z]+|\d*\.?\d+%?)$/i.test(value)) {
+        attrs[name] = value;
+        pos = attr.lastIndex;
+        continue;
+      }
       if (name in attrs || value.includes('&') ||
           !/^(?:id|class|style|lang|dir|role|aria-[\w-]+|data-[\w-]+|viewbox|preserveaspectratio|width|height|d|fill|stroke|stroke-(?:width|linecap|linejoin|miterlimit|dasharray|dashoffset|opacity)|fill-(?:rule|opacity)|transform|opacity|points|[xy][12]?|c[xy]|r[xy]?)$/.test(name)) {
         throw new Error('Unsupported attribute or asset');
@@ -78,6 +90,7 @@ function inspect(html) {
     if (attrs.id) {
       if (ids.has(attrs.id)) throw new Error('Duplicate id');
       ids.add(attrs.id);
+      if (match[2] === 'linearGradient' || match[2] === 'radialGradient') gradients.add(attrs.id);
       if (match[2] === 'clipPath') clips.add(attrs.id);
       if (/^(?:g|path|circle|rect|line|polygon|ellipse)$/.test(match[2])) shapes.add(attrs.id);
     }
@@ -99,6 +112,7 @@ function inspect(html) {
         duration < 1 / 24 || duration > 10) throw new RangeError('Invalid composition');
     spec = { width, height, duration };
   }
+  for (const ref of paints) if (!gradients.has(ref)) throw new Error('Missing SVG gradient');
   for (const ref of references) if (!clips.has(ref)) throw new Error('Missing clip path');
   for (const ref of uses) if (!shapes.has(ref)) throw new Error('Invalid SVG use target');
   if (!spec) throw new Error('Missing composition');

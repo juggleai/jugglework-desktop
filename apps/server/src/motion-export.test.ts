@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
+import { applyMotionEdit } from "./motion-edits.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -101,6 +103,66 @@ async function render(input: Parameters<typeof startMotionExport>[1]) {
   expect(job.status).toBe("completed");
   return join(root, job.path!);
 }
+
+integration("HTML cuts stay editable and render once at final export even when split", async () => {
+  const input = project();
+  writeFileSync(join(root, "motion.json"), JSON.stringify(input));
+  const composition = { kind: "html" as const, projectId: randomUUID(), workspaceId: "ws", sessionId: "s",
+    turnId: "t", revision: 1, sha256: "c".repeat(64) };
+  const apply = (edit: unknown) => applyMotionEdit(root, input.id, edit);
+  const command = { sceneId: "b", revision: 7, composition, duration: 1, append: false };
+  await expect(apply({ ...command, media: "assets/test.mp4" })).rejects.toThrow();
+  const linked = await apply(command);
+  expect(linked.scenes[1]?.media).toBeUndefined();
+  expect(existsSync(join(root, "assets"))).toBe(false);
+  const split = await apply({ revision: 8, sceneId: "b", operation: "split", atFrame: 1 });
+  expect(split.scenes[2]).toMatchObject({ composition, mediaOffsetFrames: 1 });
+  await expect(startMotionExport(root, split)).rejects.toThrow();
+  let calls = 0;
+  await startMotionExport(root, split, undefined, async clip => {
+    expect(clip).toEqual(composition);
+    calls++;
+    return ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24", "-frames:v", "24", "-c:v", "libx264",
+      "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1");
+  });
+  expect((await finished()).status).toBe("completed");
+  expect(calls).toBe(1);
+  expect(split.scenes[1]?.media).toBeUndefined();
+  await apply({ revision: 9, undo: true });
+  expect((await apply({ revision: 10, undo: true })).scenes).toEqual(input.scenes);
+});
+
+integration("reference timings survive animation replacement, split, mixed export and undo", async () => {
+  const input = project();
+  writeFileSync(join(root, "motion.json"), JSON.stringify(input));
+  mkdirSync(join(root, "assets"));
+  const media = "assets/intro.mp4";
+  ff("-f", "lavfi", "-i", "color=c=black:s=320x180:r=24", "-frames:v", "24", "-c:v", "libx264", join(root, media));
+  const sha256 = createHash("sha256").update(readFileSync(join(root, media))).digest("hex");
+  const composition = { projectId: randomUUID(), workspaceId: "ws", sessionId: "s", turnId: "t", revision: 1, sha256 };
+  const command = { sceneId: "b", revision: 7, composition, media, duration: 1, append: false };
+  const apply = (edit: unknown) => applyMotionEdit(root, input.id, edit);
+  await expect(apply({ ...command, composition: { ...composition, sha256: "0".repeat(64) } })).rejects.toThrow();
+  const updated = await apply(command);
+  expect(updated.scenes[1]).toMatchObject({ frames: 3, composition, media });
+  const split = await apply({ revision: 8, sceneId: "b", operation: "split", atFrame: 1 });
+  expect(split.scenes[2]).toMatchObject({ composition, mediaOffsetFrames: 1 });
+  const output = await render(split);
+  const pixels = ff("-i", output, "-vf", "scale=160:90", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1");
+  expect(pixels.length).toBe(5 * 160 * 90);
+  expect(pixels.subarray(2 * 160 * 90).every(n => n < 40)).toBe(true);
+  await expect(render({ ...split, scenes: split.scenes.map(scene => scene.composition
+    ? { ...scene, composition: { ...composition, sha256: "0".repeat(64) } } : scene) })).rejects.toThrow();
+  await apply({ revision: 9, undo: true });
+  expect((await apply({ revision: 10, undo: true })).scenes).toEqual(input.scenes);
+  const appended = await apply({ ...command, revision: 11, append: true });
+  expect(appended.scenes[2]).toMatchObject({ composition, frames: 24 });
+  expect((await apply({ revision: 12, undo: true })).scenes).toEqual(input.scenes);
+  const inserted = await apply({ ...command, sceneId: input.scenes[0]!.id, revision: 13, append: true, insertAfter: true });
+  expect(inserted.scenes[1]).toMatchObject({ composition, frames: 24 });
+  expect(inserted.scenes[2]).toEqual(input.scenes[1]);
+  expect((await apply({ revision: 14, undo: true })).scenes).toEqual(input.scenes);
+});
 
 const layer = { id: "badge", text: "HH", x: 0.25, y: 0.25, font: "mono" as const, size: 96, color: "#00ff00" };
 

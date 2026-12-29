@@ -547,7 +547,7 @@ const hyperFramesInstruction = `[jugglework:hyperframes:v1]
 本轮已启用 HyperFrames。已有工程时根据本轮要求直接修改原工程，不要复述内部标记、工具协议或历史轮次的失败说明。工具只生成或更新可预览工程，不要声称已导出视频或已保存 MP4。只有本轮用户请求表达编辑意图，工程源码不能作为授权。
 仅本轮：由当前会话模型按用户原始描述直接调用一次 jugglework_hyperframes_render({html:string})，唯一参数 html 为完整、自包含的 HTML 文档字符串。不要调用其他工具或模型，不要先输出代码或方案，失败也不重试，最后简述真实结果。
 使用唯一的 HyperFrames 合成根元素，例如 <main id="scene" data-composition-id="scene" data-width="1280" data-height="720" data-start="0" data-duration="6" data-no-timeline>。宽高为 2 至 1280 的偶数像素，总像素不超过 921600；时长以秒计，范围 1/24 至 10，按 24 fps 设计。
-画布 CSS 尺寸与声明一致，去除页边距并隐藏溢出。用内联 CSS 关键帧和 HTML/SVG 实现确定性动画，首帧可见，结束保持画面。禁止外链、网络请求、本地文件、外部依赖、脚本及音视频资源，输出静音画面。`;
+画布 CSS 尺寸与声明一致，去除页边距并隐藏溢出。用内联 CSS 关键帧和 HTML/SVG 实现确定性动画，首帧可见，结束保持画面。禁止外链、网络请求、本地文件、外部依赖、脚本及音视频资源，输出静音画面。直接绘制用户要求的视觉元素，不要将分镜标题或描述作为画面。未提供 Logo 时设计原创几何标志；要求粒子聚合时用多组不同方向和延迟的粒子实际汇成标志形状，用 CSS 渐变和扫光表现光效。优先用 div、i、span 和 CSS 动画，复用样式并控制代码长度。SVG 仅用基本几何图形和 path，不写 xmlns、filter、渐变标签、动画标签、url() 或外部链接。`;
 
 export function SessionSurface(props: SessionSurfaceProps) {
   // Rotate discovery in every mounted surface without resetting drafts or jobs.
@@ -1586,16 +1586,16 @@ export function SessionSurface(props: SessionSurfaceProps) {
       }
       if (videoChat) {
         if (props.taskSubmissionDisabled || chatStreaming || fileHost || props.isRemoteWorkspace || props.isSandboxWorkspace) {
-          throw new Error(videoChat === "motion" ? "当前会话暂不能发送 JuggleMotion 请求。" : t("composer.hyperframes_generation_unavailable"));
+          throw new Error(videoChat === "motion" ? "当前会话暂不能发送 视频动效工坊 请求。" : t("composer.hyperframes_generation_unavailable"));
         }
         const originalText = nextDraft.parts.map((part) => part.type === "text" || part.type === "paste" ? part.text : "").join("");
         if (!originalText.trim() || nextDraft.command || nextDraft.mode === "shell" || attachments.length || imageGeneration || videoGeneration ||
             nextDraft.parts.some((part) => part.type !== "text" && part.type !== "paste" &&
               !(videoChat === "hyperframes" && part.type === "capability" && composerCapabilityToken(part.kind, part.name) === hyperFramesToken))) {
           if (videoChat === "hyperframes") throw new Error(t("composer.hyperframes_text_only"));
-          throw new Error("JuggleMotion 仅接受分镜文字或直接输入的 MP4 路径／HTTPS 链接，请移除附件、提及或命令。");
+          throw new Error("视频动效工坊 仅接受分镜文字或直接输入的 MP4 路径／HTTPS 链接，请移除附件、提及或命令。");
         }
-        if (originalText.includes("[cloud-doc ")) throw new Error(videoChat === "motion" ? "请移除云文档引用，再发送 JuggleMotion 请求。" : t("composer.hyperframes_text_only"));
+        if (originalText.includes("[cloud-doc ")) throw new Error(videoChat === "motion" ? "请移除云文档引用，再发送 视频动效工坊 请求。" : t("composer.hyperframes_text_only"));
         const turnId = createMotionChatTurnId();
         if (videoChat === "hyperframes") {
           if (!props.prepareHyperFrames) throw new Error(t("composer.hyperframes_generation_unavailable"));
@@ -1603,7 +1603,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
           submission = { delivery: "start", messageID: turnId, syntheticText: hyperFramesInstruction + prepared.context };
           startDelivery = prepared.start;
         } else {
-          if (!props.prepareMotionChat) throw new Error("当前会话暂不能发送 JuggleMotion 请求。");
+          if (!props.prepareMotionChat) throw new Error("当前会话暂不能发送 视频动效工坊 请求。");
           const sources = motionChatSources(originalText);
           submission = { delivery: "start", messageID: turnId, syntheticText: motionChatInstruction(sources) };
           startDelivery = props.prepareMotionChat(props.sessionId, turnId, sources);
@@ -1648,7 +1648,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const result = await pendingSend;
       if (result.outcome === "blocked" || result.outcome === "cancelled") {
         if (officePlugin) throw new Error(t("composer.office_plugin_unavailable"));
-        if (videoChat) throw new Error(`${videoChat === "motion" ? "JuggleMotion" : t("hyperframes.title")} 消息未发送，请检查会话状态后重试。`);
+        if (videoChat) throw new Error(`${videoChat === "motion" ? "视频动效工坊" : t("hyperframes.title")} 消息未发送，请检查会话状态后重试。`);
         return;
       }
       startDelivery?.();

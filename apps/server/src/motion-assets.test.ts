@@ -87,3 +87,14 @@ test("accepts exactly 64 MiB and rejects one byte more", async () => {
   await expect(readMotionAsset(root, path)).rejects.toThrow();
   expect(await listMotionAssets(root)).toEqual([]);
 });
+
+test("identical MP4 uploads share a path across concurrent imports but never overwrite a changed file", async () => {
+  const results = await Promise.all(Array.from({ length: 6 }, () => importMotionAsset(root, "mp4", mp4)));
+  expect(new Set(results).size).toBe(1);
+  expect(await listMotionAssets(root)).toEqual([results[0]]);
+  const other = Buffer.concat([mp4, Buffer.from("new")]);
+  expect(await importMotionAsset(root, "mp4", other)).not.toBe(results[0]);
+  await writeFile(join(root, results[0]), other);
+  await expect(importMotionAsset(root, "mp4", mp4)).rejects.toThrow();
+  expect(await readMotionAsset(root, results[0])).toEqual(other);
+});

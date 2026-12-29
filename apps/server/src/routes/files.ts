@@ -8,8 +8,9 @@ import { assertLocalTextFileBytes, assertLocalTextFileWritable, readLocalTextFil
 import { recordAudit } from "../audit.js";
 import { ApiError } from "../errors.js";
 import { FileSessionStore } from "../file-sessions.js";
+import { canonicalDirectory } from "../motion-reference/chat.js";
 import { readMotionProject } from "../motion-project.js";
-import { importMotionAsset, listMotionAssets, readMotionAsset } from '../motion-assets.js';
+import { importLocalAnimation, importMotionAsset, listMotionAssets, readMotionAsset } from '../motion-assets.js';
 import { applyMotionEdit } from "../motion-edits.js";
 import { getMotionExport, startMotionExport, cancelMotionExport, listMotionOutputs } from "../motion-export.js";
 import type { ApprovalRequest, ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
@@ -660,20 +661,40 @@ export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
       requireClientScope(ctx, 'collaborator');
     }
     const workspace = await resolveWorkspace(config, ctx.params.id);
-    if (workspace.hidden || workspace.workspaceType !== 'local' || workspace.projectType !== 'motion' || !workspace.motionProjectId) {
+    const scoped = ctx.url.searchParams.get("project");
+    if (scoped !== null) {
+      const missing = new ApiError(404, "motion_unavailable", "当前工作区中没有此视频工程");
+      if (workspace.hidden || workspace.workspaceType !== "local" || workspace.fileAssistantManaged ||
+          workspace.projectType === "game" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(scoped)) throw missing;
+      const root = join(workspace.path, "artifacts", `motion-${scoped}`);
+      if (!await canonicalDirectory(root) || (await readMotionProject(root))?.id !== scoped) throw missing;
+      return { root, projectId: scoped, workspaceRoot: workspace.path };
+    }
+    if (workspace.hidden || workspace.workspaceType !== 'local' || workspace.projectType !== 'motion'  || !workspace.motionProjectId) {
       throw new ApiError(404, 'motion_unavailable', '当前工作区不是视频工程');
     }
     // macOS aliases /var to /private/var. Resolve the parent only; the project itself must never be a link.
     const root = join(realpathSync.native(dirname(workspace.path)), basename(workspace.path));
-    return {root, projectId: workspace.motionProjectId};
+    return {root, projectId: workspace.motionProjectId, workspaceRoot: root};
   }
 
   async function motionSnapshot(ctx: RequestContext) {
-    const {root, projectId} = await motionWorkspace(ctx);
+    const {root, projectId, workspaceRoot} = await motionWorkspace(ctx);
     const project = await readMotionProject(root);
     if (!project || project.id !== projectId) throw new ApiError(409, 'motion_conflict', '工程文件无效或已替换');
-    return {root, project};
+    return {root, project, workspaceRoot};
   }
+
+  addRoute(routes, 'POST', '/workspace/:id/motion/assets/animation', 'client', async ctx => {
+    const {root, project, workspaceRoot} = await motionSnapshot(ctx);
+    const {path, sha256} = await readJsonBody(ctx.request);
+    if (typeof path !== "string" || typeof sha256 !== "string") throw new ApiError(400, "invalid_asset", "动效参数无效");
+    // Older projects used random asset names. Reuse an existing linked clip only after verifying its bytes.
+    const legacy = project.scenes.find(scene => scene.composition?.sha256 === sha256)?.media;
+    try {
+      return jsonResponse({path: await importLocalAnimation(root, workspaceRoot, path, sha256, legacy)});
+    } catch { throw new ApiError(400, "invalid_asset", "动效文件不可用或校验失败"); }
+  });
 
   addRoute(routes, 'GET', '/workspace/:id/motion', 'client', async ctx => jsonResponse((await motionSnapshot(ctx)).project));
   addRoute(routes, 'GET', '/workspace/:id/motion/assets', 'client', async ctx => {

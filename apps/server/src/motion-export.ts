@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { motionProjectId } from "./motion-project.js";
-import { compose, type Project } from "./motion-export-compose.js";
+import { compose, type RenderHtml, type Project } from "./motion-export-compose.js";
 
 export type Job = {
   revision: number;
@@ -123,7 +123,8 @@ function validImages(images: Project["scenes"][number]["images"]) {
   return true;
 }
 
-export async function startMotionExport(root: string, project: Project, ffmpeg?: string | null): Promise<Job> {
+export async function startMotionExport(root: string, project: Project, ffmpeg?: string | null, renderHtml?: RenderHtml): Promise<Job> {
+  if (!renderHtml && project.scenes.some(s => s.composition?.kind === "html")) throw Error("Missing animation renderer");
   const identity = key(root);
   const current = latest.get(identity);
   if (current?.job.status === "running") throw new Error("Motion export already running");
@@ -157,7 +158,7 @@ export async function startMotionExport(root: string, project: Project, ffmpeg?:
       : "本地渲染失败，请检查素材、FFmpeg、libx264、AAC 和中文字体，或缩短工程";
     void compose(path, snapshot, task.controller.signal, progress => {
       if (job.status === "running") job.progress = progress;
-    }, ffmpeg).then(data => {
+    }, ffmpeg, renderHtml).then(data => {
       if (job.status !== "running") return;
       failure = "无法安全写入 MP4 产物";
       job.path = publish(path, identity, folder, snapshot.revision, data);

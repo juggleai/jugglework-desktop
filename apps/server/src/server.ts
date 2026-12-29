@@ -1810,7 +1810,14 @@ export async function startServer(config: ServerConfig, options: {
     closeHyperFrames = registerHyperFramesChat(routes, {
       authorize: ctx => requireClientScope(ctx, "collaborator"),
       deliveries: fileDeliveries,
+      async authorizeFilm(scope, scoped, id, signal) {
+        ensureWritable(config);
+        const { workspace } = await verifyHyperFramesScope(config, scope, signal);
+        if (workspace.projectType === "game" || (!scoped && (workspace.projectType !== "motion" || workspace.motionProjectId !== id)))
+          throw new ApiError(403, "motion_unavailable", "Invalid film");
+      },
       renderer: options.hyperFramesRenderer,
+      ffmpeg: referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
       inspect: deliveryOptions.inspect,
       async directory(scope, signal) {
         return (await verifyHyperFramesScope(config, scope, signal)).workspace.path;

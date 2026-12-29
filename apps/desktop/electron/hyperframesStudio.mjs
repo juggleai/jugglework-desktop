@@ -19,18 +19,23 @@ function projectRef({ turnId, projectId, revision }, token = '') {
 }
 
 function parseInput(raw, sync) {
-  const keys = sync ? scopeKeys : studioKeys;
+  const keys = sync ? scopeKeys : raw?.action === "film-export" ? [...scopeKeys, "action", "projectId", "revision", "scoped"] : studioKeys;
   check(raw && !Array.isArray(raw) && Object.keys(raw).length === keys.length && keys.every(k => Object.hasOwn(raw, k)));
   const { workspaceId, sessionId } = raw;
   checkId(workspaceId);
   checkId(sessionId);
   if (sync) return { workspaceId, sessionId };
-  check(['preview', 'export', 'source'].includes(raw.action));
+  if (raw.action === 'film-export') {
+    const { projectId, revision, scoped } = raw;
+    check(typeof scoped === 'boolean' && typeof projectId === 'string' && uuid.test(projectId) && Number.isSafeInteger(revision) && revision > 0);
+    return { action: raw.action, workspaceId, sessionId, projectId, revision, scoped };
+  }
+  check(['preview', 'export', 'source', 'pin', 'clip-preview', 'clip-source'].includes(raw.action));
   return { action: raw.action, workspaceId, sessionId, ...projectRef(raw) };
 }
 
 async function readResult(response, input, token) {
-  const limit = ['preview', 'source'].includes(input.action) ? maxPreview : 4096;
+  const limit = ['preview', 'source', 'clip-preview', 'clip-source'].includes(input.action) ? maxPreview : 4096;
   check(response.ok && !response.redirected && /^application\/json(?:;|$)/i.test(response.headers.get('content-type')) &&
     Number(response.headers.get('content-length')) <= limit);
   const chunks = [];
@@ -46,11 +51,19 @@ async function readResult(response, input, token) {
     check(typeof data.changed === 'boolean');
     return { changed: data.changed, current: data.current === null ? null : projectRef(data.current, token) };
   }
-  if (action === 'source') {
+  if (action === 'film-export') {
+    check(data.started === true);
+    return { started: true };
+  }
+  if (action === 'pin') {
+    check(typeof data.sha256 === 'string' && /^[a-f0-9]{64}$/.test(data.sha256));
+    return { sha256: data.sha256 };
+  }
+  if (action === 'source' || action === 'clip-source') {
     check(typeof data.html === 'string' && !data.html.includes(token));
     return { html: data.html };
   }
-  if (action === 'preview') {
+  if (action === 'preview' || action === 'clip-preview') {
     const current = projectRef(data, token);
     check(current.projectId === projectId);
     const { width, height, duration, fps, frames } = data;
@@ -82,7 +95,7 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
     const input = parseInput(raw, sync);
     const { workspaceId, sessionId } = input;
     const key = JSON.stringify(input);
-    const exportingNow = 'action' in input && input.action === 'export';
+    const exportingNow = ['film-export', 'export'].includes(input.action);
     const owner = getOwner();
     const contents = owner.webContents;
     const frame = event.senderFrame;
@@ -124,8 +137,8 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
         const { turnId, projectId } = input;
         assertCaller();
         const answer = await dialog.showMessageBox(owner, {
-          type: 'question', message: '将当前宣传视频导出为 MP4？',
-          detail: `项目：${projectId}\n工作区：${workspaceId}\n会话：${sessionId}\n轮次：${turnId}`,
+          type: 'question', message: input.action === 'film-export' ? '渲染动效并导出整片 MP4？' : '将当前宣传视频导出为 MP4？',
+          detail: `项目：${projectId}\n工作区：${workspaceId}\n会话：${sessionId}\n${turnId ? "轮次：" + turnId : "版本：" + input.revision}`,
           buttons: ['取消', '导出'], defaultId: 0, cancelId: 0, noLink: true,
         });
         if (answer.response !== 1) return { cancelled: true };
@@ -133,7 +146,7 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
       }
       assertCaller();
       // A lost response does not imply the server failed to publish the artifact.
-      if (exportingNow) submitted.add(key);
+      if (input.action === "export") submitted.add(key);
       const path = sync ? '/hyperframes/sync-history' : '/hyperframes/studio';
       const response = await fetchImpl(new URL(path, initial.baseUrl), {
         method: 'POST', redirect: 'error', credentials: 'omit', body: key,

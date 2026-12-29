@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { HtmlMotionFrame } from "./html-motion-frame";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Scene } from './motion-project';
@@ -14,11 +15,13 @@ export const motionDesign = (ratio: MotionAspectRatio = '16:9') => designs[ratio
 type Design = ReturnType<typeof motionDesign>;
 
 type MotionStageProps = {
+  preview?: import("../panel/hyperframes-project").StudioValue;
   aspectRatio?: MotionAspectRatio;
   scene: Scene;
   frame: number;
   start: number;
   fps: number;
+  speed?: number;
   playing: boolean;
   onPosition?: (titleX: number, titleY: number) => void;
   onLayerPosition?: (id: string, x: number, y: number) => void;
@@ -30,7 +33,7 @@ type MotionStageProps = {
 
 const cover = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } as const;
 
-type TrackProps = Pick<MotionStageProps, 'playing' | 'loadAsset' | 'volume'> & {
+type TrackProps = Pick<MotionStageProps, 'speed' | 'playing' | 'loadAsset' | 'volume'> & {
   path: string;
   seconds: number;
   offsetFrames?: number;
@@ -38,7 +41,7 @@ type TrackProps = Pick<MotionStageProps, 'playing' | 'loadAsset' | 'volume'> & {
 };
 
 // Key each track by its path, so inline loader callbacks don't restart playback.
-function Track({ path, seconds, offsetFrames = 0, playing, music, volume = 0.5, loadAsset }: TrackProps) {
+function Track({ path, seconds, offsetFrames = 0, playing, speed = 1, music, volume = 0.5, loadAsset }: TrackProps) {
   const [asset, setAsset] = useState<{ url: string; video: boolean }>();
   const [failed, setFailed] = useState(false);
   const media = useRef<HTMLMediaElement | null>(null);
@@ -102,11 +105,12 @@ function Track({ path, seconds, offsetFrames = 0, playing, music, volume = 0.5, 
   useEffect(() => {
     const node = media.current;
     if (!node) return;
+    node.playbackRate = speed;
     if (!playing) return node.pause();
     let active = true;
     node.play().catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [playing, url]);
+  }, [playing, url, speed]);
 
   if (failed || !available) {
     return <small role="alert" style={{ position: 'absolute', bottom: music ? 24 : 4, left: 8, zIndex: 1 }}>
@@ -212,7 +216,7 @@ function EditableTitle({ item, design, onPosition }: {
   </>;
 }
 
-export function MotionStage({ scene, aspectRatio, frame, start, fps, playing, audio, volume, loadAsset, onPosition, onLayerPosition, onImageTransform }: MotionStageProps) {
+export function MotionStage({ preview, scene, aspectRatio, frame, start, fps, playing, speed, audio, volume, loadAsset, onPosition, onLayerPosition, onImageTransform }: MotionStageProps) {
   const design = motionDesign(aspectRatio);
   const last = Math.max(0, scene.frames - 1);
   const local = Math.max(0, Math.min(last, frame - start));
@@ -221,7 +225,7 @@ export function MotionStage({ scene, aspectRatio, frame, start, fps, playing, au
     ? Math.min(1, local / intro) : 1;
   const fade = scene.transition === 'fade' ? Math.min(Math.floor(fps / 4), Math.floor(last / 2)) : 0;
   const blackout = fade ? 1 - Math.min(local, last - local, fade) / fade : 0;
-  const edit = playing ? undefined : onPosition;
+  const edit = playing || scene.composition ? undefined : onPosition;
   const editLayer = playing || !scene.layers?.length ? undefined : onLayerPosition;
   const editImage = playing ? undefined : onImageTransform;
   const images = (above: boolean) => scene.images?.filter(image => image.aboveText === above).map(image =>
@@ -235,11 +239,15 @@ export function MotionStage({ scene, aspectRatio, frame, start, fps, playing, au
 
   return <div style={{ position: 'relative', flexShrink: 0, width: '100%', aspectRatio: design.ratio, overflow: 'hidden',
     containerType: 'inline-size', background: '#020617', color: 'white' }}>
-    {scene.media && <Track key={`visual:${scene.media}`} path={scene.media} seconds={(local + (scene.mediaOffsetFrames ?? 0)) / fps}
-      offsetFrames={scene.mediaOffsetFrames} playing={playing} loadAsset={loadAsset} />}
+    {preview && <img className="absolute inset-0 h-full w-full object-cover pointer-events-none" alt="动效草稿"
+      src={`data:image/jpeg;base64,${preview.frames[Math.min(preview.frames.length - 1,
+        Math.floor((((local + (scene.mediaOffsetFrames ?? 0)) / fps) % preview.duration) * preview.fps))]}`} />}
+    {!preview && scene.composition?.kind === "html" && <HtmlMotionFrame source={scene.composition} seconds={(local + (scene.mediaOffsetFrames ?? 0)) / fps} />}
+    {!preview && scene.media && <Track key={`visual:${scene.media}`} path={scene.media} seconds={(local + (scene.mediaOffsetFrames ?? 0)) / fps}
+      offsetFrames={scene.mediaOffsetFrames} playing={playing} speed={speed} loadAsset={loadAsset} />}
     {images(false)}
     {editTextOnly && edit && curtain}
-    {edit ? <EditableTitle key={scene.id} design={design} item={scene} onPosition={edit} /> : <div style={{ ...motionTextStyle(scene, design), opacity: progress, pointerEvents: 'none',
+    {preview || scene.composition ? null : edit ? <EditableTitle key={scene.id} design={design} item={scene} onPosition={edit} /> : <div style={{ ...motionTextStyle(scene, design), opacity: progress, pointerEvents: 'none',
       transform: scene.animation === 'rise' ? `translateY(${(1 - progress) * 60 / design.width * 100}cqw)` : undefined }}>
       {scene.title}
     </div>}
@@ -250,6 +258,6 @@ export function MotionStage({ scene, aspectRatio, frame, start, fps, playing, au
     {images(true)}
     {!editTextOnly && curtain}
     {audio && <Track key={`music:${audio}`} music path={audio} seconds={frame / fps}
-      playing={playing} volume={volume} loadAsset={loadAsset} />}
+      playing={playing} speed={speed} volume={volume} loadAsset={loadAsset} />}
   </div>;
 }

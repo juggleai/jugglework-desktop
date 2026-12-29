@@ -208,17 +208,18 @@ const isDevMode = process.env.JUGGLEWORK_DEV_MODE === "1";
 let hyperFramesRenderer;
 let hyperFramesLaunchAllowed = () => false;
 async function initializeHyperFrames() {
-  if (app.isPackaged || !isDevMode || hyperframesCanaryConfig) return;
+  if (hyperframesCanaryConfig || (app.isPackaged ? !packagedWorkshop : !isDevMode)) return;
   const start = process.env.JUGGLEWORK_ELECTRON_START_URL;
   const launch = () => ({
     app, env: process.env, connected: process.connected, inspecting: Boolean(inspectorUrl()),
   });
-  const eligible = () => start === process.env.JUGGLEWORK_ELECTRON_START_URL && hyperFramesDevAllowed(launch());
+  const eligible = () => start === process.env.JUGGLEWORK_ELECTRON_START_URL &&
+    (app.isPackaged ? hyperFramesReleaseAllowed(launch()) : hyperFramesDevAllowed(launch()));
   if (!eligible()) {
-    console.info('[HyperFrames] development launch rejected', {connected: process.connected, inspecting: Boolean(inspectorUrl()), local: process.env.JUGGLEWORK_HYPERFRAMES_DEV_GENERATION === '1', debugOff: remoteDebugPort === 0});
+    console.info('[HyperFrames] launch rejected', {connected: process.connected, inspecting: Boolean(inspectorUrl()), local: process.env.JUGGLEWORK_HYPERFRAMES_DEV_GENERATION === '1', debugOff: remoteDebugPort === 0});
     return;
   }
-  let probing = true;
+  let probing = !app.isPackaged;
   async function authorize() {
     const owner = mainWindow;
     // Only the source-free startup probe may use the bootstrap policy.
@@ -228,6 +229,13 @@ async function initializeHyperFrames() {
     if (!trusted() || (!probing && !(await getHyperFramesStatus()).verifiedInstalled)) return false;
     const policy = await fileWindowDesktopContext.read(owner);
     return Boolean(trusted() && policy && policy.allowBuiltInExtensions !== false && policy.allowManageExtensions !== false);
+  }
+  // Packaged builds verify the notarized helper lazily on first use, under the installed plugin policy.
+  if (app.isPackaged) {
+    const renderer = createSharedElectronRenderer({ resourcesPath: process.resourcesPath, version: app.getVersion(), authorize });
+    hyperFramesRenderer = gateHyperFramesRenderer(renderer, authorize);
+    hyperFramesLaunchAllowed = eligible;
+    return;
   }
   const candidate = createDevSharedElectronRenderer({ launch, version: app.getVersion(), authorize });
   const ready = await candidate.preflight(AbortSignal.timeout(30000));
@@ -297,12 +305,12 @@ function defaultTerminalShell() {
 }
 
 import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
-import { createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
+import { withWorkshopRelease, createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
 import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
 import { prepareHyperFramesRuntimeInstallation } from './hyperframesRuntimeInstaller.mjs';
 import { gateHyperFramesRenderer, hyperFramesPluginId, prepareHyperFramesInstallation, readHyperFramesVerifiedState } from './hyperframesPlugin.mjs';
 import { url as inspectorUrl } from 'node:inspector';
-import { createDevSharedElectronRenderer, hyperFramesDevAllowed } from './hyperframesRuntimeRenderer.mjs';
+import { createSharedElectronRenderer, hyperFramesReleaseAllowed, createDevSharedElectronRenderer, hyperFramesDevAllowed } from './hyperframesRuntimeRenderer.mjs';
 import { registerHyperframesStudio } from './hyperframesStudio.mjs';
 import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
 import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
@@ -999,7 +1007,9 @@ const explicitCdpPort = Number.parseInt(
   process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? "",
   10,
 );
-const remoteDebugPort = !app.isPackaged && explicitCdpPort === 0 ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
+const packagedWorkshop = app.isPackaged && process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(path.join(process.resourcesPath, "../Frameworks/HyperFrames.app/Contents/MacOS/HyperFrames"));
+const remoteDebugPort = (packagedWorkshop && !(explicitCdpPort > 0)) || (!app.isPackaged && explicitCdpPort === 0) ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
   ? explicitCdpPort
   : await findFreeCdpPort([9223, 9224, 9225, 9226, 9227]);
 if (remoteDebugPort > 0) {
@@ -4021,7 +4031,7 @@ async function createMainWindow() {
       devTools: !hyperFramesRenderer,
       additionalArguments: ["--jugglework-desktop-plugin-development",
         ...(screenTrial ? ["--jugglework-screen-trial"] : []),
-        ...(!app.isPackaged && isDevMode ? ["--jugglework-hyperframes-menu"] : []),
+        ...((hyperFramesRenderer || (!app.isPackaged && isDevMode)) ? ["--jugglework-hyperframes-menu"] : []),
         ...(hyperFramesRenderer ? ["--jugglework-hyperframes-chat"] : []),
         ...(hyperframesCanary ? ["--jugglework-hyperframes-canary"] : [])],
       contextIsolation: true,
@@ -4298,7 +4308,11 @@ function getDesktopPluginTrustKey() {
     throw error;
   }
 }
-const getHyperFramesStatus = () => verifiedPluginStatus(readHyperFramesVerifiedState);
+const getLegacyHyperFramesStatus = () => verifiedPluginStatus(readHyperFramesVerifiedState);
+async function getHyperFramesStatus() {
+  const workshop = await getVideoWorkshopStatus();
+  return workshop.includesHyperFrames ? workshop : getLegacyHyperFramesStatus();
+}
 const getVideoWorkshopStatus = () => verifiedPluginStatus(readVideoWorkshopVerifiedState);
 async function verifiedPluginStatus(readState) {
   try {
@@ -4332,7 +4346,10 @@ async function changeCodeReviewContext(update) {
 }
 function getDesktopPluginCatalog() {
   return desktopPluginCatalog ??= createDesktopPluginCatalog({
-    catalogUrl: app.isPackaged ? OFFICIAL_DESKTOP_PLUGIN_CATALOG : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
+    catalogUrl: app.isPackaged
+      ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
+      : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
+    ...(isDevMode && !app.isPackaged ? { mapEntries: withWorkshopRelease } : {}),
     ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env }),
     downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
     trustedPublicKey: getDesktopPluginTrustKey(),
@@ -4340,7 +4357,7 @@ function getDesktopPluginCatalog() {
     target: desktopPluginTarget,
     requiresRuntimeProof: () => true,
     readVideoWorkshopStatus: getVideoWorkshopStatus,
-    readHyperFramesStatus: getHyperFramesStatus,
+    readHyperFramesStatus: getLegacyHyperFramesStatus,
   });
 }
 
@@ -4375,7 +4392,7 @@ async function mutateDownloadedPlugin(id, operation) {
   pluginMutation = true;
   studio.invalidate();
   try {
-    if (id === hyperFramesPluginId) hyperFramesRenderer?.invalidate();
+    if (id === hyperFramesPluginId || id === videoWorkshopPluginId) hyperFramesRenderer?.invalidate();
     if (id === "toon-factory") await toonFactoryRuntime.close();
     if (id === "jugglegame") {
       pendingGameLease = null;

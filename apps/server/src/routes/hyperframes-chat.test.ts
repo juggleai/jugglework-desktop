@@ -212,6 +212,7 @@ test("managed edits persist; only the host can preview and retry exporting a fin
     }
     expect(await (await studio("source", { turnId, revision: 2 })).json()).toEqual({ html });
     expect(await (await studio("source")).json()).toEqual({ html });
+    expect(await (await studio("pin", second)).json()).toMatchObject({ sha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(await (await studio("preview")).json()).toEqual({ ...preview, ...second });
     expect(previews).toEqual([2]);
     expect((await studio("export")).status).toBe(403);
@@ -241,6 +242,7 @@ test("managed edits persist; only the host can preview and retry exporting a fin
       turnId: first.turnId, projectId: first.projectId, revision: 1 } });
     expect(sources).toEqual([]);
     expect(preflights).toEqual([]);
+    expect(await (await studio("clip-source", second)).json()).toEqual({ html });
     expect((await studio("export")).status).toBe(502);
     expect(await (await studio("source")).json()).toEqual({ html: initial });
     fail = false;
