@@ -371,9 +371,9 @@ export function createConnectionsStore(options: {
 
   const resolveLocalMcpCommand = async (entry: McpDirectoryInfo) => {
     const mcpResource = extensionResource(entry.extensionManifest, "mcp");
-    if (mcpResource?.localCommandRef === "jugglework.computerUseMcp") {
+    if (mcpResource?.localCommandRef === "jugglework.computerUseMcp" || (isComputerUse(entry) && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'windows')) {
       const command = await resolveDesktopCommand("getComputerUseMcpCommand", false);
-      return command ?? entry.command;
+      return typeof window !== 'undefined' && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'darwin' ? command ?? entry.command : command;
     }
     if (mcpResource?.localCommandRef === "jugglework.uiMcp" || entry.serverName === "jugglework-ui") {
       const command = await resolveDesktopCommand("getJuggleWorkUiMcpCommand", false);
@@ -678,6 +678,11 @@ export function createConnectionsStore(options: {
     }
   }
 
+  function isComputerUse(entry: McpDirectoryInfo) {
+    return entry.id === "computer-use" || getMcpServerName(entry) === "computer-use" ||
+      extensionResource(entry.extensionManifest, "mcp")?.localCommandRef === "jugglework.computerUseMcp";
+  }
+
   async function connectMcp(entry: McpDirectoryInfo): Promise<boolean> {
     const startedAt = perfNow();
     const juggleworkSnapshot = getJuggleWorkSnapshot();
@@ -686,6 +691,13 @@ export function createConnectionsStore(options: {
       (!isDesktopRuntime() && juggleworkSnapshot.juggleworkServerStatus === "connected");
     const projectDir = options.projectDir().trim();
     const entryType = entry.type ?? "remote";
+    if (isComputerUse(entry)) {
+      const platform = typeof window !== "undefined" && window.__JUGGLEWORK_ELECTRON__?.meta?.platform;
+      if (platform !== 'darwin' && (isRemoteWorkspace || entryType !== "local" || platform !== "windows")) {
+        setStateField("mcpStatus", t("computer_use.local_only"));
+        return false;
+      }
+    }
 
     recordPerfLog(options.developerMode(), "mcp.connect", "start", {
       name: entry.name,

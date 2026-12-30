@@ -1085,7 +1085,39 @@ const IDLE_ROUTER_INFO = Object.freeze({
   lastStderr: null,
 });
 
+import { createWindowsBroker } from './windows-computer-use.mjs';
+import { globalShortcut as windowsControlShortcut } from 'electron';
 let mainWindow = null;
+let windowsBroker;
+const windowsPipe = '\\\\.\\pipe\\jugglework-cua-desktopv2';
+async function getWindowsBroker(event) {
+  if (process.platform !== 'win32' || !mainWindow || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== event.sender.mainFrame || !isTrustedCodeReviewAppUrl(event.senderFrame.url)) throw Error('仅限本地主窗口');
+  if (!windowsBroker) {
+    const owner = event.sender;
+    const root = app.isPackaged ? path.join(process.resourcesPath,'handsfree') : path.resolve(__dirname,'../../../packages/handsfree');
+    const broker = createWindowsBroker(root,async()=>{
+      if(owner.isDestroyed() || owner!==mainWindow?.webContents || !isTrustedCodeReviewAppUrl(owner.getURL())) return null;
+      const state=await workspaceStore.readWorkspaceState();
+      return state.workspaces.find(w=>w.id===state.activeId && w.workspaceType==='local')?.id;
+    },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,windowsControlShortcut);
+    const clearBroker=()=>{
+      if(windowsBroker===pending)windowsBroker=undefined;
+      broker.server.close();
+      owner.off('destroyed',clearBroker);
+      owner.off('did-start-navigation',onNavigate);
+      powerMonitor.off('lock-screen',broker.revoke); powerMonitor.off('suspend',broker.revoke);
+    };
+    const onNavigate=(_event,_url,inPlace)=>{if(!inPlace)broker.revoke();};
+    const pending=broker.start(windowsPipe,clearBroker);
+    windowsBroker=pending;
+    powerMonitor.on('lock-screen',broker.revoke);
+    powerMonitor.on('suspend',broker.revoke);
+    owner.on('did-start-navigation',onNavigate);
+    owner.once('destroyed',clearBroker);
+  }
+  return windowsBroker;
+}
 let meetingWindow = null;
 const requestMeetingPermission = createMeetingPermissionRequester(process.platform, systemPreferences, requestMainAppScreenRecording);
 // The whiteboard is embedded in the meeting window; the main process only
@@ -3316,7 +3348,9 @@ const desktopCommandHandlers = {
         bundledPath,
       });
   },
+  "windowsComputerUse": async (event, request) => (await getWindowsBroker(event)).settings(request),
   "getComputerUseMcpCommand": async (event, ...args) => {
+      if(process.platform==='win32') return (await getWindowsBroker(event)).command(windowsPipe);
       return getComputerUseMcpCommand();
   },
   "checkComputerUsePermissions": async (event, ...args) => {

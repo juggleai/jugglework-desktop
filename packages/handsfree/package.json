@@ -9,6 +9,8 @@
     "jugglework-handsfree-computer-use": "bin/jugglework-handsfree-computer-use.mjs"
   },
   "scripts": {
+    "build:windows": "node native/Windows/build.mjs",
+    "test:windows": "node native/Windows/test.mjs",
     "check": "pnpm run check:js && pnpm run check:native",
     "check:js": "node --check bin/jugglework-handsfree-computer-use.mjs && node --check src/cua-runner.mjs && node --check src/realtime-tools.mjs && node --check test/e2e/run.mjs",
     "build:native": "swift build --package-path native/HandsFree -c release --product HandsFreeComputerUse",

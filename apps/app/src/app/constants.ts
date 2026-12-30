@@ -74,9 +74,12 @@ function extensionManifestToDirectoryInfo(manifest: JuggleWorkExtensionManifest)
     id: manifest.id,
     get name() { return manifest.id === "web-clone" ? t("web_clone.title") : manifest.name; },
     serverName: mcpResource?.mcpServerName ?? manifest.id,
-    get description() { return manifest.id === "web-clone" ? t("web_clone.description") : manifest.description; },
-    type: mcpResource?.command ? "local" : undefined,
-    command: mcpResource?.command,
+    get description() {
+      if (manifest.id === "computer-use" && typeof window !== "undefined" && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === "windows") return t("computer_use.windows_description");
+      return manifest.id === "web-clone" ? t("web_clone.description") : manifest.description;
+    },
+    type: mcpResource?.command || manifest.id === "computer-use" ? "local" : undefined,
+    get command() { return mcpResource?.command; },
     oauth: false,
     kind: "extension",
     iconSlug: manifest.icon?.simpleIconSlug,

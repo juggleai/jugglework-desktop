@@ -4,7 +4,8 @@ import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Loader2, RefreshCw, Settings2 } from "lucide-react";
 
-import { desktopBridge } from "@/app/lib/desktop";
+import { desktopBridge, desktopHostPlatform } from "@/app/lib/desktop";
+import { WindowsComputerUseConfig } from "./windows-computer-use-config";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -80,7 +81,14 @@ const PERMISSIONS_QUERY_KEY = ["computer-use", "permissions"] as const;
 // Component
 // ---------------------------------------------------------------------------
 
-export function ComputerUseConfig({
+export function ComputerUseConfig(props: ComputerUseConfigProps) {
+  const platform = desktopHostPlatform();
+  if (platform === "windows") return <WindowsComputerUseConfig {...props} />;
+  if (platform === "darwin") return <MacComputerUseConfig {...props} />;
+  return null;
+}
+
+function MacComputerUseConfig({
   connected,
   connecting,
   onConnect,

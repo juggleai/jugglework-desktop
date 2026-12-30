@@ -149,6 +149,10 @@ export function isTrustedBuiltInExtension(manifest: JuggleWorkExtensionManifest 
   return manifest?.source.origin === "builtin" && manifest.source.trusted;
 }
 
+function windowsComputerUse() {
+  return typeof window !== 'undefined' && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'windows';
+}
+
 export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifest[] = [
   {
     schemaVersion: 1,
@@ -207,15 +211,15 @@ export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifes
     schemaVersion: 1,
     id: "computer-use",
     name: "Computer Use",
-    description: "Mac only: control Mac apps through semantic accessibility refs, screenshots, background-safe clicks, keyboard input, and strict mode.",
+    get description() { return windowsComputerUse() ? "Windows · Read-only access to one selected window. Screenshots are optional." : "Mac only: control Mac apps through semantic accessibility refs, screenshots, background-safe clicks, keyboard input, and strict mode."; },
     preview: true,
     source: { format: "jugglework-builtin", origin: "builtin", trusted: true },
     icon: { src: "/jugglework-logo.png" },
     composer: { prompt: "Use Computer Use to " },
     setup: {
-      instructions: "Computer Use is Mac only. It runs as a local MCP server backed by the macOS accessibility runtime. Grant Accessibility and Screen Recording permissions when macOS asks, then connect the MCP server in this workspace.",
+      get instructions() { return windowsComputerUse() ? "Windows: connect the local MCP, verify the cua_pair code and authorize one window read." : "Computer Use is Mac only. It runs as a local MCP server backed by the macOS accessibility runtime. Grant Accessibility and Screen Recording permissions when macOS asks, then connect the MCP server in this workspace."; },
       primaryCta: "Connect Computer Use MCP",
-      secondaryCta: "Check macOS permissions",
+      get secondaryCta() { return windowsComputerUse() ? "Verify pairing code" : "Check macOS permissions"; },
       testActionRef: "jugglework.computerUse.healthCheck",
     },
     resources: [
@@ -224,31 +228,38 @@ export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifes
         id: "computer-use-mcp",
         label: "Computer Use MCP",
         mcpServerName: "computer-use",
-        command: ["npx", "-y", "@jugglework/handsfree", "mcp"],
+        get command() { return windowsComputerUse() ? undefined : ["npx", "-y", "@jugglework/handsfree", "mcp"]; },
         localCommandRef: "jugglework.computerUseMcp",
         required: true,
       },
       {
         type: "native-binary",
         id: "computer-use-native",
-        label: "macOS accessibility runtime",
+        get label() { return windowsComputerUse() ? "Windows read-only runtime" : "macOS accessibility runtime"; },
         packageName: "@jugglework/handsfree",
         required: true,
       },
     ],
     contributions: [
       { type: "setup-instructions", ref: "jugglework.computerUse.setup", location: "settings-detail" },
-      { type: "native-capability", ref: "jugglework.computerUse.axPermissions", label: "Accessibility and Screen Recording" },
+      { type: "native-capability", get ref() { return windowsComputerUse() ? "jugglework.computerUse.windowRead" : "jugglework.computerUse.axPermissions"; }, get label() { return windowsComputerUse() ? "One-time window read" : "Accessibility and Screen Recording"; } },
       { type: "test-action", ref: "jugglework.computerUse.healthCheck", label: "Verify Computer Use MCP" },
       { type: "composer-prompt", prompt: "Use Computer Use to ", location: "composer" },
     ],
-    enablement: [
-      { type: "mcp-connected", ref: "computer-use", label: "MCP server connected" },
-      { type: "permission-granted", ref: "accessibility", label: "Accessibility permission" },
-      { type: "permission-granted", ref: "screenRecording", label: "Screen Recording permission" },
-    ],
+    get enablement(): EnablementCondition[] {
+      const conditions: EnablementCondition[] = [
+        { type: "mcp-connected", ref: "computer-use", label: "MCP server connected" },
+      ];
+      if (!windowsComputerUse()) {
+        conditions.push(
+          { type: "permission-granted", ref: "accessibility", label: "Accessibility permission" },
+          { type: "permission-granted", ref: "screenRecording", label: "Screen Recording permission" },
+        );
+      }
+      return conditions;
+    },
     lifecycle: { reload: ["mcp"], detection: ["mcp:computer-use"] },
-    platform: ["darwin"],
+    platform: ["darwin", "windows"],
   },
   {
     schemaVersion: 1,

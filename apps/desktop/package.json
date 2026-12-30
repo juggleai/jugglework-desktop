@@ -32,6 +32,7 @@
     "test:file-window-preload": "node --test scripts/build-file-window-preload.test.mjs electron/file-window-preload.test.mjs electron/file-window-sandbox.test.mjs",
     "typecheck:electron": "pnpm --filter @jugglework/types build:electron-runtime && pnpm --dir ../server exec tsc -p ../desktop/tsconfig.electron.json --noEmit",
     "prepare:sidecar": "node ./scripts/prepare-sidecar.mjs",
+    "prepare:handsfree:windows": "node ./scripts/prepare-handsfree-windows.cjs",
     "prepare:ui-mcp": "node ./scripts/prepare-jugglework-ui-mcp.mjs",
     "verify:ui-mcp": "node ./scripts/verify-jugglework-ui-mcp.mjs --entry ./resources/jugglework-ui-mcp/index.mjs",
     "verify:mac-package": "node ./scripts/verify-packaged-macos.mjs",

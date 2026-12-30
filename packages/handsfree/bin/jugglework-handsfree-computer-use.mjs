@@ -19,6 +19,12 @@ const candidates = [
 ].filter(Boolean);
 
 const args = process.argv.slice(2);
+if (process.platform === 'win32') {
+  if (args.length > 2 || args[0] !== 'mcp') throw Error('Expected mcp');
+  const { serve } = await import('../src/windows-mcp.mjs');
+  await serve(args[1]);
+  process.exit(0);
+}
 const binary = candidates.find((candidate) => existsSync(candidate));
 const command = binary ?? "swift";
 const commandArgs = binary
