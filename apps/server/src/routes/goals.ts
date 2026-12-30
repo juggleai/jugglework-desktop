@@ -50,6 +50,10 @@ const runOptions = z.object({
   variant: z.string().max(256).optional(),
 }).strict();
 const createBody = z.object({
+  persistent: z.object({
+    minutes: z.number().int(),
+    tokenLimit: z.number().int().positive().max(10_000_000).optional(),
+  }).strict().optional(),
   objective: z.string().min(1).max(GOAL_OBJECTIVE_MAX_CHARS),
   criteria: z.array(criterionInput).min(1).max(GOAL_CRITERIA_MAX),
   /** Start the first goal run immediately (default true). */
@@ -73,6 +77,7 @@ const agentProgressBody = z.object({
     status: z.enum(["met", "pending"]),
     evidence: z.string().max(GOAL_EVIDENCE_MAX_CHARS * 2).optional(),
   }).strict()).max(GOAL_CRITERIA_MAX),
+  waitSeconds: z.number().int().min(10).max(86400).optional(),
   checkpoint: z.string().min(1).max(GOAL_CHECKPOINT_MAX_CHARS * 2),
   madeProgress: z.boolean(),
 }).strict();
@@ -93,6 +98,7 @@ function agentGoalView(goal: SessionGoal | null) {
       execution: goal.execution,
       criteria: goal.criteria.map((criterion) => ({ id: criterion.id, text: criterion.text, required: criterion.required, status: criterion.status })),
       checkpoint: goal.checkpoint,
+      ...(goal.persistent ? { deadline: goal.persistent.deadline, wakeAt: goal.persistent.wakeAt } : {}),
       blocker: goal.blockerReason ? { reason: goal.blockerReason, repeats: goal.blockerCount } : null,
       automaticContinuationsRemaining: Math.max(0, goal.continuationCap - goal.continuationStreak),
     },
@@ -168,7 +174,7 @@ export function registerGoalRoutes(options: RegisterGoalRoutesOptions) {
     expectedVersion?: number,
   ) {
     const reserved = (() => {
-      try { return goals.reserveRun(goal.id, { trigger, expectedVersion }); } catch (error) { remapGoalError(error); }
+      try { return goals.reserveRun(goal.id, { trigger, expectedVersion, run }); } catch (error) { remapGoalError(error); }
     })();
     const reservedGoal = reserved.goal;
     const prompt: Record<string, unknown> = {
@@ -208,7 +214,7 @@ export function registerGoalRoutes(options: RegisterGoalRoutesOptions) {
     const body = parse(createBody, await readJsonBody(ctx.request));
     let goal: SessionGoal;
     try {
-      goal = goals.create({ workspaceId: workspace.id, sessionId, objective: body.objective, criteria: body.criteria });
+      goal = goals.create({ workspaceId: workspace.id, sessionId, objective: body.objective, criteria: body.criteria, persistent: body.persistent && { ...body.persistent, ...body.run } });
     } catch (error) {
       remapGoalError(error);
     }

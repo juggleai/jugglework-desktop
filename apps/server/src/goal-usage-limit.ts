@@ -63,3 +63,46 @@ export function latestAssistantError(messages: unknown): unknown {
     .sort((a, b) => (a.info.time?.created ?? 0) - (b.info.time?.created ?? 0));
   return assistants.at(-1)?.info?.error ?? null;
 }
+
+// Bound history reads. If the window is incomplete, require user review.
+export function persistentSessionTokens(messages: unknown, since: number): number | null {
+  if (!Array.isArray(messages)) return null;
+  let oldest = Infinity;
+  let sum = 0;
+  let verifiedFailure = false;
+  for (const entry of messages) {
+    const info = entry?.info;
+    const created = info?.time?.created;
+    if (!Number.isFinite(created)) return null;
+    oldest = Math.min(oldest, created);
+    if (created < since || info.role !== "assistant") continue;
+    const usage = info.tokens;
+    if (!usage) return null;
+    const total = usage.total ?? (usage.input + usage.output + (usage.reasoning ?? 0)
+      + (usage.cache?.read ?? 0) + (usage.cache?.write ?? 0));
+    if (!Number.isSafeInteger(total) || total < 0) return null;
+    if (total === 0 && info.error) verifiedFailure = true;
+    sum += total;
+  }
+  return (sum > 0 || verifiedFailure) && (messages.length < 200 || oldest < since) ? sum : null;
+}
+
+/** Only retry a clean first model failure. An incomplete transcript or any tool
+ * invocation leaves the outcome uncertain and requires an explicit Continue. */
+export function retryableGoalFailure(messages: unknown, startedAt: number, goalId: string): boolean {
+  if (!Array.isArray(messages) || !Number.isFinite(startedAt)) return false;
+  const last = messages.at(-1);
+  const info = last?.info;
+  const error = info?.error;
+  if (info?.role !== "assistant" || !(info.time?.created >= startedAt) || !error || isUsageLimitError(error)) return false;
+  const request = messages.at(-2);
+  if (!Array.isArray(request?.parts) || !request.parts.some((part: any) => part?.metadata?.jugglework_goal?.goalId === goalId)) return false;
+  const prompt = request.info;
+  if (prompt?.role !== "user" || !(prompt.time?.created >= startedAt) || !prompt.id || info.parentID !== prompt.id) return false;
+  if (!Array.isArray(last.parts) || last.parts.some((part: any) =>
+    !["step-start", "step-finish", "reasoning"].includes(part?.type))) return false;
+  const status = error.data?.statusCode ?? error.data?.status ?? error.status;
+  if (status != null) return [408, 429, 502, 503, 504].includes(Number(status));
+  const detail = [error.code, error.data?.code, error.message, error.data?.message].join(" ");
+  return /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|ECONNREFUSED|UND_ERR_CONNECT_TIMEOUT)\b/i.test(detail);
+}

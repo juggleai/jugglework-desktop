@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createSessionCreationLedger } from "./session-create-idempotency.js";
 import { filterRemovedGlobalProviders } from "./local-provider-catalog.js";
 import { hasCurrentRunFinalResponse } from "./session-completion-evidence.js";
-import { isUsageLimitError, latestAssistantError } from "./goal-usage-limit.js";
+import { isUsageLimitError, latestAssistantError, persistentSessionTokens, retryableGoalFailure } from "./goal-usage-limit.js";
 import { persistServerWorkspaceState } from "./routes/workspaces.js";
 import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1098,19 +1098,21 @@ export async function startServer(config: ServerConfig, options: {
     throw error;
   }
   /**
-   * A goal run that failed because the account hit a usage limit waits in
-   * `usage_limited` instead of a generic failure. Best effort: when the
+   * Refine a failure into a hard quota stop or a safe delayed retry. When the
    * engine error cannot be read the goal keeps its `run_failed` stop.
    */
-  async function markGoalUsageLimitedIfNeeded(workspaceId: string, sessionId: string) {
+  async function classifyGoalFailure(workspaceId: string, sessionId: string, startedAt: number, version: number) {
     try {
-      if (!goalStore.unfinished(workspaceId, sessionId)) return;
+      const goal = goalStore.unfinished(workspaceId, sessionId);
+      if (!goal || goal.version !== version || goal.stopReason !== "run_failed") return;
       const workspace = await resolveWorkspaceWithoutBootstrap(config, workspaceId);
       const messages = unwrapOpencodeResult(
         await createWorkspaceOpencodeClient(config, workspace).session.messages({ sessionID: sessionId, limit: 10 }, { signal: AbortSignal.timeout(5_000) }),
         "/session/message",
       );
+      if (goalStore.get(goal.id)?.version !== version) return;
       if (isUsageLimitError(latestAssistantError(messages))) goalStore.markUsageLimited(workspaceId, sessionId);
+      else if (goal.persistent && retryableGoalFailure(messages, startedAt, goal.id)) goalStore.scheduleRetry(goal);
     } catch {
       // Keep the generic failure stop; the user can still Continue.
     }
@@ -1143,10 +1145,10 @@ export async function startServer(config: ServerConfig, options: {
       if (event.event === "run_terminal" || event.event === "start_rolled_back") {
         // A goal's run ending moves the goal back to idle; it never completes the goal.
         try {
-          goalStore.observeRunTerminal(event.run.workspaceId, event.run.sessionId, event.run.runId,
+          const endedGoal = goalStore.observeRunTerminal(event.run.workspaceId, event.run.sessionId, event.run.runId,
             event.event === "run_terminal" ? (event.terminalReason ?? "completed") : "start_rolled_back");
-          if (event.event === "run_terminal" && event.terminalReason === "failed") {
-            void markGoalUsageLimitedIfNeeded(event.run.workspaceId, event.run.sessionId);
+          if (endedGoal && event.event === "run_terminal" && event.terminalReason === "failed") {
+            void classifyGoalFailure(event.run.workspaceId, event.run.sessionId, event.run.startedAt, endedGoal.version);
           }
           // Reevaluate promptly instead of waiting for the next interval.
           void goalCoordinatorRef.current?.wake().catch(() => undefined);
@@ -1758,7 +1760,7 @@ export async function startServer(config: ServerConfig, options: {
       analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
     })
     : undefined;
-  const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally } = createRoutes(
+  const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = createRoutes(
     config,
     approvals,
     tokens,
@@ -2121,6 +2123,23 @@ export async function startServer(config: ServerConfig, options: {
       if (!isRecord(session)) throw new ApiError(502, "opencode_invalid_response", "OpenCode returned an invalid session");
       const archived = isRecord(session.time) ? session.time.archived : undefined;
       return typeof archived === "number" && archived > 0;
+    },
+    async stopBudgetRun(goal, runId) {
+      await abortGoalRunInternally({ config, approvals, reloadEvents, tokens }, goal.workspaceId, goal.sessionId, runId);
+    },
+    async readTokens(goal, signal) {
+      const workspace = await resolveWorkspaceWithoutBootstrap(config, goal.workspaceId);
+      if (!goal.persistent) return null;
+      const client = createWorkspaceOpencodeClient(config, workspace);
+      // Limit reads in long pre-existing conversations. Fall back to a larger
+      // window only if the goal itself spans the entire sample.
+      for (const limit of [20, 200]) {
+        const messages = unwrapOpencodeResult(await client.session.messages({ sessionID: goal.sessionId, limit }, { signal }), "/session/message");
+        if (!Array.isArray(messages)) return null;
+        if (limit === 20 && messages.length >= limit && !messages.some(m => m?.info?.time?.created < goal.persistent!.since)) continue;
+        return persistentSessionTokens(messages, goal.persistent.since);
+      }
+      return null;
     },
     async hasPendingInteraction(goal) {
       const workspace = await resolveWorkspaceWithoutBootstrap(config, goal.workspaceId);
@@ -3598,7 +3617,7 @@ function createRoutes(
   motionReferenceJobs: ReferenceJobs | undefined,
   requireVideoWorkshop: () => Promise<void>,
   renderWebClone: ((url: string, signal: AbortSignal) => Promise<unknown>) | undefined,
-): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
+): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally; abortGoalRunInternally: ReturnType<typeof registerSessionRoutes>["abortGoalRunInternally"] } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
   registerHostMarketplacePluginRoutes({
@@ -3832,7 +3851,7 @@ function createRoutes(
       goals.deleteSession(workspaceId, sessionId);
     },
   });
-  const { reconcileWorkspaceActiveRuns, startGoalRunInternally } = sessionRoutes;
+  const { reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = sessionRoutes;
   reconcileWorkspaceActiveRunsForMutation = reconcileWorkspaceActiveRuns;
 
   addRoute(routes, "GET", "/internal/session-response-language/:sessionId", "client", async (ctx) => {
@@ -5606,7 +5625,7 @@ function createRoutes(
     return jsonResponse(result);
   });
 
-  return { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally };
+  return { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
 }
 
 async function resolveWorkspaceForInspection(config: ServerConfig, id: string): Promise<WorkspaceInfo> {

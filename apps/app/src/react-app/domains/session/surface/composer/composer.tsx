@@ -12,7 +12,7 @@ import type { UIMessage } from "ai";
 import { AppWindowMac, ArrowUp, Check, FileCog, FileText, ImagePlus, Lightbulb, LoaderCircle, MessageCirclePlus, Mic, Minimize2, Paperclip, PenLine, Plus, Plug, ScanSearch, Square, SquarePlay, Terminal, TriangleAlert, X, Zap } from "lucide-react";
 import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { JuggleMotionRailIcon } from "@/react-app/design-system/navigation-rail-icons";
-import { GoalIcon } from "@/components/icons/goal-icon";
+
 import fuzzysort from "fuzzysort";
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
@@ -51,6 +51,7 @@ import {
 import {
   connectSkillSlashCommandOptions,
   getSlashCommandQuery,
+  persistentCommand,
   skillMenuSlashCommandName,
   skillSlashCommandName,
   type ComposerSlashCommandOption,
@@ -100,7 +101,7 @@ type PlusMenuEntry =
   | { kind: "image-generation"; id: "image-generation"; label: string; description: string }
   | { kind: "video-generation"; id: "video-generation"; label: string; description: string }
   | { kind: "agent"; id: string; label: string; description: string; name: string | null }
-  | { kind: "goal"; id: "goal"; label: string; description: string }
+
   | { kind: "extension"; id: string; label: string; description: string; extension: McpDirectoryInfo }
   | { kind: "workshop"; id: "workshop"; label: string; description: string }
   | { kind: "design-chat"; id: "design-chat"; label: string; description: string }
@@ -176,15 +177,9 @@ export type ComposerProps = {
   onOpenVoiceSettings?: () => void;
   onOpenSettings?: () => void;
   onSendOffice?: (kind: OfficePluginKind) => Promise<void>;
-  /**
-   * Turns on goal mode for the next message. The Goal plus-menu entry is shown
-   * only when this is set (local workspaces).
-   */
-  onOpenGoal?: () => void;
-  /** Goal mode is selected: the next message becomes the goal's objective. */
-  goalMode?: boolean;
-  /** Leaves goal mode without sending anything. */
-  onCloseGoalMode?: () => void;
+  onEditCriteria?: () => void;
+  persistent?: { minutes: number; tokenLimit?: number };
+  onPersistentChange?: (value?: { minutes: number; tokenLimit?: number }) => void;
   /** The session already has an unfinished goal. */
   goalActive?: boolean;
   focusEligible: boolean;
@@ -531,7 +526,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   useLayoutEffect(() => {
     if (!desktopPlugins.pending && !hyperFramesInstalled && hyperFramesSelection) setHyperFramesSelection(null);
   }, [desktopPlugins.pending, hyperFramesInstalled, hyperFramesSelection, editKey]);
-  const motionModeConflict = Boolean(props.goalMode || props.imageGeneration || props.videoGeneration);
+  const motionModeConflict = Boolean(props.persistent || props.imageGeneration || props.videoGeneration);
   const activeMotionSelection = motionAvailable && !motionModeConflict && motionSelection?.sessionId === props.sessionId
     ? motionSelection
     : null;
@@ -754,8 +749,15 @@ export function ReactSessionComposer(props: ComposerProps) {
 
   const description = stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, "").trim();
   const canSend = !design?.pending && (description.length > 0 || props.attachments.length > 0);
+  const persistentAvailable = Boolean(props.onPersistentChange && !props.restrictedHost && !props.steering &&
+    !designLocked && !activeOffice && !activeMotionSelection && !hyperFramesSelected);
   const handleSubmit = useCallback(async () => {
     if (!canSend || props.disabled || props.submissionPreparing || props.submissionDisabled || pendingHyperFrames.current) return;
+    // A persistent request must never fall through to the ordinary busy queue or a design follow-up.
+    if (props.persistent || (persistentAvailable && persistentCommand(props.draft) !== null)) {
+      void props.onSend();
+      return;
+    }
     // Click, Enter and Ctrl/Cmd+Enter must never fall through to chat or its queue.
     const followUp = design?.hasContext && !design.active && !designConflict && !props.busy && !description.startsWith('/') && !description.startsWith('!') && !props.attachments.length && !props.officeGroups?.length &&
       !Object.keys(props.mentions).some(value => props.draft.includes(`@${encodeComposerMentionValue(value)}`)) && !/\[(?:attachment|cloud-doc|pasted text) [^\]]+\]/.test(props.draft) &&
@@ -839,7 +841,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       return;
     }
     void props.onSend();
-  }, [design, designConflict, props.draft, props.onDraftChange, props.mentions, props.officeGroups, runtimeState, hyperFramesInstalled, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
+  }, [persistentAvailable, props.persistent, design, designConflict, props.draft, props.onDraftChange, props.mentions, props.officeGroups, runtimeState, hyperFramesInstalled, hyperFramesSelected, hyperFramesSelection, tagged, description, draftOffice, motionModeConflict, props.onSendHyperFrames, props.attachments.length, activeOffice, activeMotionSelection, canSend, props.disabled, props.restrictedHost, props.busy, props.onSend, props.onSendOffice, props.onSendMotionChat, props.onQueue, props.sessionId, props.submissionDisabled, props.submissionPreparing]);
 
   // 编辑器只显示草稿的文本部分（剥离附件 token），每次变更再把当前附件 token
   // 追加回去，保证草稿这一附件生命周期真源不被破坏。
@@ -907,12 +909,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       description: entry.description,
       name: entry.name,
     })),
-    // Goal is a sibling of Plan mode, but it is not an agent: it opens setup
-    // and never changes the selected agent.
-    ...(props.onOpenGoal && !props.restrictedHost
-      ? [{ kind: "goal" as const, id: "goal" as const, label: t("composer.plus_menu_goal"), description: t("composer.plus_menu_goal_description") }]
-      : []),
-  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGeneration?.sessionImageJobs, props.imageGenerationModels.length, props.onOpenGoal, props.videoGenerationModels.length]);
+  ], [plusMenuAgentEntries, props.restrictedHost, props.imageGeneration?.sessionImageJobs, props.imageGenerationModels.length, props.videoGenerationModels.length]);
   const [workshopExpanded, setWorkshopExpanded] = useState(false);
   useEffect(() => {
     if (!plusMenuOpen) setWorkshopExpanded(false);
@@ -1274,7 +1271,13 @@ export function ReactSessionComposer(props: ComposerProps) {
     return undefined;
   }, [plusMenuOpen]);
 
-  const toolCommandItems = commands.filter((command) => !command.source || command.source === "command");
+  const toolCommandItems = commands.filter((command) => (!command.source || command.source === "command") &&
+    (!persistentAvailable || persistentCommand("/" + command.name) === null));
+  if (persistentAvailable) {
+    // One visible command, with /goal as a searchable compatibility alias.
+    const name = slashQuery && "goal".startsWith(slashQuery.toLowerCase()) ? "goal" : "persistent";
+    toolCommandItems.push({ id: "builtin:persistent", name, description: t("goal.persistent") });
+  }
   const toolSkillItems = commands.filter((command) => command.source === "skill");
   const localCommandSkillNames = new Set(toolSkillItems.map((command) => command.name));
   const skillMenuItems: SkillCard[] = [
@@ -1347,6 +1350,12 @@ export function ReactSessionComposer(props: ComposerProps) {
   }, [menuIndex, activeItems.length]);
 
   const applyCommandSelection = (command: ComposerSlashCommandOption, options?: { replaceSkillDraft?: boolean }) => {
+    if (command.id === "builtin:persistent" && persistentAvailable) {
+      props.onDraftChange("");
+      props.onPersistentChange?.(props.persistent ?? { minutes: 60 });
+      setSlashOpen(false);
+      return;
+    }
     if (command.origin === "jugglework-connect" && command.connectCapabilityName) {
       const prompt = t("composer.connect_command_prompt", {
         name: command.name,
@@ -1547,11 +1556,6 @@ export function ReactSessionComposer(props: ComposerProps) {
       if (props.busy) return;
       props.onSelectAgent(entry.name);
       setPlusMenuOpen(false);
-      return;
-    }
-    if (entry.kind === "goal") {
-      setPlusMenuOpen(false);
-      props.onOpenGoal?.();
       return;
     }
     if (entry.kind === "motion-chat") {
@@ -1869,8 +1873,6 @@ export function ReactSessionComposer(props: ComposerProps) {
                   );
                   const selected = entry.kind === "design-chat" ? Boolean(design?.active) : entry.kind === "agent"
                     ? entry.name === null ? !props.selectedAgent : props.selectedAgent === entry.name
-                    : entry.kind === "goal"
-                      ? Boolean(props.goalMode)
                     : entry.kind === "image-generation"
                       ? Boolean(props.imageGeneration)
                        : entry.kind === "video-generation"
@@ -1911,7 +1913,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                           {entry.kind === "workshop" || entry.kind === "motion-chat" ? <JuggleMotionRailIcon active={selected} className="size-[18px]" /> : null}
                          {entry.kind === "hyperframes" ? <HyperFramesIcon className="size-5" /> : null}
                         {entry.kind === "agent" ? plusMenuAgentIcon(entry.name) : null}
-                        {entry.kind === "goal" ? <GoalIcon size={18} strokeWidth={1.8} className="shrink-0 text-gray-10" /> : null}
+
                          {entry.kind === "extension" ? extensionIcon(entry.extension) : null}
                         {entry.kind === "plugin-file" ? <FileText size={18} strokeWidth={1.8} /> : null}
                         {entry.kind === "mcp" || entry.kind === "mcp-management" ? <Plug size={18} strokeWidth={1.8} /> : null}
@@ -2167,16 +2169,30 @@ export function ReactSessionComposer(props: ComposerProps) {
                 </div>
               </div>
             ) : null}
-            {props.goalMode ? (
+            {props.persistent ? (
               <div className="mb-2 flex min-w-0 items-center" data-testid="composer-goal-mode-control">
-                <div className="flex h-8 items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11">
-                  <GoalIcon size={15} strokeWidth={1.8} />
-                  <span>{t("composer.goal_badge")}</span>
+                <div className="flex min-h-8 flex-wrap items-center gap-1.5 rounded-xl bg-gray-3 px-2.5 text-xs font-medium text-gray-11">
+                  <span aria-hidden="true" className="text-lg">∞</span>
+                  <span>{t("goal.persistent")}</span>
+                  <select aria-label={t("goal.duration")} className="bg-transparent" value={props.persistent.minutes}
+                    onChange={(event) => props.onPersistentChange?.({ ...props.persistent!, minutes: Number(event.target.value) })}>
+                    {[30, 60, 240, 1440].map((minutes) => <option key={minutes} value={minutes}>{minutes < 60 ? "30 min" : (minutes / 60) + " h"}</option>)}
+                  </select>
+                  <select aria-label={t("goal.tokens")} className="bg-transparent" value={props.persistent.tokenLimit ?? 0}
+                    onChange={(event) => props.onPersistentChange?.({ ...props.persistent!, tokenLimit: Number(event.target.value) || undefined })}>
+                    <option value={0}>{t("goal.unlimited")}</option>
+                    {[100000, 500000, 1000000].map((limit) => <option key={limit} value={limit}>{limit / 1000}k tokens</option>)}
+                  </select>
+                  {props.onEditCriteria && (
+                    <button type="button" className="rounded-lg px-1 hover:bg-gray-4" onClick={props.onEditCriteria}>
+                      {t("goal.criteria_label")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="-mr-1 inline-flex size-6 items-center justify-center rounded-lg text-gray-9 transition-colors hover:bg-gray-4 hover:text-gray-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-7"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => props.onCloseGoalMode?.()}
+                    onClick={() => props.onPersistentChange?.()}
                     aria-label={t("composer.goal_mode_close")}
                     title={t("composer.goal_mode_close")}
                   >
@@ -2311,7 +2327,7 @@ export function ReactSessionComposer(props: ComposerProps) {
               pastedText={props.pastedText}
               disabled={props.disabled}
               placeholder={design?.active ? "描述想创作的作品或要修改的内容…"
-                : props.compact && props.compactPlaceholder ? props.compactPlaceholder : props.goalMode
+                : props.compact && props.compactPlaceholder ? props.compactPlaceholder : props.persistent
                 ? t("composer.goal_placeholder")
                 : props.videoGeneration
                 ? t("composer.video_generation_placeholder")
@@ -2495,6 +2511,12 @@ export function ReactSessionComposer(props: ComposerProps) {
                   <span className="text-xs font-medium text-red-10">{t("composer.model_unavailable")}</span>
                 ) : null}
 
+                {persistentAvailable && !props.goalActive ? (
+                  <button type="button" aria-label={t("goal.persistent")} title={t("goal.persistent_hint")}
+                    aria-pressed={Boolean(props.persistent)}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-xl text-gray-10 hover:bg-gray-3 aria-pressed:bg-gray-4 aria-pressed:text-gray-12"
+                    onClick={() => props.onPersistentChange?.(props.persistent ? undefined : { minutes: 60 })}>∞</button>
+                ) : null}
                 {!props.compact ? <ModelBehaviorSelect
                   value={props.modelVariant}
                   label={props.modelVariantLabel}

@@ -370,7 +370,9 @@ export type JuggleWorkGoalCriterion = {
   status: "pending" | "met" | "waived";
   evidence: string | null;
 };
+export type PersistentBudget = { minutes: number; tokenLimit?: number };
 export type JuggleWorkSessionGoal = {
+  persistent?: PersistentBudget & { retryCount?: number; since: number; deadline: number; wakeAt: number | null; tokens: number };
   id: string;
   workspaceId: string;
   sessionId: string;
@@ -394,6 +396,9 @@ export type JuggleWorkSessionGoal = {
   completedAt: number | null;
 };
 export type JuggleWorkGoalStopReason =
+  | "time_budget"
+  | "token_budget"
+  | "usage_unknown"
   | "continuation_cap"
   | "no_progress"
   | "run_failed"
@@ -3011,7 +3016,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
     }),
     getSessionGoal: (workspaceId: string, sessionId: string, requestOptions?: { signal?: AbortSignal }) =>
       requestJson<{ item: JuggleWorkSessionGoal | null }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal`, { token, hostToken, signal: requestOptions?.signal }),
-    createSessionGoal: (workspaceId: string, sessionId: string, input: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; start?: boolean; run?: JuggleWorkGoalRunOptions }) =>
+    createSessionGoal: (workspaceId: string, sessionId: string, input: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; persistent?: PersistentBudget; start?: boolean; run?: JuggleWorkGoalRunOptions }) =>
       requestJson<JuggleWorkGoalStartResult>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal`, { token, hostToken, method: "POST", body: input, timeoutMs: 0 }),
     editSessionGoal: (workspaceId: string, sessionId: string, goalId: string, input: { expectedVersion: number; objective?: string; criteria?: JuggleWorkGoalCriterionInput[] }) =>
       requestJson<{ item: JuggleWorkSessionGoal }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal/${encodeURIComponent(goalId)}`, { token, hostToken, method: "PATCH", body: input }),

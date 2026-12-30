@@ -2022,5 +2022,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
   }
 
-  return { reconcileWorkspaceActiveRuns, startGoalRunInternally };
+  async function abortGoalRunInternally(
+    context: Pick<RequestContext, "config" | "approvals" | "reloadEvents" | "tokens">,
+    workspaceId: string, sessionId: string, runId: string,
+  ) {
+    const url = new URL("http://127.0.0.1/internal/goal-budget");
+    await abortSessionRun({
+      ...context, url, request: new Request(url, { method: "POST" }),
+      params: { id: workspaceId }, actor: { type: "host", scope: "collaborator" },
+    }, { sessionId, runId, abortCommandCorrelationId: "budget-" + runId });
+  }
+
+  return { reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
 }

@@ -70,6 +70,7 @@ function startMockOpencode(options?: { beforeDispose?: () => Promise<void> }) {
       sessionID?: string;
       finish?: string;
       summary?: boolean;
+      tokens?: { total: number };
       error?: unknown;
     };
   }>>();
@@ -3082,6 +3083,23 @@ describe("goal automatic continuation", () => {
     return { engine, harness, goalPath, call, agent, endRun };
   }
 
+  test("persistent goals wait without polling the model and resume on the same model", async () => {
+    const { engine, goalPath, call, agent, endRun } = await autoHarness("ses_persistent");
+    const model = { providerID: "connected", modelID: "chat" };
+    const created = await call("POST", goalPath, { ...createBody, persistent: { minutes: 60 }, run: { model } });
+    expect(created.status).toBe(201);
+    expect(created.body.startError).toBeUndefined();
+    const progress = await agent("progress", { criteria: [], checkpoint: "CI queued", madeProgress: true, waitSeconds: 10 });
+    expect(progress.status).toBe(200);
+    await endRun(false);
+    await Bun.sleep(2500);
+    expect(engine.prompts).toHaveLength(1);
+    expect((await call("GET", goalPath)).body.item.persistent.wakeAt).toBeGreaterThan(Date.now());
+    await waitUntil(async () => engine.prompts.length === 2, 12000);
+    expect(engine.prompts[1]!.body).toMatchObject({ model });
+    expect((engine.prompts[1]!.body as any).system).toContain("CI queued");
+  }, 20000);
+
   test("a finished goal run is continued automatically with the goal envelope and a tagged request", async () => {
     const sessionId = "ses_goal_auto";
     const { engine, goalPath, call, endRun } = await autoHarness(sessionId);
@@ -3380,6 +3398,31 @@ describe("goal mode boundaries and recovery", () => {
     expect(continued.body.item).toMatchObject({ execution: "running", stopReason: null, continuationStreak: 0 });
     expect(engine.prompts).toHaveLength(2);
   }, 20_000);
+
+  test("persistent goals recover a clean transient model failure exactly once after backoff", async () => {
+    const sessionId = "ses_goal_retry_clean";
+    const { engine, harness, goalPath, call } = await goalEnv(sessionId);
+    const created = await call("POST", goalPath, { ...createBody, persistent: { minutes: 30, tokenLimit: 100000 } });
+    expect(created.body.item.execution).toBe("running");
+    const time = Date.now();
+    engine.statuses.set(sessionId, { type: "idle" });
+    engine.messages.set(sessionId, [
+      { info: { id: "user_first", sessionID: sessionId, role: "user", time: { created: time } },
+        parts: [{ type: "text", text: "test", metadata: { jugglework_goal: { goalId: created.body.item.id } } }] },
+      { info: { id: "msg_failed", parentID: "user_first", sessionID: sessionId, role: "assistant",
+        time: { created: time, completed: time }, tokens: { total: 0 }, error: { name: "APIError", data: { statusCode: 503 } } }, parts: [] },
+    ]);
+    await waitUntil(async () => {
+      await harness.server.reconcileActiveSessionRuns?.();
+      return (await call("GET", goalPath)).body.item.persistent.retryCount === 1;
+    }, 5000);
+    const retry = (await call("GET", goalPath)).body.item;
+    expect(retry.persistent.wakeAt).toBeGreaterThan(time + 9000);
+    expect(engine.prompts).toHaveLength(1);
+    await waitUntil(async () => engine.prompts.length >= 2, 14000);
+    expect(engine.prompts).toHaveLength(2);
+    expect(Date.now()).toBeGreaterThanOrEqual(retry.persistent.wakeAt);
+  }, 23000);
 
   test("an ordinary provider failure is not mistaken for a usage limit", async () => {
     const sessionId = "ses_goal_provider_plain";

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { GOAL_GUARDRAIL_INSTRUCTION, JuggleWorkGoalPlugin } from "./jugglework-goal.js";
+import { JuggleWorkGoalPlugin } from "./jugglework-goal.js";
+
+test("OpenCode plugin entry exports only the goal factory", async () => {
+  const entry = await import("./jugglework-goal.js");
+  expect(Object.values(entry)).toEqual([JuggleWorkGoalPlugin]);
+});
 
 const previous = { url: process.env.JUGGLEWORK_SERVER_URL, token: process.env.JUGGLEWORK_SERVER_TOKEN };
 const servers: Array<{ stop: (force?: boolean) => void }> = [];
@@ -83,10 +88,11 @@ describe("jugglework goal plugin", () => {
     const transform = plugin["experimental.chat.system.transform"];
     const withGoal = { system: ["base"] };
     await transform({ sessionID: "ses_1", directory: "/work/a" }, withGoal);
-    expect(withGoal.system).toEqual(["base", GOAL_GUARDRAIL_INSTRUCTION]);
-    expect(GOAL_GUARDRAIL_INSTRUCTION).toContain("Never create, edit, pause, resume, or cancel a goal on your own");
-    expect(GOAL_GUARDRAIL_INSTRUCTION).toContain("not a goal run");
-    expect(GOAL_GUARDRAIL_INSTRUCTION.split("\n").length).toBeGreaterThan(3);
+    expect(withGoal.system).toEqual(["base", expect.any(String)]);
+    const instruction = withGoal.system[1]!;
+    expect(instruction).toContain("Never create, edit, pause, resume, or cancel a goal on your own");
+    expect(instruction).toContain("not a goal run");
+    expect(instruction.split("\n").length).toBeGreaterThan(3);
 
     hasGoal = false;
     const noGoal = { system: ["base"] };
@@ -104,4 +110,20 @@ describe("jugglework goal plugin", () => {
     await plugin["experimental.chat.system.transform"]({ sessionID: "ses_1", directory: "/work/a" }, output);
     expect(output.system).toEqual(["base"]);
   });
+});
+
+test("compaction uses the active persistent checkpoint and keeps unrelated chats untouched", async () => {
+  let active = true;
+  startServer(() => Response.json({ goal: active ? {
+    deadline: 123, execution: "running", objective: "ship", checkpoint: "do not publish", criteria: [{ text: "test" }],
+  } : null }));
+  const plugin = await JuggleWorkGoalPlugin({ directory: "/work/a" });
+  const output = { context: ["existing"] };
+  await plugin["experimental.session.compacting"]({ sessionID: "ses_1" }, output);
+  expect(output.context[0]).toBe("existing");
+  expect(output.context.join(" ")).toContain("do not publish");
+  active = false;
+  const ordinary = { context: [] };
+  await plugin["experimental.session.compacting"]({ sessionID: "ses_2" }, ordinary);
+  expect(ordinary.context).toEqual([]);
 });

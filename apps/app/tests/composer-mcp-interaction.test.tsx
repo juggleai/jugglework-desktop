@@ -536,14 +536,14 @@ for (const submitVia of ["Enter", "click"] as const) {
   });
 }
 
-test("Motion rejection keeps the selection, and entering Goal mode restores the normal send path", async () => {
+test("Motion rejection keeps the selection, and entering Persistent mode restores the normal send path", async () => {
   const onSend = mock(noop), onSendMotionChat = mock(async () => { throw new Error("Submission rejected"); });
   await render({ draft: "Storyboard", onSend, onSendMotionChat });
   await act(async () => motionRow()!.props.onClick());
   await act(async () => sendButton().props.onClick());
   expect(onSendMotionChat).toHaveBeenCalledTimes(1);
   expect(motionChipClear()).toBeDefined();
-  await updateComposer({ goalMode: true });
+  await updateComposer({ persistent: { minutes: 60 } });
   expect(motionChipClear()).toBeUndefined();
   await act(async () => editorProps.onSubmit({ queue: false }));
   expect(onSend).toHaveBeenCalledTimes(1);

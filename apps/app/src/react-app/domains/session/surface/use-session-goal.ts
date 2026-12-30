@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
+  PersistentBudget,
   JuggleWorkGoalCriterionInput,
   JuggleWorkGoalRunOptions,
   JuggleWorkGoalStartResult,
@@ -85,14 +86,22 @@ export function useSessionGoal(input: {
     refetchOnWindowFocus: true,
     // Server-side run endings change execution without a renderer event;
     // poll only while a goal is unfinished.
-    refetchInterval: (state) => isGoalUnfinished(state.state.data) ? 5_000 : false,
+    refetchInterval: (state) => {
+      const goal = state.state.data;
+      if (!isGoalUnfinished(goal)) return false;
+      if (goal.status === "active" && goal.execution === "idle" && goal.persistent?.wakeAt) {
+        const remaining = goal.persistent.wakeAt - Date.now();
+        if (remaining > 0) return Math.min(60_000, remaining + 500);
+      }
+      return 5_000;
+    },
   });
 
   const setGoal = (goal: JuggleWorkSessionGoal | null) => queryClient.setQueryData(key, goal);
   const conflictRefresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
 
   const create = useMutation({
-    mutationFn: (body: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; run?: JuggleWorkGoalRunOptions }) =>
+    mutationFn: (body: { persistent?: PersistentBudget; objective: string; criteria: JuggleWorkGoalCriterionInput[]; run?: JuggleWorkGoalRunOptions }) =>
       input.client.createSessionGoal(input.workspaceId, input.sessionId, body),
     onSuccess: (result) => {
       setGoal(result.item);
