@@ -134,7 +134,8 @@ export function registerHyperframesStudio({ ipcMain, dialog, getOwner, isTrusted
       for (const [name, fn] of listeners) contents.on(name, fn);
       await reauthorize();
       if (exportingNow) {
-        const { turnId, projectId } = input;
+        const { projectId } = input;
+        const turnId = 'turnId' in input ? input.turnId : undefined;
         assertCaller();
         const answer = await dialog.showMessageBox(owner, {
           type: 'question', message: input.action === 'film-export' ? '渲染动效并导出整片 MP4？' : '将当前宣传视频导出为 MP4？',

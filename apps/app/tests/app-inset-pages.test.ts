@@ -88,7 +88,7 @@ describe("secondary app inset shells", () => {
     const tasks = read("react-app/domains/tasks/task-page.tsx");
     for (const source of [automation, reviews, apps, tasks]) {
       expect(source).toContain("useWorkspaceShellLayout({ expandedRightWidth: 520 })");
-      expect(source).toContain('"--jugglework-left-sidebar-width": appInsetSidebarCssWidth(leftSidebarWidth)');
+      expect(source).toMatch(/"--jugglework-left-sidebar-width": (?:props\.hostLayout \? `\$\{props\.hostLayout\.sidebarWidth\}px` : )?appInsetSidebarCssWidth\(leftSidebarWidth\)/);
       expect(source).toContain("<AppSecondarySidebarResizeHandle");
       expect(source).toContain("startLeftSidebarResize");
       expect(source).toContain("<AppSecondarySidebarTopControls");

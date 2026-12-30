@@ -145,6 +145,7 @@ const meetingApiModule = await import("../src/react-app/domains/meeting/api");
 mock.module("../src/react-app/domains/meeting/api", () => ({
   ...meetingApiModule,
   meetingAPI: {
+    get: async (id: string) => { meetingCalls.push({ op: "get", value: id }); return { meeting: createdMeeting }; },
     settings: async () => { meetingCalls.push({ op: "settings" }); return { ready: true, settings: { enabled: true } }; },
     create: async (input: unknown, key: string) => { meetingCalls.push({ op: "create", value: { input, key } }); return { meeting: createdMeeting }; },
     notify: async (id: string) => { meetingCalls.push({ op: "notify", value: id }); },
@@ -636,9 +637,12 @@ test("prejoin for an existing meeting joins it directly without creating or noti
     await act(async () => { renderer = TestRenderer.create(<MeetingPrejoin meeting={createdMeeting} onClose={close} />); });
     const dialog = renderer.root.findByProps({ role: "dialog", "aria-modal": "true" });
     expect(text(dialog)).toContain(createdMeeting.code);
-    expect(meetingCalls).toEqual([]);
+    expect(meetingCalls).toEqual([{ op: "get", value: createdMeeting.id }]);
     await act(async () => { meetingButton(dialog, /^加入会议$/).props.onClick(); });
-    expect(meetingCalls).toEqual([{ op: "join", value: { meeting: createdMeeting, mic: false, camera: false } }]);
+    expect(meetingCalls).toEqual([
+      { op: "get", value: createdMeeting.id },
+      { op: "join", value: { meeting: createdMeeting, mic: false, camera: false } },
+    ]);
     expect(close).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => renderer?.unmount());

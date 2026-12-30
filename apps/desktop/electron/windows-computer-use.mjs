@@ -152,7 +152,9 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
       await check();return response;
     };
     try{
-      let point,initial,relocated=false;
+      /** @type {{point?: import('./windows-plan.mjs').NavigationCheckpoint}} */
+      const checkpoint = {};
+      let initial,relocated=false;
       if(grant.map){
         try{
           initial=await call('visualMap',{target:grant.item,image:false,...(grant.plan.composite?{awaitView:true,taskView:true}:grant.plan.segment?{awaitView:true}:{})});
@@ -165,7 +167,9 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
         }
       }
       const execute=grant.plan.composite?runTask:grant.plan.app==='capability'?runCapability:executePlan;
-      const result=await execute({...grant,initial,check,call,pause:p=>{point=p;},begin:op=>{grant.currentOp=op;},progress:()=>{grant.remaining--;record('STEP_VERIFIED');}});
+      /** @type {{ok:boolean,report:unknown[],reason?:string,failedStep?:number,phase?:string,mayHaveExecuted?:boolean,dispatch?:string,relocated?:boolean,paused?:boolean,resumeWithinSeconds?:number}} */
+      const result=await execute({...grant,initial,check,call,pause:p=>{checkpoint.point=p;},begin:op=>{grant.currentOp=op;},progress:()=>{grant.remaining--;record('STEP_VERIFIED');}});
+      const {point}=checkpoint;
       if(grant.map)result.relocated=relocated;
       if(lease!==grant)throw new Failure('SESSION_CHANGED');
       const {ok,reason,failedStep,phase,mayHaveExecuted}=result;
@@ -263,7 +267,7 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
           }else plan=['inspect','selectTab'].includes(packet.goal)||packet.goal?.startsWith('act:')?capabilityPlan(map,packet):semanticPlan(map,packet);
         }catch(e){throw new Failure(['CAPABILITY_DENIED','AMBIGUOUS_TARGET','CONTROL_CHANGED','UNSUPPORTED_GOAL','INVALID_REFERENCES'].includes(e.message)?e.message:'INVALID_PLAN');}
         lease={socket,workspace,plan,map:{stamp:map.stamp,stableStamp:map.stableStamp,item:map.item,refs},code:randomBytes(5).toString('hex'),expires:now()+120000};
-        return {planId:plan.id,code:lease.code,expires:lease.expires,segment:plan.segment,maxWrites:plan.maxWrites,steps:plan.steps.map(s=>s.label)};
+        return {planId:plan.id,code:lease.code,expires:lease.expires,segment:'segment' in plan ? plan.segment : undefined,maxWrites:'maxWrites' in plan ? plan.maxWrites : undefined,steps:plan.steps.map(s=>s.label)};
       }
       if(packet.op==='resume'){
         if(lease || !paused || paused.socket!==socket || paused.id!==packet.planId || Object.keys(packet).length!==2)throw new Failure('RESUME_UNAVAILABLE');
@@ -355,10 +359,9 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     if (!image) delete snapshot.png;
     return {...snapshot,windowId,stateId:randomUUID(),frameId:snapshot.png?randomUUID():undefined};
   }
-  const server=new EventEmitter();
   let relay,closed=false,restarts=0;
-  server.close=()=>{closed=true;revoke();relay?.kill();};
-  server.listen=(pipe,ready)=>{
+  function close(){closed=true;revoke();relay?.kill();}
+  function listen(pipe,ready){
     const suffix=pipe.split('-').at(-1);
     const launch=()=>{
       if(closed)return;
@@ -384,7 +387,8 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
       });
     };
     launch();
-  };
+  }
+  const server=Object.assign(new EventEmitter(),{close,listen});
   return {settings,revoke,server,start(pipe,reset){
     return new Promise((resolve,reject)=>{
       server.once('error',error=>{reset();reject(error);});

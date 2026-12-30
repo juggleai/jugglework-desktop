@@ -104,7 +104,7 @@ describe("Dedicated plugin catalog refresh lifecycle", () => {
     expect(marketplaceSource).toContain("onInstallPlugin={applicationCatalogMode ? putHostPlugin : installPlugin}");
     expect(marketplaceSource).toContain("const resolved = await client.getOrgPluginResolved(activeOrgId, plugin)");
     expect(marketplaceSource).toContain("hostMarketplacePackageRequiresExecutableConfirmation");
-    expect(marketplaceSource).toContain("aria-label={t(\"marketplace.install_plugin\")}");
+    expect(marketplaceSource).toContain('aria-label={props.installLabel ?? t(props.preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}');
     expect(marketplaceSource).toContain("aria-label={t(\"marketplace.plugin_actions\")}");
     expect(detailSource).toContain("row.imported && !cloudBuiltIn && props.onRemovePlugin");
     expect(detailSource).toContain("!applicationPage ? <div className=\"mt-3");

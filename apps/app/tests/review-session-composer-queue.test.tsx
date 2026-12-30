@@ -94,7 +94,7 @@ test("explicit retries preserve the exact request, text, files and identities de
   await update({ busy: false });
   const request = start.mock.calls[0]![2];
   expect(start.mock.calls[0]!.slice(0, 2)).toEqual(["review-workspace", "review-session"]);
-  expect(request.prompt.parts).toEqual([{ type: "text", text: "inspect  this" }, { type: "file", filename: "notes.txt", mime: "text/plain", url: "data:text/plain;base64,ZmlsZSBjb250ZW50cw==" }]);
+  expect(request.prompt.parts).toEqual([{ type: "text", text: "inspect  this" }, { type: "file", filename: "notes.txt", mime: "application/x-jugglework-file-reference", url: "data:application/x-jugglework-file-reference;base64,ZmlsZSBjb250ZW50cw==" }]);
   expect(request.prompt.messageID).toStartWith("msg_review_");
   expect(request.startCommandCorrelationId).toBeTruthy();
   await act(async () => { composer().onModelChange({ providerID: "other", modelID: "other" }); });

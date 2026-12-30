@@ -67,7 +67,9 @@ export async function runTask({plan,map,item,image,initial,check,begin,progress,
   const report=[],expected=new Map(),note=/^notepad$/i.test(item.app);
   const {inputEpoch}=initial;
   let taskStamp=initial.taskStamp;
-  let view=initial,phase='before',writes=0,uncertain=false,readback;
+  /** @type {{field:string,sample:number,ms:number,nodes?:{added:ReturnType<typeof nodeCounts>,removed:ReturnType<typeof nodeCounts>,zoom?:string,barChanges?:number,plus?:ReturnType<typeof zoomShape>,minus?:ReturnType<typeof zoomShape>,pencil?:string,shape?:Array<{role:string,parent:number,inert:boolean,gate?:string}>}} | undefined} */
+  let readback;
+  let view=initial,phase='before',writes=0,uncertain=false;
   function verify(next,stamp){
     requireThat(next.inputEpoch===inputEpoch,'TAKEOVER');
     requireThat(next.taskStamp===taskStamp&&next.stamp&&stamp&&next.stableStamp===stamp,'MAP_CHANGED');
@@ -105,7 +107,9 @@ export async function runTask({plan,map,item,image,initial,check,begin,progress,
           if(typeof field==='string'&&/^(ADDED|COUNT|IDENTITY|BINDING|ACCESS|VISIBILITY|TOGGLE|SELECTION|TEXT|NAME|RANGE|DUPLICATE|UNRELATED|PENDING|READY|SAMPLE)$/.test(field)&&Number.isInteger(sample)&&sample>=1&&sample<=8&&Number.isInteger(ms)&&ms>=0&&ms<=60000)readback={field,sample,ms};
           if(readback&&added&&removed){
             const {pencil,shape}=ack.readback.nodes;
-            const nodes=readback.nodes={added,removed};
+            /** @type {NonNullable<NonNullable<typeof readback>['nodes']>} */
+            const nodes={added,removed};
+            readback.nodes=nodes;
             if(zoomStep){
               const {zoom,barChanges,plus,minus}=ack.readback.nodes;
               if(['100','101','other','unknown'].includes(zoom))nodes.zoom=zoom;

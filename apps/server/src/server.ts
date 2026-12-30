@@ -2335,7 +2335,7 @@ function createOpencodeDirectoryFetch(directory: string, workflow = false): type
       // 工作流等待授权时保留原请求，超时由节点预算和授权期限控制。
       if (workflow && next.method === "POST" && new URL(next.url).pathname.endsWith("/message"))
         Object.assign(next, { timeout: false });
-      return fetch(next);
+      return loopbackFetch(next);
     },
     { preconnect: fetch.preconnect },
   );

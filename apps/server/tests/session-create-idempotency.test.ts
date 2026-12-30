@@ -8,7 +8,7 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-const key = () => `${Date.now()}.${crypto.randomUUID()}`;
+const key = (issuedAt = Date.now()) => `${issuedAt}.${crypto.randomUUID()}`;
 const request = (workspace = "a", token = "one", body = "{}") => new Request(`http://runtime/w/${workspace}/opencode/session`, {
   method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
 });
@@ -64,7 +64,7 @@ test("ledger scopes, conflicts, definitive errors, unknown outcome, TTL and capa
   let now = Date.now();
   const ledger = createSessionCreationLedger({ now: () => now, capacity: 3 });
   let posts = 0;
-  const input = { key: key(), scope: "workspace/account/permission", payload: "{}", execute: async () => { posts++; return Response.json({ id: "s" }); } };
+  const input = { key: key(now), scope: "workspace/account/permission", payload: "{}", execute: async () => { posts++; return Response.json({ id: "s" }); } };
   await ledger(input);
   await ledger(input);
   expect(posts).toBe(1);
@@ -72,7 +72,7 @@ test("ledger scopes, conflicts, definitive errors, unknown outcome, TTL and capa
   await ledger({ ...input, scope: "other-workspace/account/permission" });
   await ledger({ ...input, scope: "workspace/other-account/permission" });
   expect(posts).toBe(3);
-  await expect(ledger({ ...input, key: key() })).rejects.toThrow("full");
+  await expect(ledger({ ...input, key: key(now) })).rejects.toThrow("full");
   now += 24 * 60 * 60 * 1000;
   await expect(ledger(input)).rejects.toThrow("expired");
   const failures = createSessionCreationLedger();
@@ -90,11 +90,11 @@ test("pending admission survives fake ten-second timeout and cannot be evicted a
   const ledger = createSessionCreationLedger({ now: () => now, capacity: 1 });
   const gate = deferred<Response>();
   let posts = 0;
-  const input = { key: key(), scope: "a", payload: "{}", execute: () => { posts++; return gate.promise; } };
+  const input = { key: key(now), scope: "a", payload: "{}", execute: () => { posts++; return gate.promise; } };
   const first = ledger(input);
   now += 10_001;
   const retry = ledger(input);
-  await expect(ledger({ ...input, key: key() })).rejects.toThrow("full");
+  await expect(ledger({ ...input, key: key(now) })).rejects.toThrow("full");
   gate.resolve(Response.json({ id: "late" }));
   expect(await (await first).json()).toEqual({ id: "late" });
   expect(await (await retry).json()).toEqual({ id: "late" });

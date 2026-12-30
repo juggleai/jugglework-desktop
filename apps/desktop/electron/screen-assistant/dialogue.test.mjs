@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { createMemory } from "./dialogue.mjs";
 import { createScreenGuide } from "./controller.mjs";
+import { probeFixture } from "./probe-fixture.mjs";
 
 test("live numbers, differences, same-window follow-ups and forget", () => {
   const m = createMemory();
@@ -83,7 +84,7 @@ async function fixture(t, automaticCalculator = false) {
   const g = createScreenGuide({
     dialogue: true, automaticCalculator,
     binary: () => "",
-    launch: (_, onKey) => { f.key = onKey; return probe; },
+    launch: (_, onKey) => { f.key = onKey; return probeFixture(probe); },
     trial: { configured: async () => false, report: (r) => f.reports.push(r) },
     publish() {},
     voice: (v) => f.voice.push(v),

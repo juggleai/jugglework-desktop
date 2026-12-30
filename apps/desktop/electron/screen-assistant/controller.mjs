@@ -86,9 +86,9 @@ export function createScreenGuide({
   binary,
   publish,
   voice,
-  plan,
-  trial,
-  vision,
+  plan = undefined,
+  trial = undefined,
+  vision = undefined,
   dialogue = false,
   automaticCalculator = false,
   crossApp = false,
@@ -715,6 +715,7 @@ export function createScreenGuide({
       if (intent.action === "open")
         return update({ phase: "idle", message: "已绑定" + appNames[intent.app] + "，请继续说。" });
       if (intent.app !== "calculator") return appOperation(intent, epoch, started);
+      if (!("text" in intent)) return stop();
       text = intent.text;
     }
     if (spoken && autoCalculatorMode()) {

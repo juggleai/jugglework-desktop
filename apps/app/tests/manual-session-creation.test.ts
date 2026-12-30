@@ -112,6 +112,7 @@ describe("manual creation singleflight", () => {
       unwrap: (value: { data: unknown }) => value.data,
       toast: { info: noop, dismiss: noop, error: noop },
       setErrorsByWorkspaceId: noop, setRouteError: noop,
+      queueGameBinding: noop,
       saveSessionDraft: (...args: unknown[]) => {
         effects.push(args);
         if (setupFailure) throw new Error("draft storage failed");

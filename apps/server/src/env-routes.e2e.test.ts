@@ -21,12 +21,13 @@ const priorJuggleWorkApiKey = process.env.JUGGLEWORK_API_KEY;
 const priorJuggleWorkInferenceBaseUrl = process.env.JUGGLEWORK_INFERENCE_BASE_URL;
 const nativeFetch = globalThis.fetch;
 
-function baseConfig(): ServerConfig {
+function baseConfig(configDir: string): ServerConfig {
   return {
     host: "127.0.0.1",
     port: 0,
     token: "owt_env_client_token",
     hostToken: HOST_TOKEN,
+    configPath: join(configDir, "config.json"),
     approval: { mode: "auto", timeoutMs: 1000 },
     corsOrigins: ["*"],
     workspaces: [],
@@ -41,7 +42,8 @@ function baseConfig(): ServerConfig {
 }
 
 async function boot() {
-  const server = await startServer(baseConfig()) as Served;
+  // Keep the runtime SQLite database in the same per-test temp directory.
+  const server = await startServer(baseConfig(dirs.at(-1)!)) as Served;
   stops.push(() => server.stop(true));
   return {
     server,

@@ -13,6 +13,7 @@ toolsets:
 files:
   - electron/**/*
   - "!electron/**/*.test.mjs"
+  - "!electron/screen-assistant/probe-fixture.mjs"
   - dist/runtime/**/*
   - dist/preload/**/*
   - server/**/*

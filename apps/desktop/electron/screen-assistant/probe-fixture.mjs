@@ -1,0 +1,15 @@
+/** @typedef {ReturnType<typeof import('./probe.mjs').launchProbe>} Probe */
+
+/** @param {Partial<Probe>} overrides @returns {Probe} */
+export function probeFixture(overrides) {
+  const unexpected = async () => { throw new Error('Unexpected probe call in test'); };
+  return {
+    ready: Promise.resolve({}), close() {}, demo: unexpected, swap: unexpected,
+    startVision: unexpected, stopVision: unexpected, visionStatus: unexpected,
+    checkVision: unexpected, visionImage: unexpected, windows: unexpected, select: unexpected,
+    activateApp: unexpected, cancelSwitch: unexpected, calculatorFocus: unexpected,
+    calculatorReading: unexpected, prepare: unexpected, commit: unexpected, scan: unexpected,
+    mark: unexpected, clear: unexpected, bind: unexpected, observe: unexpected, release: unexpected,
+    ...overrides,
+  };
+}

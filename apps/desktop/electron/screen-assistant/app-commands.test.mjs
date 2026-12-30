@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { appCommand } from "./app-commands.mjs";
 import { createScreenGuide } from "./controller.mjs";
+import { probeFixture } from "./probe-fixture.mjs";
 
 test("P7 parses whole app commands and never dispatches fragments", () => {
   for (const [q, app, action] of [
@@ -60,7 +61,7 @@ async function setup(t, crossApp=true) {
   };
   const guide=createScreenGuide({crossApp,dialogue:true,automaticCalculator:true,vision:async()=>assert.fail("no model invocation"),
     trial:{configured:async()=>false,report:p=>f.events.push(p)},binary:()=>"",publish(){},
-    launch:(_,key)=>{f.key=key;return probe;},voice:m=>f.voice.push(m)});
+    launch:(_,key)=>{f.key=key;return probeFixture(probe);},voice:m=>f.voice.push(m)});
   t.after(()=>guide.close());
   f.state=guide.state;
   f.send=type=>guide.command({type});
@@ -122,9 +123,10 @@ for(const fault of ["stop","wrong","unrelated","manual"]) {
   });
 }
 test("P7.1 corrects observed Mandarin font aliases in search only",()=>{
-  for (const q of ["送体","宋品","宋体"]) assert.equal(appCommand("搜索"+q,"fonts").argument,"宋体");
+  const argument = intent => intent && "argument" in intent ? intent.argument : undefined;
+  for (const q of ["送体","宋品","宋体"]) assert.equal(argument(appCommand("搜索"+q,"fonts")),"宋体");
   assert.equal(appCommand("搜索送体","clock"),null);
-  assert.equal(appCommand("搜索宋体繁体","fonts").argument,"宋体繁体");
+  assert.equal(argument(appCommand("搜索宋体繁体","fonts")),"宋体繁体");
 });
 test("P7.1 releases a displaced target between turns and keeps listening for explicit commands",async t=>{
   const f=await setup(t);

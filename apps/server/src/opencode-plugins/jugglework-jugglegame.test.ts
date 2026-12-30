@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -11,6 +11,32 @@ import { JuggleWorkJuggleGame } from "./jugglework-jugglegame.js";
 const PLUGIN_ROOT = dirname(fileURLToPath(import.meta.url));
 const SERVICE = resolve(PLUGIN_ROOT, "../../../../modules/juggleGame/service.mjs");
 const SESSION = "ses_bridge_0001";
+
+const fixtureEnv = {
+  JUGGLEWORK_GAME_RUNTIME: "bundled",
+  JUGGLEWORK_JUGGLEGAME_SERVICE: SERVICE,
+  JUGGLEWORK_NODE_RUNTIME: process.execPath,
+  JUGGLEWORK_UI_CONTROL_DISCOVERY: undefined,
+};
+const previousEnv = new Map<string, string | undefined>();
+
+beforeEach(() => {
+  // This suite seeds the bundled service; tests exercising the downloaded
+  // runtime or desktop channel explicitly provide their own local bridge.
+  for (const [key, value] of Object.entries(fixtureEnv)) {
+    previousEnv.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+afterEach(() => {
+  for (const [key, value] of previousEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  previousEnv.clear();
+});
 
 type Project = { id: string; title: string; revision: string };
 type Tool = {
@@ -44,8 +70,6 @@ async function workspace() {
 }
 
 async function tools(factoryContext?: unknown): Promise<Record<string, Tool>> {
-  process.env.JUGGLEWORK_JUGGLEGAME_SERVICE = SERVICE;
-  process.env.JUGGLEWORK_NODE_RUNTIME = process.execPath;
   const plugin = await JuggleWorkJuggleGame(factoryContext);
   return plugin.tool as Record<string, Tool>;
 }

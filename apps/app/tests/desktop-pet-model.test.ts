@@ -99,7 +99,10 @@ test("completed notifications use the conversation reply and require explicit te
   expect(sessionTaskPresentation(messages, []).completed).toBe(false);
   messages[1]!.metadata = { opencode: { finish: "stop" } };
   expect(sessionTaskPresentation(messages, [])).toMatchObject({ completed: true, responseText: "Hi，我在。要继续处理 PR 吗？" });
-  expect(sessionTaskPresentation(messages, [{ id: "t", content: "unfinished", status: "pending", priority: "high" }])).toMatchObject({ completed: false, resumable: true, responseText: undefined });
+  const todos = [{ id: "t", content: "unfinished", status: "pending", priority: "high" }] as const;
+  expect(sessionTaskPresentation(messages, [...todos])).toMatchObject({ completed: true, resumable: false });
+  messages[1]!.metadata = { opencode: { finish: "user_cancelled", stopped: true } };
+  expect(sessionTaskPresentation(messages, [...todos])).toMatchObject({ completed: false, resumable: true, stopped: true, responseText: undefined });
   messages[1]!.metadata = { opencode: { finish: "stop", stopped: true } };
   expect(sessionTaskPresentation(messages, [])).toMatchObject({ completed: false, resumable: true });
 });

@@ -206,10 +206,14 @@ const submit = async (renderer: TestRenderer.ReactTestRenderer) => {
 };
 
 const wait = (ms = 30) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-const waitFor = async (predicate: () => boolean, timeoutMs = 1_000) => {
+const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 1_000) => {
   const deadline = Date.now() + timeoutMs;
-  while (!predicate() && Date.now() < deadline) await wait(20);
-  expect(predicate()).toBe(true);
+  let ready = await predicate();
+  while (!ready && Date.now() < deadline) {
+    await wait(20);
+    ready = await predicate();
+  }
+  expect(ready).toBe(true);
 };
 
 test("offline with a cached month shows saved events read-only with a stale-data banner", async () => {
@@ -374,8 +378,9 @@ test("restoring an old edit draft cannot clear authoritative scheduling attendee
 test("reconnecting refreshes data but never auto-submits drafts; an explicit submit clears the draft only after success", async () => {
   const { renderer } = await render();
   try {
-    await wait();
+    await waitFor(async () => (await cache.getSync(calendarScope))?.cursor === "c1");
     await setOnline(false);
+    await waitFor(() => has(renderer, "calendar-create-event"));
     await click(renderer, "calendar-create-event");
     expect(has(renderer, "calendar-event-dialog")).toBe(true);
     await change(renderer, "calendar-form-title", "Planned offline");
@@ -386,7 +391,7 @@ test("reconnecting refreshes data but never auto-submits drafts; an explicit sub
     expect(draft).toBeDefined();
     const before = bootstrapCalls;
     await setOnline(true);
-    await wait(60);
+    await waitFor(() => bootstrapCalls > before && has(renderer, `calendar-draft-restore-${draft!.id}`));
     expect(bootstrapCalls).toBeGreaterThan(before);
     expect(calls).toHaveLength(0);
     expect(await cache.listDrafts(scope, "event")).toHaveLength(1);

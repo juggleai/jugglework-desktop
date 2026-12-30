@@ -7,7 +7,10 @@ export function createTrial({ visionTrial, dialogueTrial, automaticCalculator, c
   const status = {};
   const events = [];
   async function service(start) {
-    const { screenDictation } = await import("../../server/dist/server.js");
+    // This trial runs in the packaged app; the sidecar is staged inside the app.
+    const serverUrl = new URL("../../server/dist/server.js", import.meta.url);
+    const { screenDictation } = await import(serverUrl.href);
+    if (typeof screenDictation !== "function") throw new Error("Screen dictation sidecar unavailable");
     return screenDictation(originalEnv, start);
   }
   function report(patch) {
@@ -40,7 +43,10 @@ export function createTrial({ visionTrial, dialogueTrial, automaticCalculator, c
   report({ ready: false });
   return {
     report, decode,
-    configured: async () => Boolean((await service(false)).configured),
+    configured: async () => {
+      const result = await service(false);
+      return result?.configured === true;
+    },
     session: () => service(true),
     screenPermission: () => shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
     permissions: () => shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),

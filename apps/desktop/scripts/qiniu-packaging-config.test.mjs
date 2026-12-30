@@ -48,9 +48,19 @@ describe("Qiniu packaged updater configuration", () => {
     assert.ok(prepare.includes("`versions-${resolvedTargetTriple}.json`"));
   });
 
-  it("signs host media explicitly without installing a bundled Toon runtime", () => {
+  it("delegates only the explicitly signed helper and resources to the custom signer", () => {
     assert.equal(config.mac.sign, "scripts/electron-sign-macos.cjs");
-    assert.deepEqual(config.mac.signIgnore, ["/Contents/Resources/office-engine/", "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$"]);
+    assert.deepEqual(config.mac.signIgnore, [
+      "/Contents/Frameworks/HyperFrames[.]app(/|$)",
+      "/Contents/Resources/office-engine/",
+      "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$",
+    ]);
+    const helper = new RegExp(config.mac.signIgnore[0]);
+    const frameworks = "/tmp/JuggleWork.app/Contents/Frameworks/";
+    assert.match(`${frameworks}HyperFrames.app`, helper);
+    assert.match(`${frameworks}HyperFrames.app/Contents/MacOS/HyperFrames`, helper);
+    assert.doesNotMatch(`${frameworks}HyperFrames.app.backup`, helper);
+    assert.doesNotMatch(`${frameworks}JuggleWork Helper.app`, helper);
     assert.equal(config.win.signExts, undefined);
     assert.ok(config.extraResources.some(({ to }) => to === "mediaTools"));
     assert.ok(config.extraResources.every(({ to }) => !["toonFactoryV2", "juggleGame", "code-review"].includes(to)));

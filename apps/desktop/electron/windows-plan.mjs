@@ -53,7 +53,13 @@ function one(elements,predicate){
   return matches[0];
 }
 
-export async function executePlan({plan,item,image,check,call,progress,begin=()=>{},checkpoint,pause=()=>{}}){
+/** @typedef {{item: unknown, position:number, length:number, identity:string, stamp:string, remaining:Array<{op:string}>, sent:boolean}} NavigationCheckpoint */
+/** @type {(op:string) => void} */
+const ignoreBegin = () => {};
+/** @type {(checkpoint:NavigationCheckpoint) => void} */
+const ignorePause = () => {};
+
+export async function executePlan({plan,item,image,check,call,progress,begin=ignoreBegin,checkpoint,pause=ignorePause}){
   if(plan.app==='request')return runRequest({plan,item,image,check,call,progress,begin});
   if(plan.app==='checklist')return runChecklist({plan,item,image,check,call,progress,begin});
   const report=[];
@@ -220,6 +226,7 @@ function checklistPlan(task,steps){
   requirePlan(start==='assert_blank' && typeof fill==='string' && /^fill:[一-龥]{1,32}$/u.test(fill));
   requirePlan(tail.pop()==='assert_preview' && tail.pop()==='preview');
   const text=fill.slice(5);
+  /** @type {Array<{op:string,label:string,text?:string,priority?:string}>} */
   const actions=[{op:start,label:'核对空标题、未勾选、普通优先级和空预览'},
     {op:'fill',text,label:`在空标题框填写「${text}」`}];
   for(const raw of tail){

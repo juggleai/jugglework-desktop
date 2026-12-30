@@ -710,7 +710,7 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         opencode.session.status()
           .then((result) => unwrapOpencodeResult(result, "/session/status")),
       ]);
-      return buildSessionList(sessions.filter((session) => !session.metadata?.juggleworkWorkflow), statuses);
+      return buildSessionList(sessions, statuses);
     } catch (error) {
       remapSessionReadError(error);
     }

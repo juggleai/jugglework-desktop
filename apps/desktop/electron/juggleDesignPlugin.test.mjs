@@ -13,6 +13,7 @@ import { juggleDesignDeclaration, prepareJuggleDesignInstallation } from "./jugg
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const identity = { publisher: "jugglework", id: "juggledesign", version: "1.0.0", target: "universal" };
 const files = { "design.json": juggleDesignDeclaration() };
+/** @param {import('fflate').Zippable} [contents] */
 const release = (contents = files, expected = identity) => createSignedDesktopPluginRelease({
   archive: Buffer.from(zipSync(contents)), expected, key: privateKey, trustedPublicKey: publicKey,
 });

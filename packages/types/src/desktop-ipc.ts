@@ -810,7 +810,43 @@ export type MeetingSemanticNativeEvent = MeetingSemanticKey & { seq: number } & 
   { kind: "closed"; reason: "manual" | "resized" | "target-closed" | "tracking-lost" | "native-write-failed" | "toolbar-gone" | "renderer-gone" | "unsupported-dpi" }
 );
 
+export type WindowsComputerUseControl = { task: string; text?: string };
+export type WindowsComputerUsePlan = {
+  id: string; task: string; targetId?: string;
+  dynamic?: boolean; resume?: boolean; segment?: number;
+  composite?: boolean; maxWrites?: number;
+  steps: Array<{ op: string; label: string }>;
+} & (
+  | { app: "notepad" | "calculator" | "checklist" | "request"; semantic?: boolean; targetTitle?: string }
+  | { app: "capability"; semantic: true; targetTitle: string; targetApp: string }
+);
+export type WindowsComputerUseRequest = { action: "list" | "status" | "revoke" } |
+  { action: "approve-plan"; id: string; planId: string; code: string; image: boolean } |
+  (WindowsComputerUseControl & { action: "approve-control"; id: string; code: string; image: boolean; seconds: number }) |
+  { action: "approve-text"; id: string; code: string; preview: string; image: boolean } |
+  { action: "notepad-test"; code: string } |
+  { action: "grant"; id: string; image: boolean; code: string };
+export type WindowsComputerUseSnapshot = {
+  windows?: { id: string; title: string; app: string }[];
+  active?: {
+    title: string; image: boolean; expires: number; task?: string; remainingActions?: number; planId?: string; running?: boolean;
+    totalSteps?: number; verifiedSteps?: number; currentOp?: string;
+  };
+  lastPlan?: {
+    paused?: boolean;
+    ok: boolean; verified: number; total: number; reason?: string; phase?: string; failedStep?: number; mayHaveExecuted?: boolean;
+  };
+  paired: boolean;
+  preview?: string;
+  control?: WindowsComputerUseControl;
+  plan?: WindowsComputerUsePlan;
+  expires?: number;
+  audit?: { at: number; code: string }[];
+  code?: string;
+};
+
 export type DesktopCommandMap = {
+  windowsComputerUse: { args: [request: WindowsComputerUseRequest]; result: WindowsComputerUseSnapshot };
   meetingScreenSources: { args: [requestId: string]; result: MeetingScreenSource[] };
   meetingScreenChoose: { args: [requestId: string, sourceId: string | null]; result: boolean };
   meetingMediaPermission: { args: [kind: "camera" | "microphone" | "screen", prompt?: boolean]; result: { granted: boolean; status: string; newlyGranted?: boolean } };

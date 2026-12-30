@@ -75,7 +75,9 @@ describe("workspace marketplace plugin status UX", () => {
 
   test("keeps expanded technical details inside a bounded scroll viewport", () => {
     expect(modalSource).not.toContain('ScrollAreaViewport className="h-auto!');
-    expect(modalSource).toContain("<ScrollAreaContent>");
+    expect(modalSource).toContain('const Viewport = page ? "div" : ScrollAreaViewport');
+    expect(modalSource).toContain('const BodyContent = page ? "div" : ScrollAreaContent');
+    expect(modalSource).toMatch(/<Viewport className="min-h-0">\s*<BodyContent>/);
     expect(modalSource).toContain("max-h-[calc(100dvh-2rem)]");
     expect(modalSource).toContain("[overflow-wrap:anywhere]");
     expect(modalSource).toContain('className="min-w-0 break-words"');

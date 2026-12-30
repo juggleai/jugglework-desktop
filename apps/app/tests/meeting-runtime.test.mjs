@@ -3,28 +3,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import ts from 'typescript';
 import { create } from 'zustand';
 import { createMeetingScreenPicker } from '../../desktop/electron/meeting-screen-picker.mjs';
 import { createMeetingSemanticAnnotation } from '../../desktop/electron/meeting-semantic-annotation.mjs';
+import { meetingModuleFixture } from './meeting-module-fixture.mjs';
+const modules = meetingModuleFixture(test);
 const diagnosticSource = await fs.readFile(new URL('../src/react-app/domains/meeting/diagnostics.ts', import.meta.url), 'utf8');
-const diagnosticUrl = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(diagnosticSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64');
+const diagnosticUrl = modules.url(ts.transpileModule(diagnosticSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
 const deadlineSource = await fs.readFile(new URL('../src/react-app/domains/meeting/device-operation.ts', import.meta.url), 'utf8');
-const deadlineUrl = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(deadlineSource, {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64');
-const preferencesUrl = 'data:text/javascript;base64,' + Buffer.from(`
+const deadlineUrl = modules.url(ts.transpileModule(deadlineSource, {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+const preferencesUrl = modules.url(`
  const defaults = {microphoneId:'',cameraId:'',speakerId:'',outputVolume:100,shareQuality:'balanced'};
  const listeners = new Set(); let prefs = defaults;
  export const readMeetingPreferences = () => prefs;
  export const subscribeMeetingPreferences = cb => { listeners.add(cb); return () => listeners.delete(cb); };
  export const setPrefs = (patch = {}) => { prefs = {...defaults,...patch}; for (const cb of listeners) cb(); };
-`).toString('base64');
+`);
 const {setPrefs} = await import(preferencesUrl);
 test.afterEach(() => setPrefs());
 function transpile(source, options) {
- // Data-URL adapter tests inject the compositor and preference event source.
+ // Adapter tests inject the compositor and preference event source.
  source = source.replace('import { createMeetingEffectTrack } from "./video-effects";', 'const createMeetingEffectTrack=(...args)=>globalThis.__effects.create(...args);')
   .replace('import { readMeetingVideoEffects, subscribeMeetingVideoEffects } from "./video-effects-preferences";', `const readMeetingVideoEffects=()=>globalThis.__effects?.read() ?? {avatar:'none',background:'none',filter:'none',beauty:0}; const subscribeMeetingVideoEffects=fn=>globalThis.__effects?.subscribe(fn) ?? (()=>{});`);
  if (source.includes('withMeetingDeviceDeadline(') && !source.includes('function withMeetingDeviceDeadline'))
@@ -40,7 +41,7 @@ function transpile(source, options) {
 async function load(relative) {
  const source=await fs.readFile(new URL(relative,import.meta.url),'utf8');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- return import(`data:text/javascript;base64,${Buffer.from(output).toString('base64')}`);
+ return modules.load(output);
 }
 test('legacy calls and meetings cannot take each other’s media lease',async()=>{
  const {acquireMediaSession:acquire,releaseMediaSession:release}=await load('../src/react-app/domains/meeting/media-session.ts');
@@ -50,7 +51,7 @@ test('legacy calls and meetings cannot take each other’s media lease',async()=
  release('meeting');acquire('call');release('call');
 });
 test('meeting navigation remains independent of a coding workspace',async()=>{
- const {parseWorkspaceAppPath}=await load('../src/react-app/shell/workspace-routes.ts');
+ const {parseWorkspaceAppPath}=await import('../src/react-app/shell/workspace-routes.ts');
  assert.deepEqual(parseWorkspaceAppPath('/meetings'),{view:'meetings',workspaceId:null});
  assert.deepEqual(parseWorkspaceAppPath('/meetings/'),{view:'meetings',workspaceId:null});
  assert.deepEqual(parseWorkspaceAppPath('/workspace/project/session/chat'),{view:'session',workspaceId:'project',sessionId:'chat'});
@@ -89,7 +90,7 @@ test('end error only releases the client after server confirms a terminal meetin
  source=source.replace('import { meetingApiUrl } from "./api-url";','const meetingApiUrl = (base, path) => base + "/v1/meetings" + path;')
   .replace('import { readDenSettings, resolveDenBaseUrls } from "@/app/lib/den";','const readDenSettings = () => ({authToken:"test",activeOrgId:"org"}); const resolveDenBaseUrls = () => ({apiBaseUrl:"https://test.invalid"});');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- const {meetingAPI}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+ const {meetingAPI}=await modules.load(output);
  const originalFetch=globalThis.fetch, originalWindow=globalThis.window;
  let events=0, requests=[];
  globalThis.window={dispatchEvent:()=>events++};
@@ -125,7 +126,7 @@ test('device permissions are requested only when enabled and denial identifies s
  source=source.replace('import { requestMeetingDevicePermission } from "@/app/lib/desktop";','const requestMeetingDevicePermission = (kind) => globalThis.__testMeetingPermission(kind);');
  source=source.replace('import { create } from "zustand";', 'const create=()=>({setState:()=>{}});');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- const {ensureMeetingMediaPermissions:ensure,meetingDeviceError:describe}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+ const {ensureMeetingMediaPermissions:ensure,meetingDeviceError:describe}=await modules.load(output);
  const requests=[];
  globalThis.__testMeetingPermission=async kind=>{requests.push(kind);return {granted:kind!=='camera'};};
  try {
@@ -142,7 +143,7 @@ test('microphone toggles preserve the local video stream, including first audio 
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";',
  'const ensureMeetingMediaPermissions=async()=>{}; const meetingDeviceError=(e)=>e.message;');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+ const {MeetingMedia}=await modules.load(output);
  const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
  let captureCount=0, updates=0, added=0;
  const video={kind:'video',readyState:'live',enabled:true};
@@ -186,7 +187,7 @@ test('member row invitation sends one private card, never a group notification',
  const sent=[];
  globalThis.__meetingInviteRuntime={isConnected:()=>true,getClient:()=>({sendMessage:async(m)=>sent.push(m)})};
  try {
-  const {sendMeetingInvitation}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+  const {sendMeetingInvitation}=await modules.load(output);
   await sendMeetingInvitation({id:'meeting',organizationId:'org',title:'test',code:'123',startAt:'now',status:'live',version:2},'selected-user');
   assert.equal(sent.length,1);assert.equal(sent[0].conversationType,1);
   assert.equal(sent[0].conversationId,'selected-user');assert.equal(sent[0].content.meetingId,'meeting');
@@ -251,7 +252,7 @@ test('first unmute adds a real microphone over ZEGO silent placeholder', async (
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";','const ensureMeetingMediaPermissions=async()=>{}; const meetingDeviceError=e=>e.message;');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+ const {MeetingMedia}=await modules.load(output);
  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
  let captures=0,replacements=0,updates=0;
  const placeholder={kind:'audio',readyState:'live',enabled:false,label:'MediaStreamAudioDestinationNode'};
@@ -319,7 +320,7 @@ test('lifecycle polling ends media even when chat admission is pending', async (
  installDocShare:()=>{},receiveShareDocs:()=>{},reconcileDocShare:()=>{},uninstallDocShare:()=>{},
  };
  try{
-  const {useMeetingStore}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+  const {useMeetingStore}=await modules.load(output);
   const joining=useMeetingStore.getState().join(snapshot,false,false);
   await new Promise(r=>setTimeout(r,0));
   assert.equal(typeof tick,'function');assert.equal(useMeetingStore.getState().phase,'joined');
@@ -335,7 +336,7 @@ test('camera toggles retain audio publication and microphone capture', async () 
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";','const ensureMeetingMediaPermissions=async()=>{};const meetingDeviceError=e=>e.message;');
  const output=transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+ const {MeetingMedia}=await modules.load(output);
  const old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
  const audio={kind:'audio',enabled:true,readyState:'live'},video={kind:'video',stop(){this.stopped=true;}};
  let videos=[video];
@@ -388,7 +389,7 @@ test('successful leave still disposes media when an in-flight renewal replaces t
  installDocShare:()=>{},receiveShareDocs:()=>{},reconcileDocShare:()=>{},uninstallDocShare:()=>{},
  };
  try {
-  const {useMeetingStore,forceMeetingCleanup}=await import('data:text/javascript;base64,'+Buffer.from(output).toString('base64'));
+  const {useMeetingStore,forceMeetingCleanup}=await modules.load(output);
   await useMeetingStore.getState().join(snapshot,false,false);
   const leaving=useMeetingStore.getState().leave(true);
   now+=21_000;tick();await new Promise(r=>setTimeout(r,0));
@@ -404,7 +405,7 @@ test('successful leave still disposes media when an in-flight renewal replaces t
 test('first camera enable uses SDK-owned metadata and keeps source alive until disposal', async () => {
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";','const ensureMeetingMediaPermissions=async()=>{}; const handleScreenCaptureDenied=async()=>{throw Error("屏幕共享权限未开启")}; const meetingDeviceError=e=>e.message;');
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+ const {MeetingMedia}=await modules.load(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  const audio={kind:'audio',readyState:'live',stop(){this.readyState='ended'}};
   const video={kind:'video',enabled:true,readyState:'live',stop(){this.readyState='ended'}};
   const tracks=[audio];const local={getAudioTracks:()=>[audio],getTracks:()=>tracks,getVideoTracks:()=>tracks.filter(t=>t.kind==='video')};
@@ -432,10 +433,11 @@ test('hung device operations expire once and late completion cannot succeed', as
  assert.equal(cleanup,1);
 });
 
-test('meeting effects publish only registered camera output; preferences and teardown race safely', async t => {
+function meetingEffectsTest(name, run) {
+ test(`meeting effects: ${name}`, async () => {
  const src=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  const source=src.replace(/^import .* from "\.\/media-permission";$/m,'const ensureMeetingMediaPermissions=async()=>{};const meetingDeviceError=e=>e.message;');
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+ const {MeetingMedia}=await modules.load(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  const oldWindow=globalThis.window, oldStream=globalThis.MediaStream;
  const none={background:'none',avatar:'none',beauty:0,filter:'none'};
  function setup(initial=none) {
@@ -470,8 +472,12 @@ test('meeting effects publish only registered camera output; preferences and tea
    join:(cam,mic=true)=>media.join({meeting:{id:'m'},roomId:'r',userId:'u',sessionId:'s'},mic,cam),
    change(next){prefs={...none,...next};notify?.()},finish(){media.dispose();assert.equal(notify,null);assert.equal(registered.size,0);assert.ok(tracks.every(t=>t.readyState==='ended'))}};
  }
- try {
-  await t.test('effects before first publish and first enable, with or without a microphone publisher',async()=>{
+  try {await run(setup,none)}
+  finally{globalThis.window=oldWindow;globalThis.MediaStream=oldStream;delete globalThis.__effects}
+ });
+}
+
+meetingEffectsTest('effects before first publish and first enable, with or without a microphone publisher',async(setup,none)=>{
    for(const [mic,cam] of [[true,true],[true,false],[false,false]]){
     const h=setup({...none,avatar:'cat'});try {
      setPrefs({cameraId:'cam-a',microphoneId:'mic-a'});
@@ -488,7 +494,7 @@ test('meeting effects publish only registered camera output; preferences and tea
     }finally{h.finish()}
    }
   });
-  await t.test('raw default, synchronous privacy gate and live preferences through one canvas',async()=>{
+meetingEffectsTest('raw default, synchronous privacy gate and live preferences through one canvas',async(setup,none)=>{
    const h=setup();try {
     await h.join(true);const [raw]=h.published;assert.equal(raw.label,'camera');assert.equal(h.effects.length,0);
     h.change({avatar:'cat'});assert.equal(raw.enabled,false);await h.media.cameraWork;
@@ -497,14 +503,14 @@ test('meeting effects publish only registered camera output; preferences and tea
     assert.equal(h.effects.length,1);assert.equal(h.errors.length,0);
    }finally{h.finish()}
   });
-  await t.test('unsupported canvas at join keeps the requested microphone without sending any camera',async()=>{
+meetingEffectsTest('unsupported canvas at join keeps the requested microphone without sending any camera',async(setup,none)=>{
    const h=setup({...none,background:'sky'});try {
     globalThis.__effects.create=async()=>{throw Error('no canvas capture')};
     await h.join(true);assert.deepEqual(h.published,[undefined]);assert.equal(h.media.local.getAudioTracks()[0].label,'mic');
     assert.match(h.errors[0],/特效未能发布/);assert.equal(h.media.cameraEnabled,false);
    }finally{h.finish()}
   });
-  await t.test('SDK rejection or no-op reports failure; the old sender stays stopped',async()=>{
+meetingEffectsTest('SDK rejection or no-op reports failure; the old sender stays stopped',async(setup)=>{
    for(const result of [{errorCode:42},{errorCode:0},false]){
     const h=setup();try{
      await h.join(true);h.engine.replaceTrack=async()=>result;h.change({filter:'mono'});await h.media.cameraWork;
@@ -513,7 +519,7 @@ test('meeting effects publish only registered camera output; preferences and tea
     }finally{h.finish()}
    }
   });
-  await t.test('preferences arriving inside the first raw SDK add gate that sender before completion',async()=>{
+meetingEffectsTest('preferences arriving inside the first raw SDK add gate that sender before completion',async(setup)=>{
    const h=setup();try {
     await h.join(false);let raw;
     h.engine.addTrack=async(s,v)=>{raw=v;h.change({avatar:'cat'});assert.equal(raw.enabled,false);return h.engine.attach(s,v)};
@@ -521,7 +527,7 @@ test('meeting effects publish only registered camera output; preferences and tea
     assert.equal(raw.readyState,'ended');assert.equal(h.media.local.getVideoTracks()[0],h.effects[0].canvas);assert.deepEqual(h.errors,[]);
    }finally{h.finish()}
   });
-  await t.test('closing camera or leaving while custom registration is pending cannot restore capture',async()=>{
+meetingEffectsTest('closing camera or leaving while custom registration is pending cannot restore capture',async(setup)=>{
    for(const leave of [false,true]){
     const h=setup();try{
      await h.join(true);let resume,started;const pending=new Promise(r=>{started=r});const create=h.engine.createStream.bind(h.engine);
@@ -533,13 +539,11 @@ test('meeting effects publish only registered camera output; preferences and tea
     }finally{h.finish()}
    }
   });
- }finally{globalThis.window=oldWindow;globalThis.MediaStream=oldStream;delete globalThis.__effects}
-});
 
 test('camera capture returning after the deadline is destroyed without restoring exited media', async () => {
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";','const ensureMeetingMediaPermissions=async()=>{}; const handleScreenCaptureDenied=async()=>{throw Error("屏幕共享权限未开启")}; const meetingDeviceError=e=>e.message;');
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+ const {MeetingMedia}=await modules.load(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  const {withMeetingDeviceDeadline}=await load('../src/react-app/domains/meeting/device-operation.ts');
  const audio={kind:'audio',readyState:'live',stop(){this.readyState='ended';}};
  const video={kind:'video',readyState:'live',stop(){this.readyState='ended';}};
@@ -581,7 +585,7 @@ test('meeting child video excludes audio and preserves its video view through de
 test('screen sharing distinguishes capture failures and releases failed or late captures', async () => {
  let source=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
  source=source.replace('import { ensureMeetingMediaPermissions, handleScreenCaptureDenied, meetingDeviceError } from "./media-permission";','const ensureMeetingMediaPermissions=async()=>{}; const handleScreenCaptureDenied=async()=>{throw Error("屏幕共享权限未开启")}; const meetingDeviceError=e=>e.message;');
- const {MeetingMedia}=await import('data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+ const {MeetingMedia}=await modules.load(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  const oldMediaStream=globalThis.MediaStream;
  globalThis.MediaStream=class {constructor(tracks){this.tracks=tracks;}getTracks(){return this.tracks;}getVideoTracks(){return this.tracks;}};
  const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
@@ -649,7 +653,7 @@ test('screen sharing distinguishes capture failures and releases failed or late 
 
 async function windowShareRuntime(t, readCaptureId, failCompositor = false, readWindowTarget, desktop) {
  const adapterSource=await fs.readFile(new URL('../src/react-app/domains/meeting/zego-adapter.ts',import.meta.url),'utf8');
- const loadRuntime=source=>'data:text/javascript;base64,'+Buffer.from(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64');
+ const loadRuntime=source=>modules.url(transpile(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  const {MeetingMedia}=await import(loadRuntime(adapterSource.replace(/^import .* from "\.\/media-permission";$/m,'')));
  const {createWindowAnnotationReceiver}=await load('../src/react-app/domains/meeting/window-annotation-events.ts');
   const listeners=new Map(), started=[], stopped=[], destroyed=[], disposed=[], readiness=[], releasedCaptures=[];
@@ -715,7 +719,7 @@ async function windowShareRuntime(t, readCaptureId, failCompositor = false, read
    const runtimeSource=stubStoreRuntime('__windowShareRuntime')+storeSource.replace(/^import .*;$/gm,'');
   const runtimePath=path.join(os.tmpdir(),`jugglework-meeting-runtime-${randomUUID()}.mjs`);
   await fs.writeFile(runtimePath,transpile(runtimeSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
-  const {useMeetingStore,forceMeetingCleanup}=await import(pathToFileURL(runtimePath).href+'#'+encodeURIComponent(t.name));
+  const {useMeetingStore,forceMeetingCleanup}=await import(await fs.realpath(runtimePath));
   t.after(()=>{
   forceMeetingCleanup();
   if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;

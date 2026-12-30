@@ -4,47 +4,19 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n";
 
-type Control = { task: string; text?: string };
-type Plan = {
-  id: string; task: string; targetId?: string;
-  dynamic?: boolean; resume?: boolean; segment?: number;
-  composite?: boolean; maxWrites?: number;
-  steps: Array<{ op: string; label: string }>;
-} & (
-  | { app: keyof typeof planApps; semantic?: boolean; targetTitle?: string }
-  | { app: "capability"; semantic: true; targetTitle: string; targetApp: string }
-);
+import type {
+  WindowsComputerUseControl as Control,
+  WindowsComputerUsePlan as Plan,
+  WindowsComputerUseRequest as Request,
+  WindowsComputerUseSnapshot as Snapshot,
+} from "@jugglework/types/desktop-ipc";
+
 const planApps = {
   notepad: { name: "记事本", target: /^notepad$/i },
   calculator: { name: "计算器", target: /^calculator(app)?$/i },
   checklist: { name: "本地清单", target: /^JWChecklist$/i },
   request: { name: "本地工单草稿", target: /^JWRequest$/i },
 };
-type Request = { action: "list" | "status" | "revoke" } |
-  { action: "approve-plan"; id: string; planId: string; code: string; image: boolean } |
-  (Control & { action: "approve-control"; id: string; code: string; image: boolean; seconds: number }) |
-  { action: 'approve-text'; id:string; code:string; preview:string; image:boolean } |
-  { action: "notepad-test"; code: string } |
-  { action: "grant"; id: string; image: boolean; code: string };
-type Snapshot = {
-  windows?: { id: string; title: string; app: string }[];
-  active?: {
-    title: string; image: boolean; expires: number; task?: string; remainingActions?: number; planId?: string; running?: boolean;
-    totalSteps?: number; verifiedSteps?: number; currentOp?: string;
-  };
-  lastPlan?: {
-    paused?: boolean;
-    ok: boolean; verified: number; total: number; reason?: string; phase?: string; failedStep?: number; mayHaveExecuted?: boolean;
-  };
-  paired: boolean;
-  preview?: string;
-  control?: Control;
-  plan?: Plan;
-  expires?: number;
-  audit?: {at:number;code:string}[];
-  code?: string;
-};
-
 const capabilityActions = new Set(["fill", "toggle", "select", "choose", "invoke"]);
 // Only display known protocol tokens in progress, never arbitrary desktop messages or step labels.
 const operations = new Set(["focus", "click", "assert_empty", "assert_focused", "type", "keypress", "scroll", "invoke",
@@ -92,11 +64,9 @@ function PlanResult({ result }: { result: NonNullable<Snapshot["lastPlan"]> }) {
 }
 
 async function invoke(request: Request) {
-  // Keep the new command's contract local until the shared desktop types include it.
   const desktop = window.__JUGGLEWORK_ELECTRON__;
   if (desktop?.meta?.platform !== "windows" || !desktop.invokeDesktop) throw new Error(t("computer_use.local_only"));
-  const send = desktop.invokeDesktop as unknown as (name: "windowsComputerUse", request: Request) => Promise<Snapshot>;
-  const result = await send("windowsComputerUse", request);
+  const result = await desktop.invokeDesktop("windowsComputerUse", request);
   if (typeof result?.paired !== "boolean") throw new Error(t("computer_use.unavailable"));
   return result;
 }

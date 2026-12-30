@@ -91,14 +91,15 @@ test("signed malformed declarations, extra files, platform target and tampered l
 });
 
 test("uninstall invalidates pending work even if immediately reinstalled", async () => {
-  let signal;
-  const adapter = gateHyperFramesRenderer({ renderVerified: async (_, current) => { signal = current; } }, async () => true);
+  /** @type {AbortSignal[]} */
+  const signals = [];
+  const adapter = gateHyperFramesRenderer({ renderVerified: async (_, current) => { signals.push(current); } }, async () => true);
   const caller = new AbortController().signal;
   const pending = adapter.renderVerified({}, caller);
   await Promise.resolve();
   adapter.invalidate();
   await assert.rejects(pending, { name: "AbortError" });
-  assert.equal(signal.aborted, true);
+  assert.equal(signals[0].aborted, true);
   await adapter.renderVerified({}, caller);
-  assert.equal(signal.aborted, false);
+  assert.equal(signals[1].aborted, false);
 });

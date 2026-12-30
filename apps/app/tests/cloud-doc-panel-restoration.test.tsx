@@ -18,6 +18,8 @@ hostDocument.querySelectorAll = () => occluded ? [{ hidden: false, getClientRect
 (globalThis as any).window = hostWindow;
 (globalThis as any).document = hostDocument;
 (globalThis as any).getComputedStyle = () => ({ display: "block", visibility: "visible", fontFamily: "sans-serif", borderTopLeftRadius: "0", getPropertyValue: () => "#fff" });
+hostWindow.getComputedStyle = globalThis.getComputedStyle;
+hostDocument.defaultView = hostWindow;
 (globalThis as any).CSS = { supports: () => true };
 const resizes = new Set<() => void>(), mutations = new Set<() => void>();
 (globalThis as any).ResizeObserver = class {

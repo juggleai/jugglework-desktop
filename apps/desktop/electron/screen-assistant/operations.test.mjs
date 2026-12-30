@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createScreenGuide } from "./controller.mjs";
+import { probeFixture } from "./probe-fixture.mjs";
 import { parseOperation } from "./operations.mjs";
 
 test("exact Mandarin operation grammar never releases an unbounded plan", () => {
@@ -23,13 +24,14 @@ test("exact Mandarin operation grammar never releases an unbounded plan", () => 
 async function setup(t, opts = {}) {
   const prepared = [], committed = [], calls = [];
   const config = { context: "a", workspaceId: "local", operations: true, handoff: true, voiceEnabled: true, ...opts.config };
-  let key;
+  /** @type {(event: string) => void} */
+  let key = () => { throw new Error('Probe did not register its event handler'); };
   const guide = createScreenGuide({
     trial: opts.trial, publish() {}, binary: () => "test", voice: e => calls.push(e), meetingActive: opts.meetingActive,
     plan: async () => { throw new Error("model should not be used"); },
     launch: (_, handler, __, enabled) => {
       key = handler;
-      return {
+      return probeFixture({
         ready: Promise.resolve({ version: 2, permissions: { accessibility: true }, operations: enabled && opts.enabled !== false }),
         windows: async () => ({ windows: [{ name: "计算器", id: "calc" }] }),
         select: async () => ({ token: "private", operationApp: opts.app ?? "calculator" }),
@@ -43,7 +45,7 @@ async function setup(t, opts = {}) {
           committed.push({ token, ticket });
           return opts.commit ? opts.commit() : { verified: true, receipt: "proof-" + committed.length, display: ["7","7+","7+8","15"][committed.length - 1] };
         },
-      };
+      });
     },
   });
   t.after(() => guide.close());
@@ -54,7 +56,7 @@ async function setup(t, opts = {}) {
   const operate = () => send("mode", { mode: "operate" });
   const ask = (text = "七加八等于") => send("ask", { text });
   const confirm = (id = guide.state()?.confirmation?.id) => send("confirm", { id });
-  return { guide, send, key, operate, ask, confirm, prepared, committed, calls, view: guide.state };
+  return { guide, send, key: (event) => key(event), operate, ask, confirm, prepared, committed, calls, view: guide.state };
 }
 
 test("disabled option, missing takeover monitor, non-allowlisted apps and read-only modes never prepare writes", async t => {

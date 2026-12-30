@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import ts from 'typescript';
+import { meetingModuleFixture } from './meeting-module-fixture.mjs';
+const modules = meetingModuleFixture(test);
 const source=await fs.readFile(new URL('../src/react-app/domains/meeting/diagnostics.ts',import.meta.url),'utf8');
-const load=async suffix=>import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source+`\nexport const instance=${suffix};`,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+const load=async suffix=>modules.load(ts.transpileModule(source+`\nexport const instance=${suffix};`,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
 
 test('meeting window waits for admission and rejected API diagnostics allowlist business reasons', async () => {
  const room=await fs.readFile(new URL('../src/react-app/domains/meeting/meeting-room.tsx',import.meta.url),'utf8');

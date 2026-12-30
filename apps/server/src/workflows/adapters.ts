@@ -11,6 +11,7 @@ import {
   type Source,
 } from "@jugglework/types/workflows";
 import type { WorkspaceProviderCredentialResolver } from "../provider-credential-resolver.js";
+import { externalFetch } from "../server-fetch.js";
 import type { WorkspaceInfo } from "../types.js";
 import type { MaterialData } from "./materials.js";
 import { z } from "zod";
@@ -240,7 +241,7 @@ export async function readPulls(repo: string, range: [string, string], signal: A
       (probe ? 1 : 100) +
       "&page=" +
       page;
-    const res = await fetch(url, { headers, signal, redirect: "error" });
+    const res = await externalFetch(url, { headers, signal, redirect: "error" });
     if (!res.ok)
       throw Error(
         res.status === 403 || res.status === 404 || res.status === 401

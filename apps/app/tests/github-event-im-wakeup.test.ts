@@ -220,7 +220,7 @@ describe("automation trigger notification (§4.10) — a real, visible system me
   test("history loading (selectConversation's initial fetch, loadEarlierMessages, appendMessages/prependMessages) also filters hidden messages, not just the live push subscription", () => {
     const store = readSource("src/react-app/domains/jugglechat/store.ts");
     expect(store).toContain("function filterVisibleMessages(messages: ChatMessage[]) {");
-    expect(store).toContain("return messages.filter((message) => !isHiddenAutomationConversationMessage(message));");
+    expect(store).toMatch(/messages\.filter\(\(?message\)? => !isHiddenAutomationConversationMessage\(message\)\)/);
     // appendMessages/prependMessages 内部过滤，覆盖实时推送 + 往上翻历史两条路径。
     expect(store).toContain("for (const message of filterVisibleMessages(incoming)) {");
     // selectConversation 的首次加载是直接 set messages，不经过 appendMessages，得单独过滤。

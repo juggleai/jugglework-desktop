@@ -48,6 +48,7 @@ test.each(["prepare", "post"] as const)("main shared sender preserves drafts acr
   const server = Bun.serve({ port: 0, fetch: async (request) => {
     const path = new URL(request.url).pathname;
     const sessionId = /\/sessions\/([^/]+)/.exec(path)?.[1] ?? first;
+    if (request.method === "GET" && path.endsWith("/image-jobs")) return Response.json({ items: [] });
     if (path.endsWith("/interactions/snapshot")) return Response.json({ item: { rootSessionId: sessionId, permissions: [], questions: [], revision: 1 } });
     if (path.endsWith("/snapshot")) {
       snapshotReads += 1;
@@ -248,6 +249,7 @@ for (const delivery of ["start", "steer"] as const) test.each(["prepare", "parts
   const waitAt = async (point: string) => { if (pause && stage === point) { entered.resolve(); await release.promise; } };
   const server = Bun.serve({ port: 0, fetch: async (request) => {
     const path = new URL(request.url).pathname;
+    if (request.method === "GET" && path.endsWith("/image-jobs")) return Response.json({ items: [] });
     if (path.endsWith("/interactions/snapshot")) return Response.json({ item: { rootSessionId: sessionId, permissions: [], questions: [], revision: 1 } });
     if (path.endsWith("/snapshot")) return Response.json({ item: { session: { id: sessionId, title: "Cancel", time: { created: 1, updated: 1 } }, messages: [], status: { type: busy ? "busy" : "idle" }, todos: [] } });
     if (path.endsWith("/permission-mode")) return Response.json({ state: null, grants: [], supported: true });

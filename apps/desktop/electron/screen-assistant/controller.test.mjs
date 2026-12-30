@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createScreenGuide, localStep, checkedStep } from "./controller.mjs";
+import { probeFixture } from "./probe-fixture.mjs";
 
 const target = { name: "计算器", id: "test" };
 const elements = [{ ref: "e1", role: "AXButton", label: "7" }, { ref: "e2", role: "AXButton", label: "搜索" }];
@@ -16,7 +17,7 @@ async function setup(plan, overrides = {}) {
     mark: async (...args) => { marks.push(args); return { shown: true }; },
     observe: async () => ({}), ...overrides,
   };
-  const guide = createScreenGuide({ binary: () => "", launch: () => probe, publish() {}, voice: msg => voices.push(msg), plan });
+  const guide = createScreenGuide({ binary: () => "", launch: () => probeFixture(probe), publish() {}, voice: msg => voices.push(msg), plan });
   const command = (type, payload) => guide.command({ type, ...payload });
   await command("open");
   assert.equal(guide.state(), undefined);
@@ -109,13 +110,13 @@ test("invalid or malicious plans fail closed in both modes", async () => {
 });
 test("stop aborts inference and drops late results", async () => {
   const pending = Promise.withResolvers();
-  let signal;
-  const { command, ask, guide, marks } = await setup((_, __, s) => { signal = s; return pending.promise; });
+  const signals = [];
+  const { command, ask, guide, marks } = await setup((_, __, s) => { signals.push(s); return pending.promise; });
   await command("model", { enabled: true });
   const task = ask("怎么查询");
   await Promise.resolve();
   await command("stop");
-  assert.ok(signal.aborted);
+  assert.equal(signals[0]?.aborted, true);
   pending.resolve({ kind: "point", ref: "e1" });
   await task;
   assert.deepEqual(marks, []);
