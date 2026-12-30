@@ -230,15 +230,7 @@ export function selectStableDesktopUpdate(input: {
   const currentVersion = normalizeStableDesktopVersion(input.currentVersion);
   if (!currentVersion) return null;
 
-  const publishedVersions = [...new Set(input.metadata.publishedDesktopVersions.flatMap((version) => {
-    const normalized = normalizeStableDesktopVersion(version);
-    if (!normalized) return [];
-    const atOrAboveMinimum = compareVersions(normalized, input.metadata.minAppVersion);
-    const atOrBelowLatest = compareVersions(normalized, input.metadata.latestAppVersion);
-    return atOrAboveMinimum !== null && atOrAboveMinimum >= 0 && atOrBelowLatest !== null && atOrBelowLatest <= 0
-      ? [normalized]
-      : [];
-  }))].sort((left, right) => compareVersions(left, right) ?? 0);
+  const publishedVersions = eligibleStableVersions(input.metadata);
   const latestPublishedVersion = publishedVersions.at(-1);
   if (!latestPublishedVersion) return null;
 
@@ -303,21 +295,33 @@ export async function resolveAutomaticStableDesktopUpdate(input: {
   }
 }
 
-/**
- * Ask Den for the currently-supported latest app version (dev #1476) and
- * return true only when the candidate update version is the latest
- * version or older. If Den is unreachable or returns an invalid payload,
- * this returns `false` — the caller must treat that as "do not surface
- * the update".
- *
- * No-op safe: callers can invoke this without any Den auth; the client
- * will omit the token when none is persisted.
- */
-export async function isUpdateSupportedByDen(updateVersion: string): Promise<boolean> {
-  const latestAppVersion = await readDenLatestAppVersion();
-  if (!latestAppVersion) return false;
-  const comparison = compareVersions(updateVersion, latestAppVersion);
-  return comparison !== null && comparison <= 0;
+function eligibleStableVersions(metadata: DenAppVersionMetadata): string[] {
+  const eligible = metadata.publishedDesktopVersions.flatMap((version) => {
+    const normalized = normalizeStableDesktopVersion(version);
+    if (!normalized) return [];
+    const min = compareVersions(normalized, metadata.minAppVersion);
+    const max = compareVersions(normalized, metadata.latestAppVersion);
+    return min !== null && min >= 0 && max !== null && max <= 0 ? [normalized] : [];
+  });
+  return [...new Set(eligible)].sort((left, right) => compareVersions(left, right) ?? 0);
+}
+
+export async function isUpdateSupportedByDen(
+  updateVersion: string,
+  readMetadata = readFreshDenAppVersionMetadata,
+): Promise<boolean> {
+  try {
+    const metadata = await readMetadata();
+    if (metadata.platform) {
+      const candidate = normalizeStableDesktopVersion(updateVersion);
+      return candidate !== null && eligibleStableVersions(metadata).includes(candidate);
+    }
+    // Legacy Den only enforced a ceiling for automatic channel discovery.
+    const comparison = compareVersions(updateVersion, metadata.latestAppVersion);
+    return comparison !== null && comparison <= 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
