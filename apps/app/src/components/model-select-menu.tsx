@@ -19,6 +19,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { t } from "@/i18n";
+import { ModelQuickControls, levelLabel, type ModelQuickControlsProps } from "./model-quick-controls";
 import { ModelPreviewList } from "./model-preview-list";
 import type { PickerPreview } from "@/react-app/infra/model-picker-preview";
 import { pickerStatusMessage, type PickerLoadState } from "@/react-app/domains/session/modals/model-picker-status";
@@ -84,6 +85,7 @@ export interface ModelSelectProps {
   onChange: (model: ModelRef) => void;
   disabled?: boolean;
   compact?: boolean;
+  controls?: ModelQuickControlsProps;
 }
 
 /** 工作区与工作流共用的可搜索模型菜单。原生对话框内需指定弹层容器。 */
@@ -101,6 +103,7 @@ export function ModelSelectMenu({
   onChange,
   disabled = false,
   compact = false,
+  controls,
 }: ModelSelectProps & {
   modelOptions: Choice[];
   preview?: readonly PickerPreview[];
@@ -110,6 +113,9 @@ export function ModelSelectMenu({
   portalContainer?: React.RefObject<HTMLElement | null>;
   label?: string;
 }) {
+  // Keyboard shortcuts open the searchable picker directly.
+  const [quick, setQuick] = React.useState(false);
+  const showQuick = quick && Boolean((controls?.options?.length ?? 0) > 1 || controls?.onTogglePersistent);
   const [search, setSearch] = React.useState("");
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -128,11 +134,12 @@ export function ModelSelectMenu({
 
   React.useEffect(() => {
     if (!open) {
+      setQuick(false);
       return;
     }
 
-    focusSearchInput();
-  }, [focusSearchInput, open]);
+    if (!showQuick) focusSearchInput();
+  }, [focusSearchInput, open, showQuick]);
 
   const selectedOption = modelOptions?.find((option) =>
     isSameModel(value, {
@@ -141,6 +148,8 @@ export function ModelSelectMenu({
     }),
   );
 
+  const title = selectedOption?.title ?? (value.modelID || t("notifications.select_model"));
+  const level = levelLabel(controls?.options?.find(option => option.value === controls.value) ?? controls?.options?.[0]);
   const groups = React.useMemo(() => groupByProvider(modelOptions), [modelOptions]);
   const message = pickerStatusMessage(loadState, groups.length, search);
 
@@ -156,6 +165,7 @@ export function ModelSelectMenu({
       onOpenChange={(nextOpen, details) => {
         // 在原生 dialog 中，Escape 只收起当前菜单。
         if (portalContainer && details.reason === "escape-key") details.event.preventDefault();
+        setQuick(Boolean(nextOpen && controls));
         onOpenChange(nextOpen);
 
         if (!nextOpen) {
@@ -172,14 +182,21 @@ export function ModelSelectMenu({
               aria-label={label ?? t("composer.change_model")}
               aria-keyshortcuts={inherit ? undefined : "Meta+Alt+/"}
               className={
-                compact
+                controls
+                  ? "flex h-7 min-w-0 items-center gap-1 rounded-full bg-transparent px-2.5 text-[13px] font-medium text-gray-12 shadow-none transition-colors aria-expanded:bg-gray-3 disabled:opacity-60"
+                  : compact
                   ? "flex size-9 items-center justify-center rounded-full text-gray-9 transition-colors hover:bg-gray-3 hover:text-gray-12 disabled:pointer-events-none disabled:opacity-60"
                   : "flex min-w-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-10 transition-colors hover:bg-gray-3 hover:text-gray-12 disabled:pointer-events-none disabled:opacity-60"
               }
             />
           }
         >
-          {compact ? (
+          {controls ? (
+            <>
+              <span className="max-w-48 truncate">{title}</span>
+              {level && <span className="max-w-20 shrink-0 truncate font-normal text-gray-10">{level}</span>}
+            </>
+          ) : compact ? (
             <BrainCircuit className="size-5" strokeWidth={1.7} />
           ) : (
             <>
@@ -190,14 +207,19 @@ export function ModelSelectMenu({
             </>
           )}
         </TooltipTrigger>
-        <TooltipContent>{label ?? t("composer.change_model")}</TooltipContent>
+        <TooltipContent>{controls ? [title, level].filter(Boolean).join(" · ") : label ?? t("composer.change_model")}</TooltipContent>
       </Tooltip>
       <PopoverContent
-        className="h-80 max-h-(--available-height) w-72 max-w-[calc(100vw-24px)] gap-0 overflow-hidden p-px **:data-[slot=scroll-area-viewport]:data-has-overflow-y:pe-0.5"
-        align="start"
-        initialFocus={false}
+        side={controls ? "top" : undefined}
+        sideOffset={controls ? 9 : 4}
+        className={showQuick ? "w-64 max-w-[calc(100vw-24px)] gap-3 rounded-2xl p-3" : "h-80 max-h-(--available-height) w-72 max-w-[calc(100vw-24px)] gap-0 overflow-hidden p-px **:data-[slot=scroll-area-viewport]:data-has-overflow-y:pe-0.5"}
+        align={controls ? "end" : "start"}
+        initialFocus={showQuick}
         portalContainer={portalContainer}
       >
+        {showQuick && controls ? (
+          <ModelQuickControls controls={controls} title={title} onPick={() => setQuick(false)} onClose={() => onOpenChange(false)} />
+        ) : (
         <Command items={groups} value={search} onValueChange={setSearch}>
           <CommandHeader>
             <CommandInput ref={searchInputRef} placeholder={t("model_picker.search_placeholder")} />
@@ -294,6 +316,7 @@ export function ModelSelectMenu({
             </div>
           )}
         </Command>
+        )}
       </PopoverContent>
     </Popover>
   );

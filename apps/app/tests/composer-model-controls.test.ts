@@ -13,13 +13,11 @@ describe("composer model controls", () => {
   test("stay enabled during ordinary generation and disable during steering", () => {
     const composerSource = readFileSync(composerPath, "utf8");
     const modelSelectStart = composerSource.indexOf("<ModelSelect");
-    const behaviorSelectStart = composerSource.indexOf("<ModelBehaviorSelect");
-    const modelControls = [
-      composerSource.slice(modelSelectStart, composerSource.indexOf("/>", modelSelectStart) + 2),
-      composerSource.slice(behaviorSelectStart, composerSource.indexOf("/>", behaviorSelectStart) + 2),
-    ].join("\n");
-
-    expect(modelControls.match(/disabled=\{props\.steering\}/g)).toHaveLength(2);
+    const modelControls = composerSource.slice(modelSelectStart, composerSource.indexOf("/>", modelSelectStart));
+    expect(modelControls).toContain("disabled={props.steering}");
+    expect(modelControls).toContain("if (!props.steering) props.onModelVariantChange(value)");
+    expect(modelControls).toContain("options: props.modelBehaviorOptions");
+    expect(composerSource).not.toContain("<ModelBehaviorSelect");
     expect(modelControls).not.toContain("disabled={props.busy}");
   });
 

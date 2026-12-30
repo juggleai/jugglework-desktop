@@ -19,7 +19,11 @@ const desktopConfig = await import("../src/react-app/domains/cloud/desktop-confi
 const extensions = await import("../src/react-app/domains/settings/extension-state");
 mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({ ...desktopConfig, useDesktopRestriction: () => false }));
 mock.module("../src/react-app/domains/settings/extension-state", () => ({ ...extensions, isJuggleWorkExtensionHidden: () => true }));
-mock.module("../src/components/model-select", () => ({ ModelSelect: () => null }));
+const { ModelQuickControls } = await import("../src/components/model-quick-controls");
+mock.module("../src/components/model-select", () => ({
+  ModelSelect: ({ controls }: { controls?: React.ComponentProps<typeof ModelQuickControls>["controls"] }) =>
+    controls ? <ModelQuickControls controls={controls} title="Model" onPick={() => {}} onClose={() => {}} /> : null,
+}));
 mock.module("../src/components/model-behavior-select", () => ({ ModelBehaviorSelect: () => null }));
 mock.module("../src/react-app/domains/session/surface/composer/context-usage", () => ({ ContextUsage: () => null }));
 mock.module("../src/components/ui/tooltip", () => {
@@ -473,4 +477,35 @@ test("busy persistent requests never enter the ordinary chat queue", async () =>
   await act(async () => { await editor.props.onSubmit(); });
   expect(onQueue).not.toHaveBeenCalled();
   expect(onSend).toHaveBeenCalledTimes(1);
+});
+
+test("the reasoning slider follows the selected model's advertised variants", async () => {
+  const { getModelBehaviorSummary } = await import("../src/app/lib/model-behavior");
+  const change = mock();
+  const selectModel = async (keys: string[], variant: string) => {
+    const variants = Object.fromEntries(keys.map(key => [key, {}]));
+    const summary = getModelBehaviorSummary("custom", { variants } as Parameters<typeof getModelBehaviorSummary>[1], variant);
+    const props = composerProps({
+      selectedModel: { providerID: "custom", modelID: "model-" + keys.length },
+      modelBehaviorOptions: summary.options, modelVariant: summary.value, onModelVariantChange: change,
+    });
+    await act(async () => {
+      const composer = <ReactSessionComposer {...props} />;
+      if (view) view.update(composer);
+      else view = TestRenderer.create(composer);
+    });
+    return view!.root.findAllByProps({ type: "range" })[0];
+  };
+  const five = await selectModel(["max", "high", "xhigh", "low", "medium"], "medium");
+  expect(five!.props.max).toBe(4);
+  expect(five!.props.value).toBe(1);
+  await act(async () => { five!.props.onChange({ currentTarget: { valueAsNumber: 4 } }); });
+  expect(change).toHaveBeenLastCalledWith("max");
+  const two = await selectModel(["none", "high"], "max");
+  expect(two!.props.max).toBe(1);
+  expect(two!.props.value).toBe(1);
+  await act(async () => { two!.props.onChange({ currentTarget: { valueAsNumber: 0 } }); });
+  expect(change).toHaveBeenLastCalledWith("none");
+  expect(await selectModel(["high"], "high")).toBeUndefined();
+  expect(await selectModel([], "high")).toBeUndefined();
 });

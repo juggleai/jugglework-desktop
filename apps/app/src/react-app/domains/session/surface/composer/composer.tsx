@@ -30,7 +30,6 @@ import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-c
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
-import { ModelBehaviorSelect } from "@/components/model-behavior-select";
 import { ModelSelect } from "@/components/model-select";
 import { ImageAttachmentBadge } from "@/components/chat/image-attachment-badge";
 import type { ComposerPastePart } from "../composer-state-store";
@@ -2428,7 +2427,7 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>
 
             {/* Action row — add menu, model controls, and send */}
-            <div className={props.compact ? "contents" : "mt-2 flex flex-wrap items-end justify-between gap-2"}>
+            <div className={props.compact ? "contents" : "mt-2 flex items-center gap-1"}>
               <div className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-1.5", props.compact && "order-1 flex-none flex-nowrap gap-0.5")}>
                 <input
                   ref={(element) => {
@@ -2484,7 +2483,24 @@ export function ReactSessionComposer(props: ComposerProps) {
                 {/* 权限模式（请求审批/完全访问）放在模型选择左侧。 */}
                 {props.permissionModeSelector}
 
-                <div className="flex items-center gap-0">
+                {props.modelUnavailable ? (
+                  <span className="text-xs font-medium text-red-10">{t("composer.model_unavailable")}</span>
+                ) : null}
+
+                {props.compact && persistentAvailable && !props.goalActive ? (
+                  <button type="button" aria-label={t("goal.persistent")} title={t("goal.persistent_hint")}
+                    aria-pressed={Boolean(props.persistent)}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-xl text-gray-10 hover:bg-gray-3 aria-pressed:bg-gray-4 aria-pressed:text-gray-12"
+                    onClick={() => props.onPersistentChange?.(props.persistent ? undefined : { minutes: 60 })}>∞</button>
+                ) : null}
+                <div className={props.compact ? "contents" : "ml-auto flex min-w-0 max-w-full items-center gap-1"}>
+                  {!props.compact ? <ContextUsage
+                    messages={props.contextUsageMessages}
+                    transcript={props.contextUsageTranscript}
+                    model={props.selectedModel}
+                    contextLimit={props.contextWindowTokens}
+                    streaming={props.busy}
+                  /> : null}
                   <ModelSelect
                     restrictedHost={props.restrictedHost}
                     open={props.modelPickerOpen}
@@ -2497,35 +2513,19 @@ export function ReactSessionComposer(props: ComposerProps) {
                     }}
                     disabled={props.steering}
                     compact={props.compact}
+                    controls={props.compact ? undefined : {
+                      value: props.modelVariant,
+                      options: props.modelBehaviorOptions,
+                      onChange: (value) => {
+                        if (!props.steering) props.onModelVariantChange(value);
+                      },
+                      persistent: Boolean(props.persistent),
+                      onTogglePersistent: persistentAvailable && !props.goalActive
+                        ? () => props.onPersistentChange?.(props.persistent ? undefined : { minutes: 60 })
+                        : undefined,
+                    }}
                   />
-
-                  {!props.compact ? <ContextUsage
-                    messages={props.contextUsageMessages}
-                    transcript={props.contextUsageTranscript}
-                    model={props.selectedModel}
-                    contextLimit={props.contextWindowTokens}
-                    streaming={props.busy}
-                  /> : null}
                 </div>
-                {props.modelUnavailable ? (
-                  <span className="text-xs font-medium text-red-10">{t("composer.model_unavailable")}</span>
-                ) : null}
-
-                {persistentAvailable && !props.goalActive ? (
-                  <button type="button" aria-label={t("goal.persistent")} title={t("goal.persistent_hint")}
-                    aria-pressed={Boolean(props.persistent)}
-                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-xl text-gray-10 hover:bg-gray-3 aria-pressed:bg-gray-4 aria-pressed:text-gray-12"
-                    onClick={() => props.onPersistentChange?.(props.persistent ? undefined : { minutes: 60 })}>∞</button>
-                ) : null}
-                {!props.compact ? <ModelBehaviorSelect
-                  value={props.modelVariant}
-                  label={props.modelVariantLabel}
-                  options={props.modelBehaviorOptions}
-                  onChange={(value) => {
-                    if (!props.steering) props.onModelVariantChange(value);
-                  }}
-                  disabled={props.steering}
-                /> : null}
               </div>
 
               {/*
@@ -2536,7 +2536,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   badge on the stop button. Escape arms a "Hit Escape again
                   to stop the agent" prompt.
               */}
-              <div className={cn("ml-auto flex shrink-0 items-end gap-1.5", props.compact && "order-3 ml-0 gap-0.5")}>
+              <div className={cn("ml-auto flex shrink-0 items-center gap-1.5", props.compact && "order-3 ml-0 gap-0.5")}>
                 <Tooltip>
                   <TooltipTrigger render={<span className={`inline-flex ${voiceServiceDisabled ? "cursor-not-allowed" : ""}`} />}>
                     <button
