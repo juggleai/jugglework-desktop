@@ -191,6 +191,7 @@ import {
   workspaceSetRuntimeActive,
   workspaceSetSelected,
   desktopBridge,
+  desktopHostPlatform,
   type WorkspaceInfo,
   type WorkspaceList,
   revealDesktopItemInDir,
@@ -2457,7 +2458,10 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     setGoogleWorkspaceConnected,
     restartLocalServer: restartExtensionLocalServer,
     connectMcp: async (entry) => {
-      await connectionsStore.connectMcp(entry);
+      const connected = await connectionsStore.connectMcp(entry);
+      if (!connected && entry.id === "computer-use" && desktopHostPlatform() === "windows") {
+        throw new Error(t("mcp.connect_failed"));
+      }
     },
     refreshMcpServers: () => connectionsStore.refreshMcpServers(),
     providers,
@@ -2492,7 +2496,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   }, [connectionsStore]);
   const extensionItems = useMemo(
     () => buildExtensionItems({
-      quickConnect: connectionsStore.quickConnect.filter((entry) => entry.id !== "web-clone"),
+      quickConnect: connectionsStore.quickConnect.filter((entry) => entry.id !== "web-clone" &&
+        (entry.id !== "computer-use" || desktopHostPlatform() === 'darwin' || (!isRemoteWorkspace && desktopHostPlatform() === 'windows'))),
       mcpServers: connectionsSnapshot.mcpServers,
       installedSkills: extensionsStore.skills(),
       importedCloudPlugins: extensionsSnapshot.importedCloudPlugins,
@@ -2504,7 +2509,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       isBuiltInConnected: extensionController.isConnected,
       isBuiltInEnabled: isJuggleWorkExtensionEnabled,
     }),
-    [connectionsSnapshot.mcpServers, connectionsStore.quickConnect, enablementContext, extensionController, extensionsSnapshot, extensionsStore, orgMcpConnections.connections],
+    [connectionsSnapshot.mcpServers, connectionsStore.quickConnect, enablementContext, extensionController, extensionsSnapshot, extensionsStore, orgMcpConnections.connections, isRemoteWorkspace],
   );
   const standaloneCatalogSkills = useMemo(
     () => filterStandaloneCatalogSkills(globalSkills),

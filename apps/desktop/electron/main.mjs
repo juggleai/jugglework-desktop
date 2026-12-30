@@ -1097,6 +1097,49 @@ const IDLE_ROUTER_INFO = Object.freeze({
 });
 
 let mainWindow = null;
+let windowsBroker;
+const windowsPipe = '\\\\.\\pipe\\jugglework-cua-desktopv2';
+function assertWindowsControlOwner(event) {
+  const owner = event.sender;
+  const frame = event.senderFrame;
+  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() ||
+      owner.isDestroyed() || owner !== mainWindow.webContents || !frame ||
+      frame !== owner.mainFrame || !isTrustedCodeReviewAppUrl(frame.url)) {
+    throw new Error("仅限本地主窗口");
+  }
+}
+
+async function getWindowsBroker(event) {
+  assertWindowsControlOwner(event);
+  if (windowsBroker) return windowsBroker;
+  const { createWindowsBroker } = await import("./windows-computer-use.mjs");
+  // Navigation, window teardown or a concurrent connection can occur during import.
+  assertWindowsControlOwner(event);
+  if (!windowsBroker) {
+    const owner = event.sender;
+    const root = app.isPackaged ? path.join(process.resourcesPath,'handsfree') : path.resolve(__dirname,'../../../packages/handsfree');
+    const broker = createWindowsBroker(root,async()=>{
+      if(owner.isDestroyed() || owner!==mainWindow?.webContents || !isTrustedCodeReviewAppUrl(owner.getURL())) return null;
+      const state=await workspaceStore.readWorkspaceState();
+      return state.workspaces.find(w=>w.id===state.activeId && w.workspaceType==='local')?.id;
+    },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,require("electron").globalShortcut);
+    const clearBroker=()=>{
+      if(windowsBroker===pending)windowsBroker=undefined;
+      broker.server.close();
+      owner.off('destroyed',clearBroker);
+      owner.off('did-start-navigation',onNavigate);
+      powerMonitor.off('lock-screen',broker.revoke); powerMonitor.off('suspend',broker.revoke);
+    };
+    const onNavigate=(_event,_url,inPlace)=>{if(!inPlace)broker.revoke();};
+    const pending=broker.start(windowsPipe,clearBroker);
+    windowsBroker=pending;
+    powerMonitor.on('lock-screen',broker.revoke);
+    powerMonitor.on('suspend',broker.revoke);
+    owner.on('did-start-navigation',onNavigate);
+    owner.once('destroyed',clearBroker);
+  }
+  return windowsBroker;
+}
 let meetingWindow = null;
 const requestMeetingPermission = createMeetingPermissionRequester(process.platform, systemPreferences, requestMainAppScreenRecording);
 // The whiteboard is embedded in the meeting window; the main process only
@@ -3327,7 +3370,9 @@ const desktopCommandHandlers = {
         bundledPath,
       });
   },
+  "windowsComputerUse": async (event, request) => (await getWindowsBroker(event)).settings(request),
   "getComputerUseMcpCommand": async (event, ...args) => {
+      if(process.platform==='win32') return (await getWindowsBroker(event)).command(windowsPipe);
       return getComputerUseMcpCommand();
   },
   "checkComputerUsePermissions": async (event, ...args) => {

@@ -358,6 +358,8 @@ export function McpView(props: McpViewProps) {
             ),
           ));
         }
+        const platform = window.__JUGGLEWORK_ELECTRON__?.meta?.platform;
+        if (platform !== 'darwin' && (props.isRemoteWorkspace || platform !== "windows")) return;
         const computerUseCommand = await window.__JUGGLEWORK_ELECTRON__?.invokeDesktop?.("getComputerUseMcpCommand");
         if (Array.isArray(computerUseCommand) && computerUseCommand.every((part) => typeof part === "string")) {
           setComputerUseMcpCommand(computerUseCommand);
@@ -368,7 +370,7 @@ export function McpView(props: McpViewProps) {
         setComputerUseMcpCommand(null);
       }
     })();
-  }, []);
+  }, [props.isRemoteWorkspace]);
 
   useEffect(() => {
     const root = props.selectedWorkspaceRoot.trim();
@@ -468,7 +470,10 @@ export function McpView(props: McpViewProps) {
 
   const launchCommandForEntry = (entry: McpDirectoryInfo) => {
     if (entry.serverName === "jugglework-ui") return juggleworkUiMcpCommand ?? undefined;
-    if (entry.serverName === "computer-use") return computerUseMcpCommand ?? entry.command;
+    if (entry.serverName === "computer-use") {
+      if (typeof window !== 'undefined' && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'darwin') return computerUseMcpCommand ?? entry.command;
+      return props.isRemoteWorkspace ? undefined : computerUseMcpCommand ?? undefined;
+    }
     return entry.command;
   };
 
