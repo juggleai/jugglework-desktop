@@ -1,8 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {checked} from './windows-plan.mjs';
+import {planNativeControl,safeControlRequest} from './windows-safe-controls.mjs';
 
 const safeText=s=>typeof s==='string' && s.trim() && !/[\p{C}\u2028\u2029]/u.test(s);
-const tabNames=new Set(['编辑','摘要','查看','常规','详细信息','性能','General','Details','Performance']);
+function checkGrant(plan,map,item,view){
+  checked(plan.targetApp===item.app&&plan.targetTitle===item.title&&JSON.stringify(map.item)===JSON.stringify(item),'CAPABILITY_DENIED');
+  checked(map.stableStamp&&view.stableStamp===map.stableStamp,'MAP_CHANGED');
+}
 
 // Bind a visible reference once. Never use traversal numbers or coordinates
 // to find it again after another observation.
@@ -40,8 +44,7 @@ export function capabilityPlan(map,{task,goal,ids},segment=1){
   });
   if(select){
     const ref=refs[0];
-    checked(ref.role==='TabItem'&&ref.enabled&&ref.selected===false&&tabNames.has(ref.name)&&ref.capabilities.includes('selectTab'),'CAPABILITY_DENIED');
-    checked(map.controls.filter(c=>c.role===ref.role&&c.name===ref.name).length===1,'AMBIGUOUS_TARGET');
+    planNativeControl(map.item,map,ref,'selectTab',true);
     steps.push({op:'selectTab',label:`仅切换一次至 #${ids[0]}「${ref.name}」选项卡`},
       {op:'inspect',label:`重新观察并确认「${ref.name}」已选中`});
   }
@@ -68,21 +71,27 @@ export async function runCapability({plan,map,item,image,check,call,progress,beg
   if(plan.segment)return runView({plan,map,item,image,check,call,progress,begin,initial});
   if(plan.dynamic)return runActions({plan,map,item,image,check,call,progress,begin,initial});
   const report=[];
-  let state=initial,phase='before',attempted=false;
+  let state=initial,phase='before',attempted=false,tab,ack;
   try{
     for(const [i,{op}] of plan.steps.entries()){
       await check();begin(op);
       const ref=map.refs[i]??map.refs[0];
       if(op==='selectTab'){
-        const tab=locate(state,ref);
-        checked(!attempted && tab.selected===false && tab.capabilities.includes('selectTab'),'CAPABILITY_DENIED');
+        checkGrant(plan,map,item,state);
+        checked(!attempted&&map.refs.length===1&&i===1&&plan.steps.length===3&&plan.steps[2].op==='inspect','CAPABILITY_DENIED');
+        tab=planNativeControl(item,state,ref,op,true);
         phase='dispatch';attempted=true;
-        const result=await call('selectTab',{target:item,identity:tab.identity,stamp:state.stamp});
-        checked(result.ok,'UNKNOWN_EFFECT');phase='verify';
+        ack=await call('selectTab',{target:item,identity:tab.identity,stamp:tab.stamp});
+        checked(ack.ok===true,'UNKNOWN_EFFECT');phase='verify';
+        continue; // No verified progress until the independent observation.
       }else{
         if(i>0 || (image&&plan.steps.length===1))state=await call('visualMap',{target:item,image:image&&i===plan.steps.length-1});
         if(!attempted)revalidateMap(map,state);
         locate(state,ref,attempted);
+        if(attempted){
+          tab.verify(state,ack);
+          report.push({step:i,op:'selectTab',verified:true});progress();
+        }
       }
       report.push({step:i+1,op,verified:true});progress();
     }
@@ -151,8 +160,7 @@ function actionPlan(map,task,refs,ids,tokens){
   const used=new Set();
   const steps=refs.map((r,i)=>{
     const token=tokens[i];
-    deny(/^(fill=[一-龥]{1,32}|toggle=(on|off)|select|choose=(软件|设备)|invoke)$/.test(token));
-    const [op,value=op==='select'?'on':'']=token.split('=');
+    const {op,value=op==='select'?'on':''}=safeControlRequest({ids:[ids[i]],goal:`act:${token}`});
     deny(!used.has(op)&&r.enabled&&r.capabilities?.includes(op)&&safeText(r.name));
     deny(map.controls.filter(c=>c.identity===r.identity||(c.role===r.role&&c.name===r.name)).length===1);
     let text;
@@ -173,6 +181,8 @@ function actionPlan(map,task,refs,ids,tokens){
         deny(list&&r.role==='Button'&&r.name==='生成预览'&&i===refs.length-1&&(r.state==='ready'||(r.state==='needsFill'&&used.has('fill'))));
         text='标题有效后生成一次本地预览并锁定表单，不保存、不提交';break;
     }
+    // A pending preview must first become ready in the native fill readback.
+    if(op!=='invoke'||r.state==='ready')planNativeControl(map.item,map,r,op,value);
     used.add(op);
     return Object.freeze({op,value,label:`#${ids[i]} ${r.role}「${r.name}」：${text}`});
   });
@@ -183,6 +193,8 @@ async function runActions({plan,map,item,image,check,call,progress,begin,initial
   const report=[];
   let view=initial,attempted=false,phase='before';
   try{
+    checkGrant(plan,map,item,initial);
+    checked(['JWChecklist','JWRequest'].includes(item.app)&&map.refs.length===plan.steps.length,'CAPABILITY_DENIED');
     revalidateMap(map,view);
     for(const [i,{op,value}] of plan.steps.entries()){
       await check();begin(op);
@@ -190,19 +202,18 @@ async function runActions({plan,map,item,image,check,call,progress,begin,initial
       checked(c.enabled&&c.capabilities.includes(op)&&view.stamp&&view.stableStamp,'CAPABILITY_DENIED');
       checked(op==='invoke'?c.state==='ready':c.state===ref.state,'MAP_CHANGED');
       if(op==='choose')checked(c.options?.includes(value),'CAPABILITY_DENIED');
-      const skipped=c.state===value;
-      let expected=view.stableStamp;
+      const control=planNativeControl(item,view,ref,op,value),{skipped}=control;
+      let expected=view.stableStamp,ack;
       if(!skipped){
         phase='dispatch';attempted=true;
-        const ack=await call('actControl',{target:item,identity:c.identity,stamp:view.stamp,action:op,value});
-        checked(ack.ok&&ack.verified&&ack.stableStamp,'UNKNOWN_EFFECT');
+        ack=await call('actControl',{target:item,identity:control.identity,stamp:control.stamp,action:op,value});
+        checked(ack.ok===true&&ack.verified===true&&ack.stableStamp,'UNKNOWN_EFFECT');
         expected=ack.stableStamp;
       }
       phase='verify';
       view=await call('visualMap',{target:item,image:image&&i===plan.steps.length-1});
       checked(view.stableStamp===expected,'MAP_CHANGED');
-      const matches=view.controls.filter(x=>x.identity===ref.identity&&x.role===ref.role&&x.name===ref.name);
-      checked(matches.length===1&&(op==='invoke'?matches[0].enabled===false:matches[0].state===(op==='fill'?'filled':value)),'TARGET_CHANGED');
+      control.verify(view,ack);
       report.push({step:i+1,op,skipped,verified:true});progress();phase='before';
     }
     await check();checked(!image||view.png,'FINAL_IMAGE_UNAVAILABLE');

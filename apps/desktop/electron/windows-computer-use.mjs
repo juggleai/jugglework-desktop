@@ -7,10 +7,12 @@ import { existsSync } from 'node:fs';
 import {compilePlan,executePlan,checked,resumePlan} from './windows-plan.mjs';
 import {semanticPlan,visualFailure} from './windows-semantic.mjs';
 import {compileTask,runTask} from './windows-task.mjs';
+import {createWindowsChat} from './windows-chat.mjs';
+import {targetAllowed} from './windows-use-policy.mjs';
 import {bindControls,capabilityPlan,revalidateMap,runCapability} from './windows-capabilities.mjs';
 
 class Failure extends Error {}
-export function createWindowsBroker(root, localWorkspace, runtime='node', now=Date.now, shortcuts, execute=undefined) {
+export function createWindowsBroker(root, localWorkspace, runtime='node', now=Date.now, shortcuts, execute=undefined,chatOptions) {
   const stopKey='Ctrl+Alt+F12';
   let expiry,armed=false;
   const host = path.join(root, 'native/Windows/JuggleWork.ComputerUse.Windows.exe');
@@ -25,12 +27,43 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     clearTimeout(pauseTimer);paused=undefined;
     if(lastPlan?.result.paused)lastPlan.result.paused=false;
   }
+  // The native server accepts one client at a time. Only its disconnect
+  // boundary defines an instance; neither a PID nor /mcp status is unique.
+  let instance, listening=false;
+  async function chatConnection(...args){
+    const owner=instance;
+    // In-memory native fixtures have no relay. A listening broker always requires one.
+    if(!owner && (listening || !execute))throw new Failure('MCP_DISCONNECTED');
+    const key=await chatOptions.connection(...args);
+    if(owner!==instance || !key || typeof key!=='string')throw new Failure('SESSION_CHANGED');
+    return JSON.stringify([key,owner?.id]);
+  }
+  function guardLegacy(item,image){
+    if(!chatOptions?.access)return;
+    const policy=chatOptions.access();
+    if(!policy.legacy||!policy.enabled||(item&&!targetAllowed(policy,item,image))){
+      if(lease||visual||paused||!policy.enabled)revoke('POLICY_DISABLED');
+      throw new Failure('POLICY_DISABLED');
+    }
+  }
+  const chat=chatOptions&&createWindowsChat({...chatOptions,native:dispatch,workspace:current,now,connection:chatConnection,
+    busy:()=>!!(lease||running||paused||visual),interrupt:()=>running?.kill(),
+    arm:stop=>{armed=shortcuts?.register(stopKey,stop)===true;return armed;},
+    disarm:()=>{if(armed)shortcuts.unregister(stopKey);armed=false;}});
   const audit=[];
   function record(code){
     audit.push({at:now(),code});
     if(audit.length>20)audit.shift();
   }
-  function native(command, input, budget=26000) {
+  async function native(command,input,budget){
+    const target=command.startsWith('notepad-')?{app:'Notepad'}:input?.target??input;
+    const image=command==='notepad-roundtrip'||input?.image===true;
+    guardLegacy(target,image);
+    const result=await dispatch(command,input,budget);
+    guardLegacy(target,image);
+    return result;
+  }
+  function dispatch(command, input, budget=26000) {
     if(execute)return execute(command,input);
     return new Promise((resolve, reject) => {
       const test=input?.awaitView===true||command==='viewControl'||command==='actControl'||command==='selectTab'||command==='requestForm'||command==='checklist'||command==='notepad-roundtrip'||command==='notepad-text'||command==='control'||input?.control===true;
@@ -43,12 +76,16 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
         }
         try { resolve(JSON.parse(stdout)); } catch { fail(); }
       });
-      if(test)running=child;
+      if(test||command==='desktopActivate')running=child;
       child.stdin.on('error', fail);
       child.stdin.end(input ? JSON.stringify(input)+'\n' : undefined);
     });
   }
   function revoke(reason='REVOKED') {
+    if(typeof reason!=='string'||reason.startsWith('POLICY_')||['WORKSPACE_CHANGED','REVOKED'].includes(reason)){
+      windows.clear();listVersion++;lastPlan=undefined;
+    }
+    chat?.stop();
     clearVisual();
     if(reason!=='PLAN_STOPPED')forgetPause();
     clearTimeout(expiry);
@@ -68,8 +105,19 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     return workspace;
   }
   async function settings(request) {
+    if(request.action?.startsWith('chat-'))return chat?chat.handle(request):{available:false};
     if (request.action === 'revoke') { revoke(); return {paired:false}; }
+    // Only standalone, isolated fixture brokers exercise the diagnostic host.
+    if(request.action==='notepad-test'&&chatOptions?.access)throw new Failure('DIAGNOSTIC_DISABLED');
+    if(chatOptions?.access&&!chatOptions.access().legacy&&request.action==='status')return {paired:false,disabled:true};
+    guardLegacy();
     const workspace = await current();
+    guardLegacy();
+    if(['approve-plan','approve-control','grant','approve-text','notepad-test'].includes(request.action)){
+      const note=['approve-text','notepad-test'].includes(request.action);
+      guardLegacy(note?{app:'Notepad'}:windows.get(request.id)?.item,request.image===true||request.action==='notepad-test');
+    }
+    if(chat?.active())return {paired:false,audit:[...audit]};
     if(lease?.plan && !['status','list','approve-plan'].includes(request.action))throw Error('需要独立计划授权');
     if(request.action==='approve-plan'){
       const choice=windows.get(request.id);
@@ -101,6 +149,7 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     if (request.action === 'list') {
       const version=++listVersion;
       const list = await native('windows');
+      guardLegacy();
       if(workspace!==await current() || version!==listVersion)throw Error('窗口列表已变化');
       // Reuse opaque IDs only across consecutive identical observations in this workspace.
       const previous=new Map();
@@ -248,7 +297,11 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     }catch(error){if(lease===grant)revoke('CONTROL_STOPPED');throw error;}
   }
   async function handle(socket, action) {
+    guardLegacy();
     const workspace = await current();
+    guardLegacy(lease?.item,lease?.image);
+    if(chat?.active())throw new Failure('CHAT_BUSY');
+    if(action==='diagnostic_allowed')return {allowed:true};
     if (socket.destroyed || (lease && lease.socket !== socket)) throw new Failure('SESSION_CHANGED');
     if(action.startsWith('control:')){
       const packet=JSON.parse(Buffer.from(action.slice(8),'base64').toString('utf8'));
@@ -334,6 +387,21 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
       return {...result,stateId:randomUUID(),frameId:image?randomUUID():undefined};
     }
     if (action === 'cua_list_windows') return {windows:[{windowId:lease.windowId,app:lease.item.app,title:lease.item.title}]};
+    if(action==='cua_choice_state'){
+      const {item,expires}=lease;
+      revoke('CONSUMED');
+      const epoch=generation;
+      if(!/^(notepad|mspaint)$/i.test(item.app))throw new Failure('APP_DENIED');
+      const view=await native('visualMap',{target:item,image:false,choiceEvidence:true});
+      if(workspace!==await current()||generation!==epoch||lease||now()>=expires||socket.destroyed)throw new Failure('SESSION_CHANGED');
+      if(!view.choiceStamp||!Array.isArray(view.groups)||view.groups.length>16)throw new Failure('MAP_INCOMPLETE');
+      const groups=view.groups.map(({role,selected})=>{
+        if(!['List','ComboBox'].includes(role)||!Array.isArray(selected)||!selected.length||selected.length>64||
+           selected.some(v=>typeof v!=='boolean')||selected.filter(Boolean).length!==1)throw new Failure('MAP_INCOMPLETE');
+        return {role,selected};
+      });
+      return {groups};
+    }
     if(action==='cua_visual_map'){
       const {item,image,expires}=lease;
       revoke('CONSUMED');
@@ -360,8 +428,9 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     return {...snapshot,windowId,stateId:randomUUID(),frameId:snapshot.png?randomUUID():undefined};
   }
   let relay,closed=false,restarts=0;
-  function close(){closed=true;revoke();relay?.kill();}
+  function close(){closed=true;instance=undefined;revoke();relay?.kill();}
   function listen(pipe,ready){
+    listening=true;
     const suffix=pipe.split('-').at(-1);
     const launch=()=>{
       if(closed)return;
@@ -370,15 +439,25 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
       child.stdin.on('error',()=>child.kill());
       child.stdin.write(process.pid+'\n');
       child.once('error',()=>child.kill());
+      function disconnect(){
+        socket.destroyed=true;instance=undefined;revoke();
+      }
       child.once('close',()=>{
-        socket.destroyed=true;revoke();
+        disconnect();
         if(closed)return;
         if(started && ++restarts<=3)setTimeout(launch,250);
         else server.emit('error',Error('Windows 授权代理启动失败'));
       });
       createInterface({input:child.stdout}).on('line',async action=>{
+        if(closed || child!==relay)return;
         if(action==='ready'){started=true;ready();return;}
-        if(action==='disconnected'){socket.destroyed=true;revoke();socket={};return;}
+        if(action==='disconnected'){disconnect();socket={};return;}
+        // Transport only: no workspace lookup, pairing, approval or lease renewal.
+        // Legacy clients may still use the ordinary pairing path without this frame.
+        if(action==='mcp_alive'){
+          instance??={id:randomUUID()};
+          child.stdin.write('{"alive":true}\n');return;
+        }
         try {child.stdin.write(JSON.stringify(await handle(socket,action))+'\n');}
         catch(error){
           const code=error instanceof Failure?error.message:'BROKER_FAILED';
@@ -389,7 +468,7 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
     launch();
   }
   const server=Object.assign(new EventEmitter(),{close,listen});
-  return {settings,revoke,server,start(pipe,reset){
+  return {settings,revoke,cancelChat:()=>chat?.stop(),server,start(pipe,reset){
     return new Promise((resolve,reject)=>{
       server.once('error',error=>{reset();reject(error);});
       server.listen(pipe,()=>resolve(this));

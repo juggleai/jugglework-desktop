@@ -346,7 +346,76 @@ static partial class ReadOnly {
         Reject(()=>ViewOnce(slider,"up",()=>CheckEpoch("1",1),delegate { CheckEpoch("1",2); return Slider(4); }),"TAKEOVER");
         Expect(sent==1);
     }
+    static PaintChoice ToolSample(bool after,string context="same",string role="List",string tool="Pencil",string parent="tools") {
+        var snapshot=new PaintChoice("p",id=>{
+            var b=new ViewBinding{Role="ListItem",Parent=parent,Kind="tool",Name=id=="p"?tool:"Eraser",Aid="",Public=true};
+            b.Switch((id=="p")==after,true);
+            return b;
+        });
+        snapshot.Context=context;
+        snapshot.Bind(role,"tools",new System.Collections.Generic.List<string>{"p","e"},new System.Collections.Generic.List<bool>{after,!after});
+        return snapshot;
+    }
+    static void TestChoiceOnce() {
+        Expect(ChoiceScan.Shape(true,1,0) && ChoiceScan.Shape(true,0,2) && ChoiceScan.Shape(false,0,2));
+        Expect(!ChoiceScan.Shape(true,2,0) && !ChoiceScan.Shape(true,1,1) && !ChoiceScan.Shape(false,1,0));
+        Expect(ChoiceScan.Resolve(null,"a",true,false)=="a" && ChoiceScan.Resolve("a",null,true,true)=="a");
+        Expect(ChoiceScan.Resolve("a","b",true,false)==null && ChoiceScan.Resolve("","a",true,false)==null);
+        Expect(ChoiceScan.Resolve(null,"a",true,true)==null && ChoiceScan.Resolve("a",null,true,false)==null);
+        Reject(()=>ToolSample(false,role:"ComboBox"),"CONTROL_DENIED");
+        Reject(()=>ToolSample(false,tool:"Red"),"CONTROL_DENIED");
+        Reject(()=>ToolSample(false,tool:"Unknown"),"CONTROL_DENIED");
+        Reject(()=>ToolSample(false,tool:"Eraser"),"CONTROL_DENIED");
+        Reject(()=>ToolSample(false,parent:"other"),"CONTROL_DENIED");
+        int calls=0,samples=0;
+        Func<Json> send=()=>{calls++;return new Json{{"ok",true},{"verified",true},{"state","on"}};};
+        Func<bool,PaintChoice> read=after=>ToolSample(after);
+        Reject(()=>PaintChoice.Once("p",null,()=>1,read,send),"INVALID_REQUEST");
+        Reject(()=>PaintChoice.Once("e","1",()=>1,read,send),"CONTROL_DENIED");
+        Reject(()=>PaintChoice.Once("p","1",()=>1,after=>ToolSample(true),send),"CHANGED");
+        Reject(()=>PaintChoice.Once("p","1",()=>1,after=>ToolSample(false,(samples++).ToString()),send),"CHANGED");
+        uint input=1;
+        Reject(()=>PaintChoice.Once("p","1",()=>input++,read,send),"TAKEOVER");
+        Expect(calls==0);
+        Expect((bool)PaintChoice.Once("p","1",()=>1,read,send)["ok"] && calls==1);
+        foreach(Func<bool,PaintChoice> bad in new Func<bool,PaintChoice>[] {after=>ToolSample(false),
+            after=>ToolSample(after,after?"reordered":"same"),after=>ToolSample(after,tool:after?"Brush":"Pencil")}) {
+            int prior=calls;
+            var reply=PaintChoice.Once("p","1",()=>1,bad,send);
+            Expect(calls==prior+1 && !(bool)reply["ok"] && (bool)reply["mayHaveExecuted"] && !(bool)reply["retry"]);
+        }
+        input=1;
+        var lost=PaintChoice.Once("p","1",()=>input,read,()=>{input++;return send();});
+        Expect(!(bool)lost["ok"] && !(bool)lost["retry"] && calls==5);
+        var uncertain=PaintChoice.Once("p","1",()=>1,read,delegate {calls++;throw new InvalidOperationException();});
+        Expect((bool)uncertain["mayHaveExecuted"] && !(bool)uncertain["retry"] && calls==6);
+    }
+    static void TestChoiceEvidence() {
+        TestChoiceOnce();
+        var states=new System.Collections.Generic.List<bool>{false,true,false};
+        foreach(string role in new[]{"List","ComboBox"}) {
+            var group=ChoiceScan.Project(role,states,1);
+            Expect(group.Count==2 && (string)group["role"]==role && String.Join(",",(bool[])group["selected"])=="False,True,False");
+            Expect(ChoiceScan.Project(role,states,0)==null && ChoiceScan.Project(role,states,-1)==null);
+        }
+        Expect(ChoiceScan.Project("ListItem",states,1)==null);
+        states[0]=true;Expect(ChoiceScan.Project("List",states,0)==null);
+        states[0]=states[1]=false;Expect(ChoiceScan.Project("List",states,-1)==null);
+        states.AddRange(new bool[62]);states[1]=true;Expect(ChoiceScan.Project("List",states,1)==null);
+        foreach(string role in new[]{"Document","Edit","Custom","MenuItem","ListItem","Window"})Expect(!ChoiceScan.Branch(role));
+        Expect(ChoiceScan.Branch("ToolBar") && ChoiceScan.Branch("Pane"));
+        foreach(string app in new[]{"explorer","JWChecklist","JWRequest","Calculator"}) {
+            var target=new Json{{"app",app},{"hwnd","0"}};
+            var request=new Json{{"target",target},{"image",false},{"choiceEvidence",true}};
+            Reject(()=>VisualMap(request),"APP_DENIED");
+            request["image"]=true;Reject(()=>VisualMap(request),"INVALID_REQUEST");
+            request["image"]=false;request["awaitView"]=true;Reject(()=>VisualMap(request),"INVALID_REQUEST");
+        }
+        Expect(ViewTrust(Path.Combine(Environment.SystemDirectory,"notepad.exe"),"","Notepad")==ViewApp.Note);
+        Expect(ViewTrust(@"C:\Users\Public\notepad.exe","","Notepad")==ViewApp.None);
+    }
     static void Main() {
+        TestChoiceEvidence();
         TestNotePane();
         TestNoteRebuild();
         TestD1Fields();

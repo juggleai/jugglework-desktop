@@ -5,14 +5,17 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {writeFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {join,resolve} from 'node:path';
+import {join,resolve,isAbsolute} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
 async function run(){
   console.log('electron',process.arch);
   await app.whenReady();
-  const root=resolve(import.meta.dirname,'../dist-electron/p211-fix11/win-arm64-unpacked/resources/handsfree');
+  const candidate=process.env.JW_CUA_CANDIDATE_DIR;
+  assert(candidate&&isAbsolute(candidate),'请用 JW_CUA_CANDIDATE_DIR 指定本轮解包目录的绝对路径');
+  const root=resolve(candidate,'resources/handsfree');
+  console.log('候选资源目录',root);
   const runtime=join(root,'node.exe');
   let offset=0;
   const clock=()=>Date.now()+offset;

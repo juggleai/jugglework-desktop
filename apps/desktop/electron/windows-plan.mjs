@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {calculatorButton,planRealControl,RealControlError,safeDraft} from './windows-real-controls.mjs';
 
 class PlanError extends Error {}
 function requirePlan(ok,reason='INVALID_PLAN') { if(!ok)throw new PlanError(reason); }
@@ -32,15 +33,14 @@ export function compilePlan({task,app,steps}) {
       const press=/^press:([0-9+*/=-]):(-?\d{1,12})$/.exec(raw);
       requirePlan(press);
       const [,key,expected]=press;
-      const button={'+':'plus','-':'minus','*':'multiply','/':'divide','=':'equal'}[key]??'num'+key;
-      return {op:'invoke',button:button+'Button',key,expected,label:`按 ${key}，核对显示 ${expected}`};
+      return {op:'invoke',button:calculatorButton(key),key,expected,label:`按 ${key}，核对显示 ${expected}`};
     }
     if(raw==='click')return {op:raw,label:'单击正文编辑区中心，核对焦点'};
     if(raw==='assert_empty')return {op:raw,label:'确认正文为空'};
     if(raw==='assert_focused')return {op:raw,label:'确认正文编辑区已聚焦'};
     if(/^key:(Home|End|Left|Right)$/.test(raw))return {op:'keypress',key:raw.slice(4),label:`按 ${raw.slice(4)}，核对光标移动`};
     if(/^scroll:-?[1-3]$/.test(raw))return {op:'scroll',amount:Number(raw.slice(7)),label:`滚动${raw.includes('-')?'向下':'向上'} ${raw.at(-1)} 格，核对方向`};
-    requirePlan(!typed && /^type:[\u3400-\u4dbf\u4e00-\u9fff、。，！？：； ]+$/u.test(raw) && /[\u3400-\u4dbf\u4e00-\u9fff]/u.test(raw));
+    requirePlan(!typed && raw.startsWith('type:') && safeDraft(raw.slice(5)));
     typed=true;
     return {op:'type',text:raw.slice(5),label:`在空白编辑区输入并核对：「${raw.slice(5)}」`};
   });
@@ -62,10 +62,11 @@ const ignorePause = () => {};
 export async function executePlan({plan,item,image,check,call,progress,begin=ignoreBegin,checkpoint,pause=ignorePause}){
   if(plan.app==='request')return runRequest({plan,item,image,check,call,progress,begin});
   if(plan.app==='checklist')return runChecklist({plan,item,image,check,call,progress,begin});
+  item={...item};
   const report=[];
   let index=0,phase='before',editorIdentity=checkpoint?.identity,previousDisplay,position=checkpoint?.position;
   const textLength=checkpoint?.length??plan.steps.find(s=>s.op==='type')?.text.length;
-  let typedStamp=checkpoint?.stamp,dispatch;
+  let typedStamp=checkpoint?.stamp,dispatch,verifyFinal;
   function saveNavigation(state,offset,sent){
     const remaining=plan.steps.slice(index+(sent?1:0));
     if(plan.resume || plan.app!=='notepad' || !typedStamp || editor(state).documentStamp!==typedStamp ||
@@ -94,8 +95,9 @@ export async function executePlan({plan,item,image,check,call,progress,begin=ign
       let target;
       const request={target:item,stamp:state.stamp,op};
       if(op==='focus')request.awaitForeground=true;
+      const control=op==='invoke'||op==='type'?planRealControl(plan.app,item,state,step):undefined;
       if(op==='invoke'){
-        target=one(state.elements,e=>e.role==='Button'&&e.automationId===step.button);
+        target=control.target;
       }else if(op!=='focus'){
         target=editor(state);
         if(op==='assert_position'||(op==='keypress'&&checkpoint)){
@@ -104,7 +106,7 @@ export async function executePlan({plan,item,image,check,call,progress,begin=ign
         if(op==='assert_empty')requirePlan(target.empty===true,'NOT_EMPTY');
         if(op==='assert_focused')requirePlan(state.foreground && target.focused,'NOT_FOCUSED');
         if(op==='type'){
-          requirePlan(target.empty===true && target.focused,'NOT_EMPTY_OR_FOCUS_LOST');request.text=step.text;
+          requirePlan(target===control.target,'EDITOR_CHANGED');request.text=control.postType.typedText;
         }
         if(op==='keypress'){requirePlan(Number.isInteger(target.caret),'CARET_UNAVAILABLE');request.key=step.key;request.expectedCaret=target.caret;}
         if(op==='scroll'){requirePlan(Number.isFinite(target.scrollY),'SCROLL_UNAVAILABLE');request.amount=step.amount;}
@@ -119,15 +121,13 @@ export async function executePlan({plan,item,image,check,call,progress,begin=ign
           saveNavigation(state,target.caret,false);
           throw new PlanError(result.reason);
         }
-        requirePlan(result.ok,'UNKNOWN_EFFECT');
+        requirePlan(result.ok===true,'UNKNOWN_EFFECT');
         if(op==='keypress')dispatch='sent';
         phase='verify';
-        const before=state;
-        state=await read(false,op==='type'?{typedIdentity:target.identity,typedText:step.text}:undefined);
+        state=await read(false,control?.postType);
+        if(control)verifyFinal=control.verify(state);
         if(op==='focus')requirePlan(state.foreground,'FOCUS_FAILED');
         else if(op==='invoke'){
-          requirePlan(state.calculatorDisplay===step.expected,'DISPLAY_MISMATCH');
-          if(!/\d/.test(step.key))requirePlan(state.calculatorExpression!==before.calculatorExpression,'EXPRESSION_UNCHANGED');
           previousDisplay=state.calculatorDisplay;
         }else{
           const after=editor(state);
@@ -137,7 +137,6 @@ export async function executePlan({plan,item,image,check,call,progress,begin=ign
           }
           requirePlan(after.focused&&state.foreground,'FOCUS_LOST');
           if(op==='type'){
-            requirePlan(after.empty===false && typeof state.verifiedTitle==='string','READBACK_FAILED');
             item={...item,title:state.verifiedTitle}; // Local to this execution; never mutate the grant.
             typedStamp=after.documentStamp;
           }
@@ -153,11 +152,12 @@ export async function executePlan({plan,item,image,check,call,progress,begin=ign
     }
     phase='final';
     if(image){const final=await read(true);requirePlan(final.stamp===state.stamp && final.png,'FINAL_IMAGE_UNAVAILABLE');
+      verifyFinal?.(final);
       if(checkpoint)requirePlan(final.foreground && editor(final).focused && editor(final).caret===position,'POSITION_CHANGED');state=final;}
     await check();
     return {ok:true,report,display:previousDisplay,...(image?{png:state.png,width:state.width,height:state.height}:{})};
   }catch(e){
-    const reason=e instanceof PlanError?e.message:'EXECUTION_STOPPED';
+    const reason=e instanceof PlanError||e instanceof RealControlError?e.message:'EXECUTION_STOPPED';
     return {ok:false,report,failedStep:phase==='final'?undefined:index+1,phase,reason,
       dispatch:phase==='dispatch'||phase==='verify'?dispatch??'unknown':undefined,
       mayHaveExecuted:dispatch!=='not_sent' && (phase==='dispatch'||phase==='verify'),retry:false};

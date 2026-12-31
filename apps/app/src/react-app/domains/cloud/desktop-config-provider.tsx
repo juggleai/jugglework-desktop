@@ -227,6 +227,7 @@ export function DesktopConfigProvider({ children }: DesktopConfigProviderProps) 
     if (!isDesktopRuntime()) return;
     const settings = readDenSettings();
     void desktopBridge.syncFileWindowDesktopConfig({ baseUrl: settings.baseUrl,
+      ...(window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'windows' ? { localSession: currentAuthRef.current.status === 'signed_out' } : {}),
       signedIn: value !== null && currentAuthRef.current.status === "signed_in",
       userId: currentAuthRef.current.userId || null, organizationId: settings.activeOrgId ?? null, config: value ?? {} }).catch(() => {});
   }, []);
@@ -316,7 +317,7 @@ export function DesktopConfigProvider({ children }: DesktopConfigProviderProps) 
 
     if (!isSignedIn || !token || !activeOrgId) {
       setConfirmedPolicyContext(null);
-      if (currentAuthRef.current.status === "signed_out") syncFileWindowPolicy(null);
+      if (currentAuthRef.current.status === "signed_out" || (typeof window !== 'undefined' && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'windows')) syncFileWindowPolicy(null);
       applyDesktopConfigActions(DEFAULT_DESKTOP_CONFIG);
       setDesktopConfigState((current) => ({ ...current, loading: false }));
       return DEFAULT_DESKTOP_CONFIG;
@@ -469,6 +470,7 @@ export function DesktopConfigProvider({ children }: DesktopConfigProviderProps) 
     void settingsVersion;
 
     if (!isSignedIn) {
+      if (typeof window !== 'undefined' && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === 'windows') syncFileWindowPolicy(null);
       setConfirmedPolicyContext(null);
       setRemotePolicyValidation(null);
       applyDesktopConfigActions(DEFAULT_DESKTOP_CONFIG);
@@ -482,7 +484,7 @@ export function DesktopConfigProvider({ children }: DesktopConfigProviderProps) 
     applyDesktopConfigActions(cached ?? DEFAULT_DESKTOP_CONFIG);
     setDesktopConfigState((current) => ({ ...current, loading: !cached }));
     void desktopConfigHandler();
-  }, [applyDesktopConfigActions, desktopConfigHandler, isSignedIn, settingsVersion]);
+  }, [applyDesktopConfigActions, desktopConfigHandler, isSignedIn, settingsVersion, syncFileWindowPolicy, denAuth.status]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

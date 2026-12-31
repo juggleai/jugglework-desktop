@@ -1,0 +1,107 @@
+name: Computer Use candidate checks
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        type: choice
+        options: [isolated, windows, mac, pilot, expand, general]
+        required: true
+      arch:
+        type: choice
+        options: [arm64, x64]
+        required: true
+      run_id:
+        description: Source run for signed candidate artifacts (except isolated)
+        type: string
+      candidate:
+        description: Locked version and build identifier (except isolated)
+        type: string
+      sha256:
+        description: Independently locked SHA-256 of installer.exe, JuggleWork.zip or evidence.json (except isolated)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  isolated:
+    if: inputs.check == 'isolated'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node --test apps/desktop/scripts/verify-handsfree.test.mjs
+      - if: runner.os == 'Windows'
+        run: node packages/handsfree/native/Windows/viewControl.test.mjs desktop
+      - if: runner.os == 'Windows'
+        run: node packages/handsfree/native/Windows/viewControl.test.mjs
+      - if: runner.os == 'Windows'
+        run: >-
+          node --test apps/desktop/scripts/windows-mcp-lifecycle.test.mjs
+          apps/desktop/scripts/cua-retry.test.mjs apps/desktop/scripts/control-policy.test.mjs
+          apps/desktop/scripts/windows-chat.test.mjs apps/desktop/scripts/windows-capabilities.test.mjs
+          apps/desktop/scripts/windows-safe-controls.test.mjs apps/desktop/scripts/windows-task.test.mjs
+          apps/desktop/scripts/windows-real-controls.test.mjs apps/desktop/scripts/windows-use-policy.test.mjs
+          scripts/windows-trust.test.mjs
+
+  inspect:
+    if: inputs.check != 'isolated'
+    runs-on: ${{ inputs.check == 'mac' && 'macos-latest' || inputs.check == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    env:
+      ARCH: ${{ inputs.arch }}
+      CHECK: ${{ inputs.check }}
+      CANDIDATE: ${{ inputs.candidate }}
+      SOURCE_RUN: ${{ inputs.run_id }}
+      LOCKED_SHA256: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - shell: bash
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE" =~ ^[a-zA-Z0-9.+_-]{1,100}$ ]]
+          [[ "$LOCKED_SHA256" =~ ^[a-f0-9]{64}$ && "$ARCH" =~ ^(arm64|x64)$ ]]
+          [[ "$CHECK" =~ ^(windows|mac|pilot|expand|general)$ ]]
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: handsfree-${{ inputs.candidate }}-${{ (inputs.check == 'windows' || inputs.check == 'mac') && format('{0}-{1}', inputs.check, inputs.arch) || 'evidence' }}
+          path: candidate
+      - shell: bash
+        run: |
+          case "$CHECK" in
+            windows) file=installer.exe ;;
+            mac) file=JuggleWork.zip ;;
+            *) file=evidence.json ;;
+          esac
+          node apps/desktop/scripts/verify-handsfree-release.mjs digest "$LOCKED_SHA256" "candidate/$file"
+      - if: inputs.check == 'windows'
+        uses: pnpm/action-setup@v4
+      - if: inputs.check == 'windows'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - if: inputs.check == 'windows'
+        env:
+          JUGGLEWORK_WINDOWS_PUBLISHER_NAMES: ${{ vars.JUGGLEWORK_WINDOWS_PUBLISHER_NAMES }}
+          HANDSFREE_NODE_PUBLISHER: ${{ vars.HANDSFREE_NODE_PUBLISHER }}
+        run: |
+          $env:JUGGLEWORK_SIGNTOOL = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending)[0].FullName
+          node apps/desktop/scripts/verify-handsfree-release.mjs win32 $env:ARCH candidate/installer.exe
+      - if: inputs.check == 'mac'
+        env:
+          HANDSFREE_MAC_TEAM_ID: ${{ vars.HANDSFREE_MAC_TEAM_ID }}
+        run: |
+          unpacked=$(mktemp -d)
+          trap 'rm -rf "$unpacked"' EXIT
+          ditto -x -k candidate/JuggleWork.zip "$unpacked"
+          node apps/desktop/scripts/verify-handsfree-release.mjs darwin "$ARCH" "$unpacked/JuggleWork.app"
+      - if: inputs.check != 'windows' && inputs.check != 'mac'
+        run: node apps/desktop/scripts/verify-handsfree-rollout.mjs candidate/evidence.json "$CANDIDATE" "$CHECK"

@@ -18,12 +18,14 @@ static class Host {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     static void Require(bool ok,string code) { if(!ok) throw new InvalidOperationException(code); }
 
+#if !HANDSFREE_RELEASE
     static byte[] Capture(Form window) {
         int width,height;
         var pixels=Capture(window.Handle,out width,out height);
         Require(width==window.Width && height==window.Height,"SIZE_CHANGED");
         return pixels;
     }
+#endif
     internal static GraphicsCaptureItem CaptureItem(IntPtr hwnd) {
         var factory=WindowsRuntimeMarshal.GetActivationFactory(typeof(GraphicsCaptureItem));
         return (GraphicsCaptureItem)NotepadProbe.Item(factory,hwnd.ToInt64());
@@ -61,6 +63,7 @@ static class Host {
         throw new TimeoutException("FRAME_TIMEOUT");
     }
 
+#if !HANDSFREE_RELEASE
     static int Map(int index,int image,int extent,int origin) {
         Require(image>0 && extent>0 && index>=0 && index<image,"OUT_OF_FRAME");
         return checked(origin+(int)((2L*index+1)*extent/(2L*image)));
@@ -116,24 +119,33 @@ static class Host {
             Console.WriteLine("dpi={0} bounds={1} physical=25 occluded=120000 fresh=120000",GetDpiForWindow(target.Handle),screen.Bounds);
         }
     }
+#endif
     [STAThread] static int Main(string[] args) {
         try {
             Require(SetThreadDpiAwarenessContext(new IntPtr(-4))!=IntPtr.Zero,"DPI_CONTEXT");
             if(args.Length==2 && (args[0]=="serve" || args[0]=="connect")) return PipeRelay.Run(args[0],args[1]);
             if(args.Length!=1) return 2;
             switch(args[0]) {
+                case "desktopIdentity": case "desktopActivate":
                 case "notepad-text": return ReadOnly.Run(args[0]);
+                case "viewControl": case "selectTab": case "visualMap": case "windows": case "snapshot": case "control": return ReadOnly.Run(args[0]);
+#if !HANDSFREE_RELEASE
                 case "notepad-roundtrip":
                     Console.OutputEncoding=new System.Text.UTF8Encoding(false);
                     try {NotepadProbe.Run(System.IO.Path.GetTempPath(),true);}
                     catch(Exception) {Console.Error.WriteLine("P2:"+NotepadProbe.Stage);return 1;}
                     break;
-                case "viewControl": case "actControl": case "selectTab": case "visualMap": case "windows": case "snapshot": case "control": case "checklist": case "requestForm": return ReadOnly.Run(args[0]);
+                case "actControl": case "checklist": case "requestForm": return ReadOnly.Run(args[0]);
                 case "probe": foreach(var screen in Screen.AllScreens) Probe(screen); break;
                 case "notepad": NotepadProbe.Run(System.IO.Path.GetTempPath()); break;
+#endif
                 case "display_info":
                     var b=Screen.PrimaryScreen.Bounds;
+#if HANDSFREE_RELEASE
+                    Console.WriteLine("{{\"width\":{0},\"height\":{1},\"screens\":{2}}}",b.Width,b.Height,Screen.AllScreens.Length); break;
+#else
                     Console.WriteLine("{{\"width\":{0},\"height\":{1},\"screens\":{2},\"mappingCases\":{3}}}",b.Width,b.Height,Screen.AllScreens.Length,Matrix()); break;
+#endif
                 default: return 2;
             }
             return 0;

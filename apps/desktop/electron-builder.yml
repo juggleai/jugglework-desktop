@@ -162,14 +162,16 @@ win:
       to: handsfree
       filter:
         - bin/jugglework-handsfree-computer-use.mjs
+    # Only directory previews opt into fixture resources in beforePack.
+    - from: .dev-helpers/handsfree/${arch}/release
+      to: handsfree
+      filter:
         - src/windows-mcp.mjs
+        - native/Windows/JuggleWork.ComputerUse.Windows.exe
     - from: .dev-helpers/handsfree/${arch}
       to: handsfree
       filter:
         - node.exe
-        - native/Windows/JuggleWork.ComputerUse.Windows.exe
-        - native/Windows/JWChecklist.exe
-        - native/Windows/JWRequest.exe
     # Native Windows window icon and a PNG fallback for the tray/notifications.
     - from: resources/icons
       to: icons

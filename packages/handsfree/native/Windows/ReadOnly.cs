@@ -231,6 +231,7 @@ static partial class ReadOnly {
         if(control) {
             result["stamp"]=Describe(h,request,tree,app,plan?result:null);
             if(plan) result["foreground"]=GetForegroundWindow()==h;
+            if(plan && app==App.Calculator && GetForegroundWindow()==h)result["inputEpoch"]=InputEpoch(DesktopInput());
             if(postType) {
                 controlStage="EDITOR_CHANGED";
                 int i=tree.Elements.FindIndex(n=>n.ContainsKey("identity") && n["identity"].Equals(request["typedIdentity"]));
@@ -248,6 +249,230 @@ static partial class ReadOnly {
         Verify(h,request);
         return result;
     }
+    // Package metadata comes from the process, never from the request or its caption.
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int GetPackageFullName(IntPtr process,ref int length,StringBuilder full);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int GetPackagePathByFullName(string full,ref int length,StringBuilder path);
+    [DllImport("kernel32.dll")] static extern int GetPackageId(IntPtr process,ref int length,IntPtr buffer);
+    [StructLayout(LayoutKind.Sequential)]
+    struct DesktopPackageId {
+        public uint reserved,architecture;
+        public ulong version;
+        public IntPtr name,publisher,resource,publisherId;
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint mode,uint flags,IntPtr template);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,StringBuilder path,uint size,uint flags);
+
+    static bool DesktopPath(string a,string b) { return String.Equals(a,b,StringComparison.OrdinalIgnoreCase); }
+    static void CheckDesktopFile(string path) {
+        using(var file=CreateFile(path,0x80,7,IntPtr.Zero,3,0,IntPtr.Zero)) {
+            var final=new StringBuilder(32768);
+            uint n=file.IsInvalid?0:GetFinalPathNameByHandle(file,final,(uint)final.Capacity,0);
+            Guard(n>0 && n<final.Capacity && DesktopPath(final.ToString(),@"\\?\"+path),"UNTRUSTED_PATH");
+        }
+    }
+
+    const string DesktopPublisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+    sealed class DesktopSource {
+        public string PathName,Full,Publisher,Family,Root;
+    }
+    static DesktopSource DesktopProcess(int pid,string expectedStart) {
+        var p=OpenProcess(0x1000,false,pid);
+        Guard(p!=IntPtr.Zero,"STALE_TARGET");
+        try {
+            long start,exit,kernel,user;
+            int n=32768;
+            var path=new StringBuilder(n);
+            Guard(GetProcessTimes(p,out start,out exit,out kernel,out user) && exit==0 &&
+                start.ToString(CultureInfo.InvariantCulture)==expectedStart && QueryFullProcessImageName(p,0,path,ref n),"STALE_TARGET");
+            var source=new DesktopSource {PathName=path.ToString()};
+            n=256;
+            var full=new StringBuilder(n);
+            int status=GetPackageFullName(p,ref n,full);
+            if(status==15700) return source; // APPMODEL_ERROR_NO_PACKAGE only
+            Guard(status==0,"PACKAGE_QUERY");
+            source.Full=full.ToString();
+            n=256;
+            var family=new StringBuilder(n);
+            Guard(GetPackageFamilyName(p,ref n,family)==0,"PACKAGE_QUERY");
+            source.Family=family.ToString();
+            n=4096;
+            var buffer=Marshal.AllocHGlobal(n);
+            try {
+                Guard(GetPackageId(p,ref n,buffer)==0,"PACKAGE_QUERY");
+                var id=(DesktopPackageId)Marshal.PtrToStructure(buffer,typeof(DesktopPackageId));
+                source.Publisher=Marshal.PtrToStringUni(id.publisher);
+            } finally { Marshal.FreeHGlobal(buffer); }
+            n=32768;
+            var root=new StringBuilder(n);
+            Guard(GetPackagePathByFullName(source.Full,ref n,root)==0,"PACKAGE_QUERY");
+            source.Root=root.ToString();
+            return source;
+        } finally { CloseHandle(p); }
+    }
+
+    sealed class DesktopBinding {
+        public string App,Identity,DocumentKey;
+        public bool Persistent;
+    }
+    static DesktopBinding BindDesktop(DesktopSource source,string cls,DesktopSource host) {
+        string path=source.PathName,file=Path.GetFileName(path).ToLowerInvariant();
+        string app,package,relative;
+        if(file=="notepad.exe" && cls=="Notepad") {
+            app="Notepad"; package="Microsoft.WindowsNotepad"; relative=@"Notepad\notepad.exe";
+        } else if(file=="mspaint.exe" && (cls=="MSPaintApp" || cls=="WinUIDesktopWin32WindowClass" || cls=="Microsoft.UI.Xaml.Window")) {
+            app="Paint"; package="Microsoft.Paint"; relative=@"PaintApp\mspaint.exe";
+        } else if(file=="calculatorapp.exe" || file=="calculator.exe") {
+            app="Calculator"; package="Microsoft.WindowsCalculator"; relative=file;
+        } else throw new InvalidOperationException();
+
+        if(host!=null) Guard(app=="Calculator" && cls=="ApplicationFrameWindow" && host.Full==null &&
+            DesktopPath(host.PathName,Path.Combine(Environment.SystemDirectory,"ApplicationFrameHost.exe")),"UNTRUSTED_HOST");
+        if(source.Full==null) {
+            Guard(app!="Calculator" && DesktopPath(path,Path.Combine(Environment.SystemDirectory,file)),"UNTRUSTED_PATH");
+        } else {
+            const string suffix="_8wekyb3d8bbwe";
+            Guard(source.Family==package+suffix && source.Publisher==DesktopPublisher &&
+                source.Full.StartsWith(package+"_",StringComparison.Ordinal) && source.Full.EndsWith(suffix,StringComparison.Ordinal) &&
+                Path.GetFileName(source.Full)==source.Full,"UNTRUSTED_PACKAGE");
+            string programs=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            Guard(!String.IsNullOrEmpty(programs) && DesktopPath(source.Root,Path.Combine(programs,"WindowsApps",source.Full)) &&
+                DesktopPath(path,Path.Combine(source.Root,relative)),"UNTRUSTED_PATH");
+        }
+        // Deliberately invalidate approvals on a package update, not on a window restart.
+        string material=String.Join("\0","desktop-v1",app,source.Full,source.Publisher,path.ToUpperInvariant(),
+            host==null?"":host.PathName.ToUpperInvariant());
+        using(var hash=System.Security.Cryptography.SHA256.Create()) {
+            return new DesktopBinding {App=app,Persistent=source.Full!=null,
+                Identity=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(material))).Replace("-","").ToLowerInvariant()};
+        }
+    }
+    static string RequestedDocumentKey(Json request,bool allowed,bool required=false) {
+        object value;
+        if(!request.TryGetValue("documentKey",out value)) {
+            Guard(!required,"INVALID_REQUEST");
+            return null;
+        }
+        string key=value as string;
+        Guard(allowed && key!=null && key.Length==64 &&
+            System.Text.RegularExpressions.Regex.IsMatch(key,@"\A[0-9a-f]{64}\z"),"INVALID_REQUEST");
+        return key;
+    }
+    // Shared with the task stamp sample. Never use captions, names or editor values.
+    sealed class NoteIdentity {
+        string document,tab;
+        readonly HashSet<string> seen=new HashSet<string>();
+        internal void Add(string role,string id,string selected,bool usable) {
+            if(role!="Document" && role!="TabItem") return;
+            Guard(!String.IsNullOrEmpty(id) && seen.Add(id),"DOCUMENT_UNAVAILABLE");
+            if(role=="Document") {
+                Guard(document==null && usable,"DOCUMENT_UNAVAILABLE");
+                document=id;
+            } else if(selected!="False") {
+                Guard(selected=="True" && tab==null && usable,"DOCUMENT_UNAVAILABLE");
+                tab=id;
+            }
+        }
+        internal string Key(Json target) {
+            Guard(document!=null && tab!=null,"DOCUMENT_UNAVAILABLE");
+            var material=String.Join("\0","note-v1",target["hwnd"],target["pid"],target["start"],document,tab);
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(material))).Replace("-","").ToLowerInvariant();
+        }
+        int visited;
+        internal void Visit(AutomationElement e,int pid,int depth) {
+            Guard(depth<=48 && ++visited<=2048,"DOCUMENT_UNAVAILABLE");
+            var c=e.Current;
+            Guard(c.ProcessId==pid && !c.IsPassword,"DOCUMENT_UNAVAILABLE");
+            var type=c.ControlType;
+            if(type==ControlType.Document || type==ControlType.TabItem) {
+                var runtime=e.GetRuntimeId();
+                Guard(runtime!=null && runtime.Length>0 && runtime.Length<=64,"DOCUMENT_UNAVAILABLE");
+                Add(VisualRole(type),pid+":"+c.NativeWindowHandle+":"+String.Join(".",runtime),
+                    type==ControlType.TabItem?PatternState(e,SelectionItemPattern.IsSelectedProperty):null,
+                    c.IsEnabled && !c.IsOffscreen);
+            }
+            var walker=TreeWalker.RawViewWalker;
+            for(var child=walker.GetFirstChild(e);child!=null;child=walker.GetNextSibling(child)) Visit(child,pid,depth+1);
+        }
+    }
+    static string ObserveDocument(IntPtr h,Json target) {
+        controlStage="DOCUMENT_UNAVAILABLE";
+        var root=AutomationElement.FromHandle(h);
+        Guard(root!=null && root.Current.NativeWindowHandle==h.ToInt32(),"DOCUMENT_UNAVAILABLE");
+        var sample=new NoteIdentity();
+        sample.Visit(root,(int)target["pid"],0);
+        return sample.Key(target);
+    }
+    static DesktopBinding ObserveDesktop(IntPtr h,Json target) {
+        controlStage="STALE_TARGET";
+        Verify(h,target);
+        Guard(IsWindowEnabled(h) && GetAncestor(h,3)==h,"STALE_TARGET");
+        var cls=new StringBuilder(256);
+        Guard(GetClassName(h,cls,cls.Capacity)>0,"STALE_TARGET");
+        controlStage="UNTRUSTED_APP";
+        var source=DesktopProcess((int)target["pid"],(string)target["start"]);
+        DesktopSource host=null;
+        if(target.ContainsKey("calculatorPid")) {
+            host=source;
+            source=DesktopProcess((int)target["calculatorPid"],(string)target["calculatorStart"]);
+        }
+        var binding=BindDesktop(source,cls.ToString(),host);
+        CheckDesktopFile(source.PathName);
+        if(host!=null) CheckDesktopFile(host.PathName);
+        if(binding.App=="Notepad") binding.DocumentKey=ObserveDocument(h,target);
+        controlStage="STALE_TARGET";
+        Verify(h,target);
+        Guard(IsWindowEnabled(h) && GetAncestor(h,3)==h,"STALE_TARGET");
+        return binding;
+    }
+    // Unlike ViewInput, the target may still be in the background.
+    static uint DesktopInput() {
+        var input=new LastInput{size=8};
+        Guard(GetLastInputInfo(ref input),"TAKEOVER");
+        return input.time;
+    }
+    static Json DesktopCommand(Json request,bool activate,Func<IntPtr,Json,DesktopBinding> observe,
+        Func<IntPtr> foreground,Func<IntPtr,bool> focus,Func<uint> readInput) {
+        controlStage="INVALID_REQUEST";
+        var target=(Json)request["target"];
+        bool note=String.Equals((string)target["app"],"Notepad",StringComparison.OrdinalIgnoreCase);
+        string key=RequestedDocumentKey(request,activate && note,activate && note);
+        Guard(request.Count==(activate?3:1)+(key!=null?1:0) && target.Count==(target.ContainsKey("calculatorPid")?7:5),"INVALID_REQUEST");
+        var h=new IntPtr(long.Parse((string)target["hwnd"],CultureInfo.InvariantCulture));
+        string expected=activate && request.ContainsKey("identity")?request["identity"] as string:null;
+        string epoch=activate && request.ContainsKey("inputEpoch")?request["inputEpoch"] as string:null;
+        uint parsed;
+        Guard(h!=IntPtr.Zero && (!activate || (!String.IsNullOrEmpty(expected) &&
+            uint.TryParse(epoch,NumberStyles.None,CultureInfo.InvariantCulture,out parsed) && InputEpoch(parsed)==epoch)),"INVALID_REQUEST");
+        if(activate) CheckEpoch(epoch,readInput());
+        else epoch=InputEpoch(readInput());
+        var before=observe(h,target);
+        Guard(note==(before.App=="Notepad") && (!note || before.DocumentKey!=null),"DOCUMENT_UNAVAILABLE");
+        if(activate) {
+            Guard(expected==before.Identity,"IDENTITY_MISMATCH");
+            Guard(!note || key==before.DocumentKey,"DOCUMENT_MISMATCH");
+            bool alreadyActive=foreground()==h;
+            CheckEpoch(epoch,readInput());
+            if(!alreadyActive) {
+                bool focused=focus(h);
+                CheckEpoch(epoch,readInput());
+                Guard(focused,"FOCUS_FAILED");
+            }
+        }
+        var after=observe(h,target);
+        Guard(before.Identity==after.Identity && before.Persistent==after.Persistent && before.App==after.App,"IDENTITY_MISMATCH");
+        Guard(!note || before.DocumentKey==after.DocumentKey,"DOCUMENT_MISMATCH");
+        if(activate) Guard(foreground()==h,"FOCUS_FAILED");
+        CheckEpoch(epoch,readInput());
+        var result=new Json {{"ok",true},{"app",after.App},{"identity",after.Identity},{"persistent",after.Persistent},{"inputEpoch",epoch}};
+        if(note) result["documentKey"]=after.DocumentKey;
+        return result;
+    }
+
     static string Input() {
         var line=new StringBuilder();
         for(int c;(c=Console.Read())!=-1 && c!='\n';) {
@@ -255,6 +480,9 @@ static partial class ReadOnly {
             line.Append((char)c);
         }
         return line.ToString();
+    }
+    static SelectionItemPattern SelectionOf(AutomationElement node) {
+        return (SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern);
     }
     public static int Run(string command) {
         try {
@@ -267,23 +495,33 @@ static partial class ReadOnly {
                 NotepadProbe.Run(Path.GetTempPath(),(bool)request["image"],(string)request["text"],request["target"] as Json);
                 return 0;
             }
-            object result=command=="visualMap"?VisualMap(json.Deserialize<Json>(Input())):
+            object result=command=="desktopIdentity" || command=="desktopActivate"?
+                DesktopCommand(json.Deserialize<Json>(Input()),command=="desktopActivate",ObserveDesktop,GetForegroundWindow,SetForegroundWindow,DesktopInput):
+                command=="visualMap"?VisualMap(json.Deserialize<Json>(Input())):
                 command=="viewControl"?ViewControl(json.Deserialize<Json>(Input())):
-                command=="actControl"?ActControl(json.Deserialize<Json>(Input())):
                 command=="selectTab"?SelectTab(json.Deserialize<Json>(Input())):
+#if !HANDSFREE_RELEASE
+                command=="actControl"?ActControl(json.Deserialize<Json>(Input())):
                 command=="checklist"?Checklist(json.Deserialize<Json>(Input()),json):
                 command=="requestForm"?RequestForm(json.Deserialize<Json>(Input()),json):
+#endif
                 command=="windows"?(object)Windows():command=="control"?
                 Control(json.Deserialize<Json>(Input())):Snapshot(json.Deserialize<Json>(Input()));
             Console.WriteLine(json.Serialize(result));
             return 0;
         } catch(Exception) {
+            if(command=="desktopIdentity" || command=="desktopActivate") {
+                Console.Error.WriteLine("P2:"+(command=="desktopIdentity"?"DESKTOP_IDENTITY_":"DESKTOP_ACTIVATE_")+controlStage);
+                return 1;
+            }
             if(command=="viewControl") { Console.Error.WriteLine("P2:VIEW_CONTROL_"+controlStage); return 1; }
-            if(command=="actControl") { Console.Error.WriteLine("P2:ACT_CONTROL_"+controlStage); return 1; }
             if(command=="selectTab") { Console.Error.WriteLine("P2:SELECT_TAB_"+controlStage); return 1; }
             if(command=="visualMap") { Console.Error.WriteLine("P2:VISUAL_MAP_"+controlStage); return 1; }
+#if !HANDSFREE_RELEASE
+            if(command=="actControl") { Console.Error.WriteLine("P2:ACT_CONTROL_"+controlStage); return 1; }
             if(command=="checklist") { Console.Error.WriteLine("P2:CHECKLIST_"+controlStage); return 1; }
             if(command=="requestForm") { Console.Error.WriteLine("P2:REQUEST_"+controlStage); return 1; }
+#endif
             if(command=="snapshot") { Console.Error.WriteLine("P2:SNAPSHOT_"+controlStage); return 1; }
             Console.Error.WriteLine(command=="control"?"P2:"+controlStage:
                 command=="notepad-text"?"P2:"+NotepadProbe.Stage:"READ_FAILED");

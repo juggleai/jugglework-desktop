@@ -6,6 +6,24 @@ Define the Windows preview of the built-in Computer Use extension, not a general
 
 ## Requirements
 
+### Requirement: Windows broker policy enforcement
+The Windows broker SHALL use the shared desktop built-in extension policy, including its cache and default behavior, without a separate Cloud polling loop or credential transfer. Explicitly signed-out local sessions require per-task approval. Persistent approval requires an account and organization. Legacy pairing SHALL require a separate opt-in. Disabling the capability SHALL invalidate active approvals, paused plans and control maps without replay.
+
+#### Scenario: Organization policy or identity changes
+- **WHEN** the active account or organization changes, or the effective policy disables built-in extensions
+- **THEN** neither chat nor legacy MCP may issue a new desktop action or return a late observation.
+
+### Requirement: Windows chat approval boundary
+Windows chat tasks SHALL originate from a trusted local user gesture. A remembered application policy SHALL NOT authorize a task on its own. The broker SHALL bind each request to the active principal, workspace, chat, connection, application and window. Screenshots SHALL be excluded from remembered approvals.
+
+#### Scenario: User takes over or a reply is lost
+- **WHEN** dispatch may have occurred and verification is interrupted
+- **THEN** the broker SHALL release the grant and report an unknown result without replay, rollback or automatic continuation.
+
+#### Scenario: A remembered application has multiple matching windows
+- **WHEN** more than one eligible window matches
+- **THEN** the user SHALL choose the window and explicitly approve the task before activation.
+
 ### Requirement: Platform isolation
 Windows SHALL use its local broker and bundled Windows runtime. macOS SHALL retain the existing helper, permission flow and MCP startup behavior.
 

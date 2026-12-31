@@ -730,6 +730,17 @@ jobs:
             --manifest "dist-electron/qiniu-v$env:VERSION-latest.yml" `
             --verification-output "$env:LOCAL_VERIFICATION"
 
+      - name: Verify signed Computer Use payloads before publication
+        shell: pwsh
+        env:
+          HANDSFREE_NODE_PUBLISHER: ${{ vars.HANDSFREE_NODE_PUBLISHER }}
+        run: |
+          foreach ($arch in @('arm64', 'x64')) {
+            $file = Join-Path $env:DIST "jugglework-win-$arch-$env:VERSION.exe"
+            node apps/desktop/scripts/verify-handsfree-release.mjs win32 $arch $file
+            if ($LASTEXITCODE -ne 0) { throw "Computer Use payload verification failed: $arch" }
+          }
+
       - name: Create digest-bound Windows release evidence
         shell: pwsh
         run: |

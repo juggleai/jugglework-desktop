@@ -71,6 +71,85 @@ async function invoke(request: Request) {
   return result;
 }
 
+type ChatPolicy = {
+  available: boolean;
+  persistence: boolean;
+  policyId?: string;
+  grants: { app: string; capability: string }[];
+};
+type PolicyRequest = { action: "chat-policy" } | { action: "chat-revoke"; app?: string; policyId?: string };
+
+async function requestPolicy(request: PolicyRequest) {
+  const desktop = window.__JUGGLEWORK_ELECTRON__;
+  if (desktop?.meta?.platform !== "windows" || !desktop.invokeDesktop) return null;
+  const send = desktop.invokeDesktop as unknown as (name: "windowsComputerUse", request: PolicyRequest) => Promise<ChatPolicy>;
+  const result = await send("windowsComputerUse", request);
+  if (result?.available === false) return null;
+  if (result?.available !== true || typeof result.persistence !== "boolean" || !Array.isArray(result.grants)
+    || !result.grants.every(g => typeof g?.app === "string" && g.app.trim() && typeof g.capability === "string" && g.capability.trim())) {
+    throw new Error("Invalid chat policy");
+  }
+  return result;
+}
+
+const workspaceHint = '请先打开一个本地项目文件夹，再回到这里连接本地 MCP。';
+function LocalGrants({ idle }: { idle: boolean }) {
+  const [policy, setPolicy] = useState<ChatPolicy | null>(null);
+  const [revoking, setRevoking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [missingWorkspace, setMissingWorkspace] = useState(false);
+  const currentRequest = useRef<PolicyRequest | null>(null);
+
+  useEffect(() => {
+    if (!idle || currentRequest.current?.action === "chat-revoke") return;
+    const request = { action: "chat-policy" } as const;
+    currentRequest.current = request;
+    void requestPolicy(request).then(next => {
+      if (currentRequest.current === request) { setPolicy(next); setFailed(false); setMissingWorkspace(false); }
+    }).catch((error) => {
+      if (currentRequest.current === request) { setPolicy(null); setFailed(true); setMissingWorkspace(String(error).includes('LOCAL_WORKSPACE_REQUIRED')); }
+    });
+    return () => { if (currentRequest.current === request) currentRequest.current = null; };
+  }, [idle]);
+
+  async function revoke(app?: string) {
+    if (currentRequest.current?.action === "chat-revoke") return;
+    const request: PolicyRequest = {action:'chat-revoke',...(app===undefined?{}:{app}),...(policy?.policyId?{policyId:policy.policyId}:{})};
+    currentRequest.current = request;
+    setRevoking(true);
+    setFailed(false);
+    try {
+      setPolicy(await requestPolicy(request));
+    } catch {
+      setFailed(true);
+    } finally {
+      currentRequest.current = null;
+      setRevoking(false);
+    }
+  }
+
+  if (missingWorkspace) return <p role="status">{workspaceHint}</p>;
+  if (!policy) return failed ? <p role="alert">无法读取本机授权，请检查账户和本机加密存储后刷新。</p> : null;
+  const apps = new Map<string, string[]>();
+  for (const { app, capability } of policy.grants) {
+    apps.set(app, [...(apps.get(app) ?? []), capability]);
+  }
+  return <section aria-label="本机授权" className="space-y-2 rounded-md border p-3">
+    <strong>本机授权 · 始终允许</strong>
+    <p>“始终允许”仅限当前账户、组织和工作区在本机上列出的应用和操作，不包含截图。截图需要单独授权。</p>
+    <p>需要接管时，按 <kbd>Ctrl+Alt+F12</kbd> 急停。已执行的操作不会回滚。</p>
+    {!policy.persistence && <p>当前无法在本机持久保存授权。</p>}
+    {apps.size === 0 ? <p>暂无本机授权。</p> : <>
+      {Array.from(apps, ([app, capabilities]) => <div key={app} className="flex flex-wrap items-center justify-between gap-2">
+        <span className="break-all"><bdi>{app}</bdi> · <bdi>{capabilities.join("、")}</bdi></span>
+        <Button variant="outline" aria-label={`撤销 ${app} 的授权`} disabled={revoking} onClick={() => revoke(app)}>撤销</Button>
+      </div>)}
+      <Button variant="outline" disabled={revoking} onClick={() => revoke()}>撤销全部本机授权</Button>
+    </>}
+    {failed && <p role="alert">无法确认撤销结果，请刷新后核对本机授权。</p>}
+  </section>;
+}
+
 type Props = {
   connected: boolean;
   connecting: boolean;
@@ -94,10 +173,10 @@ export function WindowsComputerUseConfig({ connected, connecting, onConnect, onR
       const token = ++sequence.current;
       try {
         const next = await invoke({ action: "status" });
-        const discover = connected && !next.active && (list || !!next.code);
+        const discover = connected && !next.disabled && !next.active && (list || !!next.code);
         const windows = discover ? (await invoke({ action: "list" })).windows : undefined;
         if (sequence.current !== token) return;
-        setState(previous => ({ ...next, windows: windows ?? next.windows ?? (list ? [] : previous?.windows) }));
+        setState(previous => ({ ...next, windows: next.disabled ? [] : windows ?? next.windows ?? (list ? [] : previous?.windows) }));
       } catch {
         if (sequence.current === token) setState(null);
       } finally {
@@ -119,7 +198,7 @@ export function WindowsComputerUseConfig({ connected, connecting, onConnect, onR
       else if (action === "refresh") await onRefresh?.();
       else setState(await invoke(action));
     } catch {
-      setError(t("computer_use.unavailable"));
+      setError(action === 'connect' ? '连接本地 MCP 失败。请确认已打开本地工作区并启动本地服务。' : t("computer_use.unavailable"));
     } finally {
       setBusy(false);
       refresh(value => value + 1);
@@ -147,6 +226,7 @@ export function WindowsComputerUseConfig({ connected, connecting, onConnect, onR
         : t("computer_use.privacy")}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-3 text-sm">
+      <LocalGrants idle={state !== undefined && !active && !code && !busy} />
       <div className="flex flex-wrap items-center gap-2">
         {connected ? <span>MCP · {t("mcp.connected")}</span> :
           <Button disabled={busy || connecting || !onConnect} onClick={() => run("connect")}>{t("computer_use.connect")}</Button>}
@@ -167,7 +247,8 @@ export function WindowsComputerUseConfig({ connected, connecting, onConnect, onR
         {active.remainingActions !== undefined && <p>剩余 {active.remainingActions} 次动作</p>}
         <Button variant="outline" disabled={busy} onClick={() => run({ action: "revoke" })}>{t("computer_use.revoke")}</Button>
       </div>}
-      {connected && state && !active && <>
+      {state?.disabled && connected && <p role="status">请在本地聊天的 Computer Use 入口发起任务，无需旧版配对码。</p>}
+      {connected && state && !state.disabled && !active && <>
         {!plan && !control && !state.preview && <p>{t("computer_use.pair")}</p>}
         {code && (!expires || seconds>0) && (conflict ?
           <div role="alert">授权请求冲突，请取消后重新配对。<Button onClick={() => run({ action: "revoke" })}>取消</Button></div> :
@@ -367,11 +448,5 @@ function Consent({ code, windows, grant }: {
     <Button disabled={!verified || !selected} onClick={() => grant({ action: "grant", id, image, code })}>
       {t("computer_use.grant")}
     </Button>
-    {!selected && <details className="border-t pt-3">
-      <summary>Windows ARM64 · 记事本输入测试（独立授权）</summary>
-      <p>仅限新建临时文档。允许一次键盘输入、正文回读和记事本窗口截图。截图可能含其他标签标题并进入模型和聊天记录。测试时请勿切换窗口，不会自动保存。</p>
-      <p>固定输入：JuggleWork ARM64 中文输入验证：你好，世界！😀</p>
-      <Button variant="outline" disabled={!verified} onClick={()=>grant({action:'notepad-test',code})}>允许一次输入、回读和截图</Button>
-    </details>}
   </div>;
 }

@@ -26,16 +26,27 @@ test('no arbitrary action, ambiguous tabs or unadvertised ability',()=>{
   for(const goal of ['click','write','selectTab:2'])assert.throws(()=>capabilityPlan(view,{...args,goal}));
 });
 test('latest strict stamp only; no replay after uncertain effect',async()=>{
-  for(const mode of ['success','lost','wrong']){
+  for(const mode of ['success','lost','wrong','stale','duplicate','unsafe']){
     let writes=0;
     const result=await runCapability({initial:fresh,plan,item,map,begin(){},progress(){},check:async()=>{},call:async(cmd,input)=>{
       if(cmd==='selectTab'){
         writes++;assert.equal(input.stamp,'new');assert.equal(input.identity,'tab-A');
         if(mode==='lost')throw Error('sensitive');return {ok:true};
       }
-      return {...fresh,controls:[{...tab,selected:mode==='success'}]};
+      const controls=[{...tab,selected:mode!=='wrong',isPassword:mode==='unsafe'}];
+      if(mode==='duplicate')controls.push({...tab,identity:'other'});
+      return {stamp:'after',stableStamp:mode==='stale'?'stable':'selected',controls};
     }});
     assert.equal(writes,1);assert.equal(result.ok,mode==='success');
+    assert.equal(result.report.length,mode==='success'?3:1);
     if(!result.ok){assert.equal(result.retry,false);assert.equal(result.mayHaveExecuted,true);}
+  }
+});
+test('tab grant and stable state must still match before dispatch',async()=>{
+  for(const change of [{item:{...item,hwnd:'other'}},{initial:{...view,stableStamp:'changed'}},
+    {initial:{...fresh,controls:[tab,{...tab,identity:'other'}]}}]){
+    let calls=0;
+    const result=await runCapability({initial:fresh,plan,item,map,begin(){},progress(){},check(){},call(){calls++},...change});
+    assert.equal(result.ok,false);assert.equal(calls,0);
   }
 });

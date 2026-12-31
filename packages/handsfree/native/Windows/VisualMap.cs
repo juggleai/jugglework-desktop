@@ -58,8 +58,12 @@ static partial class ReadOnly {
             } finally { CloseHandle(p); }
         }
         Guard(!DeniedTitle((string)target["title"],folder),"APP_DENIED_TITLE");
+#if HANDSFREE_RELEASE
+        Guard(!app.Equals("JWRequest",StringComparison.OrdinalIgnoreCase) && !app.Equals("JWChecklist",StringComparison.OrdinalIgnoreCase),"APP_DENIED");
+#else
         if(app.Equals("JWRequest",StringComparison.OrdinalIgnoreCase)) DraftWindow(h,target,"JWRequest",RequestTitle);
         if(app.Equals("JWChecklist",StringComparison.OrdinalIgnoreCase)) DraftWindow(h,target,"JWChecklist","JWChecklist · 本地清单预览");
+#endif
     }
 
     static readonly HashSet<string> mapRoles=new HashSet<string>{"Button","CheckBox","ComboBox","Edit","Document","Hyperlink","ListItem","MenuItem","RadioButton","Slider","Spinner","TabItem","TreeItem","DataItem","SplitButton","Text"};
@@ -351,10 +355,16 @@ static partial class ReadOnly {
             return Convert.ToBase64String(sha.ComputeHash(buffer.GetBuffer(),0,(int)buffer.Length));
         }
     }
-    static Json MapState(IntPtr h,Json target,TabCheck check=null,ActionMap actions=null,ViewMap views=null,Action<int> diagnostic=null,bool taskView=false,Action<List<TaskNode>> trace=null) {
+    static Json MapState(IntPtr h,Json target,TabCheck check=null,
+#if !HANDSFREE_RELEASE
+        ActionMap actions=null,
+#endif
+        ViewMap views=null,Action<int> diagnostic=null,bool taskView=false,Action<List<TaskNode>> trace=null) {
         VisualTarget(h,target);
+#if !HANDSFREE_RELEASE
         actions=actions??new ActionMap();
         actions.Read(h,target);
+#endif
         controlStage="TREE_FAILED";
         Tree tree;
         try { tree=new Tree(h,(int)target["pid"],target,visual:true); }
@@ -396,9 +406,13 @@ static partial class ReadOnly {
                     string field=Convert.ToString(target[key],CultureInfo.InvariantCulture);
                     w.Write(field); s.Write(field);
                 }
+#if !HANDSFREE_RELEASE
             if(actions.Form!=null) { w.Write((string)actions.Form["stamp"]); s.Write((string)actions.Form["stamp"]); }
+#endif
             w.Write(awareness); w.Write(dpi); w.Write(frame.left); w.Write(frame.top); w.Write(width); w.Write(height);
+#if !HANDSFREE_RELEASE
             if(actions.Form!=null) w.Write((string)actions.Form["stamp"]);
+#endif
             // Bind the entire raw tree, even nodes omitted from the compact result.
             for(int i=0;i<tree.Nodes.Count;i++) {
                 controlStage=taskView?"READ_NODE":"UNSAFE_TREE";
@@ -476,8 +490,10 @@ static partial class ReadOnly {
                 checked { x-=frame.left; y-=frame.top; right-=frame.left; bottom-=frame.top; }
                 if(x<0 || y<0 || right>width || bottom>height || right<=x || bottom<=y) continue;
                 string label=Limit((string)node["name"],64);
+#if !HANDSFREE_RELEASE
                 if(actions.Checklist && role=="Text" && name.StartsWith("预览：",StringComparison.Ordinal)) label="预览：";
                 if(!chrome.Contains(raw)) actions.Bind(h,identity,e,role,name,enabled,w);
+#endif
                 if(!chrome.Contains(raw) && enabled && name==label) views.Bind(e,raw,identity,role,name,aid,toggle,selected,range);
                 if(role=="Text" && label.Length==0) continue;
                 if(role=="TabItem" && !String.Equals((string)target["app"],"explorer",StringComparison.OrdinalIgnoreCase) && !chrome.Contains(raw) && enabled && label==name && safeTabs.Contains(name)) {
@@ -495,7 +511,9 @@ static partial class ReadOnly {
         }
         var compact=CompactMap(controls,width,height);
         foreach(var item in compact) {
+#if !HANDSFREE_RELEASE
             actions.Describe(item);
+#endif
             views.Describe(item);
             TabCheck tab;
             if(!tabs.TryGetValue((string)item["identity"],out tab) || duplicates.Contains(tab.Name) || !tab.Name.Equals(item["name"])) continue;
@@ -515,6 +533,7 @@ static partial class ReadOnly {
 
     // Only intersect scoped, unique form fields with the final public map.
     // Never serialize the private form snapshot or UIA objects.
+#if !HANDSFREE_RELEASE
     sealed class Binding {
         internal string Role,Name,Action,State;
         internal AutomationElement Node;
@@ -648,6 +667,7 @@ static partial class ReadOnly {
         return new Json{{"ok",true},{"verified",true},{"stableStamp",verified["stableStamp"]}};
     }
 
+#endif
     static readonly HashSet<string> safeTabs=new HashSet<string>(StringComparer.Ordinal){
         "编辑","摘要","查看","常规","详细信息","性能","General","Details","Performance"
     };
@@ -722,13 +742,242 @@ static partial class ReadOnly {
     static string TreeFailure(string stage,Exception ex) {
         return stage+"_"+(ex is ElementNotAvailableException?"STALE":ex is UnauthorizedAccessException?"ACCESS":ex is COMException?"COM":ex is InvalidOperationException?"INVALID":ex is NullReferenceException?"NULL":ex is ArgumentException?"ARG":ex is NotSupportedException?"UNSUPPORTED":"OTHER");
     }
+    static void CheckTaskDocument(Json target,List<TaskNode> nodes,string expected) {
+        var sample=new NoteIdentity();
+        foreach(var n in nodes) sample.Add(n.Role,n.Id,n.Selected,n.Enabled && !n.Hidden && n.Visible && n.Area);
+        Guard(sample.Key(target)==expected,"DOCUMENT_MISMATCH");
+    }
+    // Separate from Tree, ViewMap.Blank and all action bindings. A stamp identifies
+    // an observation for later revalidation; it grants no authority to select.
+    sealed class ChoiceScan {
+        readonly IntPtr root;
+        readonly int pid;
+        readonly TreeWalker walker=TreeWalker.RawViewWalker;
+        readonly HashSet<string> seen=new HashSet<string>();
+        readonly List<Json> groups=new List<Json>();
+        readonly BinaryWriter stamp;
+        readonly PaintChoice choice;
+        ChoiceScan(IntPtr h,int process,BinaryWriter writer,PaintChoice request) {root=h;pid=process;stamp=writer;choice=request;}
+
+        internal static bool Branch(string role) {
+            return role=="Pane" || role=="Group" || role=="ToolBar";
+        }
+        internal static Json Project(string role,List<bool> states,int selected) {
+            if((role!="List" && role!="ComboBox") || states.Count==0 || states.Count>64 ||
+                states.Count(v=>v)!=1 || states.IndexOf(true)!=selected)return null;
+            return new Json{{"role",role},{"selected",states.ToArray()}};
+        }
+        string Inspect(AutomationElement e,string parent,out string role) {
+            var c=e.Current;
+            Guard(c.ProcessId==pid && !c.IsPassword && seen.Count<768,"UNSAFE_TREE");
+            var id=ViewIdentity(e);
+            Guard(!id.EndsWith(":",StringComparison.Ordinal) && id.Length<=800 && seen.Add(id),"AMBIGUOUS_IDENTITY");
+            if(parent!=null)Guard(ViewIdentity(walker.GetParent(e))==parent,"UNSAFE_TREE");
+            var hwnd=new IntPtr(c.NativeWindowHandle);
+            int owner;
+            if(hwnd!=IntPtr.Zero)Guard(GetAncestor(hwnd,2)==root && GetWindowThreadProcessId(hwnd,out owner)!=0 && owner==pid,"FOREIGN_ELEMENT");
+            role=VisualRole(c.ControlType);
+            if(parent==null)Guard(hwnd==root && role=="Window","UNSAFE_TREE");
+            if(c.IsOffscreen || !c.IsEnabled || (hwnd!=IntPtr.Zero && !IsWindowVisible(hwnd)))return null;
+            Guard(parent==null || (role!="Window" && role!="Menu"),"UNSAFE_TREE");
+            if(!Branch(role) && role!="Window" && role!="List" && role!="ComboBox" && role!="ListItem")return null;
+            var aid=c.AutomationId;
+            CheckLabel(aid);
+            if(riskyView.IsMatch(aid) || DeniedPart(aid))return null;
+            var r=c.BoundingRectangle;
+            return !r.IsEmpty && r.Width>0 && r.Height>0?id:null;
+        }
+        // A combo may own its items directly or expose one List, never both.
+        internal static bool Shape(bool combo,int lists,int direct) {
+            return lists==0 ? direct>0 && direct<=64 : combo && lists==1 && direct==0;
+        }
+        static string Selection(AutomationElement e) {
+            object pattern;
+            if(!e.TryGetCurrentPattern(SelectionPattern.Pattern,out pattern))return null;
+            var selection=((SelectionPattern)pattern).Current;
+            if(selection.CanSelectMultiple)return "";
+            var current=selection.GetSelection();
+            return current!=null && current.Length==1?ViewIdentity(current[0]):"";
+        }
+        internal static string Resolve(string outer,string inner,bool nested,bool ownedByOuter) {
+            if(outer=="" || inner=="" || (inner!=null && outer!=null && inner!=outer))return null;
+            return ownedByOuter?outer:nested?inner:null;
+        }
+        void Options(AutomationElement e,string id,string role,string path) {
+            object pattern;
+            bool combo=role=="ComboBox";
+            if(combo && ((e.TryGetCurrentPattern(ValuePattern.Pattern,out pattern) && !((ValuePattern)pattern).Current.IsReadOnly) ||
+                !e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pattern) ||
+                ((ExpandCollapsePattern)pattern).Current.ExpandCollapseState!=ExpandCollapseState.Expanded))return;
+            string outer=Selection(e),inner=null,owner=null,nested=null;
+            AutomationElement list=null;
+            var items=new List<AutomationElement>();var ids=new List<string>();
+            for(var child=walker.GetFirstChild(e);child!=null;child=walker.GetNextSibling(child)) {
+                string kind;var item=Inspect(child,id,out kind);
+                if(combo && (kind=="Button" || kind=="Text"))continue;
+                if(combo && kind=="List" && item!=null && list==null){list=child;nested=item;continue;}
+                if(kind!="ListItem" || item==null || ids.Count>=64)return;
+                ids.Add(item);items.Add(child);
+            }
+            if(!Shape(combo,list==null?0:1,ids.Count))return;
+            if(list!=null) {
+                inner=Selection(list);
+                for(var child=walker.GetFirstChild(list);child!=null;child=walker.GetNextSibling(child)) {
+                    string kind;var item=Inspect(child,nested,out kind);
+                    if(kind!="ListItem" || item==null || ids.Count>=64)return;
+                    ids.Add(item);items.Add(child);
+                }
+            }
+            var states=new List<bool>();
+            foreach(var child in items) {
+                if(!child.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))return;
+                var state=((SelectionItemPattern)pattern).Current;
+                var container=state.SelectionContainer;
+                if(container==null)return;
+                var actual=ViewIdentity(container);
+                if((actual!=nested && actual!=id) || (owner!=null && owner!=actual))return;
+                owner=actual;states.Add(state.IsSelected);
+            }
+            var chosen=Resolve(outer,inner,list!=null,owner==id);
+            if(String.IsNullOrEmpty(chosen))return;
+            var group=Project(role,states,ids.IndexOf(chosen));
+            if(group==null)return;
+            Guard(groups.Count<16,"UNSAFE_TREE");
+            stamp.Write(path);stamp.Write(role);stamp.Write(nested??"");stamp.Write(owner);stamp.Write(ids.Count);
+            bool match=choice!=null && ids.Contains(choice.Id);
+            foreach(var item in ids)stamp.Write(item);
+            if(match) {
+                choice.Bind(role,id,ids,states);
+                choice.Offset=checked((int)stamp.BaseStream.Position);
+                choice.Length=states.Count;
+            }
+            foreach(bool state in states)stamp.Write(state);
+            groups.Add(group);
+        }
+        void Walk(AutomationElement e,string parent,string path,int depth) {
+            Guard(depth<=24,"UNSAFE_TREE");
+            string role;var id=Inspect(e,parent,out role);
+            if(id==null)return;
+            path+="/"+id;
+            if(role=="ComboBox" || role=="List")Options(e,id,role,path);
+            else if(parent==null || Branch(role))
+                for(var child=walker.GetFirstChild(e);child!=null;child=walker.GetNextSibling(child))Walk(child,id,path,depth+1);
+        }
+        internal static Json Sample(IntPtr h,Json target,PaintChoice choice=null) {
+            using(var stream=new MemoryStream())
+            using(var w=new BinaryWriter(stream))
+            using(var hash=SHA256.Create()) {
+                w.Write("choiceEvidence/v2");
+                foreach(var key in new[]{"hwnd","pid","start","app","title"})w.Write(Convert.ToString(target[key],CultureInfo.InvariantCulture));
+                var scan=new ChoiceScan(h,(int)target["pid"],w,choice);
+                scan.Walk(AutomationElement.FromHandle(h),null,"",0);
+                w.Flush();
+                var bytes=stream.ToArray();
+                var digest=Convert.ToBase64String(hash.ComputeHash(bytes));
+                if(choice!=null) {
+                    Guard(choice.Length>0,"CONTROL_DENIED");
+                    // Mask only the bound selection bits, verified separately by Compare.
+                    Array.Clear(bytes,choice.Offset,choice.Length);
+                    choice.Context=Convert.ToBase64String(hash.ComputeHash(bytes));
+                }
+                return new Json{{"choiceStamp",digest},{"groups",scan.groups}};
+            }
+        }
+    }
+    // Internal adapter only. Never route a visualMap request to a writer.
+    sealed class PaintChoice {
+        internal readonly string Id;
+        readonly Func<string,ViewBinding> find;
+        internal string Context,Selected;
+        internal int Offset,Length;
+        readonly List<ViewBinding> fields=new List<ViewBinding>();
+        internal PaintChoice(string id,Func<string,ViewBinding> lookup){Id=id;find=lookup;}
+        internal void Bind(string role,string parent,List<string> ids,List<bool> states) {
+            Guard(role=="List" && !String.IsNullOrEmpty(parent) && fields.Count==0 && ids.Count==states.Count &&
+                ids.Contains(Id) && ids.Distinct().Count()==ids.Count && ChoiceScan.Project(role,states,states.IndexOf(true))!=null,"CONTROL_DENIED");
+            var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for(int i=0;i<ids.Count;i++) {
+                var b=find(ids[i]);
+                Guard(b!=null && b.Public && b.Kind=="tool" && b.Mode=="select" && b.Role=="ListItem" && b.Parent==parent &&
+                    ViewKind(ViewApp.Paint,b.Role,b.Name,b.Aid,true)=="tool" && names.Add(b.Name) &&
+                    b.State==(states[i]?"on":"off") && (states[i] || b.Goals.ContainsKey("on")),"CONTROL_DENIED");
+                if(states[i])Selected=ids[i];
+                fields.Add(b);
+            }
+        }
+        internal void Compare(PaintChoice next,bool after) {
+            Guard(!String.IsNullOrEmpty(Context) && Context==next.Context && Id==next.Id && Selected!=null && Selected!=Id &&
+                next.Selected==(after?Id:Selected) && fields.Count==next.fields.Count &&
+                fields.Zip(next.fields,(a,b)=>a.Same(b)).All(x=>x),"CHANGED");
+        }
+        internal static Json Once(string id,string epoch,Func<uint> input,Func<bool,PaintChoice> sample,Func<Json> dispatch) {
+            Guard(!String.IsNullOrEmpty(id) && !String.IsNullOrEmpty(epoch),"INVALID_REQUEST");
+            CheckEpoch(epoch,input());
+            var before=sample(false);
+            Guard(before.Id==id,"CONTROL_DENIED");
+            before.Compare(sample(false),false);
+            CheckEpoch(epoch,input());
+            try {
+                var result=dispatch();
+                if(!true.Equals(result["ok"]))return result;
+                Guard(true.Equals(result["verified"]) && "on".Equals(result["state"]),"CHANGED");
+                CheckEpoch(epoch,input());
+                before.Compare(sample(true),true);
+                CheckEpoch(epoch,input());
+                return result;
+            } catch(Exception) {
+                return new Json{{"ok",false},{"mayHaveExecuted",true},{"retry",false},{"reason","CHOICE_UNCERTAIN"}};
+            }
+        }
+    }
+    // The caller must independently authorize this exact target, item, stamps and epoch.
+    static Json PaintChoiceOnce(Json target,string id,string stamp,string taskStamp,string choiceStamp,string epoch) {
+        Guard(target.Count==5 && String.Equals((string)target["app"],"mspaint",StringComparison.OrdinalIgnoreCase) &&
+            new[]{stamp,taskStamp,choiceStamp}.All(s=>s!=null && s.Length==44),"INVALID_REQUEST");
+        var h=new IntPtr(long.Parse((string)target["hwnd"],CultureInfo.InvariantCulture));
+        Func<bool,PaintChoice> sample=after=>{
+            VisualTarget(h,target);
+            Guard(TrustedView(h,target)==ViewApp.Paint,"APP_DENIED");
+            var views=new ViewMap();
+            var map=MapState(h,target,views:views,taskView:true);
+            Guard(views.App==ViewApp.Paint,"APP_DENIED");
+            if(!after)CheckViewMap(map,stamp,taskStamp);
+            var choice=new PaintChoice(id,views.Find);
+            var evidence=ChoiceScan.Sample(h,target,choice);
+            if(!after)Guard(choiceStamp.Equals(evidence["choiceStamp"]),"CHANGED");
+            VisualTarget(h,target);
+            Guard(TrustedView(h,target)==ViewApp.Paint,"APP_DENIED");
+            return choice;
+        };
+        return PaintChoice.Once(id,epoch,()=>ViewInput(h),sample,()=>ViewControlCore(new Json{{"target",target},{"identity",id},
+            {"stamp",stamp},{"taskStamp",taskStamp},{"inputEpoch",epoch},{"value","on"}},true));
+    }
+    static Json ChoiceEvidence(IntPtr h,Json target) {
+        string app=((string)target["app"]).ToLowerInvariant();
+        Guard(app=="mspaint" || app=="notepad","APP_DENIED");
+        VisualTarget(h,target);
+        var trusted=TrustedView(h,target);
+        Guard(trusted==(app=="mspaint"?ViewApp.Paint:ViewApp.Note),"APP_DENIED");
+        controlStage="UNSAFE_TREE";
+        var first=ChoiceScan.Sample(h,target);
+        var second=ChoiceScan.Sample(h,target);
+        Guard(first["choiceStamp"].Equals(second["choiceStamp"]),"CHANGED");
+        VisualTarget(h,target);
+        Guard(TrustedView(h,target)==trusted,"APP_DENIED");
+        return second;
+    }
     static Json VisualMap(Json request) {
         controlStage="INVALID_REQUEST";
         var target=(Json)request["target"];
         bool image=(bool)request["image"];
         bool task=request.ContainsKey("taskView");
         Guard(!task || true.Equals(request["taskView"]),"INVALID_REQUEST");
+        string key=RequestedDocumentKey(request,task && String.Equals((string)target["app"],"Notepad",StringComparison.OrdinalIgnoreCase));
         var h=new IntPtr(long.Parse((string)target["hwnd"],CultureInfo.InvariantCulture));
+        if(request.ContainsKey("choiceEvidence")) {
+            Guard(request.Count==3 && !image && true.Equals(request["choiceEvidence"]),"INVALID_REQUEST");
+            return ChoiceEvidence(h,target);
+        }
         if(request.ContainsKey("awaitView")) {
             Guard(true.Equals(request["awaitView"]) && !image,"INVALID_REQUEST");
             VisualTarget(h,target);
@@ -740,7 +989,15 @@ static partial class ReadOnly {
             Guard(ready==3,"FOCUS_TIMEOUT");
         }
         string epoch=task?InputEpoch(ViewInput(h)):null;
-        var result=MapState(h,target,taskView:task);
+        Action<List<TaskNode>> check=null;
+        if(key!=null) {
+            VisualTarget(h,target);
+            Guard(ObserveDocument(h,target)==key,"DOCUMENT_MISMATCH");
+            CheckEpoch(epoch,ViewInput(h));
+            // Check the exact nodes used for taskStamp, including any capture recheck.
+            check=nodes=>CheckTaskDocument(target,nodes,key);
+        }
+        var result=MapState(h,target,taskView:task,trace:check);
         if(task) CheckEpoch(epoch,ViewInput(h));
         if(image) {
             controlStage="CAPTURE";
@@ -748,7 +1005,7 @@ static partial class ReadOnly {
             var pixels=Host.Capture(h,out width,out height);
             Guard(width==(int)result["width"] && height==(int)result["height"],"MAPPING");
             if(task) CheckEpoch(epoch,ViewInput(h));
-            var after=MapState(h,target,taskView:task);
+            var after=MapState(h,target,taskView:task,trace:check);
             Guard(result["stamp"].Equals(after["stamp"]),"CAPTURE_CHANGED");
             if(task) Guard(result["taskStamp"].Equals(after["taskStamp"]),"CAPTURE_CHANGED");
             controlStage="ANNOTATION";

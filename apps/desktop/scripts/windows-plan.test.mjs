@@ -36,10 +36,10 @@ test('calc rejects invalid arithmetic, extra commands and other apps',()=>{
 test('calc verifies each division key and stops on a wrong intermediate display',async()=>{
   const division=calc('calc:72/8');
   const buttons=['num7Button','num2Button','divideButton','num8Button','equalButton'];
-  const elements=buttons.map(id=>({id,identity:id,automationId:id,role:'Button',actions:['invoke']}));
+  const elements=buttons.map(id=>({id,name:id,identity:id,automationId:id,role:'Button',actions:['invoke']}));
   for(const wrong of [false,true]){
     const sent=[];
-    const result=await executePlan({plan:division,item:{},check:async()=>{},progress:()=>{},call:async(command,input)=>{
+    const result=await executePlan({plan:division,item:{app:'CalculatorApp',title:'计算器'},check:async()=>{},progress:()=>{},call:async(command,input)=>{
       if(command==='control'){sent.push(input.elementId);return {ok:true};}
       const i=sent.length;
       return {stamp:'s'+i,elements,calculatorDisplay:['0','7','72','72',wrong?'7':'8','9'][i],calculatorExpression:['','','','72/','72/','72/8='][i]};
@@ -58,14 +58,14 @@ test('reject invalid instructions and cross-app commands',()=>{
 });
 async function simulate({wrong=false,duplicate=false,interrupt=false}={}){
   let count=0,images=0;
-  const result=await executePlan({plan,item:{},image:true,check:async()=>{},progress:()=>{},call:async(command,input)=>{
+  const result=await executePlan({plan,item:{app:'Calculator',title:'计算器'},image:true,check:async()=>{},progress:()=>{},call:async(command,input)=>{
     if(command==='control'){
       assert.equal(input.stamp,'s'+count);count++;
       if(interrupt)throw Error('do not leak exception');
       return {ok:true};
     }
     if(input.image)images++;
-    const elements=plan.steps.map((step,i)=>({role:'Button',id:'e'+i,identity:'u'+i,automationId:step.button,actions:['invoke']}));
+    const elements=plan.steps.map((step,i)=>({role:'Button',name:step.key,id:'e'+i,identity:'u'+i,automationId:step.button,actions:['invoke']}));
     if(duplicate)elements.push(elements[0]);
     return {stamp:'s'+count,elements,calculatorDisplay:wrong&&count===2?'9':['0','1','1','2','3'][count],calculatorExpression:['','','1+','1+','1+2='][count],png:input.image?'fixture':undefined};
   }});

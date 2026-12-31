@@ -359,6 +359,9 @@ static partial class ReadOnly {
         Guard(stamp.Equals(map["stamp"]) && (taskStamp==null || taskStamp.Equals(map["taskStamp"])),"CHANGED");
     }
     static Json ViewControl(Json request) {
+        return ViewControlCore(request,false);
+    }
+    static Json ViewControlCore(Json request,bool choiceChecked) {
         controlStage="INVALID_REQUEST";
         var target=(Json)request["target"];
         string id=(string)request["identity"],stamp=(string)request["stamp"],value=(string)request["value"];
@@ -380,6 +383,13 @@ static partial class ReadOnly {
         CheckViewMap(MapState(h,target,views:first,taskView:task),stamp,taskStamp);
         if(epoch) CheckEpoch(expected,ViewInput(h));
         var original=first.Find(id);
+        if(app==ViewApp.Paint && original.Role=="ListItem" && original.Kind=="tool") {
+            Guard(task && epoch && value=="on" && original.Mode=="select","CONTROL_DENIED");
+            if(!choiceChecked) {
+                var evidence=ChoiceEvidence(h,target);
+                return PaintChoiceOnce(target,id,stamp,taskStamp,(string)evidence["choiceStamp"],expected);
+            }
+        } else Guard(!choiceChecked,"CHANGED");
         var live=new ViewMap();
         List<TaskNode> baseline=null;
         CheckViewMap(MapState(h,target,views:live,taskView:task,trace:n=>baseline=n),stamp,taskStamp);

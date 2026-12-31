@@ -3,15 +3,20 @@ import assert from 'node:assert/strict';
 import {compileTask,runTask} from '../electron/windows-task.mjs';
 import {bindControls} from '../electron/windows-capabilities.mjs';
 const task='开启加粗和斜体',packet={task,ids:['1','2'],values:['on','on']};
-function fixture(states=['off','off','off'],paint=false){
+function fixture(states=['off','off','off'],paint=false,request=packet){
   const item={app:paint?'mspaint':'Notepad',title:'无标题'};
   const names=paint?['铅笔','缩放','橡皮擦']:['加粗','斜体','删除线'];
-  const snapshot=()=>({item,stamp:'s'+states,stableStamp:'v'+states,taskStamp:'T',inputEpoch:'1',controls:names.map((name,i)=>({name,role:name==='缩放'?'Slider':'Button',id:String(i+1),identity:'n'+i,enabled:true,capabilities:['inspect','view'],options:name==='缩放'?['up']:states[i]==='on'?['off']:['on'],state:states[i]}))});
-  const req=paint?{...packet,values:['on','up']}:packet;
+  const snapshot=()=>({item,stamp:'s'+states,stableStamp:'v'+states,taskStamp:'T',inputEpoch:'1',controls:names.map((name,i)=>{
+    const options=name==='缩放'?['up','down']:states[i]==='on'?(paint?[]:['off']):['on'];
+    return {name,role:name==='缩放'?'Slider':'Button',id:String(i+1),identity:'n'+i,enabled:true,
+      capabilities:options.length?['inspect','view']:['inspect'],options,state:states[i]};
+  })});
+  const req=paint?{...packet,values:['on','up']}:request;
   const map=snapshot(),plan=compileTask(map,req),writes=[];
-  async function run(change=()=>{}){
+  async function run(change=()=>{},prepare=()=>{}){
     let reads=0,expectedStamp='T';
-    return runTask({map:{...map,refs:bindControls(map,req.ids)},plan,item,initial:snapshot(),check(){},begin(){},progress(){},call:async(cmd,input)=>{
+    const initial=snapshot();delete initial.item;prepare(initial);
+    return runTask({map:{item,stamp:map.stamp,stableStamp:map.stableStamp,refs:bindControls(map,req.ids)},plan,item,initial,check(){},begin(){},progress(){},call:async(cmd,input)=>{
       if(cmd==='visualMap'){const view=snapshot();change(view,++reads);return view;}
       assert.equal(input.stamp,snapshot().stamp);assert.equal(input.inputEpoch,'1');assert.equal(input.taskStamp,expectedStamp);
       const index=Number(input.identity.slice(1));writes.push(index);
@@ -22,6 +27,26 @@ function fixture(states=['off','off','off'],paint=false){
   }
   return {map,plan,run,writes};
 }
+test('删除线按原生身份关闭，重排和编号变化不改变目标',async()=>{
+  const f=fixture(['off','off','on'],false,{task:'关闭删除线',ids:['3'],values:['off']});
+  const r=await f.run(undefined,v=>{v.controls.reverse();for(const c of v.controls)delete c.id});
+  assert.equal(r.finalVerified,true);assert.deepEqual(f.writes,[2]);
+});
+test('记事本拒绝缺失证据、敏感树和具有不同编号的同格式别名',async()=>{
+  for(const change of [v=>v.controls[0].identity=' ',v=>v.stableStamp=1,v=>v.controls[2].isPassword=true,
+    v=>v.controls.push({name:'Bold',role:'CheckBox',identity:'other',id:'4'})]){
+    const f=fixture();change(f.map);assert.throws(()=>compileTask(f.map,packet));
+    const g=fixture();assert.equal((await g.run(undefined,change)).ok,false);assert.deepEqual(g.writes,[]);
+  }
+});
+test('无状态的重复身份也阻止写后确认、跳过确认和终验',async()=>{
+  for(const [first,at] of [['off',1],['on',1],['off',3]]){
+    const f=fixture([first,'off','off']);
+    const r=await f.run((v,n)=>{if(n===at)v.controls.push({identity:'n0',role:'Text',name:'其他'})});
+    assert.equal(r.ok,false);assert.equal(r.retry,false);
+    assert.deepEqual(f.writes,at===3?[0,1]:first==='on'?[]:[0]);
+  }
+});
 for(const a of ['off','on'])for(const b of ['off','on'])test(`双格式 ${a}/${b}`,async()=>{
   const f=fixture([a,b,'off']);const result=await f.run();
   assert.equal(result.finalVerified,true);assert.equal(result.report.length,2);
@@ -40,6 +65,23 @@ test('首次加粗后仅接纳已核验的新指纹，后续每次读取必须�
 });
 test('画图工具和缩放共用编排器',async()=>{
   const f=fixture(['off','100','on'],true);assert.equal((await f.run()).ok,true);assert.deepEqual(f.writes,[0,1]);
+});
+test('画图已选工具仅检查；跳过、回读及终验均拒绝无状态重复身份',async()=>{
+  const ready=fixture(['on','100','off'],true);
+  assert.equal((await ready.run()).ok,true);assert.deepEqual(ready.writes,[1]);
+  for(const [first,at,index,writes] of [['on',1,0,[]],['off',1,0,[0]],['off',1,1,[0]],['off',2,1,[0,1]],['off',3,0,[0,1]]]){
+    const f=fixture([first,'100',first==='on'?'off':'on'],true);
+    const r=await f.run((v,n)=>{if(n===at)v.controls.push({identity:'n'+index,role:'Text',name:'其他'})});
+    assert.equal(r.ok,false);assert.equal(r.retry,false);assert.deepEqual(f.writes,writes);
+  }
+});
+test('画图拒绝敏感树、工具回读矛盾和缩放能力漂移',async()=>{
+  for(const [at,change] of [[1,v=>v.controls[2].isPassword=true],[1,v=>v.controls[0].selected=false],
+    [1,v=>v.controls[1].options=['down']],[2,v=>v.controls[1].state='102'],[3,v=>v.controls[1].capabilities=['inspect']]]){
+    const f=fixture(['off','100','on'],true);
+    const r=await f.run((v,n)=>{if(n===at)change(v)});
+    assert.equal(r.ok,false);assert.equal(r.retry,false);assert.deepEqual(f.writes,at===1?[0]:[0,1]);
+  }
 });
 test('禁止重复目标、未知动作和额外参数',()=>{
   const {map}=fixture();for(const diff of [{ids:['1','1']},{values:['up','on']},{script:'x'},{values:['on']}])assert.throws(()=>compileTask(map,{...packet,...diff}));

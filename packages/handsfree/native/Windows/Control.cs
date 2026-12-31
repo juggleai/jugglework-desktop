@@ -39,7 +39,11 @@ static partial class ReadOnly {
         [FieldOffset(16)] public int delta;
         [FieldOffset(20)] public uint mouseFlags;
     }
-    enum App { Denied, Notepad, Calculator, Fixture }
+    enum App { Denied, Notepad, Calculator,
+#if !HANDSFREE_RELEASE
+        Fixture
+#endif
+    }
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor visitor,IntPtr data);
     static int HostedCalculator(IntPtr frame) {
         int found=0;
@@ -72,7 +76,9 @@ static partial class ReadOnly {
             string full=path.ToString(), file=Path.GetFileName(full).ToLowerInvariant();
             var name=new StringBuilder(256);
             if(GetClassName(h,name,name.Capacity)==0) return App.Denied;
+#if !HANDSFREE_RELEASE
             if(file=="jwcontrolfixture.exe" && String.Equals(full,Environment.GetEnvironmentVariable("JW_CUA_FIXTURE_PATH"),StringComparison.OrdinalIgnoreCase) && name.ToString().StartsWith("WindowsForms10.Window.",StringComparison.Ordinal)) return App.Fixture;
+#endif
             n=256;
             var family=new StringBuilder(n);
             bool packaged=GetPackageFamilyName(p,ref n,family)==0;
@@ -92,7 +98,9 @@ static partial class ReadOnly {
     static bool ButtonAllowed(App app,AutomationElement e) {
         var c=e.Current;
         if(c.ControlType!=ControlType.Button) return false;
+#if !HANDSFREE_RELEASE
         if(app==App.Fixture) return c.Name=="Verify";
+#endif
         return app==App.Calculator && Regex.IsMatch(c.AutomationId,@"\A(?:num[0-9]|plus|minus|multiply|divide|equal)Button\z");
     }
     static string EditorText(AutomationElement e,out bool writable) {
@@ -118,8 +126,10 @@ static partial class ReadOnly {
         return h!=IntPtr.Zero && GetScrollInfo(h,1,ref s) && s.max>s.min && (long)s.max-s.min+1>s.page;
     }
     static bool Editor(App app,ControlType type) {
-        return (app==App.Notepad && type==ControlType.Document) ||
-            (app==App.Fixture && (type==ControlType.Edit || type==ControlType.Document));
+#if !HANDSFREE_RELEASE
+        if(app==App.Fixture) return type==ControlType.Edit || type==ControlType.Document;
+#endif
+        return app==App.Notepad && type==ControlType.Document;
     }
     static bool OwnedEditor(IntPtr root,IntPtr child,int pid,AutomationElement e) {
         int owner;
@@ -128,6 +138,7 @@ static partial class ReadOnly {
             Automation.Compare(e,AutomationElement.FromHandle(child)) && !e.Current.IsPassword;
     }
     static int? Caret(IntPtr root,int pid,App app,AutomationElement e,string value) {
+#if !HANDSFREE_RELEASE
         var c=e.Current;
         var child=new IntPtr(c.NativeWindowHandle);
         if(app==App.Fixture && c.ControlType==ControlType.Edit && OwnedEditor(root,child,pid,e)) {
@@ -145,6 +156,7 @@ static partial class ReadOnly {
                 }
             }
         }
+#endif
         object pattern;
         if(!e.TryGetCurrentPattern(TextPattern.Pattern,out pattern)) return null;
         var text=(TextPattern)pattern;
@@ -468,6 +480,8 @@ static partial class ReadOnly {
         var stamp=(string)request["stamp"];
         Guard(IntPtr.Size==8 && (target.Count==5 || (target.Count==7 && target.ContainsKey("calculatorPid") && target.ContainsKey("calculatorStart"))) && !String.IsNullOrEmpty(stamp),"INVALID_REQUEST");
         var fields=new List<string>{"target","stamp","op"};
+        bool guardedInvoke=request.ContainsKey("inputEpoch");
+        if(guardedInvoke)fields.Add("inputEpoch");
         string id=null,text=null;
         int amount=0,vk=0;
         if(op!="focus") { fields.Add("elementId"); id=(string)request["elementId"]; Guard(id!=null,"INVALID_ELEMENT"); }
@@ -492,7 +506,11 @@ static partial class ReadOnly {
         int pid=(int)target["pid"];
         var app=TargetApp(h,target);
         Guard(app!=App.Denied,"APP_DENIED");
-        bool background=op=="invoke" && app==App.Calculator;
+        if(guardedInvoke){
+            Guard(op=="invoke" && app==App.Calculator && request["inputEpoch"] is string,"INVALID_REQUEST");
+            CheckEpoch((string)request["inputEpoch"],ViewInput(h));
+        }
+        bool background=!guardedInvoke && op=="invoke" && app==App.Calculator;
         if(op!="focus"&&!background) Ready(h);
         controlStage="STALE_STAMP";
         var tree=new Tree(h,pid,target);
@@ -534,7 +552,9 @@ static partial class ReadOnly {
             var invoke=(InvokePattern)e.GetCurrentPattern(InvokePattern.Pattern);
             Guard(ButtonAllowed(app,e) && Usable(e),"ACTION_DENIED");
             Verify(h,target); if(!background)Ready(h);
+            if(guardedInvoke)CheckEpoch((string)request["inputEpoch"],ViewInput(h));
             invoke.Invoke();
+            if(guardedInvoke)CheckEpoch((string)request["inputEpoch"],ViewInput(h));
         } else if(op=="type" || op=="keypress") {
             if(op=="keypress" && request.ContainsKey("expectedCaret")) {
                 bool writable;

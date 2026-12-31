@@ -1096,8 +1096,19 @@ const IDLE_ROUTER_INFO = Object.freeze({
   lastStderr: null,
 });
 
+let windowsPrincipal=null,windowsPolicyBlocked=true,windowsPolicyGeneration=0,windowsPersistent=false;
+function invalidateWindowsPolicy(){
+  windowsPolicyBlocked=true;windowsPrincipal=null;windowsPersistent=false;
+  void windowsBroker?.then(b=>b.revoke('POLICY_CHANGED'),()=>{});
+}
 let mainWindow = null;
 let windowsBroker;
+let windowsPane;
+if(process.platform==='win32')ipcMain.on('jugglework:cua-pane-lost',(event,id)=>{
+  if(!id||id!==windowsPane||event.sender!==mainWindow?.webContents||event.senderFrame!==event.sender.mainFrame)return;
+  windowsPane=undefined;
+  void windowsBroker?.then(b=>b.cancelChat(),()=>{});
+});
 const windowsPipe = '\\\\.\\pipe\\jugglework-cua-desktopv2';
 function assertWindowsControlOwner(event) {
   const owner = event.sender;
@@ -1113,16 +1124,35 @@ async function getWindowsBroker(event) {
   assertWindowsControlOwner(event);
   if (windowsBroker) return windowsBroker;
   const { createWindowsBroker } = await import("./windows-computer-use.mjs");
+  const { createWindowsTrust } = await import("./windows-trust.mjs");
+  const { chatRuntime } = await import("./windows-chat-runtime.mjs");
+  const { windowsAccess } = await import('./windows-use-policy.mjs');
+  const { createControlBar } = await import("./windows-control-bar.mjs");
   // Navigation, window teardown or a concurrent connection can occur during import.
   assertWindowsControlOwner(event);
   if (!windowsBroker) {
     const owner = event.sender;
     const root = app.isPackaged ? path.join(process.resourcesPath,'handsfree') : path.resolve(__dirname,'../../../packages/handsfree');
+    const access=()=>windowsAccess({principal:windowsPrincipal,
+      blocked:windowsPolicyBlocked||pluginMutation,
+      ownerValid:!owner.isDestroyed()&&owner===mainWindow?.webContents&&isTrustedCodeReviewAppUrl(owner.getURL())});
     const broker = createWindowsBroker(root,async()=>{
       if(owner.isDestroyed() || owner!==mainWindow?.webContents || !isTrustedCodeReviewAppUrl(owner.getURL())) return null;
       const state=await workspaceStore.readWorkspaceState();
       return state.workspaces.find(w=>w.id===state.activeId && w.workspaceType==='local')?.id;
-    },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,require("electron").globalShortcut);
+    },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,require("electron").globalShortcut,undefined,{
+      paneActive:id=>!!id&&windowsPane===id,
+      connection:async(id,sessionId)=>{
+        const state=await workspaceStore.readWorkspaceState();
+        const ws=state.workspaces.find(w=>w.id===id&&id===state.activeId&&w.workspaceType==='local');
+        if(!ws||pluginMutation||!access().available)throw Error('CHAT_RUNTIME_UNAVAILABLE');
+        return chatRuntime({engine:await runtimeManager.engineInfo(),directory:ws.path,sessionId,command:broker.command(windowsPipe)});
+      },
+      access,context:()=>({...access(),
+        principal:windowsPrincipal,persistence:process.env.JW_CUA_REMEMBER==='1'&&windowsPersistent&&require('electron').safeStorage.isEncryptionAvailable()}),
+      bar:options=>createControlBar({BrowserWindow,screen,...options}),
+      trust:createWindowsTrust({dir:app.getPath('userData'),safeStorage:require('electron').safeStorage}),
+    });
     const clearBroker=()=>{
       if(windowsBroker===pending)windowsBroker=undefined;
       broker.server.close();
@@ -1130,7 +1160,12 @@ async function getWindowsBroker(event) {
       owner.off('did-start-navigation',onNavigate);
       powerMonitor.off('lock-screen',broker.revoke); powerMonitor.off('suspend',broker.revoke);
     };
-    const onNavigate=(_event,_url,inPlace)=>{if(!inPlace)broker.revoke();};
+    const onNavigate=(_event,_url,inPlace,mainFrame)=>{
+      if(!inPlace){
+        if(mainFrame){windowsPolicyGeneration++;invalidateWindowsPolicy();}
+        broker.revoke();
+      }
+    };
     const pending=broker.start(windowsPipe,clearBroker);
     windowsBroker=pending;
     powerMonitor.on('lock-screen',broker.revoke);
@@ -3198,7 +3233,20 @@ const desktopCommandHandlers = {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
         throw new Error("仅主窗口可同步文件模式配置");
       fileContextBootstrap.invalidate();
-      await changeCodeReviewContext(() => fileWindowDesktopContext.sync(input));
+      const sync=()=>changeCodeReviewContext(()=>fileWindowDesktopContext.sync(input));
+      if(process.platform!=='win32')return sync();
+      assertWindowsControlOwner(event);
+      const generation=++windowsPolicyGeneration;
+      const {desktopScope}=await import('./windows-use-policy.mjs');
+      if(generation!==windowsPolicyGeneration)return;
+      const next=desktopScope(input);
+      if(next.blocked||next.principal!==windowsPrincipal)invalidateWindowsPolicy();
+      try{
+        await sync();
+        if(generation!==windowsPolicyGeneration)return;
+        assertWindowsControlOwner(event);
+        windowsPrincipal=next.principal;windowsPolicyBlocked=next.blocked;windowsPersistent=next.persistent;
+      }catch(error){if(generation===windowsPolicyGeneration)invalidateWindowsPolicy();throw error;}
   },
   "invalidateFileWindowProviderCatalog": async (event) => {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
@@ -3370,7 +3418,17 @@ const desktopCommandHandlers = {
         bundledPath,
       });
   },
-  "windowsComputerUse": async (event, request) => (await getWindowsBroker(event)).settings(request),
+  "windowsComputerUse": async (event, request) => {
+    if(request?.action==='chat-open'){
+      assertWindowsControlOwner(event);
+      if(!mainWindow.isFocused()||typeof request.pane!=='string'||request.pane.length!==36)throw Error('CHAT_PANE_REQUIRED');
+      windowsPane=request.pane;
+    }
+    const broker=await getWindowsBroker(event);
+    assertWindowsControlOwner(event);
+    if(['chat-open','chat-approve','chat-resume'].includes(request?.action)&&!mainWindow?.isFocused())throw Error('请在当前聊天确认');
+    return broker.settings(request);
+  },
   "getComputerUseMcpCommand": async (event, ...args) => {
       if(process.platform==='win32') return (await getWindowsBroker(event)).command(windowsPipe);
       return getComputerUseMcpCommand();

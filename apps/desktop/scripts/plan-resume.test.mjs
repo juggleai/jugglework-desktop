@@ -5,8 +5,8 @@ import {compilePlan,executePlan,resumePlan} from '../electron/windows-plan.mjs';
 test('interrupted navigation verifies prior effect; no repeated input',async()=>{
   let point,caret=0,stamp='blank',foreground=true;
   const sent=[];
-  const opts={item:{title:'note'},check:async()=>{},progress:()=>{},pause:p=>{point=p;},call:async(command,input)=>{
-    if(command==='snapshot')return {stamp:`window:${caret}:${foreground}`,foreground,verifiedTitle:'note',elements:[{role:'Document',identity:'same',documentStamp:stamp,empty:stamp==='blank',focused:foreground,actions:['keypress','type'],caret,id:'e'}]};
+  const opts={item:{app:'Notepad',title:'note'},check:async()=>{},progress:()=>{},pause:p=>{point=p;},call:async(command,input)=>{
+    if(command==='snapshot')return {stamp:`window:${caret}:${foreground}`,foreground,verifiedTitle:input.typedText?'note':undefined,elements:[{role:'Document',name:'',automationId:'',identity:'same',documentStamp:stamp,empty:stamp==='blank',focused:foreground,actions:['keypress','type'],caret,id:'e'}]};
     assert.equal(input.stamp,`window:${caret}:${foreground}`);
     sent.push(input.key||input.op);
     if(input.op==='type'){stamp='typed';caret=2;}
@@ -26,8 +26,8 @@ test('only explicit pre-send refusals retain the unissued navigation key',async(
   for(const [reason,dispatch] of [['USER_INPUT','not_sent'],['LOST_FOCUS','not_sent'],['FOCUS_MISMATCH','not_sent'],['USER_INPUT',undefined],['INPUT_INCOMPLETE_DO_NOT_RETRY',undefined]]){
     let point,typed=false;
     const plan=compilePlan({app:'notepad',task:'中断',steps:['type:测试','key:Home','key:Right']});
-    const result=await executePlan({plan,item:{},check:async()=>{},progress:()=>{},pause:p=>{point=p;},call:async(command,input)=>{
-      if(command==='snapshot')return {stamp:typed?'doc':'blank',foreground:true,verifiedTitle:'note',elements:[{role:'Document',id:'1',identity:'same',documentStamp:typed?'document':'blank',empty:!typed,focused:true,actions:['type','keypress'],caret:typed?2:0}]};
+    const result=await executePlan({plan,item:{app:'Notepad',title:'note'},check:async()=>{},progress:()=>{},pause:p=>{point=p;},call:async(command,input)=>{
+      if(command==='snapshot')return {stamp:typed?'doc':'blank',foreground:true,verifiedTitle:input.typedText?'note':undefined,elements:[{role:'Document',name:'',automationId:'',id:'1',identity:'same',documentStamp:typed?'document':'blank',empty:!typed,focused:true,actions:['type','keypress'],caret:typed?2:0}]};
       if(input.op==='type'){typed=true;return {ok:true};}
       return {ok:false,reason,dispatch};
     }});

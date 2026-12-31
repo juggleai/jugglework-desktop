@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {testHost} from './cua-test-host.mjs';
 import assert from 'node:assert/strict';
 import {createWindowsBroker} from '../electron/windows-computer-use.mjs';
 import {resolve} from 'node:path';
@@ -17,8 +18,8 @@ test('window discovery preserves unchanged choices but invalidates stale identit
   workspace='b';const moved=(await list())[0].id;assert.notEqual(moved,restarted);
   const same=item;item=null;await list();item=same;assert.notEqual((await list())[0].id,moved);
 });
-test('Control lease: stale state, hotkey, 12 action cap, no replay', {skip:process.platform!=='win32',timeout:30000},async()=>{
-  const root=resolve(import.meta.dirname,'../dist-electron/p211-fix11/win-arm64-unpacked/resources/handsfree');
+test('Control lease: stale state, hotkey, 12 action cap, no replay', {skip:process.platform!=='win32',timeout:30000},async t=>{
+  const root=testHost(t);
   let stop,actions=0;
   const shortcuts={register(_,callback){stop=callback;return true;},unregister(){stop=null;}};
   let note=false,typed=false,foreground=true,caret=0,blockHome=false,manual=false;
@@ -55,7 +56,7 @@ test('Control lease: stale state, hotkey, 12 action cap, no replay', {skip:proce
     if(note){
       if(command==='visualMap')return {stamp:mapStamp,controls:[{id:'1',identity:'editor',role:'Document',enabled:true}]};
       if(command==='windows')return [{app:'Notepad',title:'note'}];
-      if(command==='snapshot')return {stamp:`column:${caret+1}`,verifiedTitle:'note',foreground,elements:[{id:'1',identity:'editor',documentStamp:typed?'doc':'blank',role:'Document',actions:['type','keypress'],empty:!typed,focused:foreground,caret}]};
+      if(command==='snapshot')return {stamp:`column:${caret+1}`,verifiedTitle:input.typedText?'note':undefined,foreground,elements:[{id:'1',name:'',automationId:'',identity:'editor',documentStamp:typed?'doc':'blank',role:'Document',actions:['type','keypress'],empty:!typed,focused:foreground,caret}]};
       if(input.key==='Home' && blockHome){blockHome=false;return {ok:false,dispatch:'not_sent',reason:'USER_INPUT'};}
       keys.push(input.key??input.op);
       if(input.op==='type'){typed=true;caret=2;}

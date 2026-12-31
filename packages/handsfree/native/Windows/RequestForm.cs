@@ -10,10 +10,6 @@ using Json=System.Collections.Generic.Dictionary<string,object>;
 static partial class ReadOnly {
     const string RequestTitle="JWRequest · 本地工单草稿";
 
-    static SelectionItemPattern SelectionOf(AutomationElement node) {
-        return (SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern);
-    }
-
     // The collapsed drop-down has no visible list items. Address only the verified combo.
     static int CategoryIndex(AutomationElement combo,int? select=null) {
         var child=new IntPtr(combo.Current.NativeWindowHandle);

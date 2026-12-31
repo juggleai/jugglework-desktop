@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { randomUUID } from "node:crypto";
+import { installChatGesture } from './windows-chat-gesture.mjs';
+const chatGesture=process.platform==='win32'&&process.isMainFrame?installChatGesture(window,{
+  id:randomUUID,lost:id=>ipcRenderer.send('jugglework:cua-pane-lost',id),
+}):null;
 import { invokeOptionalCloudDocs } from "./cloud-docs-optional-ipc.mjs";
 import { CALENDAR_WINDOW_GESTURE, installCalendarWindowGestures } from "./calendar-window-gestures.mjs";
 
@@ -157,6 +161,7 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
     return () => ipcRenderer.removeListener("jugglegame:initialized", handler);
   },
   invokeDesktop(command, ...args) {
+    if(command==='windowsComputerUse'&&chatGesture)return chatGesture(args[0],pane=>ipcRenderer.invoke('jugglework:desktop',command,{...args[0],pane}));
     return ipcRenderer.invoke("jugglework:desktop", command, ...args);
   },
   pet: {

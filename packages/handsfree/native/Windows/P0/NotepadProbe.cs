@@ -66,12 +66,18 @@ public static class NotepadProbe {
         var text = (TextPattern)editor.GetCurrentPattern(TextPattern.Pattern);
         return text.DocumentRange.GetText(4096).Replace("\r\n","\n").Replace('\r','\n').TrimEnd('\n');
     }
+#if !HANDSFREE_RELEASE
     public const string Sample = "JuggleWork ARM64 \u4e2d\u6587\u8f93\u5165\u9a8c\u8bc1\uff1a\u4f60\u597d\uff0c\u4e16\u754c\uff01\ud83d\ude00";
+#endif
     public static string Stage="ARM64_REQUIRED";
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     public static long Run(string temp, bool capture=false,string custom=null,System.Collections.Generic.Dictionary<string,object> target=null) {
         CheckArm(Process.GetCurrentProcess());
+#if HANDSFREE_RELEASE
+        string expected=custom;
+#else
         string expected=custom??Sample;
+#endif
         Stage="INVALID_TEXT";
         Check(!String.IsNullOrWhiteSpace(expected)&&expected.Length<=1024&&!expected.EndsWith("\n"),Stage);
         foreach(char c in expected)Check(!Char.IsControl(c)||c=='\n',Stage);
@@ -160,7 +166,9 @@ public static class NotepadProbe {
                     Check(result.ContainsKey("png"),"PNG_FAILED");
                     Console.WriteLine(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=8388608}.Serialize(result));
                 } else if(custom!=null) Console.WriteLine(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new {verifiedText=Read(current),events=keys.Length}));
+#if !HANDSFREE_RELEASE
                 else Console.WriteLine("PASS nativeARM64=true events={0} UIA.TextPattern exact=true utf16={1} readbackMs={2}", keys.Length, expected.Length, timer.ElapsedMilliseconds);
+#endif
                 return hwnd.ToInt64();
             }
         }

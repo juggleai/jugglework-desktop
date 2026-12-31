@@ -827,6 +827,7 @@ export type WindowsComputerUseRequest = { action: "list" | "status" | "revoke" }
   { action: "notepad-test"; code: string } |
   { action: "grant"; id: string; image: boolean; code: string };
 export type WindowsComputerUseSnapshot = {
+  disabled?: boolean;
   windows?: { id: string; title: string; app: string }[];
   active?: {
     title: string; image: boolean; expires: number; task?: string; remainingActions?: number; planId?: string; running?: boolean;
@@ -1008,7 +1009,7 @@ export type DesktopCommandMap = {
   getDesktopBootstrapConfig: { args: []; result: DesktopBootstrapConfig };
   /** 主窗口同步文件模式所需的非凭据策略，外部文件窗口不可调用。 */
   syncFileWindowDesktopConfig: {
-    args: [input: { baseUrl: string; signedIn: boolean; userId: string | null; organizationId: string | null; config: unknown }];
+    args: [input: { baseUrl: string; signedIn: boolean; userId: string | null; organizationId: string | null; config: unknown; localSession?: boolean }];
     result: void;
   };
   invalidateFileWindowProviderCatalog: { args: []; result: void };
