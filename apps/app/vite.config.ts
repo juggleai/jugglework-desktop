@@ -126,6 +126,8 @@ export default defineConfig({
     tailwindcss(),
     react({
       babel: {
+        // The V2 launcher runs from a temporary profile. Resolve Babel plugins from this app.
+        cwd: appRoot,
         plugins: [["babel-plugin-react-compiler", { compilationMode: "annotation" }]],
       },
     }),

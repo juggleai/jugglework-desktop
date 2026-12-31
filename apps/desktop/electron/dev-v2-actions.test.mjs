@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createV2Actions } from "./dev-v2-actions.mjs";
 import { cloudMessages } from "../scripts/v2-test-cloud-relay.mjs";
 
-const api = "https://t-work.jugglework.cn/jwork/api";
+const production = process.env.JUGGLEWORK_DEV_V2_CLOUD === "production";
+const api = production ? "https://work.jugglework.cn/jwork/api" : "https://t-work.jugglework.cn/jwork/api";
 const base = api + "/gateway/v1/lpr_fixture";
 const token = "jws_" + "a".repeat(43),
   apiKey = "jwgw_" + "b".repeat(43);

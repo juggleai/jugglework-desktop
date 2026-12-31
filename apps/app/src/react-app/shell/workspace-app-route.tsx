@@ -12,7 +12,7 @@ import { MeetingRoomHost } from "../domains/meeting/meeting-room";
 import { AppNavigationRail, APP_NAVIGATION_RAIL_WIDTH } from "./app-navigation-rail";
 import { AppInsetSurface } from "./app-inset-surface";
 /** @jsxImportSource react */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
@@ -23,7 +23,6 @@ import { CloudDocsPage } from "../domains/cloud-docs/cloud-docs-page";
 import { useCloudDocsWarmup } from "../domains/cloud-docs/use-cloud-docs-warmup";
 import { ChatPage } from "./chat-page";
 import { SessionRoute } from "./session-route";
-import { SignedInSessionWorkspace } from "./signed-in-session-workspace";
 import { MAIN_WINDOW_SESSION_WORKSPACE_ID } from "../domains/session/sync/product-session-ipc";
 import { SettingsRoute } from "./settings-route";
 import { AutomationPage } from "../domains/automations/automation-page";
@@ -53,6 +52,10 @@ import {
   workspaceSessionRoute,
   workspaceSettingsRoute,
 } from "./workspace-routes";
+
+const SignedInSessionWorkspace = lazy(async () => ({
+  default: (await import("./signed-in-session-workspace")).SignedInSessionWorkspace,
+}));
 
 type RetainedSessionTarget = {
   workspaceId: string;
@@ -250,7 +253,7 @@ function WorkspaceAppRouteContent() {
   const sessionSurface = displayedSession.workspaceId === MAIN_WINDOW_SESSION_WORKSPACE_ID ? (
     <div className="flex h-full min-h-0">
       {!automationSessionVisible && <AppNavigationRail
-        workspaceId={displayedSession.workspaceId}
+        workspaceId={displayedSession.workspaceId} homeActive
         onOpenHome={() => navigate(sessionPath)}
         onOpenAccount={() => openSurfaceSettings("cloud-account", sessionPath)}
         onOpenSettings={() => openSurfaceSettings("preferences", sessionPath)}
@@ -259,7 +262,11 @@ function WorkspaceAppRouteContent() {
         onOpenChat={() => navigate(workspaceChatRoute(displayedSession.workspaceId))}
       />}
       {/* Contain the fixed session sidebar so it cannot cover the account rail. */}
-      <div className="min-w-0 flex-1 [contain:paint]"><SignedInSessionWorkspace target={displayedSession} /></div>
+      <div className="min-w-0 flex-1 [contain:paint]">
+        <Suspense fallback={<p role="status" className="p-6 text-sm">{t("workspace.loading_tasks")}</p>}>
+          <SignedInSessionWorkspace target={displayedSession} />
+        </Suspense>
+      </div>
     </div>
   ) : (
     <SessionRoute

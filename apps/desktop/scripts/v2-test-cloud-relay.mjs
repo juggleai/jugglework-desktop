@@ -61,15 +61,18 @@ async function readBody(request) {
  * @param {{connection?: {baseUrl: string, apiKey: string, modelId: string}, fetchImpl?: typeof fetch, signal?: AbortSignal}} [options]
  */
 export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis.fetch, signal } = {}) {
-  const { baseUrl, apiKey, modelId } = connection ?? {};
-  const url = typeof baseUrl === "string" && URL.parse(baseUrl);
-  if (!url || url.protocol !== "https:" || !/^\/jwork\/api\/gateway\/v1\/lpr_[A-Za-z0-9_-]+$/.test(url.pathname) ||
-      baseUrl !== `${url.origin}${url.pathname}` || typeof apiKey !== "string" || !/^jwgw_[A-Za-z0-9_-]{43}$/.test(apiKey) ||
-      typeof modelId !== "string" || !modelId.trim() || modelId.length > 256 || /[\x00-\x1f\x7f]/.test(modelId)) {
-    throw new Error("Invalid v2 test Cloud relay connection");
+  function route(connection) {
+    const { baseUrl, apiKey, modelId } = connection ?? {};
+    const url = typeof baseUrl === "string" && URL.parse(baseUrl);
+    if (!url || url.protocol !== "https:" || !/^\/jwork\/api\/gateway\/v1\/lpr_[A-Za-z0-9_-]+$/.test(url.pathname) ||
+        baseUrl !== `${url.origin}${url.pathname}` || typeof apiKey !== "string" || !/^jwgw_[A-Za-z0-9_-]{43}$/.test(apiKey) ||
+        typeof modelId !== "string" || !modelId.trim() || modelId.length > 256 || /[\x00-\x1f\x7f]/.test(modelId)) {
+      throw new Error("Invalid v2 test Cloud relay connection");
+    }
+    return { endpoint: `${baseUrl}/chat/completions`, apiKey, modelId };
   }
   signal?.throwIfAborted();
-  const endpoint = `${baseUrl}/chat/completions`;
+  let selected = route(connection);
   const token = randomBytes(32).toString("hex");
   const expected = Buffer.from(`Bearer ${token}`);
   const lifetime = new AbortController();
@@ -85,6 +88,8 @@ export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") return reply(404, "relay_route_not_found");
     if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "") ||
         (request.headers["content-length"] && Number(request.headers["content-length"]) > maxBodyBytes)) return reply(400, "relay_invalid_request");
+    // Keep a request and its credential together through the entire stream.
+    const { endpoint, apiKey, modelId } = selected;
     const operation = new AbortController();
     const deadline = AbortSignal.any([operation.signal, lifetime.signal, AbortSignal.timeout(90_000)]);
     const cancel = () => operation.abort();
@@ -132,5 +137,8 @@ export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis
   signal?.addEventListener("abort", stop, { once: true });
   if (signal?.aborted) { await close(); signal.throwIfAborted(); }
   const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
-  return Object.freeze({ port, token, close });
+  return Object.freeze({ port, token, close, select(next) {
+    lifetime.signal.throwIfAborted();
+    selected = route(next);
+  } });
 }

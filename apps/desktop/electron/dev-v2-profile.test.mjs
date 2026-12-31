@@ -54,7 +54,11 @@ test("synthetic launcher rejects both pin mismatches and an unready host; isolat
     }
     assert.throws(prepareDevV2,/not opted/);
     writeFileSync('main-legacy.mjs','export const DEV_OPENCODE_V2_READY = true;\\nimport {getDevV2Profile} from "./profile.mjs"; globalThis.loaded = getDevV2Profile();');
+    process.env.JUGGLEWORK_DEV_V2_CLOUD = "https://untrusted.invalid";
+    assert.throws(prepareDevV2,/Invalid dev v2 Cloud environment/);
+    process.env.JUGGLEWORK_DEV_V2_CLOUD = "production";
     const {root,env} = prepareDevV2();
+    assert.equal(env.JUGGLEWORK_DEV_V2_CLOUD, "production");
     assert.equal(process.cwd(),root);
     assert.equal(getDevV2Profile(),null);
     assert.equal(statSync(root).mode & 0o777,0o700);

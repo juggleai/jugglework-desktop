@@ -49,10 +49,10 @@ export async function submitProductDraft(input: {
   if (draft.mode !== "prompt" || draft.command || draft.attachments.length || draft.imageGeneration || draft.videoGeneration ||
       draft.cloudDocTurn?.activeDoc || draft.cloudDocTurn?.references.length || draft.parts.some((part) => part.type !== "text" && part.type !== "paste") ||
       /\[cloud-doc\b/.test(text) || submission?.delivery === "steer" || submission?.messageID || submission?.editHistory || submission?.intent || submission?.claimId) {
-    throw new Error("当前 v2 运行时只支持直接发送纯文本消息。");
+    throw new Error("此消息包含暂不支持的内容，请改用文本或附件。");
   }
   if (!text.trim() || text !== (draft.resolvedText ?? draft.text) || new TextEncoder().encode(text).length > 200_000) {
-    throw new Error("当前 v2 运行时无法按原样发送这条消息。");
+    throw new Error("请检查消息内容和长度后重试。");
   }
 
   const release = claimSessionSubmission(binding.workspaceId, sessionId);

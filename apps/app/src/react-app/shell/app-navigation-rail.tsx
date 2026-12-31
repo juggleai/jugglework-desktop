@@ -1,8 +1,5 @@
 import { WorkflowAttention } from "../domains/workflows/attention";
 import { MeetingIcon } from "../domains/meeting/meeting-icons";
-import { readMainWindowSessionIpc } from "../domains/session/sync/main-window-session-ipc";
-import { MAIN_WINDOW_SESSION_WORKSPACE_ID } from "../domains/session/sync/product-session-ipc";
-import { workspaceSessionRoute } from "./workspace-routes";
 /** @jsxImportSource react */
 import { useContext, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -626,10 +623,6 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
         >
           <LocalWorkspaceIcon active={Boolean(props.homeActive && taskScope === "local")} />
         </RailButton>
-        {readMainWindowSessionIpc().kind === "dual" && <RailButton
-          label="V2" testId="app-rail-v2"
-          onClick={() => navigate(workspaceSessionRoute(MAIN_WINDOW_SESSION_WORKSPACE_ID))}
-        >V2</RailButton>}
         {LOCAL_AUTOMATION_ENABLED ? <RailButton
           label={t("navigation.automations")}
           tooltipLabel={t("automation.tabs.tasks")}

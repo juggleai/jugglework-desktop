@@ -51,6 +51,11 @@ export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererU
     if (!authorized(event) || event.senderFrame !== boundFrame || !Array.isArray(args) || extra.length) throw denied();
     if (operation === "fence" && fence && !args.length) return fence();
     if (operation === "signOut" && signOut && !args.length) return signOut();
+    if (activate && operation === "preferredModel" && args.length === 1 && typeof args[0] === "string") {
+      const model = await runtime.preferredModel(args[0]);
+      if (!authorized(event)) throw denied();
+      return model;
+    }
     if (activate && operation === "activate" && args.length === 1) {
       await activate(args[0]);
       if (!authorized(event)) throw denied();

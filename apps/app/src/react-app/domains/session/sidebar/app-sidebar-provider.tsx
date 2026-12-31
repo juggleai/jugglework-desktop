@@ -3,6 +3,7 @@ import * as React from "react";
 import type { WorkspaceConnectionState } from "../../../../app/types";
 
 export type SidebarContextValue = {
+  fixedWorkspace?: boolean;
   selectedWorkspaceId: string;
   isLocalWorkspace?: (workspaceId: string) => boolean;
   selectedSessionId: string | null;

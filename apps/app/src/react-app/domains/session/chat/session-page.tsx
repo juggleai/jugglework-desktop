@@ -25,7 +25,7 @@ import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { isSessionArchived } from "../sidebar/utils";
 
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { SessionStarters } from "./session-starters";
 import { t } from "../../../../i18n";
 import { JUGGLEWORK_EXTENSION_CATALOG } from "../../../../app/constants";
 import { buildDenAuthUrl, readDenBootstrapConfig, readDenSettings } from "../../../../app/lib/den";
@@ -1829,6 +1829,18 @@ export function SessionPage(props: SessionPageProps) {
         style={sidebarProviderStyle}
       >
         {!props.embedded ? <AppSidebar
+          navigationRail={<AppNavigationRail
+            workspaceId={props.sidebar.selectedWorkspaceId}
+            homeActive
+            onOpenTaskSearch={props.sidebar.onOpenTaskSearch}
+            onOpenCreateWorkspace={props.sidebar.onOpenCreateWorkspace}
+            onOpenAccount={props.sidebar.onOpenAccount}
+            onOpenHome={props.sidebar.onOpenHome}
+            onOpenApps={props.sidebar.onOpenApps}
+            onOpenChat={props.sidebar.onOpenChat}
+            onOpenReviews={props.sidebar.onOpenReviews}
+            onOpenSettings={props.onOpenSettings}
+          />}
           workspaceSessionGroups={props.sidebar.workspaceSessionGroups}
           selectedWorkspaceId={props.sidebar.selectedWorkspaceId}
           developerMode={props.sidebar.developerMode}
@@ -1863,16 +1875,8 @@ export function SessionPage(props: SessionPageProps) {
           onTestWorkspaceConnection={props.sidebar.onTestWorkspaceConnection}
           onEditWorkspaceConnection={props.sidebar.onEditWorkspaceConnection}
           onForgetWorkspace={props.sidebar.onForgetWorkspace}
-          onOpenCreateWorkspace={props.sidebar.onOpenCreateWorkspace}
           onOpenCreateLocalWorkspace={props.sidebar.onOpenCreateLocalWorkspace}
-          onOpenConnectRemoteWorkspace={props.sidebar.onOpenConnectRemoteWorkspace}
           onOpenTaskSearch={props.sidebar.onOpenTaskSearch}
-          onOpenAccount={props.sidebar.onOpenAccount}
-          onOpenHome={props.sidebar.onOpenHome}
-          onOpenApps={props.sidebar.onOpenApps}
-          onOpenChat={props.sidebar.onOpenChat}
-          onOpenReviews={props.sidebar.onOpenReviews}
-          onOpenSettings={props.onOpenSettings}
           onReorderWorkspaces={props.sidebar.onReorderWorkspaces}
           onStartResize={startLeftSidebarResize}
           railPreviewActive={sidebarRailPreviewOpen}
@@ -2251,84 +2255,9 @@ export function SessionPage(props: SessionPageProps) {
                       {t("session.loading_detail")}
                     </div>
                   ) : (
-                    <div className="flex flex-1 items-center justify-center px-6 py-16">
-                      <div className="w-full max-w-md space-y-6">
-                        <div className="space-y-1 text-center">
-                          <h2 className="text-lg font-semibold text-dls-text">
-                            {providerCount === 0
-                              ? t("session.connect_model_to_start")
-                              : t("session.select_or_create_session")}
-                          </h2>
-                          <p className="text-xs text-dls-secondary">
-                            {providerCount === 0
-                              ? t("session.new_session_provider_hint")
-                              : t("session.new_session_starter_hint")}
-                          </p>
-                        </div>
-                        <div className="space-y-2">
-                          {providerCount === 0 ? (
-                            <button
-                              type="button"
-                              className="flex w-full items-start gap-3 rounded-xl border border-blue-7/50 bg-blue-2/40 p-3.5 text-left transition-colors hover:bg-blue-3/50"
-                              onClick={() => props.onOpenProviderAuth?.()}
-                            >
-                              <Zap className="mt-0.5 size-5 shrink-0 text-blue-10" />
-                              <div>
-                                <div className="text-[13px] font-medium text-dls-text">{t("session.new_session_connect_provider_title")}</div>
-                                <div className="mt-0.5 text-[11px] text-dls-secondary">
-                                  {t("session.new_session_connect_provider_desc")}
-                                </div>
-                              </div>
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="flex w-full items-start gap-3 rounded-xl border border-dls-border bg-dls-surface p-3.5 text-left transition-colors hover:bg-dls-hover"
-                            onClick={() => {
-                              props.sidebar.onCreateTaskWithPrompt?.(
-                                props.selectedWorkspaceId,
-                                t("session.new_session_csv_prompt"),
-                              );
-                            }}
-                          >
-                            <img src="https://cdn.simpleicons.org/googlesheets" alt="" width={20} height={20} className="mt-0.5 shrink-0" />
-                            <div>
-                              <div className="text-[13px] font-medium text-dls-text">{t("session.new_session_csv_title")}</div>
-                              <div className="mt-0.5 text-[11px] text-dls-secondary">{t("session.new_session_csv_desc")}</div>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            className="flex w-full items-start gap-3 rounded-xl border border-dls-border bg-dls-surface p-3.5 text-left transition-colors hover:bg-dls-hover"
-                            onClick={() => {
-                              props.sidebar.onCreateTaskWithPrompt?.(
-                                props.selectedWorkspaceId,
-                                t("session.new_session_browser_prompt"),
-                              );
-                            }}
-                          >
-                            <img src={resolveExtensionIconSrc("/jugglework-logo.png")} alt="" width={20} height={20} className="mt-0.5 shrink-0" />
-                            <div>
-                              <div className="text-[13px] font-medium text-dls-text">{t("session.new_session_browser_title")}</div>
-                              <div className="mt-0.5 text-[11px] text-dls-secondary">{t("session.new_session_browser_desc")}</div>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            className="flex w-full items-start gap-3 rounded-xl border border-dls-border bg-dls-surface p-3.5 text-left transition-colors hover:bg-dls-hover"
-                            onClick={() => {
-                              props.onOpenSettings?.();
-                            }}
-                          >
-                            <img src="https://cdn.simpleicons.org/hackthebox" alt="" width={20} height={20} className="mt-0.5 shrink-0" />
-                            <div>
-                              <div className="text-[13px] font-medium text-dls-text">{t("session.new_session_extension_title")}</div>
-                              <div className="mt-0.5 text-[11px] text-dls-secondary">{t("session.new_session_extension_desc")}</div>
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                    <SessionStarters connected={providerCount > 0} onConnect={props.onOpenProviderAuth}
+                      onPrompt={prompt => props.sidebar.onCreateTaskWithPrompt?.(props.selectedWorkspaceId, prompt)}
+                      onSettings={props.onOpenSettings} />
                   )}
                 </div>
               ) : null}

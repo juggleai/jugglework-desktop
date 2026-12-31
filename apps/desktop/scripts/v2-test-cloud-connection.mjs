@@ -1,6 +1,10 @@
-// Test host only. Do not pass the returned gateway credential to a renderer or
+// Development host only. Do not pass the returned gateway credential to a renderer or
 // put it in a profile, log, or launch argument.
-export const v2TestCloudBaseUrl = "https://t-work.jugglework.cn/jwork";
+// Bind login, exchange, actions and provider requests to one host for the process lifetime.
+export const v2CloudOrigin = process.env.JUGGLEWORK_DEV_OPENCODE_V2 === "1" &&
+  process.env.JUGGLEWORK_DEV_V2_CLOUD === "production"
+  ? "https://work.jugglework.cn" : "https://t-work.jugglework.cn";
+export const v2TestCloudBaseUrl = `${v2CloudOrigin}/jwork`;
 export const v2TestCloudApiBaseUrl = `${v2TestCloudBaseUrl}/api`;
 const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
 export const isV2TestCloudSessionToken = value => matches(/^jws_[A-Za-z0-9_-]{43}$/, value);
@@ -28,7 +32,7 @@ export function validateV2TestCloudConnectionTarget({ organizationId, providerRo
 }
 
 /**
- * Supply a newly issued staging session token whose active org is organizationId.
+ * Supply a newly issued session token whose active org is organizationId.
  * authorizedGatewayBaseUrl is the full per-row HTTPS URL, independently known
  * to the trusted host before this call (never learned from the response).
  */

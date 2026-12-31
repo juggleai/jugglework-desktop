@@ -68,9 +68,12 @@ function verifyTools(temp) {
 }
 
 function environment(root, bin) {
+  const cloud = process.env.JUGGLEWORK_DEV_V2_CLOUD ?? "staging";
+  if (cloud !== "staging" && cloud !== "production") throw new Error("Invalid dev v2 Cloud environment");
   const env = {
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8",
     JUGGLEWORK_DEV_MODE: "1", JUGGLEWORK_DEV_OPENCODE_V2: "1", JUGGLEWORK_DEV_V2_BINARY: bin,
+    JUGGLEWORK_DEV_V2_CLOUD: cloud,
     JUGGLEWORK_ELECTRON_APP_IDENTIFIER: `com.juggleai.jugglework.${basename(root)}`,
     JUGGLEWORK_ELECTRON_USE_MOCK_KEYCHAIN: "1", JUGGLEWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION: "1",
     JUGGLEWORK_DESKTOP_DISABLE_WORKSPACE_RECOVERY: "1", JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT: "0",

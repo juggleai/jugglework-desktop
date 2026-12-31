@@ -1357,7 +1357,9 @@ const browserPanel = createBrowserPanel({
 
 const workspaceStore = createWorkspaceStore({
   app,
-  defaultDenBaseUrl: devV2Profile ? "https://t-work.jugglework.cn" : DEFAULT_DEN_BASE_URL,
+  defaultDenBaseUrl: devV2Profile
+    ? (await import("../scripts/v2-test-cloud-connection.mjs")).v2CloudOrigin
+    : DEFAULT_DEN_BASE_URL,
   defaultRequireSignin: DEFAULT_DESKTOP_REQUIRE_SIGNIN,
   forceRequireSignin: FORCE_DESKTOP_REQUIRE_SIGNIN,
 });

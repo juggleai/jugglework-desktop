@@ -232,7 +232,7 @@ test("shared draft sender dispatches one bound product admission; uncertain deli
   await mount(binding);
   await expect(send(draft, sessionId)).rejects.toThrow("尚未确认可发送");
   await advance(0);
-  await expect(send({ ...draft, mode: "shell" }, sessionId)).rejects.toThrow("只支持直接发送纯文本消息");
+  await expect(send({ ...draft, mode: "shell" }, sessionId)).rejects.toThrow("此消息包含暂不支持的内容");
   await expect(send(draft, "ses_untracked")).rejects.toThrow("尚未确认可发送");
   expect(startCalls).toHaveLength(0);
   const result = await send(draft, sessionId).catch((error: Error) => error.message);

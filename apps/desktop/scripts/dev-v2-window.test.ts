@@ -13,6 +13,8 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
   const root = await mkdtemp(join(await realpath(tmpdir()), "dev-v2-window-"));
   const profile = { root, stateRoot: join(root, "state"), bun: await realpath(process.execPath), bin: bin! };
   const target = { organizationId: "org_dev", providerRowId: "lpr_dev", modelId: "test-model" };
+  const alternate = { ...target, modelId: "alternate" };
+  const usedModels: string[] = [];
   const api = "https://t-work.jugglework.cn/jwork/api";
   const gateway = `${api}/gateway/v1/${target.providerRowId}`;
   const exchange = `${api}/v1/auth/desktop-handoff/exchange`;
@@ -23,12 +25,13 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
       return Response.json({ activeOrgId: target.organizationId, orgs: [{ id: target.organizationId }] });
     }
     if (url === `${api}/v1/llm-providers/lpr_dev/connect`) return Response.json({ llmProvider: {
-      id: target.providerRowId, enabled: true, apiKey: `jwgw_${"x".repeat(43)}`, apiKeys: null, models: [{ id: target.modelId }],
+      id: target.providerRowId, enabled: true, apiKey: `jwgw_${"x".repeat(43)}`, apiKeys: null, models: [{ id: target.modelId }, { id: alternate.modelId }],
       providerConfig: { npm: "@ai-sdk/openai-compatible", api: gateway, options: { baseURL: gateway } },
     } });
     if (url !== `${gateway}/chat/completions` || init?.method !== "POST") throw new Error("Unexpected endpoint");
     modelCalls++;
-    const frame = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "chatcmpl-dev", model: target.modelId,
+    usedModels.push(JSON.parse(String(init.body)).model);
+    const frame = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "chatcmpl-dev", model: usedModels.at(-1),
       object: "chat.completion.chunk", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     return new Response(frame({ role: "assistant", content: `answer-${modelCalls}` }, null) + frame({}, "stop") + "data: [DONE]\n\n",
       { headers: { "content-type": "text/event-stream" } });
@@ -61,9 +64,11 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
     const created = await bridge.invoke("createSession", ["Test task"]);
     const sessionId = (created.body as { item: { id: string } }).item.id;
     for (let i = 1; i <= 3; i++) {
+      if (i === 2) await bridge.activate!(alternate);
       if (i === 3) {
         await bridge.signOut!();
         grant()(response, new TextEncoder().encode(JSON.stringify({user: {id:"user_one"}, token: `jws_${"k".repeat(43)}`})));
+        expect(await bridge.preferredModel!(target.organizationId)).toEqual({ providerID: alternate.providerRowId, modelID: alternate.modelId });
         await bridge.activate!(target);
         const recovered = JSON.stringify((await bridge.invoke("getSessionSnapshot", [sessionId])).body);
         expect(recovered).toContain("answer-1");
@@ -81,7 +86,8 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
       } while (Date.now() < limit);
       expect(transcript).toContain(`answer-${i}`);
     }
-    expect([orgChecks, modelCalls]).toEqual([5, 3]);
+    expect([orgChecks, modelCalls]).toEqual([6, 3]);
+    expect(usedModels).toEqual([target.modelId, alternate.modelId, target.modelId]);
     let revoked = 0;
     bridge.onRevoked(() => revoked++);
     await bridge.fence!();

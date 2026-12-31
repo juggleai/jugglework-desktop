@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "JUGGLEWORK_DEV_MODE=1 JUGGLEWORK_VIDEO_GENERATION_ENABLED=${JUGGLEWORK_VIDEO_GENERATION_ENABLED:-1} JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT=${JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT:-0} pnpm --filter @jugglework/desktop dev",
     "dev:v1": "pnpm run dev",
-    "dev:v2": "JUGGLEWORK_DEV_OPENCODE_V2=1 pnpm --filter @jugglework/desktop dev",
+    "dev:v2": "JUGGLEWORK_DEV_V2_CLOUD=staging JUGGLEWORK_DEV_OPENCODE_V2=1 pnpm --filter @jugglework/desktop dev",
+    "dev:v2:prod": "JUGGLEWORK_DEV_V2_CLOUD=production JUGGLEWORK_DEV_OPENCODE_V2=1 pnpm --filter @jugglework/desktop dev",
     "dev:v2:isolated": "node apps/desktop/scripts/dev-v2.mjs",
     "test:dev:v2": "node apps/desktop/scripts/check-dev-v2.mjs",
     "test:dev:v2:engine": "node apps/desktop/scripts/check-dev-v2.mjs --engine",

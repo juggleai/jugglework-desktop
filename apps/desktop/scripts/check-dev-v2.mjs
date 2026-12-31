@@ -22,11 +22,17 @@ if (process.argv.includes("--engine")) {
       JUGGLEWORK_TEST_V2_MANAGED_BIN: bin,
     });
 } else {
+  // Exercise both host selections with simulated Cloud responses only.
+  run(process.execPath, [
+    "--test",
+    "apps/desktop/electron/dev-v2-cloud.test.mjs",
+    "apps/desktop/electron/dev-v2-actions.test.mjs",
+  ], ".", { ...process.env, JUGGLEWORK_DEV_OPENCODE_V2: "1", JUGGLEWORK_DEV_V2_CLOUD: "production" });
   run(process.execPath, [
     "--test",
     ...files("apps/desktop/electron", /v2.*\.test\.mjs$/),
-    ...files("apps/desktop/scripts", /^(dev-v2|v2-.*)\.test\.mjs$/),
-  ]);
+    ...files("apps/desktop/scripts", /^(dev-v2(?:-renderer)?|v2-.*)\.test\.mjs$/),
+  ], ".", { ...process.env, JUGGLEWORK_DEV_V2_CLOUD: "staging" });
   run(
     "bun",
     [

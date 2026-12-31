@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ModelSelectMenu } from "@/components/model-select-menu";
 import { Button } from "@/components/ui/button";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { ReactSessionComposer } from "@/react-app/domains/session/surface/composer/composer";
@@ -27,6 +28,8 @@ const legacyCall = () => { throw new Error("Unexpected legacy host call"); };
 let oldWindow: PropertyDescriptor | undefined;
 let oldDocument: PropertyDescriptor | undefined;
 let oldAct: PropertyDescriptor | undefined;
+let oldFrame: PropertyDescriptor | undefined;
+let oldCancel: PropertyDescriptor | undefined;
 let oldElement: PropertyDescriptor | undefined;
 let view: ReactTestRenderer | undefined;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
@@ -39,11 +42,15 @@ beforeEach(() => {
   oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   oldDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   oldElement = Object.getOwnPropertyDescriptor(globalThis, "Element");
+  oldFrame = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  oldCancel = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+  Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 16));
+  Reflect.set(globalThis, "cancelAnimationFrame", clearTimeout);
   class TestElement {}
   Object.defineProperty(globalThis, "Element", { configurable: true, value: TestElement });
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => legacyCall());
   candidateWindow = Object.assign(new EventTarget(), {
-    fetch: globalThis.fetch,
+    fetch: globalThis.fetch, setInterval, clearInterval, setTimeout, clearTimeout,
     location: { origin: "http://fixture.invalid" },
     Element: TestElement,
     matchMedia: () => new EventTarget(), innerWidth: 1280,
@@ -51,7 +58,7 @@ beforeEach(() => {
     __JUGGLEWORK_ELECTRON__: new Proxy({}, { get: legacyCall }),
   }) as unknown as Window;
   Object.defineProperty(globalThis, "window", { configurable: true, value: candidateWindow });
-  Object.defineProperty(globalThis, "document", { configurable: true, value: Object.assign(new EventTarget(), { cookie: "", documentElement: {}, body: {} }) });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: Object.assign(new EventTarget(), { cookie: "", documentElement: {}, body: { style: { removeProperty() {} } } }) });
 });
 
 afterEach(async () => {
@@ -61,7 +68,7 @@ afterEach(async () => {
   const requests = fetchSpy.mock.calls.length;
   fetchSpy.mockRestore();
   jest.useRealTimers();
-  for (const [key, previous] of [["window", oldWindow], ["document", oldDocument], ["Element", oldElement], ["IS_REACT_ACT_ENVIRONMENT", oldAct]] as const) {
+  for (const [key, previous] of [["window", oldWindow], ["document", oldDocument], ["Element", oldElement], ["requestAnimationFrame", oldFrame], ["cancelAnimationFrame", oldCancel], ["IS_REACT_ACT_ENVIRONMENT", oldAct]] as const) {
     if (previous) Object.defineProperty(globalThis, key, previous);
     else Reflect.deleteProperty(globalThis, key);
   }
@@ -130,20 +137,26 @@ test("original window chooses before loading the legacy shell; an invalid marker
   expect(initialize).toHaveBeenLastCalledWith(false);
 });
 
-test("ordinary Electron keeps AppRoot and requires a signed-in explicit catalog choice before IPC", async () => {
+test("ordinary Electron opens the signed-in home automatically and switches models in the same conversation", async () => {
   Reflect.set(candidateWindow, "__JUGGLEWORK_ELECTRON__", { invokeDesktop: legacyCall });
-  const ipc = preload(async () => ok({ items: [first] }));
+  const ipc = preload(async (op, args) => {
+    if (op === "getSessionReadCapabilities") return ok({ mode: "product-snapshot" });
+    if (op === "getSessionSnapshot") return snapshot(args[0]!);
+    return ok({ items: [first] });
+  });
   const initialize = jest.fn();
   expect(await selectOriginalWindowShell({ initialize, loadLegacy: async () => ({ createLegacyWindowShell: async () => "AppRoot" }), loadProduct: legacyCall })).toBe("AppRoot");
   expect(initialize).toHaveBeenCalledWith(false);
   const activate = jest.fn(async () => {});
   ipc.bridge.activate = activate;
-  const list = jest.fn(async () => [{ id: "row", providerId: "alias", name: "Provider", models: [{ id: "model", name: "Model" }] }]);
+  ipc.bridge.preferredModel = async () => ({ providerID: "row", modelID: "last" });
+  const list = jest.fn(async () => [{ id: "row", providerId: "alias", name: "Provider",
+    models: [{ id: "model", name: "Model" }, { id: "last", name: "Last" }] }]);
   const settings = spyOn(den, "readDenSettings").mockReturnValue({ activeOrgId: "org", baseUrl: "https://fixture.invalid", authToken: "fixture-token" } as den.DenSettings);
   const client = spyOn(den, "createDenClient").mockReturnValue({ listOrgLlmProviders: list } as unknown as ReturnType<typeof den.createDenClient>);
   const identity = spyOn(auth, "useDenAuth").mockReturnValue({ status: "signed_out" } as auth.DenAuthStore);
-  const tree = () => <BootStateProvider><TooltipProvider><MemoryRouter initialEntries={[sessionPath(workspaceId)]}>
-    <Observer /><SignedInSessionWorkspace target={{ sessionId: null }} />
+  const tree = (sessionId: string | null = null) => <BootStateProvider><TooltipProvider><MemoryRouter initialEntries={[sessionPath(workspaceId)]}>
+    <Observer /><SignedInSessionWorkspace target={{ sessionId }} />
   </MemoryRouter></TooltipProvider></BootStateProvider>;
   try {
     await act(async () => { view = create(tree()); });
@@ -151,22 +164,61 @@ test("ordinary Electron keeps AppRoot and requires a signed-in explicit catalog 
     identity.mockReturnValue({ status: "signed_in", activeOrganization: { id: "org" } } as auth.DenAuthStore);
     await act(async () => view!.update(tree()));
     expect(list).toHaveBeenCalledWith("org");
-    const submit = () => view!.root.findAllByType(Button).at(-1)!.props;
-    expect(submit().disabled).toBe(true);
-    await act(async () => view!.root.findByType("select").props.onChange({ target: { value: "0" } }));
-    expect(activate).not.toHaveBeenCalled();
-    expect(ipc.calls).toEqual([]);
-    activate.mockRejectedValueOnce(new Error("denied"));
-    await act(async () => submit().onClick());
-    expect(activate.mock.calls).toEqual([[{ organizationId: "org", providerRowId: "row", modelId: "model" }]]);
-    expect(ipc.calls).toEqual([]);
-    expect(view!.root.findByProps({ role: "alert" })).toBeDefined();
-    await act(async () => submit().onClick());
+    expect(view!.root.findAllByType("select")).toHaveLength(0);
+    expect(activate.mock.calls).toEqual([[{ organizationId: "org", providerRowId: "row", modelId: "last" }]]);
     expect(ipc.calls).toEqual([["listSessions", []]]);
+    expect(JSON.stringify(view!.toJSON())).not.toContain("激活 V2");
+    await act(async () => view!.update(tree(first.id)));
+    await advance();
+    const composer = () => view!.root.findByType(ReactSessionComposer).props;
+    expect(composer().selectedModel.modelID).toBe("last");
+    await act(async () => composer().onDraftChange("unsent"));
+    activate.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => view!.root.findByType(ModelSelectMenu).props.onChange({ providerID: "row", modelID: "model" }));
+    expect(composer().selectedModel.modelID).toBe("last");
+    await act(async () => view!.root.findByType(ModelSelectMenu).props.onChange({ providerID: "row", modelID: "model" }));
+    expect(composer().selectedModel.modelID).toBe("model");
+    expect(composer().sessionId).toBe(first.id);
+    expect(composer().draft).toBe("unsent");
+    expect(ipc.calls.filter(([name]) => name === "createSession")).toHaveLength(0);
+    expect(view!.root.findByType(MessageList).props.messages[0].parts[0].text).toBe("Prior message");
     await act(async () => navigate("/settings/preferences"));
     expect(pathname).toBe("/settings/preferences");
     await act(async () => ipc.revoke());
     expect(view!.root.findAllByType(SidebarMenuButton)).toHaveLength(0);
+  } finally {
+    identity.mockRestore(); client.mockRestore(); settings.mockRestore();
+  }
+});
+
+test("the ordinary sidebar survives an empty catalog and retry skips unavailable and media-only models", async () => {
+  Reflect.set(candidateWindow, "__JUGGLEWORK_ELECTRON__", { invokeDesktop: legacyCall });
+  const ipc = preload(async () => ok({ items: [] }));
+  const activate = jest.fn(async () => {});
+  ipc.bridge.activate = activate;
+  ipc.bridge.preferredModel = async () => ({ providerID: "old", modelID: "retired" });
+  const list = jest.fn(async () => [
+    { id: "old", enabled: false, models: [{ id: "retired" }] },
+    { id: "row", name: "Provider", models: [
+      { id: "image", config: { modalities: { output: ["image"] } } }, { id: "chat" },
+    ] },
+  ]).mockResolvedValueOnce([]);
+  const settings = spyOn(den, "readDenSettings").mockReturnValue({ activeOrgId: "org", baseUrl: "https://fixture.invalid", authToken: "fixture-token" } as den.DenSettings);
+  const client = spyOn(den, "createDenClient").mockReturnValue({ listOrgLlmProviders: list } as unknown as ReturnType<typeof den.createDenClient>);
+  const identity = spyOn(auth, "useDenAuth").mockReturnValue({ status: "signed_in", activeOrganization: { id: "org" } } as auth.DenAuthStore);
+  try {
+    await act(async () => { view = create(<StrictMode><BootStateProvider><TooltipProvider><MemoryRouter initialEntries={[sessionPath(workspaceId)]}>
+      <SignedInSessionWorkspace target={{ sessionId: null }} />
+    </MemoryRouter></TooltipProvider></BootStateProvider></StrictMode>); });
+    expect(activate).not.toHaveBeenCalled();
+    expect(ipc.calls).toEqual([]);
+    expect(view!.root.findAllByType(SidebarMenuButton).length).toBeGreaterThan(0);
+    expect(JSON.stringify(view!.toJSON())).toContain("当前组织没有可用的对话模型");
+    const retry = view!.root.findAllByType(Button).find(button => button.props.children === "重试");
+    await act(async () => retry!.props.onClick());
+    expect(activate.mock.calls).toEqual([[{ organizationId: "org", providerRowId: "row", modelId: "chat" }]]);
+    expect(ipc.calls).toEqual([["listSessions", []]]);
+    expect(JSON.stringify(view!.toJSON())).toContain(t("session.select_or_create_session"));
   } finally {
     identity.mockRestore(); client.mockRestore(); settings.mockRestore();
   }

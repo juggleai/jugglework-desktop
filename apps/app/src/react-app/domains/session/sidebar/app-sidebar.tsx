@@ -35,7 +35,6 @@ import type { WorkspaceInfo } from "../../../../app/lib/desktop";
 import { isLocalGame, migrateGameSessions, readGameLibraries, restoreGameArchive, withGameArchives } from "./game-session-migration";
 import { JuggleWorkDenHelpLink } from "../../workspace/jugglework-den-help-link";
 import { isRemoteWorkerUnreachableState } from "../../workspace/remote-workspace-diagnostics";
-import type { OpenCreateWorkspace } from "../../workspace/types";
 import type {
   WorkspaceConnectionState,
   WorkspaceSessionGroup,
@@ -47,7 +46,6 @@ import {
   isWindowsPlatform,
 } from "../../../../app/utils";
 import { t } from "../../../../i18n";
-import { AppNavigationRail } from "../../../shell/app-navigation-rail";
 
 import {
   Sidebar,
@@ -956,6 +954,9 @@ function RemoteConnectionIssueCard(props: {
 }
 
 export type AppSidebarProps = {
+  /** The parent supplies the rail and the host owns a single, fixed workspace. */
+  fixedWorkspace?: boolean;
+  navigationRail?: React.ReactNode;
   embeddedList?: { title: string; beforeGroups: React.ReactNode; stores: typeof defaultStores };
   workspaceSessionGroups: WorkspaceSessionGroup[];
   showInitialLoading?: boolean;
@@ -985,16 +986,8 @@ export type AppSidebarProps = {
   onTestWorkspaceConnection: (workspaceId: string) => Promise<boolean> | boolean | void;
   onEditWorkspaceConnection: (workspaceId: string) => void;
   onForgetWorkspace: (workspaceId: string) => void;
-  onOpenCreateWorkspace: OpenCreateWorkspace;
   onOpenCreateLocalWorkspace: () => void;
-  onOpenConnectRemoteWorkspace: () => void;
   onOpenTaskSearch: () => void;
-  onOpenAccount: () => void;
-  onOpenHome: () => void;
-  onOpenApps: () => void;
-  onOpenChat: () => void;
-  onOpenReviews: () => void;
-  onOpenSettings: () => void;
   railPreviewActive?: boolean;
   railPreviewMotionDisabled?: boolean;
   previewTaskScope?: TaskScope;
@@ -1238,6 +1231,7 @@ function WorkspaceListBody(props: AppSidebarProps) {
     developerMode: props.developerMode,
     showSessionActions: props.showSessionActions,
     sessionStatusById: props.sessionStatusById,
+    fixedWorkspace: props.fixedWorkspace,
     newTaskDisabled: props.newTaskDisabled,
     isTaskCreationPending: props.isTaskCreationPending,
     connectingWorkspaceId: props.connectingWorkspaceId,
@@ -1380,20 +1374,7 @@ function WorkspaceListBody(props: AppSidebarProps) {
               data-session-preview-title-hover-guard
             />
           ) : null}
-          {props.railPreviewActive ? <div className="w-12 shrink-0" aria-hidden="true" /> : (
-            <AppNavigationRail
-              workspaceId={props.selectedWorkspaceId}
-              homeActive
-              onOpenTaskSearch={props.onOpenTaskSearch}
-              onOpenCreateWorkspace={props.onOpenCreateWorkspace}
-              onOpenAccount={props.onOpenAccount}
-              onOpenHome={props.onOpenHome}
-              onOpenApps={props.onOpenApps}
-              onOpenChat={props.onOpenChat}
-              onOpenReviews={props.onOpenReviews}
-              onOpenSettings={props.onOpenSettings}
-            />
-          )}
+          {props.railPreviewActive ? <div className="w-12 shrink-0" aria-hidden="true" /> : props.navigationRail}
 
           {content}
         </div>
@@ -1473,7 +1454,7 @@ function WorkspaceListBody(props: AppSidebarProps) {
                                   groups={workspaceSessionGroupsInScope}
                                   expanded={projectsExpanded}
                                   onExpandedChange={setProjectsExpanded}
-                                  onAddWorkspace={props.onOpenCreateLocalWorkspace}
+                                  onAddWorkspace={props.fixedWorkspace ? undefined : props.onOpenCreateLocalWorkspace}
                                   showInitialLoading={props.showInitialLoading}
                                   previewCount={previewCount}
                                   showMoreSessions={showMoreSessions}
@@ -1614,7 +1595,7 @@ function LocalProjectsSection({
   groups: WorkspaceSessionGroup[];
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
-  onAddWorkspace: () => void;
+  onAddWorkspace?: () => void;
   showInitialLoading?: boolean;
   previewCount: (workspaceId: string) => number;
   showMoreSessions: (workspaceId: string, totalRoots: number) => void;
@@ -1653,7 +1634,7 @@ function LocalProjectsSection({
             />
             <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
               <SidebarListOptionsMenu revealClassName={PROJECTS_HEADING_REVEAL} />
-              <button
+              {onAddWorkspace && <button
                 type="button"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -1668,7 +1649,7 @@ function LocalProjectsSection({
                 )}
               >
                 <Plus className="size-4" />
-              </button>
+              </button>}
             </div>
           </div>
           <CollapsibleContent className="pt-0.5">
@@ -2526,6 +2507,7 @@ function WorkspaceSidebarGroup({
             className="group/collapsible"
           >
             <div className="group/workspace-header relative max-md:hidden" onContextMenu={event => {
+              if (ctx.fixedWorkspace) return;
               const trigger = event.currentTarget.querySelector<HTMLButtonElement>("[data-workspace-actions] button:last-child");
               if (trigger) { event.preventDefault(); trigger.click(); }
             }}>
@@ -2573,12 +2555,12 @@ function WorkspaceSidebarGroup({
                   >
                     <Plus className="size-4" />
                   </Button>
-                  <WorkspaceActionsMenu
+                  {!ctx.fixedWorkspace && <WorkspaceActionsMenu
                     workspace={workspace}
                     isConnectionActionBusy={isConnectionActionBusy}
                     canRecover={canRecover}
                     className="size-6 rounded-lg text-muted-foreground hover:bg-background/60 hover:text-foreground data-popup-open:bg-background/60 data-popup-open:text-foreground"
-                  />
+                  />}
                 </div>
               </div>
             </div>

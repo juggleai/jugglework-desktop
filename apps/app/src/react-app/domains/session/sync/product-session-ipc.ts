@@ -24,7 +24,7 @@ type ProductSessionIpcArgs = {
   startSessionRun: [sessionId: string, requestId: string, text: string];
 };
 
-export type ProductSessionListItem = { id: string; title: string };
+export type ProductSessionListItem = { id: string; title: string; time?: { created: number; updated: number } };
 
 export function isProductSessionId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= 256 && !/[^A-Za-z0-9_-]/.test(id);
@@ -33,6 +33,10 @@ export function isProductSessionId(id: unknown): id is string {
 function readSessionListItem(value: unknown): ProductSessionListItem {
   const item = value as Partial<ProductSessionListItem> | null;
   if (!isProductSessionId(item?.id) || typeof item.title !== "string") throw new Error("Invalid product session metadata");
+  const { time } = item;
+  if (time && Number.isFinite(time.created) && Number.isFinite(time.updated)) {
+    return { id: item.id, title: item.title, time: { created: time.created, updated: time.updated } };
+  }
   return { id: item.id, title: item.title };
 }
 

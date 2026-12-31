@@ -3,6 +3,7 @@ import type { ProductSessionIpcInvoke } from "../../react-app/domains/session/sy
 export type MainWindowSessionIpc = {
   fence?(): Promise<void>;
   signOut?(): Promise<void>;
+  preferredModel?(organizationId: string): Promise<{ providerID: string; modelID: string } | null>;
   activate?(selection: { organizationId: string; providerRowId: string; modelId: string }): Promise<void>;
   invoke: ProductSessionIpcInvoke;
   onRevoked(listener: () => void): () => void;

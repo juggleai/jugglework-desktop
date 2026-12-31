@@ -16,6 +16,7 @@ export function exposeV2MainWindowBridge({ ipcRenderer, contextBridge, developme
     ...(development ? {
       fence: () => ipcRenderer.invoke(v2MainWindowSession, "fence", []),
       signOut: () => ipcRenderer.invoke(v2MainWindowSession, "signOut", []),
+      preferredModel: organizationId => ipcRenderer.invoke(v2MainWindowSession, "preferredModel", [organizationId]),
       async activate(target) {
       if (revoked) throw new Error("v2 main-window IPC lease revoked");
       await ipcRenderer.invoke(v2MainWindowSession, "activate", [target]);

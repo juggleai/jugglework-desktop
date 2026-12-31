@@ -171,6 +171,9 @@ export type ComposerProps = {
   restrictedHost?: boolean;
   /** Host supplies only text submission; don't mount controls backed by the legacy runtime. */
   textOnly?: boolean;
+  /** Inline controls supplied by a host without the SDK provider context. */
+  hostActions?: ReactNode;
+  hostCanStop?: boolean;
   sessionId: string;
   officeGroups?: OfficeComposerGroup[];
   createVoiceRealtimeSession: JuggleWorkServerClient["createVoiceRealtimeSession"] | null;
@@ -1687,7 +1690,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     }
     // Escape-to-stop remains after menus and suggestion dismissal.
     // First press arms a prompt for 3s; a second press stops the agent.
-    if (!props.textOnly && event.key === "Escape" && props.busy && !anyMenuOpen) {
+    if ((!props.textOnly || props.hostCanStop) && event.key === "Escape" && props.busy && !anyMenuOpen) {
       event.preventDefault();
       if (escapeArmed) {
         disarmEscape();
@@ -2082,7 +2085,7 @@ export function ReactSessionComposer(props: ComposerProps) {
   return (
     <div
       ref={rootRef}
-      className={`sticky bottom-0 ${plusMenuOpen || slashOpen ? "z-50" : "z-20"} ${props.compact ? "bg-transparent p-0" : props.restrictedHost ? "bg-gradient-to-t from-dls-surface via-dls-surface/95 to-transparent px-6 pb-4" : "bg-gradient-to-t from-dls-surface via-dls-surface/95 to-transparent px-4 pb-2 md:px-8"}`}
+      className={`sticky bottom-0 ${plusMenuOpen || slashOpen ? "z-50" : "z-20"} ${props.compact ? "bg-transparent p-0" : props.restrictedHost && !props.hostActions ? "bg-gradient-to-t from-dls-surface via-dls-surface/95 to-transparent px-6 pb-4" : "bg-gradient-to-t from-dls-surface via-dls-surface/95 to-transparent px-4 pb-2 md:px-8"}`}
       style={{ contain: "layout style" }}
       onFocusCapture={props.onFocusCapture}
       onKeyDownCapture={handleKeyDownCapture}
@@ -2096,7 +2099,7 @@ export function ReactSessionComposer(props: ComposerProps) {
       <div className="max-w-[800px] mx-auto">
         {/* Main composer panel */}
         <div
-          className={`relative overflow-visible bg-dls-surface transition-[border-color,box-shadow] ${props.compact ? props.compactJoined ? "rounded-b-[31px] border-0 shadow-none" : "rounded-[31px] border border-dls-border shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.26)]" : props.restrictedHost ? "rounded-[24px] border border-dls-border shadow-none" : "rounded-[24px] border border-dls-border shadow-[0_10px_30px_rgba(15,23,42,0.1)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.3)]"} ${panelRoundedClass}`}
+          className={`relative overflow-visible bg-dls-surface transition-[border-color,box-shadow] ${props.compact ? props.compactJoined ? "rounded-b-[31px] border-0 shadow-none" : "rounded-[31px] border border-dls-border shadow-[0_8px_24px_rgba(15,23,42,0.08)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.26)]" : props.restrictedHost && !props.hostActions ? "rounded-[24px] border border-dls-border shadow-none" : "rounded-[24px] border border-dls-border shadow-[0_10px_30px_rgba(15,23,42,0.1)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.3)]"} ${panelRoundedClass}`}
         >
           {props.topAccessory ? <div className="relative z-10">{props.topAccessory}</div> : null}
 
@@ -2433,6 +2436,7 @@ export function ReactSessionComposer(props: ComposerProps) {
             {/* Action row — add menu, model controls, and send */}
             <div className={props.compact ? "contents" : "mt-2 flex items-center gap-1"}>
               <div className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-1.5", props.compact && "order-1 flex-none flex-nowrap gap-0.5")}>
+                {props.textOnly && props.hostActions}
                 {!props.textOnly && <>
                 <input
                   ref={(element) => {
@@ -2571,7 +2575,7 @@ export function ReactSessionComposer(props: ComposerProps) {
                   </TooltipTrigger>
                   <TooltipContent>{voiceButtonLabel}</TooltipContent>
                 </Tooltip>}
-                {props.busy && !props.textOnly ? (
+                {props.busy && (!props.textOnly || props.hostCanStop) ? (
                   <>
                     {escapeArmed ? (
                       <span className="self-center pr-1 text-[12px] font-medium text-gray-10">

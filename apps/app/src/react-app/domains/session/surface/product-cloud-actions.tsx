@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ProductSessionRouteScope } from "../../../shell/session-route-runtime-boundary";
 
 type Entry = { id: string; label: string; schema?: string };
@@ -17,17 +17,19 @@ function entries(data: unknown): Entry[] {
 }
 
 export function ProductCloudActions({
-  sessionId,
+  panel, close, sessionId,
   action,
   draft,
   insert,
 }: {
+  panel: "connections" | "images";
+  close(): void;
   sessionId: string;
   action: NonNullable<ProductSessionRouteScope["cloudAction"]>;
   draft: string;
   insert(text: string): void;
 }) {
-  const [mode, setMode] = useState<"connections" | "images" | null>(null);
+  const mode = panel;
   const [catalog, setCatalog] = useState<Entry[]>([]);
   const [id, setId] = useState("");
   const [tools, setTools] = useState<Entry[]>([]);
@@ -57,19 +59,13 @@ export function ProductCloudActions({
     setTools([]);
     setArgs("{}");
   };
-  function open(panel: NonNullable<typeof mode>) {
-    void run(async () => {
-      setId("");
-      reset();
-      setCatalog([]);
-      if (panel === mode) {
-        setMode(null);
-        return;
-      }
-      setMode(panel);
-      setCatalog(entries(await action(sessionId, panel, {})));
+  useEffect(() => {
+    let current = true;
+    queueMicrotask(() => {
+      if (current) void run(async () => setCatalog(entries(await action(sessionId, panel, {}))));
     });
-  }
+    return () => { current = false; };
+  }, [sessionId, panel, action]);
   function execute() {
     void run(async () => {
       const requestId = crypto.randomUUID();
@@ -87,12 +83,8 @@ export function ProductCloudActions({
   }
   return (
     <fieldset className="mx-5 my-1 flex flex-wrap items-center gap-2 text-xs" disabled={pending}>
-      <button type="button" aria-pressed={mode === "connections"} onClick={() => open("connections")}>
-        MCP 工具
-      </button>
-      <button type="button" aria-pressed={mode === "images"} onClick={() => open("images")}>
-        生成图片
-      </button>
+      <span className="font-medium">{mode === "images" ? "生成图片" : "MCP 工具"}</span>
+      <button type="button" onClick={close} aria-label="关闭">×</button>
       {pending && <span role="status">正在处理…</span>}
       {error && <span role="alert">操作已取消或未能确认结果。请先核对执行记录。</span>}
       {mode && !pending && !error && !catalog.length && <span>当前组织暂无可用选项</span>}

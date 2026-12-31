@@ -16,7 +16,7 @@ export async function startV2TestCloudRuntime({ action = "provision", cloud, bun
       await runtime.close().catch(() => {});
       runtime.signal.throwIfAborted();
     }
-    return Object.freeze({ ...runtime, async close() {
+    return Object.freeze({ ...runtime, select: relay.select, async close() {
       try { await runtime.close(); } finally { await relay.close(); }
     } });
   } catch (error) {
