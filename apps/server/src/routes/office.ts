@@ -287,6 +287,14 @@ export function registerOfficeRoutes(options: OfficeRouteOptions): void {
       });
     },
   );
+  // 仅主进程原生对话框可选择新文件；普通保存接口不接受路径。
+  addRoute(routes, "POST", `${base}/:documentId/close-to-copy`, "host-token", async (ctx) => {
+    const target = await workspace(ctx, true);
+    const body = await options.readJsonBody(ctx.request);
+    return jsonResponse({ document: await documents.closeToCopy(target.id, ctx.params.documentId, {
+      pageId: text(body.pageId, "pageId"), engineFileId: text(body.engineFileId, "engineFileId"),
+    }, text(body.path, "path")) });
+  });
   addRoute(
     routes,
     "POST",
@@ -309,6 +317,9 @@ export function registerOfficeRoutes(options: OfficeRouteOptions): void {
           ctx.params.documentId,
           body.decision as "save" | "discard" | "cancel",
           body.onlyIfClean === true ? text(body.sessionId, "sessionId") : undefined,
+          body.pageId === undefined ? undefined : {
+            pageId: text(body.pageId, "pageId"), engineFileId: text(body.engineFileId, "engineFileId"),
+          },
         ),
       });
     },

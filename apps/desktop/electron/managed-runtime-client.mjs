@@ -133,7 +133,7 @@ export function createManagedRuntimeClient({
    * @param {{ signal?: AbortSignal }} [options]
    */
   async function postHostJson(pathname, body, options = {}) {
-    if (!/^\/workspace\/[^/]+\/office\/[^/]+\/selection-references\/review-confirmed$/.test(pathname))
+    if (!/^\/workspace\/[^/]+\/office\/[^/]+\/(?:selection-references\/review-confirmed|close-to-copy)$/.test(pathname))
       throw new TypeError("Managed host path is not an Office review endpoint.");
     return requestJson("POST", pathname, body, options, true);
   }

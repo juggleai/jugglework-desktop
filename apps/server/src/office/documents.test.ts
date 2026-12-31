@@ -115,6 +115,7 @@ async function fixture(
       await writeFile(editor.file_path, "actual model content");
       editor.is_dirty = state.stayDirty;
     },
+    exportCopy: async (_id: string, path: string) => { await writeFile(path, "internal copy"); },
     close: async (id: string, discard = false) => {
       state.closes.push({ id, discard });
       for (const [path, editor] of editors)
@@ -619,6 +620,7 @@ test("真实 HTTP 鉴权：client 自报和 owner bearer 不解除保存阻塞�
     expect(await unreviewed.json()).toMatchObject({ code: "office_selection_review_required" });
     for (const headers of [clientHeaders, { Authorization: `Bearer ${owner.token}` }, { "X-JuggleWork-Host-Token": "fixture-invalid" }]) {
       expect((await post(`${path}/review-confirmed`, { ...body, expectedGeneration }, headers)).status).toBe(401);
+      expect((await post(`/workspace/ws/office/${f.document.documentId}/close-to-copy`, {}, headers)).status).toBe(401);
     }
     const mainClient = createManagedRuntimeClient({
       getAccess: () => ({ baseUrl, clientToken: config.token }),
@@ -1613,6 +1615,57 @@ test("最终保存未返回时迁移等待保存，保存结束后才放行", as
   ).toBeNull();
 });
 
+test("外部改过的干净 XLSX 关闭不写盘、不强制丢弃", async () => {
+  const f = await fixture();
+  const doc = await f.openReady("预算.xlsx");
+  const path = join(f.root, doc.name);
+  await writeFile(path, "Excel");
+  expect((await f.documents.close("ws", doc.documentId, "save")).state).toBe("closed");
+  expect(await readFile(path, "utf8")).toBe("Excel");
+  expect(f.state.saveCalls).toEqual([]);
+  expect(f.state.saved).toEqual([]);
+  expect(f.state.closes).toEqual([{ id: "model_A", discard: false }]);
+});
+
+test.each(["预算.xlsx", "汇报.pptx", "报告 A.docx", "客户.csv"])("%s 外部同长度修改阻止自动、显式和关闭保存，放弃内部修改保留原件", async name => {
+  const f = await fixture();
+  const doc = await f.openReady(name);
+  const path = join(f.root, name);
+  f.editors.get(path)!.is_dirty = true;
+  await writeFile(path, "other");
+  for (const run of [() => f.documents.save("ws", doc.documentId), () => f.documents.save("ws", doc.documentId, true),
+    () => f.documents.close("ws", doc.documentId, "save"), () => f.documents.prepareFile("ws", "ses_A", name)]) {
+    await expect(run()).rejects.toMatchObject({ code: "office_file_changed" });
+  }
+  expect(f.state.saveCalls).toEqual([]);
+  expect((await f.documents.close("ws", doc.documentId, "cancel")).dirty).toBe(true);
+  await expect(f.documents.close("ws", doc.documentId, "discard", undefined, { ...doc, pageId: "stale" })).rejects.toMatchObject({ code: "office_model_invalidated" });
+  expect(f.state.closes).toEqual([]);
+  await f.documents.close("ws", doc.documentId, "discard", undefined, doc);
+  expect(f.state.closes).toEqual([{ id: "model_A", discard: true }]);
+  expect(await readFile(path, "utf8")).toBe("other");
+});
+
+test("准备保存期间发生外部修改不覆盖，另存关闭拒绝原件和已有目标", async () => {
+  const f = await fixture();
+  const doc = await f.openReady("预算.xlsx");
+  const path = join(f.root, doc.name), copy = join(f.root, "内部.xlsx");
+  f.editors.get(path)!.is_dirty = true;
+  f.state.prepareSave = async () => { await writeFile(path, "external"); };
+  await expect(f.documents.close("ws", doc.documentId, "save")).rejects.toMatchObject({ code: "office_file_changed" });
+  f.state.prepareSave = undefined;
+  await expect(f.documents.closeToCopy("ws", doc.documentId, doc, path)).rejects.toMatchObject({ code: "office_document_in_use" });
+  await writeFile(copy, "existing");
+  await expect(f.documents.closeToCopy("ws", doc.documentId, doc, copy)).rejects.toMatchObject({ code: "office_copy_target" });
+  expect(await readFile(copy, "utf8")).toBe("existing");
+  await rm(copy);
+  expect((await f.documents.closeToCopy("ws", doc.documentId, doc, copy)).state).toBe("closed");
+  expect(await readFile(copy, "utf8")).toBe("internal copy");
+  expect(await readFile(path, "utf8")).toBe("external");
+  expect(f.state.saveCalls).toEqual([]);
+  expect(f.state.closes).toEqual([{ id: "model_A", discard: false }]);
+});
+
 test("关闭取消不写入，任务执行中不关闭，保存失败不销毁，放弃才强制释放", async () => {
   const f = await fixture();
   const doc = await f.openReady();
@@ -1625,10 +1678,9 @@ test("关闭取消不写入，任务执行中不关闭，保存失败不销毁�
     f.documents.close("ws", doc.documentId, "discard"),
   ).rejects.toThrow("任务结束");
   f.state.busy = false;
+  f.editors.get(join(f.root, doc.name))!.is_dirty = true;
   f.state.failSave = true;
-  await expect(f.documents.close("ws", doc.documentId, "save")).rejects.toThrow(
-    "disk full",
-  );
+  await expect(f.documents.close("ws", doc.documentId, "save")).rejects.toMatchObject({ code: "office_save_failed" });
   expect(f.state.closes).toEqual([]);
   expect((await f.documents.close("ws", doc.documentId, "discard")).state).toBe(
     "closed",
@@ -1639,6 +1691,7 @@ test("关闭取消不写入，任务执行中不关闭，保存失败不销毁�
 test("外部接管先保存释放，显式返回且新模型 ready 后才恢复内部写入", async () => {
   const f = await fixture();
   const first = await f.openReady();
+  f.editors.get(join(f.root, first.name))!.is_dirty = true;
   await f.documents.external("ws", "ses_A", "报告 A.docx");
   expect(f.state.saveCalls).toEqual(["model_A"]);
   expect(f.state.closes).toEqual([{ id: "model_A", discard: false }]);

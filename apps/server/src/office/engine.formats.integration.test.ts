@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OfficeEngine } from "./engine.js";
+import { OfficeDocuments } from "./documents.js";
+import { LocalOfficeFiles } from "./local-files.js";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 
@@ -34,6 +36,60 @@ async function fixture(engine: OfficeEngine, kind: "sheet" | "slide") {
     throw error;
   }
 }
+
+nativeTest("真实 SDK：外部替换 XLSX 后干净关闭、放弃内部修改和另存关闭均保留原件", async () => {
+  const root = await mkdtemp(join(tmpdir(), "jugglework-xlsx-copy-"));
+  const engine = new OfficeEngine({ logDirectory: join(root, "logs") });
+  const copy = join(root, "副本.xlsx");
+  const files = new LocalOfficeFiles({ root: join(root, "FileAssistant") });
+  const documents = new OfficeDocuments({
+    engine, resolveFile: (id, key) => files.resolve(id, key), isBusy: () => false,
+    onSaved: async () => { throw new Error("不能登记原件保存"); }, onModified: async () => {},
+  });
+  let template: string | undefined;
+  try {
+    const created = await fixture(engine, "sheet");
+    template = created.path;
+    const original = join(root, "原件.xlsx");
+    await engine.tool("save_file", { file_id: created.fileId, file_path: original });
+    await engine.close(created.fileId, true);
+    const key = await files.register(original);
+    const { workspaceId } = await files.bindingFor(key);
+    const resolved = await files.resolve(workspaceId, key);
+    for (const mode of ["clean", "discard", "copy"]) {
+      const { documentId } = await documents.open(workspaceId, "ses-file", key);
+      await engine.tool("open_file", { file_path: resolved.absolutePath, wait: true });
+      const ready = await documents.get(workspaceId, documentId);
+      expect(ready.state).toBe("ready");
+      if (mode !== "clean") await engine.tool("sheet_add_sheet", { file_id: ready.engineFileId, name: "内部修改" });
+      const external = await JSZip.loadAsync(await readFile(original));
+      const workbook = await external.file("xl/workbook.xml")!.async("string");
+      external.file("xl/workbook.xml", workbook.replace(/(<sheet\b[^>]*\bname=")[^"]+"/, `$1外部版本-${mode}"`));
+      const bytes = await external.generateAsync({ type: "nodebuffer" });
+      const staged = join(root, "外部.xlsx");
+      await writeFile(staged, bytes);
+      await rename(staged, original);
+      if (mode === "clean") {
+        expect((await documents.close(workspaceId, documentId, "save")).state).toBe("closed");
+      } else {
+        await expect(documents.close(workspaceId, documentId, "save")).rejects.toMatchObject({ code: "office_file_changed" });
+        const result = mode === "copy" ? await documents.closeToCopy(workspaceId, documentId, ready, copy)
+          : await documents.close(workspaceId, documentId, "discard", undefined, ready);
+        expect(result.state).toBe("closed");
+      }
+      expect((await readFile(original)).equals(bytes)).toBe(true);
+      expect(await external.file("xl/workbook.xml")!.async("string")).toContain(`外部版本-${mode}`);
+      expect(await engine.editor(resolved.absolutePath)).toBeNull();
+    }
+    const zip = await JSZip.loadAsync(await readFile(copy));
+    expect(await zip.file("xl/workbook.xml")!.async("string")).toContain("内部修改");
+    expect(await engine.editor(copy)).toBeNull();
+  } finally {
+    await documents.dispose();
+    if (template) await rm(template, { force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);
 
 nativeTest(
   "真实 SDK 的 XLSX 多表、跨表公式及未修改数据在编辑保存重开后保留",
