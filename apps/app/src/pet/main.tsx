@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Bell, Check, ChevronDown, ChevronUp, CornerDownLeft, FileText, Folder, FolderOpen, Plus, Square, X } from "lucide-react";
+import { ScreenGuide } from "./screen-guide";
+import { ScanSearch, ArrowUp, Bell, Check, ChevronDown, ChevronUp, CornerDownLeft, FileText, Folder, FolderOpen, Plus, Square, X } from "lucide-react";
 import type { PetAction, PetActionResult, PetCapability, PetInteraction, PetSnapshot, PetTarget, PetTask, PetWindowBridge } from "@/app/lib/desktop-pet-types";
 import { setLocale, t } from "@/i18n";
 import { createPetAnimator, selectPetBaseAction, PET_FRAME_DURATIONS, type PetAnimation } from "./animation";
@@ -99,7 +100,7 @@ function PetApp() {
   const voiceActive = !["idle", "error"].includes(state.voicePhase);
   const voiceLabel = state.voiceChecking ? t("composer.voice_checking") : state.voiceAvailable ? t("pet.voice") : t("composer.voice_configure_hint");
   const editing = panel === "input" || (panel === "tasks" && visibleTasks.some((task) => task.key === editor)) || voiceActive;
-  const controlsVisible = tools || panel !== null;
+  const controlsVisible = tools || panel !== null || Boolean(state.guide?.open);
   const baseAction = selectPetBaseAction(state, editing);
   const taskKey = (key: string) => key === "__quick__" ? interaction.target?.key ?? key : interaction.targets[key]?.key ?? key;
   const busy = (key: string) => Boolean(pending[key]) || Boolean(state.submitting?.includes(taskKey(key)));
@@ -460,13 +461,22 @@ function PetApp() {
     leaveTimer.current = setTimeout(() => { if (!panel && !(document.hasFocus() && root.current?.contains(document.activeElement))) setTools(false); }, 500);
   }} onFocusCapture={() => setTools(true)} onBlurCapture={restorePassive} onKeyDown={(event) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (state.guide?.open) { void bridge?.guide?.({ type: "stop" }); return; }
     if (inputOptions) { optionsRequest.current++; setInputOptions(null); root.current?.querySelector<HTMLTextAreaElement>(".pet-composer textarea")?.focus(); return; }
     void cancelVoice();
     if (editor) setEditor(null); else { setPanel(panel === "input" && retainedTaskPanel ? "tasks" : null); setRetainedTaskPanel(false); }
     (document.activeElement as HTMLElement)?.blur(); bridge?.keyboard(false);
   }}>
     <div className="pet-panels">
-    {tasksVisible || (taskPanelPresent && panel === null) ? <section className="pet-task-panel" data-visible={tasksVisible} data-pet-hit={tasksVisible ? true : undefined} inert={!tasksVisible} aria-hidden={!tasksVisible} data-folded={!tasksExpanded} onPointerEnter={() => setCardHover(true)} onPointerLeave={() => setCardHover(false)} onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "opacity" && !tasksVisible) setTaskPanelPresent(false); }} aria-label={t("pet.tasks")}>
+    {state.guide?.open && bridge?.guide && <ScreenGuide view={state.guide} bridge={bridge} onDraft={(destination, text) => {
+      void bridge.guide?.({ type: "close" });
+      remember(current => ({
+        ...current, targets: { ...current.targets, [destination.key]: destination },
+        drafts: { ...current.drafts, [destination.key]: [current.drafts[destination.key], text].filter(Boolean).join("\n") },
+      }));
+      setQuickKey(destination.key); setInputOptions(null); setEditor(null); setPanel("input"); setTools(true);
+    }} />}
+    {!state.guide?.open && (tasksVisible || (taskPanelPresent && panel === null)) ? <section className="pet-task-panel" data-visible={tasksVisible} data-pet-hit={tasksVisible ? true : undefined} inert={!tasksVisible} aria-hidden={!tasksVisible} data-folded={!tasksExpanded} onPointerEnter={() => setCardHover(true)} onPointerLeave={() => setCardHover(false)} onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "opacity" && !tasksVisible) setTaskPanelPresent(false); }} aria-label={t("pet.tasks")}>
       {state.syncing ? <p className="pet-note">{t("pet.syncing")}</p> : null}
       {state.partial ? <p className="pet-note">{t("pet.partial")}</p> : null}
       <div className="pet-cards">
@@ -561,13 +571,20 @@ function PetApp() {
       onClick={(event) => { if (event.detail > 0 && dragged.current) { dragged.current = false; return; } setTools(true); void run("__activate__", { type: "activate-app" }); }}>
       <span className="pet-sprite" style={{ backgroundImage: `url(${petImageUrl(failedActions.includes(frame.action) ? "fallback" : frame.action)})`, backgroundSize: `${(failedActions.includes(frame.action) ? 1 : PET_FRAME_DURATIONS[frame.action].length) * PET_WIDTH}px ${PET_HEIGHT}px`, backgroundPosition: `${failedActions.includes(frame.action) ? 0 : -frame.index * PET_WIDTH}px 0` }} />
     </button>
-    {panel !== "input" ? <div className="pet-controls" {...dragEvents} onClickCapture={(event) => { if (event.detail > 0 && dragged.current) { event.preventDefault(); event.stopPropagation(); dragged.current = false; } }} data-expanded={controlsVisible} data-completed={hasUnreadCompletion} data-has-tasks={showTaskControl}>
+    {panel !== "input" ? <div className="pet-controls" {...dragEvents} onClickCapture={(event) => { if (event.detail > 0 && dragged.current) { event.preventDefault(); event.stopPropagation(); dragged.current = false; } }} data-expanded={controlsVisible} data-completed={hasUnreadCompletion} data-has-tasks={showTaskControl} data-guide={Boolean(state.guide)}>
     {/* TIPS: 大小气泡共用一个连续变形的表面，固定占位保护人物锚点；图标退出焦点及命中后再缩回小气泡。 */}
     <div className="pet-control-surface" aria-hidden="true" />
     <button className="pet-bubble" {...dragEvents} data-visible={!controlsVisible} data-completed={hasUnreadCompletion} data-pet-hit={!controlsVisible ? true : undefined} inert={controlsVisible} aria-hidden={controlsVisible} aria-label={hasUnreadCompletion ? `${t("pet.completed")} · ${t("pet.show_controls")}` : t("pet.show_controls")} onPointerEnter={() => setTools(true)} onClick={(event) => { if (event.detail > 0 && dragged.current) { dragged.current = false; return; } setTools(true); }} />
-    <nav className="pet-tools" data-visible={controlsVisible} data-pet-hit={controlsVisible ? true : undefined} inert={!controlsVisible} aria-hidden={!controlsVisible}>
+    <nav className="pet-tools" onClickCapture={e => {
+      if (state.guide?.open && !(e.target as Element).closest(".guide-toggle")) void bridge?.guide?.({ type: "close" });
+    }} data-visible={controlsVisible} data-pet-hit={controlsVisible ? true : undefined} inert={!controlsVisible} aria-hidden={!controlsVisible}>
       <button aria-label={t("pet.input")} disabled={!state.ready} onClick={() => void openInput()}><PetComposeIcon /></button>
       <i /><button aria-label={t("pet.voice")} disabled={!state.ready || !state.voiceAvailable || busy("__voice__")} title={voiceLabel} onClick={() => voiceActive ? void run("__voice__", { type: "voice-stop" }) : void openInput(true)}><PetVoiceIcon /></button>
+      {state.guide && <><i /><button className="guide-toggle" aria-label="屏幕指引" title="屏幕指引" aria-expanded={state.guide.open}
+        disabled={voiceActive} onClick={() => {
+          setPanel(null); setEditor(null); setRetainedTaskPanel(false);
+          void bridge?.guide?.({ type: state.guide?.open ? "close" : "open" });
+        }}><ScanSearch size={19} strokeWidth={1.8}/></button></>}
       {showTaskControl ? <><i /><button aria-label={t(panel === "tasks" ? "pet.collapse" : "pet.tasks")} aria-expanded={panel === "tasks"} onClick={() => { void cancelVoice(); if (panel === "tasks") setPanel(null); else { setTasksExpanded(taskCount <= 3); setPanel("tasks"); } setEditor(null); (document.activeElement as HTMLElement)?.blur(); restorePassive(); }}>
         {panel === "tasks" ? <ChevronUp className="pet-task-chevron" size={20} strokeWidth={1.8} /> : <Bell size={20} strokeWidth={1.8} />}{panel !== "tasks" && taskCount ? <b className="pet-badge">{taskCount > 99 ? "99+" : taskCount}</b> : null}
       </button></> : null}

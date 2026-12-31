@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   JuggleWorkServerError,
@@ -46,10 +47,12 @@ describe("gateway credential mirror", () => {
     // agree, or a distributed MCP reads a variable that is never written.
     // (The helper used to live in mcp-component-payload.ts, next to the MCP
     // form's provider binder; it moved with that binder onto the provider page.)
-    const consoleSource = readFileSync(
-      new URL("../../../../jugglework-server/webconsole/web/app/(cloud)/dashboard/_components/llm-gateway-access.ts", import.meta.url),
-      "utf8",
-    );
+    const relativePath = "webconsole/web/app/(cloud)/dashboard/_components/llm-gateway-access.ts";
+    const checkout = process.env.JUGGLEWORK_SERVER_CHECKOUT;
+    const sourcePath = checkout
+      ? join(checkout, relativePath)
+      : new URL(`../../../../jugglework-server/${relativePath}`, import.meta.url);
+    const consoleSource = readFileSync(sourcePath, "utf8");
     expect(consoleSource).toContain("MCP_GATEWAY_KEY_${suffix}");
     expect(consoleSource).not.toContain("JUGGLEWORK_GATEWAY_KEY_${suffix}");
   });

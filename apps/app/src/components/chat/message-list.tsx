@@ -1,3 +1,4 @@
+import { ImageActions, ImageTurnCard, ImageTurnsContext } from "./session-image-turn";
 import { Box, Cloud, Info } from "lucide-react";
 import { submittedTaskModelNotices, type ModelSwitch } from "./model-switch-notices";
 import { UserMessageText } from "./user-message-text";
@@ -54,6 +55,8 @@ import { WebsearchTool } from "@/components/tools/websearch"
 import { useMessageList, useSessionErrorMessage } from "@/components/chat/message-list-provider"
 import { SessionErrorMessage } from "@/components/chat/session-error-message"
 import { ArtifactCards, ArtifactDeliveryStatus } from "@/components/chat/artifact"
+import { useDesignChat } from '@/react-app/domains/design/session-design'
+import { designResult } from '@/react-app/domains/design/turn-result'
 import { artifactsFromDelivery, artifactsWithTurnDiffs, canDisplayArtifact, useArtifacts } from "@/lib/artifacts"
 import { useArtifactActions } from "@/react-app/domains/session/artifacts/artifact-actions-provider"
 import { useFileDeliveries } from "@/react-app/domains/session/artifacts/file-deliveries-provider"
@@ -125,12 +128,16 @@ import { formatToolProgressSummary, getToolActivityLabel, getToolActivitySummary
 import { cn } from "@/lib/utils"
 import { getLiveActivityKind, liveActivityLabel } from "@/lib/live-activity"
 import {
-  CAPABILITY_INSTRUCTION_RE,
   composerCapabilityTagClassName,
   composerCapabilityTagTitlePrefix,
-  parseCapabilityInstruction,
   type ComposerCapabilityKind,
+  localizedCapabilityLabel,
 } from "@/react-app/domains/session/surface/composer/capability-tags"
+import { pluginTagIcon, pluginTagIconClass } from "@/react-app/domains/session/surface/composer/plugin-tag-icon"
+import { officePluginTokenName } from "@/react-app/domains/session/surface/composer/office-plugin"
+import { useLocale } from "@/i18n/use-locale"
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo"
+import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
 import { HistoryMessageEditor } from "@/react-app/domains/session/surface/history-message-editor"
 import { groupMessages, isMessageGroup, getLastTextPart, getAssistantRenderGroups, getFileTitle, getMediaBadge, getMessageCreated, formatMessageTimestamp, formatTaskDuration, getTaskTiming, splitAssistantTaskMessages, mergeAssistantProcessItems, type UIMessageWithIndex, getMessagesText, getSafeFileDownloadUrl, isTaskStoppedMessage, wasTaskStopped, loadingTaskUserMessageIndex } from "./utils"
@@ -761,13 +768,18 @@ type UserMessageProps = {
   isStreaming: boolean
 }
 
-function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string }) {
+function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean; designPlugin?: boolean }) {
+  useLocale()
+  const icon = props.designPlugin ? desktopPluginLogo("juggledesign", "size-4") : pluginTagIcon(props.kind, props.name)
+  const label = props.designPlugin ? t("navigation.juggledesign") : localizedCapabilityLabel(props.kind, props.name)
+    ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
     <span
-      className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.kind)}`}
-      title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${props.name}`}
+      className={`mx-0.5 align-middle ${composerCapabilityTagClassName(props.pluginStyle ? "extension" : props.kind)}`}
+      title={`${composerCapabilityTagTitlePrefix(props.kind)}: ${label}`}
     >
-      {props.name}
+      {icon && <span aria-hidden="true" className={pluginTagIconClass}>{icon}</span>}
+      {label}
     </span>
   )
 }
@@ -813,27 +825,13 @@ function UserCloudDocChip({ reference }: { reference: CloudDocReference }) {
   return <Badge variant="secondary" render={<button type="button" />} title={reference.title} onClick={() => openCloudDocTab(sessionId, reference)}><Cloud aria-hidden />{t("cloud_docs.reference_label")} · {reference.title}{reference.blockIds?.length ? ` · ${t("cloud_docs.reference_blocks", { count: String(reference.blockIds.length) })}` : ""}</Badge>;
 }
 
-/**
- * 把用户消息里的能力指令整句折叠成一枚 tag
- *
- * TIPS: 展示与提交是同一套语法（capability-tags）。此前这里只认 `[skill x]`，
- * 云端技能/扩展/MCP 因此在会话记录里裸露成一整句文本。
- */
-function renderUserTextWithSkillChips(text: string, highlightQuery: string | undefined) {
+function renderUserText(text: string, highlightQuery: string | undefined) {
   const cloudParts = text.split(/(\[cloud-doc [^\]\s]+\])/);
   if (cloudParts.length > 1) return cloudParts.map((part, index) => {
     const ref = parseCloudDocToken(part);
-    return ref ? <UserCloudDocChip key={index} reference={ref} /> : <React.Fragment key={index}>{part.startsWith("[cloud-doc ") ? renderPlainTextWithSearchHighlights(part, highlightQuery, String(index)) : renderUserTextWithSkillChips(part, highlightQuery)}</React.Fragment>;
+    return ref ? <UserCloudDocChip key={index} reference={ref} /> : <React.Fragment key={index}>{renderPlainTextWithSearchHighlights(part, highlightQuery, String(index))}</React.Fragment>;
   });
-  if (!CAPABILITY_INSTRUCTION_RE.test(text)) return renderPlainTextWithSearchHighlights(text, highlightQuery, "text")
-  let offset = 0
-  return text.split(CAPABILITY_INSTRUCTION_RE).map((segment) => {
-    const key = `${offset}:${segment}`
-    offset += segment.length
-    const capability = segment ? parseCapabilityInstruction(segment) : null
-    if (capability) return <UserSkillChip key={key} kind={capability.kind} name={capability.name} />
-    return <React.Fragment key={key}>{renderPlainTextWithSearchHighlights(segment, highlightQuery, key)}</React.Fragment>
-  })
+  return renderPlainTextWithSearchHighlights(text, highlightQuery, "text")
 }
 
 const UserMessage = React.memo(
@@ -841,11 +839,31 @@ const UserMessage = React.memo(
     const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, onEditUserMessage, editDisabled, historyEditor, highlightQuery, textOnly } = useMessageList()
     const deliveries = useFileDeliveries()
     const officeHistory = deliveries?.data?.turns.find((turn) => turn.turnId === message.id)?.officeSelection
+    const officePlugin = officePluginDisplayKind(message.parts)
     const messageText = React.useMemo(() => getMessagesText([message]), [message])
     const inlineParts = React.useMemo(
       () => message.parts.filter((part) => (part.type === "text" && Boolean(part.text)) || isFileUIPart(part)),
       [message.parts],
     )
+    const motionPlugin = message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.motionPlugin === true)
+    const displayParts = inlineParts.map(part => {
+      if (part.type !== "text") return { part, plugins: [], selection: undefined, body: undefined };
+      const metadata = part.providerMetadata?.opencode;
+      const selection = metadata?.officeSelection as { text: string; selections: Array<{ label: string; name: string; range: string; text: string }> } | undefined;
+      const validSelection = selection && typeof selection.text === "string" && Array.isArray(selection.selections) ? selection : undefined;
+      const text = validSelection?.text ?? (typeof metadata?.cloudDocSourceText === "string" ? metadata.cloudDocSourceText : part.text);
+      return { part, ...splitMessagePluginText(text), selection: validSelection };
+    });
+    const pluginChips = new Map<string, { kind: ComposerCapabilityKind; name: string; designPlugin?: boolean }>();
+    for (const item of displayParts) {
+      for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
+    }
+    for (const name of [officePlugin && officePluginTokenName(officePlugin), motionPlugin && "JuggleMotion"]) {
+      if (name) pluginChips.set(JSON.stringify(["extension", name]), { kind: "extension", name });
+    }
+    if (message.role === "user" && message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.designPlugin === true)) {
+      pluginChips.set(JSON.stringify(["extension", "JuggleDesign"]), { kind: "extension", name: "JuggleDesign", designPlugin: true });
+    }
     const hasContent = inlineParts.length > 0
 
     if (!hasContent) return null
@@ -874,19 +892,22 @@ const UserMessage = React.memo(
                 {hasContent ? (
                   /* 发送消息气泡背景统一 token --app-msg-sent-bg（定义于 app/index.css，消息页同源） */
                   <MessageContent
+                    data-testid="sent-message-bubble"
                     className="bg-[var(--app-msg-sent-bg)] text-foreground max-w-[85%] rounded-3xl px-4 py-2.5 text-[15px] leading-6 tracking-normal sm:max-w-[75%] !select-text not-prose"
                     style={{ userSelect: "text" }}
                   >
+                    {pluginChips.size > 0 ? <span className="inline" data-testid="sent-message-plugin-labels">
+                      {[...pluginChips].map(([key, plugin]) => <React.Fragment key={key}><UserSkillChip {...plugin} pluginStyle />{" "}</React.Fragment>)}
+                    </span> : null}
                     {officeHistory && !inlineParts.some((part) => part.type === "text" && part.providerMetadata?.opencode?.officeSelection) ? <span className="mb-1 flex flex-wrap gap-1">
                       {officeHistory.references.map((ref) => <span key={ref.referenceId} tabIndex={0} className="inline-flex items-center gap-1 rounded-lg bg-foreground/5 px-2 py-0.5 text-sm" title={`${ref.preview.name}\n${ref.preview.range}\n${ref.preview.text}`}>
                         <FileIcon size={14} aria-hidden />{ref.kind.startsWith("sheet-") ? "表格选区" : ref.kind.startsWith("slide-") ? "幻灯片选区" : "文档选区"}
                       </span>)}
                     </span> : null}
-                    {inlineParts.map((part, index) => {
+                    {displayParts.map(({ part, selection, body }, index) => {
                       if (part.type === "text") {
                         if (textOnly) return <span key={index} className="whitespace-pre-wrap">{part.text}</span>
-                        const selection = part.providerMetadata?.opencode?.officeSelection as { text: string; selections: Array<{ label: string; name: string; range: string; text: string }> } | undefined;
-                        if (selection && typeof selection.text === "string" && Array.isArray(selection.selections)) return (
+                        if (selection) return (
                           <div key={`office-${index}`} className="my-0.5 inline-flex w-full flex-wrap items-start gap-1.5">
                             {selection.selections.map((item, position) => <span key={position} tabIndex={0} className="group/selection relative inline-flex items-center gap-1 rounded-lg bg-foreground/5 px-2 py-0.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
                               <FileIcon size={14} aria-hidden />{item.label}
@@ -894,14 +915,15 @@ const UserMessage = React.memo(
                                 <span className="mb-1 block font-medium">{item.name}</span><span className="block">{item.range}</span>{item.text ? <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-muted-foreground">{item.text}</span> : null}
                               </span>
                             </span>)}
-                            <UserMessageText text={selection.text} highlightQuery={highlightQuery} renderText={renderUserTextWithSkillChips} />
+                            <UserMessageText text={body ?? ""} highlightQuery={highlightQuery} renderText={renderUserText} />
                           </div>
                         );
-                        return (
+                        return body?.trim() ? (
                           <UserMessageText key={`text-${index}`}
-                            text={typeof part.providerMetadata?.opencode?.cloudDocSourceText === "string" ? part.providerMetadata.opencode.cloudDocSourceText : part.text}
-                            highlightQuery={highlightQuery} renderText={renderUserTextWithSkillChips} />
-                        )
+                            text={body}
+                            inlineStart={pluginChips.size > 0}
+                            highlightQuery={highlightQuery} renderText={renderUserText} />
+                        ) : null
                       }
                       if (isFileUIPart(part)) {
                         return (
@@ -1023,10 +1045,10 @@ const MessageComponent = React.memo(
     }
 
     return (
-      <UserMessage
-        message={message}
-        isStreaming={isStreaming}
-      />
+      <>
+        <UserMessage message={message} isStreaming={isStreaming} />
+        <ImageTurnCard messageId={message.id} />
+      </>
     )
   }
 )
@@ -1137,15 +1159,47 @@ function getRenderableMessage(message: UIMessage) {
   return parts.length > 0 ? { ...message, parts } : null;
 }
 
+const SessionProposal = React.lazy(() => import("@/react-app/domains/workflows/session-result"))
+
+function WorkflowResults({ turns, messages }: { turns: UIMessage[]; messages: UIMessage[] }) {
+  const { workspaceId, sessionId } = useMessageList()
+  const ids = new Set<string>()
+  for (const message of turns) for (const part of message.parts) {
+    if (part.type !== "dynamic-tool" || part.toolName !== "jugglework_workflow_propose" || part.state !== "output-available") continue
+    try {
+      const output = typeof part.output === "string" ? JSON.parse(part.output) : part.output
+      if (typeof output?.proposalId === "string" && /^[a-f0-9-]{36}$/.test(output.proposalId)) ids.add(output.proposalId)
+    } catch { /* 不完整的工具响应没有可用的候选标识。 */ }
+  }
+  if (!ids.size || !workspaceId || !sessionId) return null
+  return <div className="mx-auto w-full max-w-5xl px-3 md:px-8">
+    <React.Suspense fallback={null}>
+      {Array.from(ids, id => (
+        <SessionProposal key={id} id={id} workspaceId={workspaceId} sessionId={sessionId}
+          newer={messages.some(m => m.parts.some(p => p.type === "dynamic-tool" && p.toolName === "jugglework_workflow_propose" && p.state === "output-available" && (p.input as { previous?: string } | undefined)?.previous === id))} />
+      ))}
+    </React.Suspense>
+  </div>
+}
+
 function GeneratedImageResultList({ messages }: { messages: UIMessage[] }) {
+  const context = React.useContext(ImageTurnsContext)
   const results = React.useMemo(() => generatedImageResultsFromMessages(messages), [messages])
-  if (results.length === 0) return null
+  const jobs = context?.turns.filter(turn => turn.origin === "agent"
+    && messages.some(message => message.id === turn.request.messageId)
+    && !results.some(result => result.path === turn.artifact?.path)) ?? []
+  if (!results.length && !jobs.length) return null
 
   return (
     <div className="mx-auto mt-4 grid w-full max-w-5xl gap-3 px-3 md:px-8">
-      {results.map((result) => (
-        <GeneratedImageResultCard key={result.path} result={result} />
-      ))}
+      {jobs.map(turn => <ImageTurnCard key={turn.id} messageId={turn.request.messageId} />)}
+      {results.map(result => {
+        const turn = context?.turns.find(item => item.artifact?.path === result.path)
+        return <div key={result.path}>
+          <GeneratedImageResultCard result={result} />
+          {turn && <ImageActions turn={turn} />}
+        </div>
+      })}
     </div>
   )
 }
@@ -1197,6 +1251,9 @@ function MessageGroup({
   while (userMessageIndex > 0 && messages[userMessageIndex - 1]?.role !== "user") userMessageIndex -= 1
   userMessageIndex = messages[userMessageIndex - 1]?.role === "user" ? userMessageIndex - 1 : -1
   const turnId = messages[userMessageIndex]?.id
+  const design = useDesignChat()
+  const result = React.useMemo(() => designResult(turnMessages,turnId),[turnMessages,turnId])
+  const designRow = result && design?.artifact(result)
   const deliveries = useFileDeliveries()
   const delivery = deliveries?.data?.turns.find((turn) => turn.turnId === turnId)
   const candidates = useArtifacts(turnMessages, { includeTargetFallbacks: false, deliverablesOnly: true, stableOrder: true })
@@ -1330,12 +1387,16 @@ function MessageGroup({
         {errorItems.map((item, groupIndex) => renderItem(item, processItems.length + summaryItems.length + groupIndex, "summary"))}
       </div>
       {!textOnly && <>
-        {turnId && <CloudDocsTurnCard client={client} workspaceId={workspaceId} sessionId={sessionId} messageId={turnId} busy={cloudDocsBusy || isStreaming} />}
-        {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
-        {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
-        {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
-        <GeneratedImageResultList messages={items.map((item) => item.message)} />
-        <GeneratedVideoResultList messages={items.map((item) => item.message)} allMessages={messages} />
+      {turnId && <CloudDocsTurnCard client={client} workspaceId={workspaceId} sessionId={sessionId} messageId={turnId} busy={cloudDocsBusy || isStreaming} />}
+      {turnId && <NativeActionTurnCards client={client} workspaceId={workspaceId} sessionId={sessionId} turnId={turnId} />}
+      {!isLiveGroup ? <ArtifactCards artifacts={cardArtifacts} designRow={designRow} turnId={turnId} onUndo={historyActionsEnabled && !isStreaming && turnId ? () => onRevertToUserMessage(turnId) : undefined} /> : null}
+      {!isLiveGroup && delivery ? <ArtifactDeliveryStatus delivery={delivery} onRetry={() => deliveries!.retry(delivery.turnId)} /> : null}
+      <WorkflowResults turns={turnMessages} messages={messages} />
+      <GeneratedImageResultList messages={items.map((item) => item.message)} />
+      <GeneratedVideoResultList
+        messages={items.map((item) => item.message)}
+        allMessages={messages}
+      />
       </>}
       {/* 用分组级 isLiveGroup 而非列表级 isStreaming：流式期间历史任务块
           仍要能 hover 出复制/分支/撤销/时间，只有正在输出的块隐藏操作栏。 */}
@@ -1465,8 +1526,11 @@ export function MessageList({ messages, status, activityStatus = "idle", retryAc
               isStreaming={isLastMessage && isStreaming}
               isLastStep={isLastStep}
             />
-            {!textOnly && <GeneratedImageResultList messages={[item.message]} />}
-            {!textOnly && <GeneratedVideoResultList messages={[item.message]} allMessages={messages} />}
+      {!textOnly && <>
+            <WorkflowResults turns={[item.message]} messages={messages} />
+            <GeneratedImageResultList messages={[item.message]} />
+            <GeneratedVideoResultList messages={[item.message]} allMessages={messages} />
+      </>}
           </div>
         )
       })}

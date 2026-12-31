@@ -336,3 +336,98 @@ describe("goal store", () => {
     expect(store.get(goal.id)).toMatchObject({ execution: "idle", stopReason: null });
   });
 });
+
+test("a scheduled checkpoint survives restart, remains gated until due and expires without dispatch", async () => {
+  const { store, path } = await open();
+  const goal = store.create({ ...base, persistent: { minutes: 30 } });
+  store.reserveRun(goal.id, { trigger: "create" });
+  store.markRunStarted(goal.id, 1, "first");
+  store.reportProgress("ws", "ses", { criteria: [], checkpoint: "CI queued", madeProgress: true, waitSeconds: 60 });
+  store.observeRunTerminal("ws", "ses", "first", "completed");
+  const policy = store.get(goal.id)!.persistent!;
+  let clock = policy.wakeAt! - 1;
+  store.close();
+  stores.pop();
+  const reopened = await createGoalStore({ path, now: () => clock });
+  stores.push(reopened);
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  expect(errorCode(() => reopened.reserveRun(goal.id, { trigger: "auto" }))).toBe("goal_invalid_transition");
+  clock++;
+  expect(reopened.autoContinuationCandidates()[0]?.checkpoint).toBe("CI queued");
+  const paused = reopened.pause(goal.id, reopened.get(goal.id)!.version);
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  reopened.resume(goal.id, paused.version);
+  const next = reopened.reserveRun(goal.id, { trigger: "auto" });
+  expect(next.goal.persistent?.wakeAt).toBeNull();
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  reopened.markRunStarted(goal.id, next.run.ordinal, "second");
+  reopened.observeRunTerminal("ws", "ses", "second", "completed");
+  clock = policy.deadline;
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  expect(reopened.get(goal.id)?.stopReason).toBe("time_budget");
+  const renewed = reopened.reserveRun(goal.id, { trigger: "user_continue" });
+  expect(renewed.goal.persistent?.deadline).toBe(clock + 1800000);
+});
+
+test("regular goals reject scheduled waits and persistent mode validates duration", async () => {
+  const { store } = await open();
+  expect(errorCode(() => store.create({ ...base, persistent: { minutes: -1 } }))).toBe("goal_invalid");
+  const goal = store.create(base);
+  store.reserveRun(goal.id, { trigger: "create" });
+  store.markRunStarted(goal.id, 1, "first");
+  expect(errorCode(() => store.reportProgress("ws", "ses", {
+    criteria: [], checkpoint: "waiting", madeProgress: false, waitSeconds: 60,
+  }))).toBe("goal_invalid");
+});
+
+test("retry scheduling survives restart and respects backoff, pause and retry limit", async () => {
+  const { store, path } = await open();
+  const g = store.create({ ...base, persistent: { minutes: 30 } });
+  store.reserveRun(g.id, { trigger: "create" });
+  store.markRunStarted(g.id, 1, "first");
+  const ended = store.observeRunTerminal("ws", "ses", "first", "failed")!;
+  const retry = store.scheduleRetry(ended)!;
+  expect(retry.persistent!.retryCount).toBe(1);
+  expect(store.nextPassDelay(2000)).toBeGreaterThan(9900);
+  let clock = retry.persistent!.wakeAt! - 1;
+  store.close();
+  stores.pop();
+  const reopened = await createGoalStore({ path, now: () => clock });
+  stores.push(reopened);
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  const paused = reopened.pause(g.id, retry.version);
+  clock++;
+  expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+  reopened.resume(g.id, paused.version);
+  expect(reopened.autoContinuationCandidates()).toHaveLength(1);
+  reopened.reserveRun(g.id, { trigger: "auto" });
+  reopened.abandonRun(g.id, 2);
+  expect(reopened.autoContinuationCandidates()).toHaveLength(1);
+  for (const n of [2, 3]) {
+    reopened.reserveRun(g.id, { trigger: "auto" });
+    reopened.markRunStarted(g.id, n, "run" + n);
+    const failed = reopened.observeRunTerminal("ws", "ses", "run" + n, "failed")!;
+    const next = reopened.scheduleRetry(failed);
+    if (n === 2) {
+      expect(next!.persistent!.wakeAt).toBe(clock + 30000);
+      clock += 30000;
+    } else {
+      expect(next).toBeUndefined();
+      expect(reopened.autoContinuationCandidates()).toHaveLength(0);
+      expect(failed.stopReason).toBe("run_failed");
+    }
+  }
+});
+
+test("a sleeping goal and an empty store avoid fast polling", async () => {
+  const { store } = await open();
+  expect(store.nextPassDelay(2000)).toBe(60000);
+  const goal = store.create({ ...base, persistent: { minutes: 60 } });
+  store.reserveRun(goal.id, { trigger: "create" });
+  store.markRunStarted(goal.id, 1, "first");
+  store.reportProgress("ws", "ses", { checkpoint: "wait", criteria: [], madeProgress: true, waitSeconds: 3600 });
+  store.observeRunTerminal("ws", "ses", "first", "completed");
+  expect(store.nextPassDelay(2000)).toBe(60000);
+  store.create({ ...base, sessionId: "ordinary" });
+  expect(store.nextPassDelay(2000)).toBe(2000);
+});

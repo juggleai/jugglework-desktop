@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Database } from "bun:sqlite";
 
-import { resolveOpencodeDbPath, seedOpencodeSessionMessages } from "./opencode-db.js";
+import { readSessionTaskIndex, resolveOpencodeDbPath, seedOpencodeSessionMessages } from "./opencode-db.js";
 
 async function createDb(): Promise<{ path: string; dispose: () => void }> {
   const dir = await mkdtemp(join(tmpdir(), "jugglework-opencode-db-"));
@@ -191,4 +191,33 @@ describe("resolveOpencodeDbPath", () => {
       else process.env.OPENCODE_DB = previousDb;
     }
   });
+});
+
+test("task index isolates the workspace, skips hidden turns and respects the revert boundary", async () => {
+  const fixture = await createDb();
+  const db = new Database(fixture.path);
+  db.exec(`
+    alter table session add column directory text default '/work';
+    alter table session add column revert text;
+  `);
+  const parts = [
+    { type: "text", text: "  First   task " },
+    { type: "text", text: "assistant" },
+    { type: "text", text: "automatic", synthetic: true },
+    { type: "text", text: "ignored", ignored: true },
+    { type: "text", text: "continue", metadata: { jugglework_goal: { trigger: "continue" } } },
+    { type: "file", filename: "work.pdf", url: "data:private" },
+    { type: "text", text: "x".repeat(500) },
+  ];
+  parts.forEach((part, i) => {
+    db.run("insert into message values (?, 'ses_test123', ?, 1, ?)", ["m" + i, i, JSON.stringify({ role: i === 1 ? "assistant" : "user" })]);
+    db.run("insert into part values (?, ?, 'ses_test123', ?, 1, ?)", ["p" + i, "m" + i, i, JSON.stringify(part)]);
+  });
+  const read = () => readSessionTaskIndex("ses_test123", "/work", fixture.path);
+  expect(readSessionTaskIndex("ses_test123", "/other", fixture.path)).toEqual([]);
+  expect(read().map(item => item.preview)).toEqual(["First task", "work.pdf", "x".repeat(239) + "…"]);
+  db.run("update session set revert = ?", [JSON.stringify({ messageID: "m5" })]);
+  expect(read()).toEqual([{ messageId: "m0", preview: "First task" }]);
+  db.close();
+  fixture.dispose();
 });

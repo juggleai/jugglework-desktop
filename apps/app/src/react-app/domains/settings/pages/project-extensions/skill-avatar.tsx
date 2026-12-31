@@ -1,8 +1,7 @@
 /** @jsxImportSource react */
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
-// TIPS: SkillHub 列表项与本地技能都没有图标字段，用「首字母 + 名称哈希色」生成
-// 稳定的占位头像，保证同名技能颜色一致、视觉上可区分。
 const AVATAR_PALETTE = [
   "bg-blue-3 text-blue-11",
   "bg-green-3 text-green-11",
@@ -31,15 +30,22 @@ function initialOf(name: string): string {
 }
 
 /**
- * 技能占位头像
+ * 技能头像，加载失败时使用按名称配色的首字母。
+ * @param icon 市场图标地址或本地缓存
  * @param name 技能名称，用于生成首字母与配色
  * @param sizeClass 尺寸类名（默认 size-8）
  */
-export function SkillAvatar({ name, sizeClass = "size-8", className }: {
+export function SkillAvatar({ name, icon, sizeClass = "size-8", className }: {
   name: string;
+  icon?: string;
   sizeClass?: string;
   className?: string;
 }) {
+  const [failed, setFailed] = useState<string>();
+  if (icon && icon !== failed && /^(https:\/\/|data:image\/)/i.test(icon)) {
+    return <img src={icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(icon)}
+      className={cn("shrink-0 rounded-lg border border-dls-border bg-white object-contain", sizeClass, className)} />;
+  }
   const palette = AVATAR_PALETTE[hashString(name) % AVATAR_PALETTE.length];
   return (
     <span

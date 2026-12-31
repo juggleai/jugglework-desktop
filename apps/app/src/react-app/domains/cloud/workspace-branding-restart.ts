@@ -35,6 +35,11 @@ export function workspaceBrandingFingerprint(
 
 export type DesktopHostPlatform = "darwin" | "linux" | "windows";
 
+/** Windows and macOS defer any remaining branding until the next normal launch. */
+export function shouldPromptForBrandingRestart(platform: DesktopHostPlatform | null): boolean {
+  return platform !== "windows" && platform !== "darwin";
+}
+
 /**
  * Branding the running process cannot finish applying by itself.
  *

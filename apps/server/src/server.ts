@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createSessionCreationLedger } from "./session-create-idempotency.js";
 import { filterRemovedGlobalProviders } from "./local-provider-catalog.js";
 import { hasCurrentRunFinalResponse } from "./session-completion-evidence.js";
-import { isUsageLimitError, latestAssistantError } from "./goal-usage-limit.js";
+import { isUsageLimitError, latestAssistantError, persistentSessionTokens, retryableGoalFailure } from "./goal-usage-limit.js";
 import { persistServerWorkspaceState } from "./routes/workspaces.js";
 import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -122,7 +122,10 @@ import { NativeActionsService } from "./native-actions/service.js";
 import { NativeActionTurns } from "./native-actions/turns.js";
 import type { NativeActionScope } from "./native-actions/schema.js";
 import { registerNativeActionRoutes } from "./routes/native-actions.js";
-import { runtimeDbPath, runtimeStorageDir } from "./runtime-db.js";
+import { openRuntimeSqliteDatabase, runtimeDbPath, runtimeStorageDir } from "./runtime-db.js";
+import { automationSqliteAdapter } from "./automation/sqlite.js";
+import { HyperFramesProjectStore, type ProjectScope } from "./hyperframes/project-store.js";
+import { allowsHyperFramesChat, hyperFramesChatPath, hyperFramesStudioPath, hyperFramesSyncHistoryPath, registerHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
 import { FileDeliveryService } from "./artifacts/delivery.js";
 import { registerFileDeliveryRoutes } from "./routes/file-deliveries.js";
 import { registerOperationRoutes } from "./routes/operations.js";
@@ -138,8 +141,14 @@ import { createSessionRunJournal } from "./session-run-journal.js";
 import { readInteractionSnapshot, registerInteractionRoutes } from "./routes/interactions.js";
 import { registerSessionPermissionRoutes } from "./routes/session-permissions.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
+import { registerMotionReferenceRoutes } from "./routes/motion-reference.js";
+import { registerDesignRoutes } from "./routes/designs.js";
+import { createDesignPlan, reviseDesign } from "./design-plan.js";
+import { isLocalReferenceServer, ReferenceJobs } from "./motion-reference/jobs.js";
+import { analyzeReference, type ReferenceMediaTools } from "./motion-reference/analyze.js";
 import { registerReviewRoutes, registerReviewWorkflowRoutes } from "./routes/reviews.js";
 import { registerCloudMcpRoutes } from "./routes/cloud-mcp.js";
+import { registerWorkflows } from "./workflows/routes.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
 import { registerToonflowRoutes } from "./routes/toonflow.js";
 import { registerProviderAuthRoutes } from "./routes/provider-auth.js";
@@ -669,13 +678,22 @@ function readOpenAiClientSecret(payload: unknown): { clientSecret: string; expir
   return { clientSecret: value, expiresAt: null };
 }
 
-async function createOpenAiRealtimeVoiceSession(env: EnvService, input: unknown) {
+// The standalone desktop trial can run before a workspace server is started.
+// Read voice configuration on demand, without copying credentials to its profile.
+export async function screenDictation(path: string, start: boolean) {
+  let env = new EnvService();
+  if (!(await getVoiceRealtimeStatus(env)).configured) env = new EnvService({ path });
+  if (!start) return getVoiceRealtimeStatus(env);
+  return createOpenAiRealtimeVoiceSession(env, { purpose: "dictation" }, false);
+}
+
+async function createOpenAiRealtimeVoiceSession(env: EnvService, input: unknown, allowFallback = true) {
   const managedVoice = await resolveJuggleWorkModelsVoiceConfig(env);
   if (managedVoice) {
     try {
       return await createManagedVoiceSession(managedVoice, input);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 503) {
+      if (allowFallback && error instanceof ApiError && error.status === 503) {
         const fallbackKey = await resolveOpenAiRealtimeApiKey(env);
         if (fallbackKey) {
           console.warn("[voice] JuggleWork Models broker returned 503 — falling back to direct OpenAI Realtime.");
@@ -1021,6 +1039,11 @@ export async function startServer(config: ServerConfig, options: {
   fileAssistantRoot?: string;
   /** 显式 Office SDK 本地资源目录；桌面安装包优先使用自身资源。 */
   officeResourceDirectory?: string;
+  referenceMediaTools?: ReferenceMediaTools | null;
+  /** Desktop supplies an authoritative local installation check; direct server callers retain existing behavior. */
+  videoWorkshopAvailable?: () => Promise<boolean>;
+  hyperFramesRenderer?: HyperFramesRenderer;
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   interactionResolutions?: InteractionResolutionCoordinator;
   logger?: ServerLogger;
   reviewService?: ReviewReadService;
@@ -1119,19 +1142,21 @@ export async function startServer(config: ServerConfig, options: {
     throw error;
   }
   /**
-   * A goal run that failed because the account hit a usage limit waits in
-   * `usage_limited` instead of a generic failure. Best effort: when the
+   * Refine a failure into a hard quota stop or a safe delayed retry. When the
    * engine error cannot be read the goal keeps its `run_failed` stop.
    */
-  async function markGoalUsageLimitedIfNeeded(workspaceId: string, sessionId: string) {
+  async function classifyGoalFailure(workspaceId: string, sessionId: string, startedAt: number, version: number) {
     try {
-      if (!goalStore.unfinished(workspaceId, sessionId)) return;
+      const goal = goalStore.unfinished(workspaceId, sessionId);
+      if (!goal || goal.version !== version || goal.stopReason !== "run_failed") return;
       const workspace = await resolveWorkspaceWithoutBootstrap(config, workspaceId);
       const messages = unwrapOpencodeResult(
         await createWorkspaceOpencodeClient(config, workspace).session.messages({ sessionID: sessionId, limit: 10 }, { signal: AbortSignal.timeout(5_000) }),
         "/session/message",
       );
+      if (goalStore.get(goal.id)?.version !== version) return;
       if (isUsageLimitError(latestAssistantError(messages))) goalStore.markUsageLimited(workspaceId, sessionId);
+      else if (goal.persistent && retryableGoalFailure(messages, startedAt, goal.id)) goalStore.scheduleRetry(goal);
     } catch {
       // Keep the generic failure stop; the user can still Continue.
     }
@@ -1162,10 +1187,10 @@ export async function startServer(config: ServerConfig, options: {
       if (event.event === "run_terminal" || event.event === "start_rolled_back") {
         // A goal's run ending moves the goal back to idle; it never completes the goal.
         try {
-          goalStore.observeRunTerminal(event.run.workspaceId, event.run.sessionId, event.run.runId,
+          const endedGoal = goalStore.observeRunTerminal(event.run.workspaceId, event.run.sessionId, event.run.runId,
             event.event === "run_terminal" ? (event.terminalReason ?? "completed") : "start_rolled_back");
-          if (event.event === "run_terminal" && event.terminalReason === "failed") {
-            void markGoalUsageLimitedIfNeeded(event.run.workspaceId, event.run.sessionId);
+          if (endedGoal && event.event === "run_terminal" && event.terminalReason === "failed") {
+            void classifyGoalFailure(event.run.workspaceId, event.run.sessionId, event.run.startedAt, endedGoal.version);
           }
           // Reevaluate promptly instead of waiting for the next interval.
           void goalCoordinatorRef.current?.wake().catch(() => undefined);
@@ -1234,7 +1259,7 @@ export async function startServer(config: ServerConfig, options: {
   // Older builds could remove a workspace without settling its durable run.
   // Repair those records before Electron asks whether shutdown is safe.
   terminateStartupOrphanedSessionRuns();
-  fileDeliveries = new FileDeliveryService({
+  const deliveryOptions: ConstructorParameters<typeof FileDeliveryService>[0] = {
     workspace(workspaceId) {
       const workspace = config.workspaces.find((item) => item.id === workspaceId && item.workspaceType !== "remote");
       if (!workspace) throw new ApiError(404, "workspace_not_found", "Local workspace not found");
@@ -1268,7 +1293,8 @@ export async function startServer(config: ServerConfig, options: {
         officeDocuments.selections.context(workspaceId, origin.sessionId, origin.turnId).mode !== "selection") throw new Error("应用已重启，请核对文档后重新选择");
       await officeDocuments.saveDeliveryTarget(workspaceId, origin.sessionId, origin.turnId, target.documentId);
     },
-  });
+  };
+  fileDeliveries = new FileDeliveryService(deliveryOptions);
   const officeEngine = new OfficeEngine({
     resourceDirectory: options.officeResourceDirectory,
     logDirectory: join(runtimeStorageDir(config), "office-engine"),
@@ -1763,7 +1789,19 @@ export async function startServer(config: ServerConfig, options: {
     },
   };
   const imageGenerationRuntime = new ToonflowImageRuntime({ config, env, repository: imageGenerationRepository });
-  const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally } = createRoutes(
+  const referenceMediaTools = options.referenceMediaTools;
+  const requireVideoWorkshop = async () => {
+    const available = options.videoWorkshopAvailable;
+    if (available && !await available().catch(() => false)) {
+      throw new ApiError(403, "video_workshop_unavailable", "请先安装视频工坊插件");
+    }
+  };
+  const motionReferenceJobs = isLocalReferenceServer(config)
+    ? new ReferenceJobs(join(runtimeStorageDir(config), "motion-reference"), {
+      analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
+    })
+    : undefined;
+  const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = createRoutes(
     config,
     approvals,
     tokens,
@@ -1807,8 +1845,52 @@ export async function startServer(config: ServerConfig, options: {
     localOfficeFiles,
     (automationId, prepareOptions) => automationExecutor.prepareSession(automationId, prepareOptions),
     goalStore,
+    referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
+    motionReferenceJobs,
+    requireVideoWorkshop,
+    options.renderWebClone,
   );
+  if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
+  let closeHyperFrames: (() => Promise<void>) | undefined;
+  if (options.hyperFramesRenderer && allowsHyperFramesChat(config)) {
+    closeHyperFrames = registerHyperFramesChat(routes, {
+      authorize: ctx => requireClientScope(ctx, "collaborator"),
+      deliveries: fileDeliveries,
+      async authorizeFilm(scope, scoped, id, signal) {
+        ensureWritable(config);
+        const { workspace } = await verifyHyperFramesScope(config, scope, signal);
+        if (workspace.projectType === "game" || (!scoped && (workspace.projectType !== "motion" || workspace.motionProjectId !== id)))
+          throw new ApiError(403, "motion_unavailable", "Invalid film");
+      },
+      renderer: options.hyperFramesRenderer,
+      ffmpeg: referenceMediaTools === null ? null : referenceMediaTools?.ffmpeg,
+      inspect: deliveryOptions.inspect,
+      async directory(scope, signal) {
+        return (await verifyHyperFramesScope(config, scope, signal)).workspace.path;
+      },
+      async messages(scope, signal) {
+        const { workspace, client, revert } = await verifyHyperFramesScope(config, scope, signal);
+        if (workspace.path !== scope.directory) {
+          throw new ApiError(403, "hyperframes_denied", "Invalid workspace");
+        }
+        const result = await client.session.messages({ sessionID: scope.sessionId }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+        if (result.response.status !== 200 || !Array.isArray(result.data) || result.response.headers.has("x-next-cursor") ||
+            result.response.headers.has("link")) throw new ApiError(403, "hyperframes_denied", "Incomplete session");
+        return { messages: result.data, revert };
+      },
+      async openStore(directory) {
+        const db = automationSqliteAdapter(await openRuntimeSqliteDatabase(runtimeDbPath(config)));
+        try { return { store: new HyperFramesProjectStore(db, directory), close: db.close }; }
+        catch (error) { db.close(); throw error; }
+      },
+    });
+  }
 
+  const closeWorkflows = await registerWorkflows(
+    routes, config, (workspace) => createWorkspaceOpencodeClient(config, workspace, { workflow: true }),
+    createWorkspaceProviderCredentialResolver({ config, env, readOnly: true }),
+    interactionResolutions,
+  );
   const sessionCreationLedger = createSessionCreationLedger();
   const serverOptions: {
     hostname: string;
@@ -1831,7 +1913,7 @@ export async function startServer(config: ServerConfig, options: {
       const finalize = (response: Response) => {
         // A cached success or failure is not evidence after a reconnect.
         if (readCapabilities || candidateRead) response.headers.set("Cache-Control", "no-store");
-        const wrapped = withCors(response, request, config);
+        const wrapped = [hyperFramesChatPath, hyperFramesStudioPath, hyperFramesSyncHistoryPath].includes(url.pathname) ? response : withCors(response, request, config);
         if (config.logRequests) {
             logRequest({
               logger,
@@ -1976,6 +2058,9 @@ export async function startServer(config: ServerConfig, options: {
         if (workspaceCandidate && route.params.id !== workspaceCandidate.workspaceId &&
             [route.params.sessionId, route.params.parentSessionId, route.params.childSessionId].some(id => id && workspaceCandidate.owns(id.trim())))
           throw new ApiError(404, "session_not_found", "Session not found");
+        if (/^(?:\/motion-reference(?:\/|$)|\/workspace\/[^/]+\/motion(?:-chat$|\/|$))/.test(url.pathname)) {
+          await requireVideoWorkshop();
+        }
         const response = await route.handler({
           request,
           url,
@@ -2012,6 +2097,8 @@ export async function startServer(config: ServerConfig, options: {
             }, AGENT_DIAGNOSTICS_ERROR_FLUSH_MS);
           }
         }
+        if (request.method === "POST" && /^(?:\/motion-reference(?:\/[^/]+\/cuts)?|\/workspace\/[^/]+\/motion-chat)$/.test(url.pathname) &&
+            request.body && !request.bodyUsed) response.headers.set("Connection", "close");
         return finalize(response);
       }
     },
@@ -2033,6 +2120,7 @@ export async function startServer(config: ServerConfig, options: {
     goalStore.close();
     void automationEventPoller.dispose();
     void automationSubscriptionSync.dispose();
+    void closeWorkflows();
     void automationScheduler.dispose();
     void reviewWorkflow.dispose();
     void reviewService.dispose();
@@ -2045,6 +2133,7 @@ export async function startServer(config: ServerConfig, options: {
     hostMarketplaceMigration.close();
     hostMarketplacePlugins.close();
     clearHostMarketplaceMcpOverlay(config);
+    await motionReferenceJobs?.dispose().catch(() => undefined);
     await officeDocuments.dispose();
     throw error;
   }
@@ -2109,6 +2198,23 @@ export async function startServer(config: ServerConfig, options: {
       if (!isRecord(session)) throw new ApiError(502, "opencode_invalid_response", "OpenCode returned an invalid session");
       const archived = isRecord(session.time) ? session.time.archived : undefined;
       return typeof archived === "number" && archived > 0;
+    },
+    async stopBudgetRun(goal, runId) {
+      await abortGoalRunInternally({ config, approvals, reloadEvents, tokens }, goal.workspaceId, goal.sessionId, runId);
+    },
+    async readTokens(goal, signal) {
+      const workspace = await resolveWorkspaceWithoutBootstrap(config, goal.workspaceId);
+      if (!goal.persistent) return null;
+      const client = createWorkspaceOpencodeClient(config, workspace);
+      // Limit reads in long pre-existing conversations. Fall back to a larger
+      // window only if the goal itself spans the entire sample.
+      for (const limit of [20, 200]) {
+        const messages = unwrapOpencodeResult(await client.session.messages({ sessionID: goal.sessionId, limit }, { signal }), "/session/message");
+        if (!Array.isArray(messages)) return null;
+        if (limit === 20 && messages.length >= limit && !messages.some(m => m?.info?.time?.created < goal.persistent!.since)) continue;
+        return persistentSessionTokens(messages, goal.persistent.since);
+      }
+      return null;
     },
     async hasPendingInteraction(goal) {
       const workspace = await resolveWorkspaceWithoutBootstrap(config, goal.workspaceId);
@@ -2189,10 +2295,13 @@ export async function startServer(config: ServerConfig, options: {
       internalReloadDispatchers.delete(config);
       const errors: unknown[] = [];
       try { await workspaceCandidate?.close(); } catch (error) { errors.push(error); }
+      try { await closeHyperFrames?.(); } catch (error) { errors.push(error); }
+      try { await motionReferenceJobs?.dispose(); } catch (error) { errors.push(error); }
       automationExecutor.dispose();
       sessionPermissionBroker.stop();
       try { await automationEventPoller.dispose(); } catch (error) { errors.push(error); }
       try { await automationSubscriptionSync.dispose(); } catch (error) { errors.push(error); }
+      try { await closeWorkflows(); } catch (error) { errors.push(error); }
       try { await automationScheduler.dispose(); } catch (error) { errors.push(error); }
       try { await mediaGenerationWorker.dispose(); } catch (error) { errors.push(error); }
       try { await officeDocuments!.dispose(); } catch (error) { errors.push(error); }
@@ -2295,15 +2404,19 @@ async function skipNoopOpencodeConfigPatch(input: {
   return jsonResponse(current);
 }
 
-function createOpencodeDirectoryFetch(directory: string, fetchImpl: typeof fetch = fetch): typeof fetch {
+function createOpencodeDirectoryFetch(directory: string, workflow = false): typeof fetch {
   return Object.assign(
     (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const headers = new Headers(init?.headers ?? request.headers);
       headers.set("x-opencode-directory", buildOpencodeDirectoryHeader(directory));
-      return fetchImpl(new Request(request, { headers }));
+      const next = new Request(request, { headers });
+      // 工作流等待授权时保留原请求，超时由节点预算和授权期限控制。
+      if (workflow && next.method === "POST" && new URL(next.url).pathname.endsWith("/message"))
+        Object.assign(next, { timeout: false });
+      return loopbackFetch(next);
     },
-    { preconnect: fetchImpl.preconnect },
+    { preconnect: fetch.preconnect },
   );
 }
 
@@ -2314,14 +2427,15 @@ type OpencodeClientResult<T, E> =
 function createWorkspaceOpencodeClient(
   config: ServerConfig,
   workspace: WorkspaceInfo,
-  options?: { boundedDiagnosticsReads?: boolean },
+  options?: { boundedDiagnosticsReads?: boolean; workflow?: boolean; rejectRedirects?: boolean },
 ) {
   const connection = resolveWorkspaceOpencodeConnection(config, workspace);
   const directory = resolveOpencodeDirectory(workspace);
-  const baseFetch = directory ? createOpencodeDirectoryFetch(directory) : fetch;
+  const baseFetch = directory ? createOpencodeDirectoryFetch(directory, options?.workflow) : fetch;
   const clientFetch = options?.boundedDiagnosticsReads
     ? createAgentDiagnosticsEngineFetch(baseFetch)
-    : directory ? baseFetch : undefined;
+    : options?.rejectRedirects ? ((input: Request, init?: RequestInit) => baseFetch(new Request(input, { ...init, redirect: "error" }))) as typeof fetch
+      : directory ? baseFetch : undefined;
 
   return createOpencodeClient({
     baseUrl: connection.baseUrl?.trim(),
@@ -2329,6 +2443,28 @@ function createWorkspaceOpencodeClient(
     ...(clientFetch ? { fetch: clientFetch } : {}),
     ...(connection.authHeader ? { headers: { Authorization: connection.authHeader } } : {}),
   });
+}
+
+async function verifyHyperFramesScope(config: ServerConfig, scope: ProjectScope, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const workspace = await resolveWorkspaceWithoutBootstrap(config, scope.workspaceId);
+  if (workspace.id !== scope.workspaceId || workspace.workspaceType !== "local" || workspace.sandboxBackend || workspace.hidden ||
+      config.workspaces.filter(item => item.path === workspace.path).length !== 1 ||
+      resolveOpencodeDirectory(workspace) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
+    throw new ApiError(404, "hyperframes_workspace_not_found", "HyperFrames requires a canonical local workspace");
+  }
+  const base = resolveWorkspaceOpencodeConnection(config, workspace).baseUrl;
+  const engine = base && URL.canParse(base) ? new URL(base) : null;
+  if (!engine || engine.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(engine.hostname) ||
+      engine.username || engine.password || engine.pathname !== "/" || engine.search || engine.hash) {
+    throw new ApiError(503, "hyperframes_engine_unavailable", "HyperFrames requires a local OpenCode engine");
+  }
+  const client = createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true });
+  const result = await client.session.get({ sessionID: scope.sessionId }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) });
+  if (!result.response.ok || result.data?.id !== scope.sessionId || result.data.directory !== workspace.path) {
+    throw new ApiError(404, "hyperframes_session_not_found", "Session not found in the local workspace");
+  }
+  return { workspace, client, revert: result.data.revert };
 }
 
 function workspaceOpencodeUrl(config: ServerConfig, workspace: WorkspaceInfo, path: string): string {
@@ -3557,7 +3693,11 @@ function createRoutes(
     options?: { initializeConversation?: boolean; locale?: string },
   ) => Promise<{ workspaceId: string; sessionId: string }>,
   goals: GoalStore,
-): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally } {
+  motionExportFfmpeg: string | null | undefined,
+  motionReferenceJobs: ReferenceJobs | undefined,
+  requireVideoWorkshop: () => Promise<void>,
+  renderWebClone: ((url: string, signal: AbortSignal) => Promise<unknown>) | undefined,
+): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally; abortGoalRunInternally: ReturnType<typeof registerSessionRoutes>["abortGoalRunInternally"] } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
   registerHostMarketplacePluginRoutes({
@@ -3594,8 +3734,33 @@ function createRoutes(
     createOpenAiRealtimeVoiceSession,
     getVoiceRealtimeStatus,
     mediaGeneration,
+    sessionImages: imageGeneration.sessionImages,
   });
 
+  const verifyWorkspaceSession = async (workspace: WorkspaceInfo, sessionId: string, signal: AbortSignal, unavailableCode: string) => {
+    const connection = resolveWorkspaceOpencodeConnection(config, workspace);
+    if (!connection.baseUrl?.trim()) throw new ApiError(503, "opencode_unconfigured", "当前工作区未连接会话引擎");
+    const result = await createWorkspaceOpencodeClient(config, workspace).session.get({ sessionID: sessionId }, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    }).catch(() => null);
+    if (!result || (result.response.status !== 404 && !result.response.ok)) {
+      throw new ApiError(503, unavailableCode, "无法验证当前会话");
+    }
+    const session = result.data;
+    if (!session || session.id !== sessionId || typeof session.directory !== "string" || !isAbsolute(session.directory) ||
+        resolve(session.directory) !== workspace.path || await realpath(workspace.path).catch(() => null) !== workspace.path) {
+      throw new ApiError(404, "session_not_found", "Session not found in workspace");
+    }
+  };
+  registerDesignRoutes({
+    routes, config, jsonResponse, ensureWritable, requireClientScope, resolveWorkspaceWithoutBootstrap,
+    plan: (workspace, input, signal) => createDesignPlan(createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }), input, signal),
+    revise: (workspace, input, signal) => reviseDesign(createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }), input, signal),
+    verifySession: (workspace, sessionId, signal) => verifyWorkspaceSession(workspace, sessionId, signal, "design_session_unavailable"),
+    history: async (workspace, sessionID, signal) => unwrapOpencodeResult(
+      await createWorkspaceOpencodeClient(config, workspace, { rejectRedirects: true }).session.messages(
+        { sessionID, limit: 50 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) }), "/session/message"),
+  });
   registerWorkspaceRoutes({
     routes,
     config,
@@ -3608,6 +3773,11 @@ function createRoutes(
     resolveWorkspaceWithoutBootstrap,
     serializeWorkspace,
     warmWorkspaceEngine: (workspace) => { void workspaceEngineWarmup.warm(config, workspace); },
+    requireVideoWorkshop,
+    motionChat: motionReferenceJobs && {
+      jobs: motionReferenceJobs,
+      verifySession: (workspace, sessionId, signal) => verifyWorkspaceSession(workspace, sessionId, signal, "motion_chat_session_unavailable"),
+    },
     prepareWorkspaceRemoval: async (workspace) => {
       await reconcileWorkspaceActiveRunsForMutation(workspace, AbortSignal.timeout(5_000));
       const activeRuns = sessionMutations.listActive(workspace.id);
@@ -3653,6 +3823,7 @@ function createRoutes(
   });
 
   const sessionRoutes = registerSessionRoutes({
+    sessionImages: imageGeneration.sessionImages,
     routes,
     config,
     env,
@@ -3727,6 +3898,7 @@ function createRoutes(
     sessionModelPreferences,
     goals,
     readRunTerminalStatus: sessionRunJournal.terminalStatus,
+    hasRecordedTerminal: sessionRunJournal.hasRecordedTerminal,
     listRunTerminals: sessionRunJournal.listTerminals,
     listLifecycleFeed: sessionRunJournal.listFeed,
     ackLifecycleFeed: sessionRunJournal.ackFeed,
@@ -3759,7 +3931,7 @@ function createRoutes(
       goals.deleteSession(workspaceId, sessionId);
     },
   });
-  const { reconcileWorkspaceActiveRuns, startGoalRunInternally } = sessionRoutes;
+  const { reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = sessionRoutes;
   reconcileWorkspaceActiveRunsForMutation = reconcileWorkspaceActiveRuns;
 
   addRoute(routes, "GET", "/internal/session-response-language/:sessionId", "client", async (ctx) => {
@@ -4679,6 +4851,7 @@ function createRoutes(
   registerFileRoutes({
     routes,
     config,
+    motionExportFfmpeg,
     jsonResponse,
     readJsonBody,
     ensureWritable,
@@ -4716,6 +4889,7 @@ function createRoutes(
   registerFileDeliveryRoutes({
     routes, config, service: fileDeliveries, jsonResponse, readJsonBody, ensureWritable,
     requireClientScope, resolveWorkspace,
+    renderWebClone,
     async isIdle(workspace, sessionId) {
       if (sessionMutations.getActive(workspace.id, sessionId)) return false;
       return await readSessionActivity(config, workspace, sessionId) === "idle";
@@ -5531,7 +5705,7 @@ function createRoutes(
     return jsonResponse(result);
   });
 
-  return { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally };
+  return { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
 }
 
 async function resolveWorkspaceForInspection(config: ServerConfig, id: string): Promise<WorkspaceInfo> {

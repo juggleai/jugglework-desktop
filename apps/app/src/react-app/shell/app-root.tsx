@@ -18,7 +18,7 @@ import {
   denSettingsChangedEvent,
   denSessionUpdatedEvent,
 } from "../../app/lib/den-session-events";
-import { evalRelaunchDesktopApp, openGameClose } from "../../app/lib/desktop";
+import { evalRelaunchDesktopApp, juggleGameClose } from "../../app/lib/desktop";
 import { isDesktopRuntime } from "../../app/lib/runtime-env";
 import { dualMainWindowBridge } from "../../app/lib/main-window-bridge";
 import { closeToonFactoryForDenSession, isDenCredentialAuthorityChange } from "../../app/lib/toon-factory-auth-lifecycle";
@@ -46,6 +46,7 @@ import { ShellConfigProvider } from "./shell-config";
 import { resolveSigninGateDecision } from "./signin-gate";
 import { WelcomeRoute } from "./welcome-route";
 import { NotificationCenterController } from "./notification-center";
+import { WorkflowProvider } from "../domains/workflows/provider";
 import { RootJuggleWorkServerProvider } from "../domains/connections/root-jugglework-server-provider";
 import { FileWindowSessionStopCoordinator } from "./file-window-session-stop-coordinator";
 import { FileWindowProviderSyncCoordinator } from "../domains/connections/provider-auth/file-window-provider-sync";
@@ -327,7 +328,7 @@ export function AppRoot() {
   useEffect(() => {
     if (!isDesktopRuntime()) return;
     const closeOnCredentialAuthorityChange = (event: WindowEventMap[typeof denSessionUpdatedEvent]) => {
-      if (isDenCredentialAuthorityChange(event.detail)) void openGameClose().catch(() => {});
+      if (isDenCredentialAuthorityChange(event.detail)) void juggleGameClose().catch(() => {});
       void closeToonFactoryForDenSession(event.detail);
     };
     window.addEventListener(denSessionUpdatedEvent, closeOnCredentialAuthorityChange);
@@ -351,6 +352,7 @@ export function AppRoot() {
                 <FileWindowProviderSyncCoordinator />
                 <CloudDocsCoordinator />
                 <NativeActionsResponder />
+                <WorkflowProvider>
                 <DenSigninGate>
                   <AutomationActivityProvider>
                     <HostMarketplacePluginsProvider>
@@ -398,6 +400,7 @@ export function AppRoot() {
                     </HostMarketplacePluginsProvider>
                   </AutomationActivityProvider>
                 </DenSigninGate>
+                </WorkflowProvider>
               </RootJuggleWorkServerProvider>
             </JuggleWorkControlProvider>
           </AppMenuProvider>

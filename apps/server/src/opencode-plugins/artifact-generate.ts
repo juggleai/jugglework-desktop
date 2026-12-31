@@ -1,23 +1,40 @@
 import { spawn } from "node:child_process";
-import { realpath, stat, mkdtemp, rm } from "node:fs/promises";
+import { realpath, stat, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 const PRESENTATION_GENERATOR_ALIAS = "jugglework:presentation-generator";
+const PUBLIC_PAGE_COLLECTOR_ALIAS = "jugglework:web-clone-collect";
 
 async function resolveProgram(input: GenerationInput): Promise<{
   program: string;
   args: string[];
   env: NodeJS.ProcessEnv;
 }> {
-  if (input.program !== PRESENTATION_GENERATOR_ALIAS)
+  const isCollector = input.program === PUBLIC_PAGE_COLLECTOR_ALIAS;
+  if (!isCollector && input.program !== PRESENTATION_GENERATOR_ALIAS)
     return { program: input.program, args: input.args, env: process.env };
 
+  if (isCollector && (input.args.length !== 2 || input.args[0] !== "--url" ||
+      !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~/-]*)?$/i.test(input.args[1] ?? "") ||
+      input.args[1].length > 2048 || input.outputs?.length !== 1 || input.outputs[0] !== "website-evidence.json")) {
+    throw new Error("公开页面采集参数无效");
+  }
+
+  if (isCollector) {
+    const directory = process.env.JUGGLEWORK_WEB_CLONE_SKILL_DIR ?? "";
+    const installed = isAbsolute(directory) && await Promise.all([
+      readFile(join(directory, ".jugglework-managed-skill.json"), "utf8"),
+      stat(join(directory, "SKILL.md")),
+    ]).then(([marker, skill]) => skill.isFile() && JSON.parse(marker).owner === "jugglework-desktop:plugin:web-clone").catch(() => false);
+    if (!installed) throw new Error("网站复刻插件未安装");
+  }
+
   const runtime = process.env.JUGGLEWORK_NODE_RUNTIME?.trim() ?? "";
-  const configuredGenerator =
-    process.env.JUGGLEWORK_PRESENTATION_GENERATOR?.trim() ?? "";
+  const configuredGenerator = (isCollector ? process.env.JUGGLEWORK_WEB_CLONE_COLLECTOR : process.env.JUGGLEWORK_PRESENTATION_GENERATOR)?.trim() ?? "";
+  const label = isCollector ? "JuggleWork 公开页面采集器" : "JuggleWork 演示文稿生成器";
   if (!isAbsolute(runtime) || !isAbsolute(configuredGenerator))
-    throw new Error("JuggleWork 演示文稿生成器未随当前桌面运行时配置");
+    throw new Error(`${label}未随当前桌面运行时配置`);
   const [runtimePath, generatorPath] = await Promise.all([
     realpath(runtime),
     realpath(configuredGenerator),
@@ -27,17 +44,19 @@ async function resolveProgram(input: GenerationInput): Promise<{
     stat(generatorPath),
   ]);
   if (!runtimeInfo.isFile() || !generatorInfo.isFile())
-    throw new Error("JuggleWork 演示文稿生成器资源不完整");
-  if (!generatorPath.endsWith("/presentation-generator/generate-presentation.mjs") &&
-      !generatorPath.endsWith("\\presentation-generator\\generate-presentation.mjs"))
-    throw new Error("JuggleWork 演示文稿生成器路径无效");
+    throw new Error(`${label}资源不完整`);
+  const suffixes = isCollector ? ["/electron/web-clone-collector.mjs", "/host-tools/web-clone-collector.mjs"] : ["/presentation-generator/generate-presentation.mjs"];
+  if (!suffixes.some(suffix => generatorPath.replaceAll("\\", "/").endsWith(suffix)))
+    throw new Error(`${label}路径无效`);
 
   return {
     program: runtimePath,
     args: [generatorPath, ...input.args],
     // Electron is the bundled Node runtime in Desktop packages. This flag makes
     // the executable run the trusted script instead of launching another app.
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: isCollector
+      ? { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ELECTRON_RUN_AS_NODE: "1" }
+      : { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   };
 }
 
@@ -57,6 +76,7 @@ interface GenerationContext {
   }) => Promise<void>;
 }
 interface GenerationHost {
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   prepare: (
     outputs: string[],
   ) => Promise<{ generationId: string; outputDirectory: string }>;
@@ -121,6 +141,19 @@ export async function generateArtifactFiles(
       });
       child.once("close", resolve);
     });
+    if (input.program === PUBLIC_PAGE_COLLECTOR_ALIAS && exitCode === 42 && host.renderWebClone) {
+      exitCode = 1;
+      try {
+        signal.throwIfAborted();
+        const evidence = await host.renderWebClone(input.args[1], signal);
+        signal.throwIfAborted();
+        await writeFile(join(allocation.outputDirectory, "website-evidence.json"), JSON.stringify(evidence, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+        output = "已完成隔离浏览器渲染采集";
+        exitCode = 0;
+      } catch (error) {
+        output += `\n${error instanceof Error ? error.message : "渲染采集失败"}`;
+      }
+    }
   } catch (error) {
     output = `${output}\n${error instanceof Error ? error.message : "生成失败"}`;
   } finally {

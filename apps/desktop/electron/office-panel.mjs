@@ -68,8 +68,13 @@ export function createOfficePanel({
       window.webContents.send("jugglework:office:document", document);
   };
   const save = async (workspaceId, documentId) => {
-    return (await client.postJson(`${base(workspaceId, documentId)}/save`, {}))
-      .document;
+    try {
+      return (await client.postJson(`${base(workspaceId, documentId)}/save`, {})).document;
+    } catch (error) {
+      if (error?.serverCode === "office_file_changed")
+        throw new Error("原文件已在外部修改或移走，未覆盖原件。关闭文档时可以另存内部副本或放弃内部修改。", { cause: error });
+      throw error;
+    }
   };
   const cancelCapture = (entry) => {
     const task = entry?.captureRequest;
@@ -705,15 +710,55 @@ export function createOfficePanel({
     try {
       const result = await client.postJson(`${base(workspaceId, documentId)}/close`, {
         decision,
+        ...(decision === "discard" && document.pageId && document.engineFileId
+          ? { pageId: document.pageId, engineFileId: document.engineFileId } : {}),
       });
       if (reopenTarget && result.document?.state !== "closed")
         throw new Error("未确认原文档会话已关闭，已停止重新打开");
     } catch (error) {
-      // A running agent may still use the model. Keep its view and tab intact,
-      // but surface the server's actionable 409 instead of a generic IPC error.
-      if (error?.status === 409 && error?.serverCode === "office_run_active")
-        throw new Error("请等待文档相关任务结束及交付完成后重试");
-      throw error;
+      if (reopenTarget || error?.status !== 409) throw error;
+      verify();
+      if (error.serverCode === "office_run_active") {
+        if (sourceWindow && !sourceWindow.isDestroyed()) await dialog.showMessageBox(sourceWindow, {
+          type: "info", title: "暂不能关闭文档",
+          message: "文档相关任务仍在运行或交付，文档保持打开。",
+          detail: "请在任务和交付完成后再次关闭。", buttons: ["知道了"], noLink: true,
+        });
+        return false;
+      }
+      if (decision !== "save" || !document.engineFileId || !document.pageId ||
+          !["office_file_changed", "office_save_failed"].includes(error.serverCode)) throw error;
+      if (!sourceWindow || sourceWindow.isDestroyed()) return false;
+      const conflict = error.serverCode === "office_file_changed";
+      const choice = await dialog.showMessageBox(sourceWindow, {
+        type: "warning", title: conflict ? "原文件已变化" : "无法确认保存",
+        message: conflict ? `“${document.name}”已在外部修改或移走，未覆盖原件。` : `未能确认“${document.name}”的保存结果。`,
+        detail: "另存为会把当前编辑内容写到新文件。放弃内部修改将关闭当前文档，保留磁盘上的文件。",
+        buttons: ["另存为并关闭", "放弃内部修改", "取消"], defaultId: 2, cancelId: 2, noLink: true,
+      });
+      if (choice.response !== 0 && choice.response !== 1) return false;
+      verify();
+      const expected = { pageId: document.pageId, engineFileId: document.engineFileId };
+      let path;
+      if (choice.response === 0) {
+        const result = await dialog.showSaveDialog(sourceWindow, {
+          title: "另存为新文件并关闭", defaultPath: document.name.replace(/(\.[^.]+)$/, "-内部副本$1"),
+        });
+        if (result.canceled || !result.filePath) return false;
+        path = result.filePath;
+      }
+      if (selectionGuard) {
+        const current = await composer.request({ action: "guard", ...guardInput });
+        if (current.epoch !== selectionGuard.epoch || current.scope !== selectionGuard.scope) return false;
+      }
+      verify();
+      if (sourceWindow.isDestroyed() || (views.has(documentId) && views.get(documentId)?.window !== sourceWindow)) return false;
+      if (path && !client.postHostJson) throw new Error("本机另存服务不可用，文档保持打开");
+      const result = path
+        ? await client.postHostJson?.(`${base(workspaceId, documentId)}/close-to-copy`, { ...expected, path })
+        : await client.postJson(`${base(workspaceId, documentId)}/close`, { ...expected, decision: "discard" });
+      if (result?.document?.state !== "closed" || result.document.documentId !== documentId)
+        throw new Error("未能确认文档关闭，请保留当前窗口核对文件。");
     }
     destroy(documentId);
     // TIPS: 模型已关闭是不可回退的事实，草稿桥退出不能阻止宿主同步移除该标签。
@@ -736,6 +781,11 @@ export function createOfficePanel({
     } catch (error) {
       if (!(error instanceof ManagedRuntimeClientError)) throw error;
       const messages = {
+        office_file_changed: "原文件已在外部修改或移走，未覆盖原件。请先核对文件。",
+        office_copy_target: "请选择可写位置和同格式的新文件名，文档保持打开。",
+        office_document_in_use: "不能覆盖已打开的文档，请选择新文件名。",
+        office_copy_pending: "尚未确认副本保存并关闭，请保留当前窗口并核对副本。",
+        office_save_failed: "未能确认保存，请保留当前窗口并核对文件。",
         office_file_not_writable: "原文件为只读或没有写入权限，未能保存关闭。文档保持打开，请先在系统中确认文件写入权限后再保存。",
         office_readonly_required: "原文件为只读或没有写入权限，未能保存关闭。文档保持打开，请先在系统中确认文件写入权限后再保存。",
         office_not_ready: "文档尚未就绪，未能关闭。请等待加载或保存完成后重试。",

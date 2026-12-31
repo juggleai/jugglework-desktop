@@ -1,0 +1,6 @@
+#!/bin/sh
+# Closed gate: never read or forward stdin to the unverified helper.
+if [ "$#" = 1 ] && [ "$1" = --preflight ]; then
+    printf '%s\n' '{"protocol":1,"isolated":false}'
+fi
+exit 69

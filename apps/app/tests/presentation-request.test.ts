@@ -63,22 +63,23 @@ describe("presentation request", () => {
     });
   });
 
-  test("uses canonical MIME types for supported file parts", () => {
+  test("preserves binary MIME types and defers text attachments to the workspace plugin", () => {
     const cases = [
       ["source.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
       ["slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
       ["data.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
       ["brief.pdf", "application/pdf"],
-      ["table.csv", "text/csv"],
-      ["notes.md", "text/markdown"],
-      ["readme.txt", "text/plain"],
+      ["table.csv", "application/x-jugglework-file-reference"],
+      ["notes.md", "application/x-jugglework-file-reference"],
+      ["readme.txt", "application/x-jugglework-file-reference"],
     ] as const;
 
     for (const [path, mime] of cases) {
-      expect(composerFilePartToPromptPart({ type: "file", path, label: path }, "/workspace")).toMatchObject({
+      expect(composerFilePartToPromptPart({ type: "file", path, label: path }, "/workspace")).toEqual({
         type: "file",
         filename: path,
         mime,
+        url: `file:///workspace/${path}`,
       });
     }
   });

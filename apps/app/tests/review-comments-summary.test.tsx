@@ -14,6 +14,7 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: m
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage });
 Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 1; } });
 Object.defineProperty(globalThis, "CSS", { configurable: true, value: { escape: (value: string) => value } });
+Object.defineProperty(globalThis, "Element", { configurable: true, value: class { matches() { return false; } } });
 Object.defineProperty(globalThis, "document", { configurable: true, value: {
   head: { appendChild: () => undefined },
   createElement: () => ({ setAttribute: () => undefined, appendChild: () => undefined }),

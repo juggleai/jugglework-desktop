@@ -59,7 +59,7 @@ describe("remote-control permission authority contracts", () => {
     );
   });
 
-  test("the only remote authority mutation is a scoped mode change, never a reusable grant", () => {
+  test("remote grants have no standalone mutation independent of a pending reply", () => {
     const mutationOperations = desktopRemoteMutationOperationValues as readonly string[];
     assert.deepEqual(mutationOperations.filter((op) => op.includes("permission-mode") || op.includes("permission-grant")), ["session.permission-mode.set"]);
     const args = { workspaceId: "ws", sessionId: "root", expectedRevision: 0, requestedMode: "full-access" };

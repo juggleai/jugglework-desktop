@@ -187,7 +187,12 @@ export function buildSessionList(
   if (!statusValue || typeof statusValue !== "object" || Array.isArray(statusValue)) {
     throw new ApiError(502, "opencode_invalid_response", "OpenCode returned invalid session statuses");
   }
-  return sessions.map((session) => {
+  // Workflow sessions are not shown in the workspace list. Filter after
+  // validating the upstream list, but before inspecting the visible statuses.
+  const visibleSessions = sessions.filter(({ metadata }) =>
+    !(metadata && typeof metadata === "object" && "juggleworkWorkflow" in metadata && metadata.juggleworkWorkflow),
+  );
+  return visibleSessions.map((session) => {
     const rawStatus = Object.prototype.hasOwnProperty.call(statusValue, session.id)
       ? statusValue[session.id]
       : undefined;

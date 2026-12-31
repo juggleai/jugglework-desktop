@@ -1,0 +1,63 @@
+{
+  "format": "jugglework.workflow/v1",
+  "definition": {
+    "name": "提取会议待办",
+    "nodes": [
+      {
+        "id": "s",
+        "kind": "start",
+        "name": "开始",
+        "rules": {}
+      },
+      {
+        "id": "f",
+        "kind": "readFile",
+        "name": "读取会议纪要",
+        "rules": {
+          "format": "markdown"
+        }
+      },
+      {
+        "id": "g",
+        "kind": "agent",
+        "name": "提取会议待办",
+        "prompt": "按负责人列出待办、截止时间和原文出处，缺失部分标为待定。",
+        "rules": {
+          "timeoutSeconds": 300,
+          "formatRetries": 1,
+          "output": "text",
+          "outputName": "待办清单"
+        }
+      },
+      {
+        "id": "e",
+        "kind": "end",
+        "name": "保存待办清单",
+        "rules": {
+          "format": "markdown",
+          "onConflict": "suffix"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "s",
+        "out": "context",
+        "to": "f",
+        "in": "context"
+      },
+      {
+        "from": "f",
+        "out": "text",
+        "to": "g",
+        "in": "text"
+      },
+      {
+        "from": "g",
+        "out": "document",
+        "to": "e",
+        "in": "document"
+      }
+    ]
+  }
+}

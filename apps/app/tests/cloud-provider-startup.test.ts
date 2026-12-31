@@ -292,7 +292,7 @@ function signInAgain() {
 function readyWorkspaceRefresh() {
   const authorityId = "fixture-authority";
   const f = fixture({ [provider.id]: { ...imported, authorityId } });
-  const readiness = mock(async (_workspaceId: string, _authorityId: string, _ready: boolean) => ({}));
+  const readiness = mock(async (_workspaceId: string, _authorityId: string, _ready: boolean, _providerIds?: string[]) => ({}));
   const fence = mock(async (_revision: string) => ({}));
   const inventory = {
     all: [{ id: imported.providerId, name: provider.name, source: "config", models: { "fixture-model": {} } }],
@@ -349,7 +349,7 @@ test("fences a withdrawn provider before checking the engine", async () => {
   });
   const syncing = f.store.runCloudProviderSyncForReadiness("app_resume");
   await waitFor(() => f.loadInventory.mock.calls.length === 1, "engine inventory read");
-  expect(f.readiness.mock.calls).toEqual([[f.workspaceId, f.authorityId, false]]);
+  expect(f.readiness.mock.calls).toEqual([[f.workspaceId, f.authorityId, false, [imported.providerId]]]);
   inventory.resolve();
   await syncing;
 });

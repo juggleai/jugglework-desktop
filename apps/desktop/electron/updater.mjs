@@ -364,6 +364,7 @@ export function selectWindowsUpdateArtifact(updateInfo, arch = process.arch) {
 // never by environment flags or renderer IPC payloads. Production defaults
 // retain the real ShipIt preparation at each existing lifecycle boundary.
 export function registerUpdaterIpc({
+  disabled = false,
   app,
   ipcMain,
   getMainWindow,
@@ -408,7 +409,7 @@ export function registerUpdaterIpc({
   }
 
   function ensureAutoUpdater() {
-    if (!app.isPackaged) return Promise.resolve(null);
+    if (disabled || !app.isPackaged) return Promise.resolve(null);
     if (!autoUpdaterPromise) {
       autoUpdaterPromise = (async () => {
         try {

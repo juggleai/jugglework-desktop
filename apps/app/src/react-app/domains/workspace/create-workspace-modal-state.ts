@@ -6,9 +6,6 @@ export type CreateWorkspaceLocalState = {
   screen: CreateWorkspaceScreen;
   selectedFolder: string | null;
   pickingFolder: boolean;
-  showProgressDetails: boolean;
-  now: number;
-  projectLabel: string;
   remoteUrl: string;
   remoteToken: string;
   remoteDisplayName: string;
@@ -27,9 +24,6 @@ export function createInitialWorkspaceLocalState(
     screen,
     selectedFolder: null,
     pickingFolder: false,
-    showProgressDetails: false,
-    now: Date.now(),
-    projectLabel: "",
     remoteUrl: "",
     remoteToken: "",
     remoteDisplayName: "",

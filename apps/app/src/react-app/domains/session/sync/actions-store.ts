@@ -33,6 +33,7 @@ import { composerDraftToPromptParts } from "./composer-prompt-parts";
 import { classifyProviderLimit } from "./provider-limit-classify";
 import { classifyProviderError, extractProviderErrorSignals } from "./provider-error-classify";
 import { resolveRedoHistoryStep } from "./history-position";
+import { hasHyperFramesTurn, prepareHyperFramesHistorySync } from "./hyperframes-history-sync";
 
 type SessionModelConfig = {
   applyPendingSessionChoice: (sessionId: string) => void;
@@ -663,6 +664,7 @@ export function createSessionActionsStore(options: {
     const c = options.client();
     const sessionID = (options.selectedSessionId() ?? "").trim();
     if (!c || !sessionID) return;
+    const syncHistory = prepareHyperFramesHistorySync(options.selectedWorkspaceId(), sessionID, () => hasHyperFramesTurn(options.messages()));
 
     await abortSessionSafe(c, sessionID);
 
@@ -678,6 +680,7 @@ export function createSessionActionsStore(options: {
 
     const nextSession = await revertSession(c, sessionID, messageID);
     options.upsertLocalSession(nextSession);
+    void syncHistory?.();
 
     if (users.length > 1) {
       options.restorePromptFromUserMessage(users[users.length - 2]);
@@ -691,6 +694,7 @@ export function createSessionActionsStore(options: {
     const c = options.client();
     const sessionID = (options.selectedSessionId() ?? "").trim();
     if (!c || !sessionID) return;
+    const syncHistory = prepareHyperFramesHistorySync(options.selectedWorkspaceId(), sessionID, () => hasHyperFramesTurn(options.messages()));
 
     await abortSessionSafe(c, sessionID);
 
@@ -707,6 +711,7 @@ export function createSessionActionsStore(options: {
     if (!step.next) {
       const session = await unrevertSession(c, sessionID);
       options.upsertLocalSession(session);
+      void syncHistory?.();
       options.setPrompt("");
       return;
     }
@@ -716,6 +721,7 @@ export function createSessionActionsStore(options: {
 
     const nextSession = await revertSession(c, sessionID, messageID);
     options.upsertLocalSession(nextSession);
+    void syncHistory?.();
 
     if (step.prior) {
       options.restorePromptFromUserMessage(step.prior);

@@ -23,6 +23,9 @@ import type { ModelOption, ModelRef } from "../../../../app/types";
 import { isRecommendedModel } from "../../../../app/defaults";
 import { ProviderIcon } from "../../../design-system/provider-icon";
 import { t } from "@/i18n";
+import { pickerStatusMessage, type PickerLoadState } from "./model-picker-status";
+import { ModelPreviewList } from "@/components/model-preview-list";
+import type { PickerPreview } from "@/react-app/infra/model-picker-preview";
 
 export function resolveModelPickerSubtitle(subtitle: string | undefined) {
   return subtitle ?? t("model_picker.default_subtitle");
@@ -31,6 +34,8 @@ export function resolveModelPickerSubtitle(subtitle: string | undefined) {
 export type ModelPickerModalProps = {
   open: boolean;
   options: ModelOption[];
+  loadState: PickerLoadState;
+  preview?: readonly PickerPreview[];
   disabledProviders?: string[];
   query: string;
   setQuery: (value: string) => void;
@@ -135,6 +140,8 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
     });
   }, [filteredOptions, props.current, disabledSet]);
 
+  const message = pickerStatusMessage(props.loadState, providerGroups.length, props.query);
+
   // Auto-expand on search
   useEffect(() => {
     if (props.query.trim()) {
@@ -221,19 +228,19 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
                 <div className="text-xs text-dls-secondary">Use the workspace default model</div>
               </button>
             ) : null}
-            {providerGroups.length === 0 ? (
+            {message ? (
               <div className="space-y-3 rounded-2xl border border-dls-border bg-dls-hover/30 px-4 py-6 text-center">
-                <div className="text-sm text-dls-secondary">
-                  {props.query.trim() ? t("model_picker.no_results") : t("model_picker.no_models_available")}
+                <div role="status" className="text-sm text-dls-secondary">
+                  {t(message)}
                 </div>
-                {!props.query.trim() ? (
+                {message === "model_picker.no_models_available" ? (
                   <Button variant="outline" onClick={props.onOpenSettings}>
                     {t("settings.connect_provider")}
                   </Button>
                 ) : null}
               </div>
-            ) : (
-              providerGroups.map((group) => (
+            ) : null}
+            {providerGroups.map((group) => (
                 <ProviderAccordion
                   key={group.id}
                   group={group}
@@ -244,8 +251,8 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
                   onToggleProvider={props.onToggleProvider}
                   onSelect={handleSelect}
                 />
-              ))
-            )}
+              ))}
+            <ModelPreviewList rows={(props.preview ?? []).filter(row => !disabledSet.has(row.providerID))} query={props.query} />
           </div>
         </div>
 

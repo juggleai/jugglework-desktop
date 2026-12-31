@@ -9,7 +9,10 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 
+import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { createSandboxRuntime } from "./sandbox-runtime.mjs";
+import { indexedGames } from "./gameWorkspaceRouter.mjs";
+import { mediaRun, verifyMediaTools } from "./mediaTools.mjs";
 
 const __runtimeDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -62,19 +65,6 @@ export function prioritizeWorkspacePaths(preferredPath, workspacePaths = []) {
   add(preferred);
   for (const workspacePath of workspacePaths) add(workspacePath);
   return paths;
-}
-
-export function resolveJuggleWorkServerConfigPath(env = process.env) {
-  const override = String(env.JUGGLEWORK_SERVER_CONFIG ?? "").trim();
-  if (override) return path.resolve(override);
-  if (process.platform === "win32") {
-    const appData = String(env.APPDATA ?? "").trim();
-    const root = appData || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(root, "jugglework", "server.json");
-  }
-  const xdgConfigHome = String(env.XDG_CONFIG_HOME ?? "").trim();
-  const root = xdgConfigHome || path.join(os.homedir(), ".config");
-  return path.join(root, "jugglework", "server.json");
 }
 
 export function seedWorkspacePathsForEmbeddedServer(workspacePaths, serverConfigExists) {
@@ -548,15 +538,15 @@ async function fetchJson(url, options = {}, timeoutMs = 3000) {
 // Resolves ~/.config/jugglework/env.json (or %APPDATA%\jugglework\env.json on
 // Windows) — must agree byte-for-byte with apps/server/src/env-file.ts and
 // the Server environment loader. Honor JUGGLEWORK_ENV_STORE override.
-function resolveUserEnvFilePath() {
-  const override = String(process.env.JUGGLEWORK_ENV_STORE ?? "").trim();
+function resolveUserEnvFilePath(env, home) {
+  const override = String(env.JUGGLEWORK_ENV_STORE ?? "").trim();
   if (override) return path.resolve(override);
   if (process.platform === "win32") {
-    const appData = String(process.env.APPDATA ?? "").trim();
-    const root = appData || path.join(os.homedir(), "AppData", "Roaming");
+    const appData = String(env.APPDATA ?? "").trim();
+    const root = appData || path.join(home, "AppData", "Roaming");
     return path.join(root, "jugglework", "env.json");
   }
-  return path.join(os.homedir(), ".config", "jugglework", "env.json");
+  return path.join(home, ".config", "jugglework", "env.json");
 }
 
 const USER_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -566,9 +556,9 @@ const USER_ENV_OWNED_MIRROR_PREFIX = "MCP_GATEWAY_KEY_V2_";
 
 // Synchronous, best-effort; absent or malformed returns {}. Reserved prefixes
 // are stripped so a tampered file can never shadow JUGGLEWORK_* / OPENCODE_*.
-function loadUserEnvFile() {
+function loadUserEnvFile(env, home) {
   try {
-    const raw = readFileSync(resolveUserEnvFilePath(), "utf8");
+    const raw = readFileSync(resolveUserEnvFilePath(env, home), "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.variables)) return {};
     const out = {};
@@ -656,8 +646,26 @@ export function resolveOfficeEngineResourceDirectory({ isPackaged, desktopRoot, 
   return path.join(desktopRoot, "resources", "office-engine");
 }
 
+/** @returns {{ffmpeg: string, ffprobe: string} | null | undefined} */
+export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.resourcesPath) {
+  if (!isPackaged) return undefined; // Keep the server's fixed development paths.
+  if (!resourcesPath || !path.isAbsolute(resourcesPath)) return null;
+  const root = path.join(resourcesPath, "mediaTools");
+  try {
+    // Same packaged trust policy as Toon Factory: the signed macOS app seals the manifest.
+    const team = "H7PDHSK3C7";
+    if (process.platform === "darwin") {
+      mediaRun("/usr/bin/codesign", ["--verify", "--strict", "-R", `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`, path.resolve(root, "../../..")]);
+    }
+    const { ffmpeg, ffprobe } = verifyMediaTools(root, process, { phase: "signed", team });
+    return { ffmpeg, ffprobe };
+  } catch {
+    return null; // Do not fail desktop startup or enable the development fallback.
+  }
+}
+
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, getHyperFramesRenderer = () => undefined, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -808,31 +816,24 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
   }
 
   async function ensureDevModePaths() {
-    const root = path.join(userDataDir, "jugglework-dev-data");
-    const paths = {
-      homeDir: path.join(root, "home"),
-      xdgConfigHome: path.join(root, "xdg", "config"),
-      xdgDataHome: path.join(root, "xdg", "data"),
-      xdgCacheHome: path.join(root, "xdg", "cache"),
-      xdgStateHome: path.join(root, "xdg", "state"),
-      opencodeConfigDir: path.join(root, "config", "opencode"),
-    };
-
-    for (const dir of Object.values(paths)) {
+    const paths = resolveDevModePaths(userDataDir);
+    for (const dir of new Set(Object.values(paths))) {
       await mkdir(dir, { recursive: true });
     }
-    await mkdir(path.join(paths.xdgDataHome, "opencode"), { recursive: true });
+    await mkdir(path.join(paths.XDG_DATA_HOME, "opencode"), { recursive: true });
     return paths;
   }
 
   async function buildChildEnv(extra = {}) {
+    const devPaths = process.env.JUGGLEWORK_DEV_MODE === "1" ? await ensureDevModePaths() : {};
+    const runtimeEnv = { ...process.env, ...devPaths };
     /** @type {NodeJS.ProcessEnv} */
     // User env is layered first so process.env + any caller overrides always
     // win. See apps/server/src/env-file.ts —
     // all loaders must agree on path + reserved-keys policy.
     const baseEnv = {
-      ...loadUserEnvFile(),
-      ...process.env,
+      ...loadUserEnvFile(runtimeEnv, devPaths.HOME ?? os.homedir()),
+      ...runtimeEnv,
       BUN_CONFIG_DNS_RESULT_ORDER: "verbatim",
     };
     const caEnv = Object.prototype.hasOwnProperty.call(baseEnv, "NODE_EXTRA_CA_CERTS") ? {} : await systemCaEnv();
@@ -848,19 +849,18 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     if (pathEnv) {
       env[pathKey] = pathEnv;
     }
-    if (process.env.JUGGLEWORK_DEV_MODE === "1") {
-      const devPaths = await ensureDevModePaths();
-      env.JUGGLEWORK_DEV_MODE = "1";
-      env.HOME = devPaths.homeDir;
-      env.USERPROFILE = devPaths.homeDir;
-      env.XDG_CONFIG_HOME = devPaths.xdgConfigHome;
-      env.XDG_DATA_HOME = devPaths.xdgDataHome;
-      env.XDG_CACHE_HOME = devPaths.xdgCacheHome;
-      env.XDG_STATE_HOME = devPaths.xdgStateHome;
-      env.OPENCODE_CONFIG_DIR = devPaths.opencodeConfigDir;
-      env.OPENCODE_TEST_HOME = devPaths.homeDir;
-    }
     return env;
+  }
+
+  function gameRuntimeEnv() {
+    return {
+      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      JUGGLEWORK_GAME_RUNTIME: "downloaded",
+      // A long-lived engine discovers the current installation on each call. Never
+      // put a bundled (or a stale installed) service path in its environment.
+      JUGGLEWORK_JUGGLEGAME_SERVICE: "",
+      JUGGLEWORK_UI_CONTROL_DISCOVERY: path.join(userDataDir, "jugglework-ui-control.json"),
+    };
   }
 
   function resolveBinaryInfo(baseName, extraPaths = []) {
@@ -1166,15 +1166,20 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       engineState.opencodeBinSource = managedOpencode?.source ?? null;
     }
 
+    const referenceMediaTools = resolveReferenceMediaTools(app.isPackaged);
+
     // Inject user env vars so the server and managed OpenCode inherit them.
     const trustedPresentationGenerator = app.isPackaged
       ? path.join(process.resourcesPath, "skills", "public-skills", "presentation-generator", "generate-presentation.mjs")
       : path.resolve(__runtimeDir, "..", "resources", "skills", "public-skills", "presentation-generator", "generate-presentation.mjs");
+    const trustedWebCloneCollector = app.isPackaged
+      ? path.join(process.resourcesPath, "host-tools", "web-clone-collector.mjs")
+      : path.join(__runtimeDir, "web-clone-collector.mjs");
     const serverEnv = await buildChildEnv({
-      // The OpenCode plugin accepts only a fixed alias and resolves it through
-      // these host-owned absolute paths. User PATH contents are never required.
-      JUGGLEWORK_NODE_RUNTIME: process.execPath,
+      ...gameRuntimeEnv(),
       JUGGLEWORK_PRESENTATION_GENERATOR: trustedPresentationGenerator,
+      JUGGLEWORK_WEB_CLONE_COLLECTOR: trustedWebCloneCollector,
+      JUGGLEWORK_WEB_CLONE_SKILL_DIR: webCloneSkillDirectory?.() ?? "",
     });
     Object.assign(process.env, serverEnv);
 
@@ -1216,11 +1221,17 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const handle = await startEmbeddedServer({
       // TIPS: 安装包路径不落入 ASAR，且不允许环境变量将桌面 SDK 切到外部 App。
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
+      referenceMediaTools,
+      videoWorkshopAvailable,
+      hyperFramesRenderer: options.remoteAccessEnabled ? undefined : getHyperFramesRenderer(),
+      renderWebClone: options.remoteAccessEnabled || !renderWebClone ? undefined : async (url, signal) =>
+        renderWebClone(url, await import(pathToFileURL(trustedWebCloneCollector).href), signal),
       host,
       port: portSelection.port,
       corsOrigins: ["*"],
       approvalMode: "auto",
       configPath: serverConfigPath,
+      indexedGames: await indexedGames(userDataDir),
       workspaces: workspacePaths,
       token: tokens.clientToken,
       hostToken: tokens.hostToken,
@@ -1235,6 +1246,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       modelsUrl: denModelsCatalogUrl(readDenBaseUrl?.()) ?? undefined,
     });
     inProcessServer = handle;
+    await syncGameWorkspaces?.(handle.config.workspaces);
     juggleworkServerState.managedOpencodeExecution = handle.managedOpencodeExecution ?? null;
     engineState.managedByServer = Boolean(handle.managedOpencode);
     engineState.managedPid = handle.managedOpencode?.pid ?? null;
@@ -1311,6 +1323,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     const port = await findFreePort("127.0.0.1");
     const [username, password] = generateManagedCredentials();
     const env = await buildChildEnv({
+      ...gameRuntimeEnv(),
       OPENCODE_SERVER_USERNAME: username,
       OPENCODE_SERVER_PASSWORD: password,
     });
@@ -1653,6 +1666,26 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
     engineInstall,
     juggleworkServerInfo,
     managedServerAccess,
+    hyperframesStudioAccess(workspaceId) {
+      const state = juggleworkServerState;
+      const server = inProcessServer;
+      if (!server || lifecycleState !== 'healthy' || !state.inProcess || state.remoteAccessEnabled !== false ||
+          state.host !== '127.0.0.1' || state.port !== server.port || state.baseUrl !== server.url ||
+          !server.config.workspaces.some(w => w.id === workspaceId && !w.hidden && !w.gameProjectId)) return null;
+      return { server, baseUrl: state.baseUrl, hostToken: state.hostToken };
+    },
+    gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
+    localGameTarget(root) {
+      const entries = inProcessServer?.config.workspaces.filter(w => !w.hidden && !w.fileAssistantManaged && w.workspaceType === 'local' && w.path === root);
+      return entries?.length === 1 ? entries[0] : undefined;
+    },
+    async publishGameWorkspace(game) {
+      const handle = inProcessServer;
+      if (!handle) throw new Error('游戏工作区服务不可用');
+      await handle.publishGameWorkspace(game);
+      if (!handle.config.workspaces.some(w => w.id === game.workspaceId && w.gameProjectId === game.gameProjectId && !w.hidden)) throw new Error('游戏工作区登记失败');
+      await syncGameWorkspaces?.(handle.config.workspaces);
+    },
     hasActiveSessionRuns,
     listActiveSessionRuns,
     reconcileActiveSessionRuns,

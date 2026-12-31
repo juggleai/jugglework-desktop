@@ -3,6 +3,7 @@ import type { UIMessage } from "ai";
 
 import {
   buildSessionQuickNavigationEntries,
+  mergeTaskEntries,
   resolveActiveQuickNavigationIndex,
   resolveQuickNavigationMarkerScale,
   resolveVisibleQuickNavigationIndices,
@@ -66,4 +67,17 @@ describe("session quick navigation", () => {
     )).toEqual([1.6, 2.2, 2.8, 2.2, 1.6, 1.25]);
     expect(resolveQuickNavigationMarkerScale(2, null)).toBe(1);
   });
+});
+
+test("keeps indexed tasks through assistant-only windows and deduplicates overlapping pages", () => {
+  const index = ["first", "second"].map(messageId => ({ messageId, preview: messageId }));
+  const assistantOnly = Array.from({ length: 280 }, (_, i) => message(String(i), "assistant", "tool"));
+  expect(mergeTaskEntries(index, buildSessionQuickNavigationEntries(assistantOnly))).toEqual(index);
+  const fresh = buildSessionQuickNavigationEntries([message("second", "user", "edited"), message("third", "user", "new")]);
+  expect(mergeTaskEntries(index, fresh)).toEqual([index[0], ...fresh]);
+  expect(mergeTaskEntries(undefined, fresh)).toEqual(fresh);
+  const tops = [Infinity, -Infinity, 300];
+  expect(resolveActiveQuickNavigationIndex(tops, 100, false)).toBe(1);
+  expect(resolveActiveQuickNavigationIndex(tops, 400, false)).toBe(2);
+  expect(resolveVisibleQuickNavigationIndices(tops, 800, 0, 450)).toEqual([1, 2]);
 });

@@ -1,14 +1,13 @@
+import { WorkflowAttention } from "../domains/workflows/attention";
 import { MeetingIcon } from "../domains/meeting/meeting-icons";
 import { readMainWindowSessionIpc } from "../domains/session/sync/main-window-session-ipc";
 import { MAIN_WINDOW_SESSION_WORKSPACE_ID } from "../domains/session/sync/product-session-ipc";
 import { workspaceSessionRoute } from "./workspace-routes";
 /** @jsxImportSource react */
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
-  Clapperboard,
-  Gamepad2,
   ArrowUpRight,
   Check,
   Coins,
@@ -59,21 +58,26 @@ import type { WorkspaceSessionIndicator } from "@/react-app/domains/session/side
 import type { OpenCreateWorkspace } from "@/react-app/domains/workspace/types";
 import { APP_PRIMARY_RAIL_ORDER } from "./app-navigation-order";
 import {
+  APP_NAVIGATION_DEV_UNPINS_STORAGE_KEY,
   APP_NAVIGATION_PINS_STORAGE_KEY,
   appNavigationPinsChangedEvent,
+  readDesktopPluginNavigationUnpins,
   readPinnedAppNavigationItems,
   setAppNavigationItemPinned,
+  setDesktopPluginNavigationPinned,
   type PinnableAppNavigationItem,
 } from "./app-navigation-pins";
+import { useDesktopPluginAvailability, type DesktopPluginView } from "./desktop-plugin-catalog";
 import { LOCAL_AUTOMATION_ENABLED } from "@/react-app/domains/automations/automation-feature-flags";
 import { useAutomationActivity } from "@/react-app/domains/automations/automation-activity-provider";
 import { isIMNavigationVisible, visibleLocalWorkspaceIndicator } from "./app-navigation-status";
 import { accountDisplayName, membershipTierLabel, membershipUpgradeContext, organizationMenuGroups } from "./account-menu-model";
-import { ChatRailIcon, CodeReviewRailIcon, ContactsRailIcon, LocalWorkspaceIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { ChatRailIcon, ContactsRailIcon, JuggleMotionRailIcon, LocalWorkspaceIcon, WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
+import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { PluginOrbitIcon } from "@/react-app/design-system/plugin-orbit-icon";
 import { useAppNavigationSidebarPreview, type AppNavigationSidebarPreviewTarget } from "./app-navigation-sidebar-preview";
-import { useOpenGameEnabled } from "./useOpenGameEnabled";
-import { parseWorkspaceAppPath, workspaceOpenGameRoute, workspaceToonFactoryRoute } from "./workspace-routes";
+import { useJuggleGameEnabled } from "./useJuggleGameEnabled";
+import { parseWorkspaceAppPath, workspaceJuggleGameRoute, workspaceJuggleMotionRoute, workspaceToonFactoryRoute } from "./workspace-routes";
 import { useDesktopPet } from "@/react-app/domains/pet/use-desktop-pet";
 
 export { APP_PRIMARY_RAIL_ORDER } from "./app-navigation-order";
@@ -208,28 +212,6 @@ function CalendarRailIcon({ active }: { active: boolean }) {
         <path d="M12 18h.01" />
         <path d="M16 18h.01" />
       </g>
-    </svg>
-  );
-}
-
-function ToonFactoryRailIcon({ active }: { active: boolean }) {
-  const detailColor = active ? "var(--dls-active)" : "currentColor";
-  const bodyFill = active ? "currentColor" : "none";
-  const bodyStroke = active ? "none" : "currentColor";
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      data-toon-factory-rail-icon
-    >
-      <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" fill={bodyFill} stroke={bodyStroke} />
-      <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill={bodyFill} stroke={bodyStroke} />
-      <path d="m12.296 3.464 3.02 3.956" fill="none" stroke={detailColor} data-toon-factory-clapper-detail />
-      <path d="m6.18 5.276 3.1 3.899" fill="none" stroke={detailColor} data-toon-factory-clapper-detail />
     </svg>
   );
 }
@@ -399,6 +381,8 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const taskScope = useTaskScope();
   const automationsActive = location.pathname.startsWith("/automations");
   const tasksActive = location.pathname.startsWith("/tasks");
+  const pendingWorkflowPermissions = useContext(WorkflowAttention);
+  const workflowsActive = parseWorkspaceAppPath(location.pathname)?.view === "workflows";
   const calendarActive = parseWorkspaceAppPath(location.pathname)?.view === "calendar";
   const meetingsActive = parseWorkspaceAppPath(location.pathname)?.view === "meetings";
   const { hasActiveRuns, hasUnreadCompletion } = useAutomationActivity();
@@ -429,20 +413,23 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const [pinnedNavigationItems, setPinnedNavigationItems] = useState<PinnableAppNavigationItem[]>(
     readPinnedAppNavigationItems,
   );
+  const [desktopPluginUnpins, setDesktopPluginUnpins] = useState(readDesktopPluginNavigationUnpins);
+  const desktopPlugins = useDesktopPluginAvailability();
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const syncPinnedItems = (event: Event) => {
       if (event.type === "storage") {
         const storageEvent = event as StorageEvent;
-        if (storageEvent.key !== APP_NAVIGATION_PINS_STORAGE_KEY) return;
-        setPinnedNavigationItems(readPinnedAppNavigationItems());
+        if (storageEvent.key === APP_NAVIGATION_PINS_STORAGE_KEY) setPinnedNavigationItems(readPinnedAppNavigationItems());
+        if (storageEvent.key === APP_NAVIGATION_DEV_UNPINS_STORAGE_KEY) setDesktopPluginUnpins(readDesktopPluginNavigationUnpins());
         return;
       }
       const detail = event instanceof CustomEvent
         ? event.detail as PinnableAppNavigationItem[] | undefined
         : undefined;
       setPinnedNavigationItems(detail ?? readPinnedAppNavigationItems());
+      setDesktopPluginUnpins(readDesktopPluginNavigationUnpins());
     };
     window.addEventListener("storage", syncPinnedItems);
     window.addEventListener(appNavigationPinsChangedEvent, syncPinnedItems);
@@ -482,29 +469,51 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
   const toggleCloudDocsPinned = () => {
     setPinnedNavigationItems(setAppNavigationItemPinned("cloud-docs", !cloudDocsPinned));
   };
-  const openGameEnabled = useOpenGameEnabled();
-  const openGameActive = appPath?.view === "opengame" && appPath.workspaceId === workspaceId;
-  const openGamePinned = openGameEnabled && pinnedNavigationItems.includes("opengame");
-  const openGame = () => {
+  const pluginPinned = (view: DesktopPluginView) => desktopPlugins.development
+    ? !desktopPluginUnpins.includes(view)
+    : pinnedNavigationItems.includes(view);
+  const togglePluginPin = (view: DesktopPluginView, pinned: boolean) => {
+    if (desktopPlugins.development) setDesktopPluginNavigationPinned(view, !pinned);
+    else setPinnedNavigationItems(setAppNavigationItemPinned(view, !pinned));
+  };
+  const juggleGameEnabled = useJuggleGameEnabled();
+  const motionEnabled = desktopPlugins.allows("jugglemotion");
+  const motionActive = motionEnabled && appPath?.view === "jugglemotion" && appPath.workspaceId === workspaceId;
+  const motionPinned = motionEnabled && pinnedNavigationItems.includes("jugglemotion");
+  const openMotion = () => {
+    if (!motionEnabled || !workspaceId) return;
+    setNavigationMenuOpen(false);
+    navigate(workspaceJuggleMotionRoute(workspaceId));
+  };
+  const juggleGameActive = (!desktopPlugins.development || juggleGameEnabled) && appPath?.view === "jugglegame" && appPath.workspaceId === workspaceId;
+  const juggleGamePinned = juggleGameEnabled && pluginPinned("jugglegame");
+  const juggleGame = () => {
     if (!workspaceId) return;
     setNavigationMenuOpen(false);
-    navigate(workspaceOpenGameRoute(workspaceId));
+    navigate(workspaceJuggleGameRoute(workspaceId));
   };
-  const toggleOpenGamePinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("opengame", !openGamePinned));
-  const toonFactoryActive = appPath?.view === "toon-factory" && appPath.workspaceId === workspaceId;
-  const toonFactoryPinned = pinnedNavigationItems.includes("toon-factory");
+  const toggleJuggleGamePinned = () => togglePluginPin("jugglegame", juggleGamePinned);
+  const toonFactoryEnabled = desktopPlugins.allows("toon-factory");
+  const toonFactoryActive = toonFactoryEnabled && appPath?.view === "toon-factory" && appPath.workspaceId === workspaceId;
+  const toonFactoryPinned = toonFactoryEnabled && pluginPinned("toon-factory");
   const openToonFactory = () => {
     if (!workspaceId) return;
     setNavigationMenuOpen(false);
     navigate(workspaceToonFactoryRoute(workspaceId));
   };
-  const toggleToonFactoryPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("toon-factory", !toonFactoryPinned));
+  const toggleToonFactoryPinned = () => togglePluginPin("toon-factory", toonFactoryPinned);
   const tasksPinned = pinnedNavigationItems.includes("tasks");
   const openTasks = () => {
     setNavigationMenuOpen(false);
     navigate("/tasks");
   };
   const toggleTasksPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("tasks", !tasksPinned));
+  const workflowsPinned = pinnedNavigationItems.includes("workflows");
+  const openWorkflows = () => {
+    setNavigationMenuOpen(false);
+    navigate("/workflows");
+  };
+  const toggleWorkflowsPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("workflows", !workflowsPinned));
   const calendarPinned = pinnedNavigationItems.includes("calendar");
   const openCalendar = () => {
     setNavigationMenuOpen(false);
@@ -517,13 +526,14 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     navigate("/meetings");
   };
   const toggleMeetingsPinned = () => setPinnedNavigationItems(setAppNavigationItemPinned("meetings", !meetingsPinned));
-  const reviewsPinned = pinnedNavigationItems.includes("reviews");
+  const reviewsEnabled = desktopPlugins.allows("reviews");
+  const reviewsPinned = reviewsEnabled && pluginPinned("reviews");
   const openReviews = () => {
     setNavigationMenuOpen(false);
     props.onOpenReviews();
   };
   const toggleReviewsPinned = () => {
-    setPinnedNavigationItems(setAppNavigationItemPinned("reviews", !reviewsPinned));
+    togglePluginPin("reviews", reviewsPinned);
   };
   const identity = accountDisplayName(profileUser);
   const initial = identity.slice(0, 1).toLocaleUpperCase();
@@ -591,11 +601,16 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
     }
   };
 
+  const moreActive = navigationMenuOpen || (tasksActive && !tasksPinned) || (workflowsActive && !workflowsPinned) || (calendarActive && !calendarPinned)
+    || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned)
+    || (props.reviewsActive && !reviewsPinned) || (juggleGameActive && !juggleGamePinned)
+    || (motionActive && !motionPinned) || (toonFactoryActive && !toonFactoryPinned);
+
   return (
     <aside
       aria-label={t("navigation.primary")}
       data-app-navigation-rail
-      className="flex h-full w-12 shrink-0 flex-col items-center bg-dls-sidebar px-1 pb-2.5 pt-2 mac:titlebar-drag mac:pt-[52px]"
+      className="flex h-full w-12 shrink-0 flex-col items-center bg-dls-sidebar px-1 pb-2.5 pt-2 windows:max-md:pt-9 windows:md:pt-[calc(var(--session-shell-top-inset,44px)+7px)] mac:titlebar-drag mac:pt-[52px]"
     >
       <nav className="flex flex-col items-center gap-2" data-rail-order={APP_PRIMARY_RAIL_ORDER.join(",")}>
         <RailButton
@@ -671,16 +686,17 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                   aria-label={t("navigation.more")}
                   data-testid="app-rail-more"
                   data-app-rail-button
-                  data-active={(navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (openGameActive && !openGamePinned) || (toonFactoryActive && !toonFactoryPinned)) ? "true" : undefined}
+                  data-active={moreActive ? "true" : undefined}
                   className={cn(
                     "relative flex size-9 items-center justify-center rounded-xl text-dls-secondary/80 transition-[background-color,color,transform] duration-150 mac:titlebar-no-drag",
                     "hover:bg-dls-hover hover:text-dls-text active:scale-[0.96]",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-dls-sidebar",
                     "data-popup-open:bg-dls-active data-popup-open:text-dls-text",
-                    (navigationMenuOpen || (tasksActive && !tasksPinned) || (calendarActive && !calendarPinned) || (imNavigationVisible && meetingsActive && !meetingsPinned) || (cloudDocsActive && !cloudDocsPinned) || (props.reviewsActive && !reviewsPinned) || (openGameActive && !openGamePinned) || (toonFactoryActive && !toonFactoryPinned)) && "bg-dls-active text-dls-text",
+                    moreActive && "bg-dls-active text-dls-text",
                   )}
                 >
                   <Ellipsis className="size-5" strokeWidth={2} />
+                  {!workflowsPinned && pendingWorkflowPermissions > 0 && <span className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-dls-sidebar bg-red-9" />}
                   {!tasksPinned && taskUnreadCount > 0 ? (
                     <span
                       className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-dls-sidebar bg-red-9"
@@ -780,6 +796,47 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
             </div>
             <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
+              data-testid="app-navigation-more-workflows-row"
+            >
+              <DropdownMenuItem
+                onClick={openWorkflows}
+                className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
+                data-testid="app-navigation-more-workflows"
+                data-active={workflowsActive ? "true" : undefined}
+                aria-current={workflowsActive ? "page" : undefined}
+              >
+                <WorkflowRailIcon active={workflowsActive} />
+                <span className="truncate">{t("navigation.workflows")}</span>
+                {pendingWorkflowPermissions > 0 && <span className="rounded-full bg-red-9 px-1.5 text-xs text-white">{pendingWorkflowPermissions}</span>}
+              </DropdownMenuItem>
+              <button
+                type="button"
+                aria-label={workflowsPinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                title={workflowsPinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                aria-pressed={workflowsPinned}
+                tabIndex={0}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleWorkflowsPinned();
+                }}
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-[background-color,color,opacity,transform] duration-150",
+                  "hover:text-popover-foreground active:scale-[0.94]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35",
+                  workflowsPinned
+                    ? "text-popover-foreground opacity-100"
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100",
+                )}
+                data-testid="app-navigation-pin-workflows"
+                data-pinned={workflowsPinned ? "true" : undefined}
+              >
+                <Pin className={cn("size-4", workflowsPinned && "fill-current")} />
+              </button>
+            </div>
+            <div
+              className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
               data-testid="app-navigation-more-calendar-row"
             >
               <DropdownMenuItem
@@ -860,7 +917,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 </button>
               </div>
             ) : null}
-            <div
+            {reviewsEnabled ? <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
               data-testid="app-navigation-more-reviews-row"
             >
@@ -869,7 +926,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-reviews"
               >
-                <CodeReviewRailIcon />
+                 {desktopPluginLogo("code-review", "size-4")}
                 <span className="truncate">{t("navigation.reviews")}</span>
               </DropdownMenuItem>
               <button
@@ -896,8 +953,8 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               >
                 <Pin className={cn("size-4", reviewsPinned && "fill-current")} />
               </button>
-            </div>
-            <div
+            </div> : null}
+            {toonFactoryEnabled ? <div
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
               data-testid="app-navigation-more-toon-factory-row"
             >
@@ -907,7 +964,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
                 data-testid="app-navigation-more-toon-factory"
               >
-                <Clapperboard />
+                {desktopPluginLogo("toon-factory", "size-4 [&>img]:grayscale dark:[&>img]:invert")}
                 <span className="truncate">{t("navigation.toon_factory")}</span>
               </DropdownMenuItem>
               <button
@@ -934,50 +991,55 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               >
                 <Pin className={cn("size-4", toonFactoryPinned && "fill-current")} />
               </button>
-            </div>
-            {openGameEnabled && (
+            </div> : null}
+            {([
+              { id: "jugglemotion", enabled: motionEnabled, label: t("navigation.jugglemotion"), icon: <JuggleMotionRailIcon active={false} />, pinned: motionPinned, open: openMotion },
+              { id: "jugglegame", enabled: juggleGameEnabled, label: t("navigation.jugglegame"), icon: juggleGameEnabled ? desktopPluginLogo("jugglegame", "size-4") : null, pinned: juggleGamePinned, open: juggleGame },
+            ] as const).map(({ id, enabled, label, icon, pinned, open }) => enabled && (
             <div
+              key={id}
               className="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-accent focus-within:bg-accent"
-              data-testid="app-navigation-more-opengame-row"
+              data-testid={`app-navigation-more-${id}-row`}
             >
               <DropdownMenuItem
-                onClick={openGame}
+                onClick={open}
                 disabled={!workspaceId}
                 className="min-w-0 flex-1 bg-transparent py-[5px] focus:bg-transparent! data-highlighted:bg-transparent!"
-                data-testid="app-navigation-more-opengame"
+                data-testid={`app-navigation-more-${id}`}
               >
-                <Gamepad2 />
-                <span className="truncate">{t("navigation.opengame")}</span>
+                {icon}
+                <span className="truncate">{label}</span>
               </DropdownMenuItem>
               <button
                 type="button"
-                aria-label={openGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
-                title={openGamePinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                aria-label={pinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
+                title={pinned ? t("navigation.unpin_item") : t("navigation.pin_item")}
                 tabIndex={0}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  toggleOpenGamePinned();
+                  if (id === "jugglegame") toggleJuggleGamePinned();
+                  else setPinnedNavigationItems(setAppNavigationItemPinned(id, !pinned));
                 }}
                 className={cn(
                   "flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-[background-color,color,opacity,transform] duration-150",
                   "hover:text-popover-foreground active:scale-[0.94]",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dls-accent/35",
-                  openGamePinned
+                  pinned
                     ? "text-popover-foreground opacity-100"
                     : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus:opacity-100 focus:pointer-events-auto",
                 )}
-                data-testid="app-navigation-pin-opengame"
-                data-pinned={openGamePinned ? "true" : undefined}
+                data-testid={`app-navigation-pin-${id}`}
+                data-pinned={pinned ? "true" : undefined}
               >
-                <Pin className={cn("size-4", openGamePinned && "fill-current")} />
+                <Pin className={cn("size-4", pinned && "fill-current")} />
               </button>
             </div>
-            )}
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        {tasksPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || openGamePinned ? (
+        {tasksPinned || workflowsPinned || calendarPinned || (imNavigationVisible && meetingsPinned) || cloudDocsPinned || reviewsPinned || toonFactoryPinned || juggleGamePinned || motionPinned ? (
           <div className="mt-0.5 flex flex-col items-center gap-2" data-app-navigation-pinned-items>
             <div
               className="h-px w-6 rounded-full bg-dls-secondary/20"
@@ -1007,6 +1069,18 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               onAppPreviewChange={appSidebarPreview.onTriggerChange}
             >
               <TaskRailIcon active={tasksActive} />
+            </RailButton>
+            ) : null}
+            {workflowsPinned ? (
+            <RailButton
+              label={t("navigation.workflows")}
+              active={workflowsActive}
+              onClick={openWorkflows}
+              testId="app-rail-pinned-workflows"
+              onPreviewMenuChange={props.onPreviewMenuChange}
+            >
+              <WorkflowRailIcon active={workflowsActive} />
+              {pendingWorkflowPermissions > 0 && <span className="absolute right-0 top-0 size-2.5 rounded-full bg-red-9" />}
             </RailButton>
             ) : null}
             {calendarPinned ? (
@@ -1040,13 +1114,21 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               testId="app-rail-pinned-reviews"
               onPreviewMenuChange={props.onPreviewMenuChange}
             >
-              <CodeReviewRailIcon />
+               {desktopPluginLogo("code-review", "size-5")}
             </RailButton>
             ) : null}
-            {openGamePinned ? (
-              <RailButton label={t("navigation.opengame")} active={openGameActive} disabled={!workspaceId}
-                onClick={openGame} testId="app-rail-pinned-opengame" onPreviewMenuChange={props.onPreviewMenuChange}>
-                <Gamepad2 />
+            {motionPinned ? (
+              <RailButton label={t("navigation.jugglemotion")} active={motionActive} disabled={!workspaceId}
+                onClick={openMotion} testId="app-rail-pinned-jugglemotion" onPreviewMenuChange={props.onPreviewMenuChange}>
+                <JuggleMotionRailIcon active={motionActive} />
+              </RailButton>
+            ) : null}
+            {juggleGamePinned ? (
+              <RailButton label={t("navigation.jugglegame")} active={juggleGameActive} disabled={!workspaceId}
+                onClick={juggleGame} testId="app-rail-pinned-jugglegame" onPreviewMenuChange={props.onPreviewMenuChange}
+                appPreviewTarget={juggleGameActive ? "jugglegame" : undefined}
+                onAppPreviewChange={appSidebarPreview.onTriggerChange}>
+                 {desktopPluginLogo("jugglegame", "size-5", juggleGameActive)}
               </RailButton>
             ) : null}
             {toonFactoryPinned ? (
@@ -1060,7 +1142,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
               appPreviewTarget={toonFactoryActive ? "toon-factory" : undefined}
               onAppPreviewChange={appSidebarPreview.onTriggerChange}
             >
-              <ToonFactoryRailIcon active={toonFactoryActive} />
+              {desktopPluginLogo("toon-factory", "size-5 [&>img]:grayscale dark:[&>img]:invert")}
             </RailButton>
             ) : null}
           </div>
@@ -1186,6 +1268,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                     disabled={accountBusy}
                     onClick={() => void changeOrganization(organization.id)}
                     className="items-start py-2.5"
+                    aria-current={organization.id === activeOrganization?.id || undefined}
                     data-testid={`account-menu-organization-${organization.id}`}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-xs font-semibold">
@@ -1195,7 +1278,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                       <span className="block truncate">{organization.name}</span>
                       <span className="block truncate text-[11px] font-normal text-muted-foreground">{membershipTierLabel(organization.tier)}</span>
                     </span>
-                    {organization.id === activeOrganization?.id ? <Check className="mt-1 size-4 text-dls-accent" /> : null}
+                    {organization.id === activeOrganization?.id ? <Check aria-hidden className="mt-1 size-4 text-popover-foreground" strokeWidth={2.5} /> : null}
                   </DropdownMenuItem>
                 ))}
                 {organizationGroups.personal.length > 0 && organizationGroups.others.length > 0 ? <DropdownMenuSeparator /> : null}
@@ -1205,6 +1288,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                     disabled={accountBusy}
                     onClick={() => void changeOrganization(organization.id)}
                     className="items-start py-2.5"
+                    aria-current={organization.id === activeOrganization?.id || undefined}
                     data-testid={`account-menu-organization-${organization.id}`}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-xs font-semibold">
@@ -1214,7 +1298,7 @@ export function AppNavigationRail(props: AppNavigationRailProps) {
                       <span className="block truncate">{organization.name}</span>
                       <span className="block truncate text-[11px] font-normal text-muted-foreground">{membershipTierLabel(organization.tier)}</span>
                     </span>
-                    {organization.id === activeOrganization?.id ? <Check className="mt-1 size-4 text-dls-accent" /> : null}
+                    {organization.id === activeOrganization?.id ? <Check aria-hidden className="mt-1 size-4 text-popover-foreground" strokeWidth={2.5} /> : null}
                   </DropdownMenuItem>
                 ))}
                 {organizations.length === 0 ? (

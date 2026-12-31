@@ -58,6 +58,15 @@ const OPERATION_NAMES = new Set([
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.list",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
+  "session.group.list",
+  "session.group.create",
+  "session.group.rename",
+  "session.group.assign",
+  "session.group.delete",
 ]);
 const MUTATION_OPERATIONS = new Set([
   "session.create",
@@ -68,6 +77,13 @@ const MUTATION_OPERATIONS = new Set([
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
+  "session.group.create",
+  "session.group.rename",
+  "session.group.assign",
+  "session.group.delete",
 ]);
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "rejected", "expired", "cancelled"]);
 // Older control planes may report a delayed or duplicate command lifecycle as
@@ -446,7 +462,7 @@ function validRequest(value) {
         !isIdentifier(args.rootSessionId) || !isIdentifier(args.targetSessionId) ||
         !(args.parentSessionId === null || isIdentifier(args.parentSessionId)) || !isIdentifier(args.interactionId)) return false;
     if (value.operation === "interaction.permission.reply") {
-      return hasExactKeys(args, [...ownershipKeys, "response"]) && (args.response === "allow_once" || args.response === "reject");
+      return hasExactKeys(args, [...ownershipKeys, "response"]) && ["allow_once", "allow_always", "reject"].includes(args.response);
     }
     if (value.operation === "interaction.question.reply") {
       if (!hasExactKeys(args, [...ownershipKeys, "answers"]) || !Array.isArray(args.answers) || args.answers.length < 1 || args.answers.length > 100) return false;
@@ -471,11 +487,29 @@ function validRequest(value) {
     case "session.permission-mode.set": return desktopRemoteOperationRequestSchema.safeParse(value).success;
     case "session.abort": return hasExactKeys(args, ["workspaceId", "sessionId", "expectedRunId"]) && isIdentifier(args.workspaceId) &&
       isIdentifier(args.sessionId) && isIdentifier(args.expectedRunId);
+    case "session.pin.list": return hasExactKeys(args, ["workspaceId"]) && isIdentifier(args.workspaceId);
+    case "session.pin.set": return hasExactKeys(args, ["workspaceId", "sessionId", "pinned"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && typeof args.pinned === "boolean";
+    case "session.archive": return hasExactKeys(args, ["workspaceId", "sessionId", "archived"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && typeof args.archived === "boolean";
+    case "session.delete": return hasExactKeys(args, ["workspaceId", "sessionId"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId);
+    case "session.group.list": return hasExactKeys(args, ["workspaceId"]) && isIdentifier(args.workspaceId);
+    case "session.group.create": return hasExactKeys(args, ["workspaceId", "label"]) && isIdentifier(args.workspaceId) &&
+      typeof args.label === "string" && args.label.trim().length > 0 && args.label.length <= 120;
+    case "session.group.rename": return hasExactKeys(args, ["workspaceId", "groupId", "label"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.groupId) && typeof args.label === "string" &&
+      args.label.trim().length > 0 && args.label.length <= 120;
+    case "session.group.assign": return hasExactKeys(args, ["workspaceId", "sessionId", "groupId"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) &&
+      (args.groupId === null || isIdentifier(args.groupId));
+    case "session.group.delete": return hasExactKeys(args, ["workspaceId", "groupId"]) &&
+      isIdentifier(args.workspaceId) && isIdentifier(args.groupId);
     case "session.pending.cancel": return hasExactKeys(args, ["workspaceId", "sessionId", "pendingOperationId"]) &&
       isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && isIdentifier(args.pendingOperationId);
     case "interaction.permission.reply": return hasExactKeys(args, ["workspaceId", "sessionId", "interactionId", "response"]) &&
       isIdentifier(args.workspaceId) && isIdentifier(args.sessionId) && isIdentifier(args.interactionId) &&
-      (args.response === "allow_once" || args.response === "reject");
+      ["allow_once", "allow_always", "reject"].includes(args.response);
     case "interaction.question.reply": {
       if (!hasExactKeys(args, ["workspaceId", "sessionId", "interactionId", "answers"]) ||
         !isIdentifier(args.workspaceId) || !isIdentifier(args.sessionId) || !isIdentifier(args.interactionId) ||

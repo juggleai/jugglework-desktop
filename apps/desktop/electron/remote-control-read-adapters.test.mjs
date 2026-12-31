@@ -82,6 +82,8 @@ function harness(overrides = {}) {
     "/workspace/ws_local/sessions/ses_1/pending": { items: [] },
     [PERMISSION_MODE_PATH]: { supported: true, profileVersion: 1, state: null, grants: [] },
     "/workspace/ws_local/session-runs": { items: [] },
+    "/workspace/ws_local/session-pins": { pins: [{ sessionId: "ses_2", pinnedAt: 20 }, { sessionId: "ses_1", pinnedAt: 10 }] },
+    "/workspace/ws_local/session-groups": { state: { groups: [{ id: "grp_1", label: "进行中" }], assignments: { ses_1: "grp_1" } }, updatedAt: 10 },
     ...(overrides.responses ?? {}),
   };
   const registrations = createRemoteControlReadRegistrations({
@@ -109,7 +111,7 @@ function harness(overrides = {}) {
   return { calls, registrations, registry };
 }
 
-function advertisement(operations = ["workspace.list", "session.list", "session.snapshot"]) {
+function advertisement(operations = ["workspace.list", "session.list", "session.snapshot", "session.pin.list", "session.group.list"]) {
   return { schemaVersion: 1, operations: operations.map((operation) => ({
     operation,
     payloadVersions: operation === "session.snapshot" ? [1, 2] : [1],
@@ -267,6 +269,35 @@ describe("remote-control read adapters", () => {
       isOperationAllowed: () => true,
     });
     assert.deepEqual((await disabled.advertise()).operations, []);
+  });
+
+  it("lists a workspace's session pins newest first", async () => {
+    const { registry, calls } = harness();
+    const dispatched = await dispatch(registry, "session.pin.list", { workspaceId: "ws_local" });
+    assert.equal(dispatched.ok, true);
+    assert.deepEqual(dispatched.value, { pins: [{ sessionId: "ses_2", pinnedAt: 20 }, { sessionId: "ses_1", pinnedAt: 10 }] });
+    assert.ok(calls.includes("/workspace/ws_local/session-pins"));
+  });
+
+  it("lists a workspace's session groups", async () => {
+    const { registry, calls } = harness();
+    const dispatched = await dispatch(registry, "session.group.list", { workspaceId: "ws_local" });
+    assert.equal(dispatched.ok, true);
+    assert.deepEqual(dispatched.value, { state: { groups: [{ id: "grp_1", label: "进行中" }], assignments: { ses_1: "grp_1" } } });
+    assert.ok(calls.includes("/workspace/ws_local/session-groups"));
+    const missing = await dispatch(harness().registry, "session.group.list", { workspaceId: "ws_missing" });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.error.code, "workspace_not_found");
+  });
+
+  it("rejects malformed session pin responses and unknown workspaces", async () => {
+    const malformed = harness({ responses: { "/workspace/ws_local/session-pins": { pins: [{ sessionId: "", pinnedAt: -1 }] } } });
+    const bad = await dispatch(malformed.registry, "session.pin.list", { workspaceId: "ws_local" });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error.code, "internal_error");
+    const unknown = await dispatch(harness().registry, "session.pin.list", { workspaceId: "ws_missing" });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.error.code, "workspace_not_found");
   });
 
   it("lists only id/name for managed local workspaces without paths, URLs, or tokens", async () => {

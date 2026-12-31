@@ -6,6 +6,7 @@
  * of owning the process lifecycle.
  */
 import { randomUUID } from "node:crypto";
+import { allowsHyperFramesChat, type HyperFramesRenderer } from "./routes/hyperframes-chat.js";
 import { mkdir } from "node:fs/promises";
 import { resolveServerConfig, type CliArgs } from "./config.js";
 import { createManagedOpencodeServer, type ManagedOpencodeServer, type OpencodeExecutionSnapshot } from "./managed-opencode.js";
@@ -20,16 +21,24 @@ import {
 } from "./server.js";
 import { ensureLocalWorkspaceFiles } from "./workspace-init.js";
 import { findManagedEngineWorkspace } from "./workspaces.js";
+import { publishGameWorkspaces, type IndexedGame } from "./routes/workspaces.js";
 import { ensureFileAssistantWorkspace } from "./office/file-assistant-workspace.js";
 import { keepJuggleWorkRuntimeConfigFileFresh, writeJuggleWorkRuntimeConfigFile } from "./jugglework-runtime-config.js";
 import { sweepLegacyOpenCodeConfig } from "./legacy-config-sweep.js";
 import type { ServerConfig, WorkspaceInfo } from "./types.js";
+import type { ReferenceMediaTools } from "./motion-reference/analyze.js";
 
 export type EmbeddedServerOptions = CliArgs & {
+  indexedGames?: IndexedGame[];
   /** 文件助手默认目录，验收可使用隔离目录。 */
   fileAssistantRoot?: string;
   /** 桌面宿主显式传入随安装包交付的 SDK 目录，不从外部 App 查找。 */
   officeResourceDirectory?: string;
+  /** In-process host only: verified bundled paths, or null to forbid the development fallback. */
+  referenceMediaTools?: ReferenceMediaTools | null;
+  videoWorkshopAvailable?: () => Promise<boolean>;
+  hyperFramesRenderer?: HyperFramesRenderer;
+  renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   /** Historical local-host token hashes used for a bounded upgrade migration. */
   trustedLegacyHostTokenHashes?: string[];
   /** When true, spawn a managed OpenCode child process. */
@@ -50,6 +59,7 @@ export type EmbeddedServerOptions = CliArgs & {
 };
 
 export type EmbeddedServerHandle = {
+  publishGameWorkspace: (game: IndexedGame) => Promise<void>;
   /** Bound port the HTTP server is listening on. */
   port: number;
   /** Full base URL, e.g. http://127.0.0.1:48123 */
@@ -72,6 +82,7 @@ export type EmbeddedServerHandle = {
 
 export async function startEmbeddedServer(options: EmbeddedServerOptions): Promise<EmbeddedServerHandle> {
   const config = await resolveServerConfig(options);
+  await publishGameWorkspaces(config, options.indexedGames ?? []);
   config.managedRuntime = options.manageOpencode === true;
   config.trustedLegacyHostTokenHashes = [...new Set(
     (options.trustedLegacyHostTokenHashes ?? [])
@@ -177,7 +188,14 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
   // legitimately replace port 0 (or an address-in-use preferred port) with an
   // OS-assigned port, and the engine plugin must receive that authoritative
   // callback URL rather than the requested port.
-  server = await duringStartup(() => startServer(config, { logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot }));
+  const hyperFramesRenderer = allowsHyperFramesChat(config) ? options.hyperFramesRenderer : undefined;
+  server = await duringStartup(() => startServer(config, {
+    logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot,
+    referenceMediaTools: options.referenceMediaTools,
+    videoWorkshopAvailable: options.videoWorkshopAvailable,
+    hyperFramesRenderer,
+    renderWebClone: options.renderWebClone,
+  }));
   config.port = server.port;
   const serverUrl = `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`;
 
@@ -204,6 +222,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
           ...(process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY ? { JUGGLEWORK_UI_CONTROL_DISCOVERY: process.env.JUGGLEWORK_UI_CONTROL_DISCOVERY } : {}),
           JUGGLEWORK_SERVER_URL: serverUrl,
           JUGGLEWORK_SERVER_TOKEN: config.token,
+          JUGGLEWORK_HYPERFRAMES_CHAT: hyperFramesRenderer ? "1" : "0",
           // 一个受管 OpenCode 实例可能服务多个目录；启动 workspace 是稳定 fallback，
           // tool hook 仍优先使用 factory context/session 推导的具体 workspace。
           JUGGLEWORK_WORKSPACE_ID: workspace.id,
@@ -255,6 +274,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
 
   return {
     port: server.port,
+    publishGameWorkspace: game => publishGameWorkspaces(config, [game], true),
     url: `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${server.port}`,
     config,
     managedOpencodeExecution: managedOpencode?.execution ?? null,

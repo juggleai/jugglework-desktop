@@ -434,6 +434,20 @@ export function createSessionMutationCoordinator(options: {
     return run ? publicRun(run) : null;
   }
 
+  // Release only this in-memory generation after verifying a durable terminal
+  // or finding that the current engine has no session for the restored run.
+  function discardRun(input: Pick<ActiveSessionMutation, "workspaceId" | "sessionId" | "runId" | "generation">): boolean {
+    const key = sessionKey(input.workspaceId, input.sessionId);
+    const run = runs.get(key);
+    return Boolean(run && run.runId === input.runId && run.generation === input.generation && runs.delete(key));
+  }
+
+  function listCheckingSessionIds(workspaceId: string): string[] {
+    return [...runs.values()]
+      .filter((run) => run.workspaceId === workspaceId && run.authoritativeIdleObservedAt !== null)
+      .map((run) => run.sessionId);
+  }
+
   function isRestored(workspaceId: string, sessionId: string, runId: string): boolean {
     const run = runs.get(sessionKey(workspaceId, sessionId));
     return Boolean(run && run.runId === runId && run.restored);
@@ -468,6 +482,8 @@ export function createSessionMutationCoordinator(options: {
     settleInconclusiveIdle,
     listActive,
     getActive,
+    discardRun,
+    listCheckingSessionIds,
     isRestored,
     updateTitle,
   });

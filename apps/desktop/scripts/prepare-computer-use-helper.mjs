@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, statSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,7 +98,10 @@ if (process.platform !== "darwin") {
   process.exit(0);
 }
 
-if (!force && existsSync(join(appPath, "Contents", "MacOS", helperExecutableName))) {
+const installed = join(appPath, "Contents", "MacOS", helperExecutableName);
+const sources = join(packagePath, "Sources", "ComputerUse");
+if (!force && existsSync(installed) && !readdirSync(sources).some(file =>
+  file.endsWith(".swift") && statSync(join(sources, file)).mtimeMs > statSync(installed).mtimeMs)) {
   process.stdout.write(JSON.stringify({ ok: true, skipped: true, appPath }, null, 2) + "\n");
   process.exit(0);
 }

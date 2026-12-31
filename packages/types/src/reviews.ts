@@ -1,6 +1,8 @@
 import { z } from "zod"
 import { juggleworkCloudMcpConnectionActionSchema } from "./den/mcp-connection-action.js"
 
+export type { ReviewWorkbenchSnapshot } from "./review-workbench.js"
+
 export const REVIEW_SCHEMA_VERSION = 1 as const
 
 const boundedText = (max: number) => z.string().max(max)

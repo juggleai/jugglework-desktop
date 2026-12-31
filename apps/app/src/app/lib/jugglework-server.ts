@@ -10,6 +10,7 @@ import type {
   Todo,
 } from "@opencode-ai/sdk/v2/client";
 import type { SessionFileArtifacts } from "@jugglework/types/file-artifacts";
+import type { MotionReferenceJob } from "@jugglework/types/motion-reference";
 import type { OfficeCapabilities, OfficeDocumentSession } from "@jugglework/types/office";
 import {
   agentContextDiagnosticsReportSchema,
@@ -436,7 +437,9 @@ export type JuggleWorkGoalCriterion = {
   status: "pending" | "met" | "waived";
   evidence: string | null;
 };
+export type PersistentBudget = { minutes: number; tokenLimit?: number };
 export type JuggleWorkSessionGoal = {
+  persistent?: PersistentBudget & { retryCount?: number; since: number; deadline: number; wakeAt: number | null; tokens: number };
   id: string;
   workspaceId: string;
   sessionId: string;
@@ -460,6 +463,9 @@ export type JuggleWorkSessionGoal = {
   completedAt: number | null;
 };
 export type JuggleWorkGoalStopReason =
+  | "time_budget"
+  | "token_budget"
+  | "usage_unknown"
   | "continuation_cap"
   | "no_progress"
   | "run_failed"
@@ -645,6 +651,26 @@ export type JuggleWorkSkillDetail = JuggleWorkSkillContent & {
   files: Array<{ relPath: string; size: number }>;
 };
 
+export type MotionExportJob = { revision: number; status: 'running' | 'completed' | 'failed' | 'cancelled'; progress: number; path?: string; error?: string };
+export type MotionFont = 'sans' | 'serif' | 'mono';
+export type MotionLayer = {id:string; text:string; x:number; y:number; font:MotionFont; size:number; color:string};
+export type MotionImageLayer = {id:string; path:string; kind:'image'|'logo'|'watermark'; x:number; y:number; width:number; opacity:number; aboveText:boolean};
+export type MotionComposition = {
+  kind?: "html";
+  workspaceId: string; projectId: string; sessionId: string; turnId: string; revision: number; sha256: string;
+};
+export type MotionCommand = { revision: number; projectId: string } & ({ undo: true } | {
+  sceneId: string; composition: MotionComposition; media?: string; append: boolean; insertAfter?: true; duration: number;
+} | {
+  sceneId:string; operation:'insert'|'duplicate'|'delete'|'split'; atFrame?:number;
+} | {
+  titleFont?:MotionFont; titleSize?:number; titleColor?:string; layers?:MotionLayer[];
+  images?:MotionImageLayer[];
+  sceneId: string; title?: string; frames?: number; media?: string | null; audio?: string | null;
+  moveTo?: number; titleX?: number; titleY?: number;
+  aspectRatio?: '16:9' | '9:16' | '1:1'; resolution?: 720 | 1080;
+  animation?: 'none' | 'fade' | 'rise'; transition?: 'cut' | 'fade'; volume?: number;
+});
 export type JuggleWorkWorkspaceFileContent = {
   path: string;
   content: string;
@@ -1369,12 +1395,17 @@ export type JuggleWorkSessionGroupState = {
   assignments: Record<string, string>;
 };
 
+/** Pinned sessions of one workspace, newest pin first. `pinnedAt` is epoch ms. */
+export type JuggleWorkSessionPinState = {
+  pins: { sessionId: string; pinnedAt: number }[];
+};
+
 export type JuggleWorkSessionGroupEvent = {
   id: string;
   seq: number;
   workspaceId: string;
   type: "session_groups.updated";
-  action: "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported";
+  action: "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported" | "pinned" | "unpinned";
   groupId?: string;
   sessionId?: string;
   timestamp: number;
@@ -1649,6 +1680,9 @@ export function clearJuggleWorkServerSettings() {
   }
 }
 
+export type DesignSummary = { id: string; title: string; revision: number; thumbnail: string; updatedAt: number };
+type DesignDocument = import('../../react-app/domains/design/project').DesignProject;
+type RevisionAPI = import('../../react-app/domains/design/revision-plan').RevisionClient['reviseDesign'];
 export class JuggleWorkServerError extends Error {
   status: number;
   code: string;
@@ -2178,6 +2212,9 @@ const resolveFetch = (url?: string) => {
   return desktopFetch;
 };
 
+const resolveNativeFetch = () =>
+  typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch;
+
 const DEFAULT_JUGGLEWORK_SERVER_TIMEOUT_MS = 10_000;
 const ENGINE_RELOAD_TIMEOUT_MS = 60_000;
 
@@ -2239,7 +2276,7 @@ async function requestJson<T>(
   // main-process I/O. Cancellable side requests use the native transport through
   // this same authenticated client, just as event streams do.
   const fetchImpl = options.cancellable || options.localSessionRead
-    ? (typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : globalThis.fetch)
+    ? resolveNativeFetch()
     : resolveFetch(url);
   const headers = buildHeaders(options.token, options.hostToken);
   let response: Response;
@@ -2261,6 +2298,10 @@ async function requestJson<T>(
       signal: options.signal,
     }, timeoutMs);
   }
+  return readJsonResponse<T>(response, localReadSignal);
+}
+
+async function readJsonResponse<T>(response: Response, localReadSignal?: AbortSignal): Promise<T> {
   const text = await response.text();
   localReadSignal?.throwIfAborted();
   let json: any = null;
@@ -2320,7 +2361,7 @@ async function requestAgentContextDiagnosticsJson(
 async function requestMultipartRaw(
   baseUrl: string,
   path: string,
-  options: { method?: string; token?: string; hostToken?: string; body?: FormData; timeoutMs?: number } = {},
+  options: { method?: string; token?: string; hostToken?: string; body?: FormData | Blob; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; status: number; text: string }>{
   const url = `${baseUrl}${path}`;
   const fetchImpl = resolveFetch(url);
@@ -2409,6 +2450,10 @@ export type NativeActionProposalView = {
   steps: Array<{ name: string; status: "succeeded" | "failed" | "unknown" | "skipped"; error?: string; result?: Record<string, unknown> }>;
 };
 
+export type { MotionReferenceJob } from "@jugglework/types/motion-reference";
+
+const motionReferencePath = (id: string) => `/motion-reference/${encodeURIComponent(id)}`;
+
 export function createJuggleWorkServerClient(options: { baseUrl: string; token?: string; hostToken?: string }) {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const token = options.token;
@@ -2439,6 +2484,16 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
   return {
     baseUrl,
     token,
+    reviseDesign: (workspace:string, body:Parameters<RevisionAPI>[1], signal:AbortSignal) =>
+      requestJson<Awaited<ReturnType<RevisionAPI>>>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/revise`, {token, hostToken, method:'POST', body, signal, timeoutMs:110000}),
+    planDesign: (workspace: string, body: import('../../react-app/domains/design/layout').PlanRequest, signal: AbortSignal) =>
+      requestJson<{plan: import('../../react-app/domains/design/layout').Plan}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/plan`, {token, hostToken, method:'POST', body, signal, timeoutMs:110000}),
+    listDesigns: (workspace: string, session: string, signal?: AbortSignal) =>
+      requestJson<{items: DesignSummary[]}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs?sessionId=${encodeURIComponent(session)}`, {token, hostToken, signal}),
+    readDesign: (workspace: string, session: string, id: string) =>
+      requestJson<{summary: DesignSummary; project: DesignDocument}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/${encodeURIComponent(id)}?sessionId=${encodeURIComponent(session)}`, {token, hostToken}),
+    saveDesign: (workspace: string, id: string, body: {sessionId:string; expectedRevision:number; project:DesignDocument; thumbnail:string}) =>
+      requestJson<{summary: DesignSummary}>(baseUrl, `/workspace/${encodeURIComponent(workspace)}/designs/${encodeURIComponent(id)}`, {token, hostToken, method:'POST', body, timeoutMs:60000}),
     health: () =>
       requestJson<{ ok: boolean; version: string; uptimeMs: number }>(baseUrl, "/health", { token, hostToken, timeoutMs: timeouts.health }),
     status: () => requestJson<JuggleWorkServerDiagnostics>(baseUrl, "/status", { token, hostToken, timeoutMs: timeouts.status }),
@@ -2489,6 +2544,13 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: input,
         timeoutMs: timeouts.config,
       })),
+    /** 通过宿主令牌访问本机工作流，主体标识随每次请求校验。 */
+    workflow: <T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal) =>
+      requestJson<T>(baseUrl, path, { token, hostToken, method, body, signal, timeoutMs: 150000 }),
+    /** 仅使用本机宿主凭证读取当前主体的工作流交付文件。 */
+    workflowFile: (scope: string, run: string, key: string) =>
+      requestBinary(baseUrl, `/workflow-runs/${encodeURIComponent(run)}/files/${encodeURIComponent(key)}?scope=${encodeURIComponent(scope)}`,
+        { token, hostToken, timeoutMs: 150000 }),
     listHostMarketplacePlugins: async (scope: JuggleWorkHostMarketplaceIdentityScope) => {
       const query = new URLSearchParams(scope);
       return parseJuggleWorkHostMarketplaceRegistryList(await requestJson<unknown>(
@@ -2534,8 +2596,8 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
     fenceManagedProviderAuthority: (revision?: string) => requestJson<{ revision: string | null }>(baseUrl, `/managed-provider-authority${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`, { hostToken, method: "DELETE", timeoutMs: timeouts.config }),
     confirmManagedProviderAuthority: (input: { revision: string; deployment: string; userId: string; organizationId: string; session: string }) =>
       requestJson<{ id: string }>(baseUrl, "/managed-provider-authority", { hostToken, method: "PUT", body: input, timeoutMs: timeouts.config }),
-    setManagedProviderReadiness: (workspaceId: string, authorityId: string, ready: boolean) =>
-      requestJson<{ ok: boolean }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-readiness`, { hostToken, method: "PUT", body: { authorityId, ready }, timeoutMs: timeouts.config }),
+    setManagedProviderReadiness: (workspaceId: string, authorityId: string, ready: boolean, providerIds?: string[]) =>
+      requestJson<{ ok: boolean }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-readiness`, { hostToken, method: "PUT", body: { authorityId, ready, providerIds }, timeoutMs: timeouts.config }),
     managedProviderInventory: (workspaceId: string) =>
       requestJson<import("@opencode-ai/sdk/v2/client").ProviderListResponse>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/managed-provider-inventory`, { hostToken, timeoutMs: timeouts.config }),
     // TIPS: 这是 GitHub 事件触发自动化 resolveAuth 的真实生产落点——apps/server 自己
@@ -2794,7 +2856,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       requestJson<{ ok: true }>(baseUrl, "/automation-sync/fail", {
         token, hostToken, method: "POST", body: input, timeoutMs: timeouts.config,
       }),
-    createLocalWorkspace: (payload: { folderPath: string; name: string; preset: string }) =>
+    createLocalWorkspace: (payload: import("./local-workspace-create").LocalWorkspaceCreateInput) =>
       requestJson<WorkspaceList>(baseUrl, "/workspaces/local", {
         token,
         hostToken,
@@ -2802,6 +2864,18 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         body: payload,
         timeoutMs: timeouts.activateWorkspace,
       }),
+    createSessionStoryboard: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
+      requestJson<{ activeId: string; projectId: string; persisted: boolean }>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
+          token, hostToken, method: "POST", body: { ...payload, reuseWorkspace: true }, timeoutMs: 120_000,
+        },
+      ),
+    createMotionChatWorkspace: (workspaceId: string, payload: import("./motion-chat-plan").MotionChatRequest) =>
+      requestJson<{ activeId: string; workspaces: WorkspaceInfo[]; persisted: boolean }>(
+        baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/motion-chat`, {
+          token, hostToken, method: "POST", body: payload, timeoutMs: 120_000,
+        },
+      ),
     createRemoteWorkspace: (payload: {
       baseUrl: string;
       juggleworkHostUrl?: string | null;
@@ -2920,6 +2994,24 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         `/workspace/${encodeURIComponent(workspaceId)}/session-groups/${encodeURIComponent(groupId)}${destinationGroupId ? `?destinationGroupId=${encodeURIComponent(destinationGroupId)}` : ""}`,
         { token, hostToken, method: "DELETE", timeoutMs: timeouts.config },
       ),
+    getSessionPins: (workspaceId: string) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins`,
+        { token, hostToken, timeoutMs: timeouts.sessionRead },
+      ),
+    setSessionPinned: (workspaceId: string, sessionId: string, pinned: boolean) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins/${encodeURIComponent(sessionId)}`,
+        { token, hostToken, method: pinned ? "PUT" : "DELETE", timeoutMs: timeouts.config },
+      ),
+    importSessionPins: (workspaceId: string, sessionIds: string[]) =>
+      requestJson<JuggleWorkSessionPinState>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/session-pins/import`,
+        { token, hostToken, method: "POST", body: { sessionIds }, timeoutMs: timeouts.config },
+      ),
     listSessionGroupEvents: (workspaceId: string, options?: { since?: number }) => {
       const query = typeof options?.since === "number" ? `?since=${options.since}` : "";
       return requestJson<{ items: JuggleWorkSessionGroupEvent[]; cursor?: number }>(
@@ -2933,6 +3025,12 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         baseUrl,
         `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}`,
         { token, hostToken, timeoutMs: timeouts.sessionRead, signal: requestOptions?.signal },
+      ),
+    getSessionTaskIndex: (workspaceId: string, sessionId: string, signal?: AbortSignal) =>
+      requestJson<{ items: { messageId: string; preview: string }[] }>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/task-index`,
+        { token, hostToken, timeoutMs: timeouts.sessionRead, signal },
       ),
     getSessionReadCapabilities: async (workspaceId: string, signal: AbortSignal): Promise<{ mode: "product-snapshot" } | null> => {
       let result: { mode?: unknown } | null;
@@ -2987,6 +3085,14 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       requestJson<{ item: JuggleWorkSessionModelPreference }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/model-preference`, { token, hostToken, method: "PUT", body: input, signal: requestOptions?.signal }),
     listSessionModelEvents: (workspaceId: string, since = 0, requestOptions?: { signal?: AbortSignal }) =>
       requestJson<{ items: Array<JuggleWorkSessionModelPreference & { seq: number; type: "session.model.updated" }>; cursor: number }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/session-model-events?since=${encodeURIComponent(String(since))}`, { token, hostToken, signal: requestOptions?.signal }),
+    sessionImageJobs: (workspaceId: string, sessionId: string) =>
+      requestJson<{ items: import("@jugglework/types/media-generation").SessionImageTurn[] }>(baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/image-jobs`,
+        { token, hostToken, timeoutMs: timeouts.config }),
+    submitImageJob: (workspaceId: string, sessionId: string, input: import("@jugglework/types/media-generation").SessionImageRequest) =>
+      requestJson<{ jobId: string }>(baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/image-jobs`,
+        { token, hostToken, method: "POST", body: input, timeoutMs: 0 }),
     startSessionRun: (
       workspaceId: string,
       sessionId: string,
@@ -3018,7 +3124,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
     },
     getSessionGoal: (workspaceId: string, sessionId: string, requestOptions?: { signal?: AbortSignal }) =>
       requestJson<{ item: JuggleWorkSessionGoal | null }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal`, { token, hostToken, signal: requestOptions?.signal }),
-    createSessionGoal: (workspaceId: string, sessionId: string, input: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; start?: boolean; run?: JuggleWorkGoalRunOptions }) =>
+    createSessionGoal: (workspaceId: string, sessionId: string, input: { objective: string; criteria: JuggleWorkGoalCriterionInput[]; persistent?: PersistentBudget; start?: boolean; run?: JuggleWorkGoalRunOptions }) =>
       requestJson<JuggleWorkGoalStartResult>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal`, { token, hostToken, method: "POST", body: input, timeoutMs: 0 }),
     editSessionGoal: (workspaceId: string, sessionId: string, goalId: string, input: { expectedVersion: number; objective?: string; criteria?: JuggleWorkGoalCriterionInput[] }) =>
       requestJson<{ item: JuggleWorkSessionGoal }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/goal/${encodeURIComponent(goalId)}`, { token, hostToken, method: "PATCH", body: input }),
@@ -3067,7 +3173,7 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
       { token, hostToken, method: "POST", body: input, timeoutMs: timeouts.sessionRead },
     ),
     listActiveSessionRuns: (workspaceId: string) => requestJson<{
-      items: JuggleWorkSessionRun[];
+      items: Array<JuggleWorkSessionRun & { checkingStatus?: boolean }>;
     }>(baseUrl, `/workspace/${encodeURIComponent(workspaceId)}/session-runs`, {
       token,
       hostToken,
@@ -3633,6 +3739,68 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
         { token, hostToken, timeoutMs: timeouts.binary },
       ),
 
+    motionReferenceCreate: async (input: { url: string } | File, signal?: AbortSignal) => {
+      if ("url" in input) {
+        return requestJson<{ id: string }>(baseUrl, "/motion-reference", {
+          token, hostToken, method: "POST", body: input, signal, cancellable: true,
+        });
+      }
+      // Send the file directly. The desktop IPC fetch only serializes text and multipart bodies.
+      const response = await fetchWithTimeout(resolveNativeFetch(), `${baseUrl}/motion-reference`, {
+        method: "POST", headers: buildAuthHeaders(token, hostToken, { "Content-Type": "application/octet-stream" }),
+        body: input, signal,
+      }, 90_000);
+      return readJsonResponse<{ id: string }>(response);
+    },
+    motionReferenceList: (signal?: AbortSignal) =>
+      requestJson<{ jobs: MotionReferenceJob[] }>(baseUrl, "/motion-reference", { token, hostToken, signal, cancellable: true }),
+    motionReferenceGet: (id: string, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true }),
+    motionReferenceCancel: (id: string, signal?: AbortSignal) =>
+      requestJson<unknown>(baseUrl, motionReferencePath(id), { token, hostToken, signal, cancellable: true, method: "DELETE" }),
+    motionReferenceSaveCuts: (id: string, body: { revision: number; cuts: number[] }, signal?: AbortSignal) =>
+      requestJson<MotionReferenceJob>(baseUrl, `${motionReferencePath(id)}/cuts`, {
+        token, hostToken, signal, cancellable: true, method: "POST", body,
+      }),
+    motionReferenceMedia: async (id: string, name: string, signal?: AbortSignal) => {
+      if (!name || name === "." || name === ".." || /[/\\]/.test(name)) throw new Error("无效的参考媒体名称。");
+      const response = await fetchWithTimeout(resolveNativeFetch(),
+        `${baseUrl}${motionReferencePath(id)}/media?name=${encodeURIComponent(name)}`, {
+          headers: buildAuthHeaders(token, hostToken), signal,
+        }, timeouts.binary);
+      if (!response.ok) await readJsonResponse<never>(response);
+      return response.blob();
+    },
+    motionAssets: (id: string, scope?: string) => requestJson<{paths:string[]}>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets${scope ? "?project=" + encodeURIComponent(scope) : ""}`, {token,hostToken}),
+    motionBlob: async (id:string, path:string, scope?: string) => {
+      const response = await requestBinary(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?path=${encodeURIComponent(path)}${scope ? "&project=" + encodeURIComponent(scope) : ""}`, {token,hostToken,timeoutMs:60000});
+      return new Blob([response.data], {type:response.contentType || 'application/octet-stream'});
+    },
+    motionImportAnimation: async (id: string, path: string, sha256: string, scope?: string) => {
+      try {
+        const result = await requestJson<{ path: string }>(baseUrl,
+          `/workspace/${encodeURIComponent(id)}/motion/assets/animation${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
+          { token, hostToken, method: "POST", body: { path, sha256 }, timeoutMs: 90000 });
+        return result.path;
+      } catch (error) {
+        // Older embedded servers lack this route. Never bypass validation failures.
+        if (error instanceof JuggleWorkServerError && (error.status === 404 || error.status === 501)) return undefined;
+        throw error;
+      }
+    },
+    motionImport: async (id:string, file:File, scope?: string):Promise<string> => {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      if (file.size > 64*1024*1024) throw Error('单个素材不能超过 64 MiB');
+      const result = await requestMultipartRaw(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/assets?ext=${encodeURIComponent(ext)}${scope ? "&project=" + encodeURIComponent(scope) : ""}`, {token,hostToken,body:file,timeoutMs:90000});
+      if (!result.ok) throw Error('导入失败，请检查素材格式与工程权限');
+      return JSON.parse(result.text).path;
+    },
+    motionProject: (id: string, command?: MotionCommand, scope?: string) => requestJson<unknown>(baseUrl,
+      `/workspace/${encodeURIComponent(id)}/motion${command ? '/edit' : ''}${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
+      { token, hostToken, ...(command ? { method: 'POST' as const, body: command } : {}) }),
+    motionExport: (id: string, command?: { action: 'start' | 'cancel'; revision: number; projectId: string }, scope?: string) =>
+      requestJson<{ job: MotionExportJob | null; outputs?: {path:string; revision:number; bytes:number}[] }>(baseUrl, `/workspace/${encodeURIComponent(id)}/motion/export${scope ? "?project=" + encodeURIComponent(scope) : ""}`,
+        { token, hostToken, ...(command ? {method: 'POST' as const, body: command} : {}) }),
     readWorkspaceFile: (workspaceId: string, path: string) =>
       requestJson<JuggleWorkWorkspaceFileContent>(
         baseUrl,

@@ -15,17 +15,22 @@ import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
 import type { SkillItem } from "../mcp-view";
 import { SkillAvatar } from "./skill-avatar";
+import type { SkillHubSkill } from "@/app/lib/desktop-types";
+import { SkillHubDetail, useSkillHubCatalog, type TrySkill } from "./skill-hub-detail";
 import { SkillHubModal } from "./skill-hub-modal";
-import { SkillDetailModal } from "./skill-detail-modal";
+import { SkillDetailModal, type SkillDetailLoader } from "./skill-detail-modal";
 import { SkillAddMenu } from "./skill-add-menu";
 import type { WorkspaceSkillPolicy } from "./types";
 
-function SkillCard({ skill, workspaceSkillPolicy, onUninstall, onOpen }: {
+function SkillCard({ skill, entry, workspaceSkillPolicy, onUninstall, onOpen }: {
   skill: SkillItem;
+  entry?: SkillHubSkill;
   workspaceSkillPolicy?: WorkspaceSkillPolicy;
   onUninstall: (skill: SkillItem) => void;
   onOpen: (skill: SkillItem) => void;
 }) {
+  const title = entry?.displayName || skill.name;
+  const summary = entry?.summary || skill.description;
   const isGlobal = skill.scope === "global";
   const disabledHere = workspaceSkillPolicy?.disabledSkillNames.includes(skill.name) ?? false;
   return (
@@ -39,10 +44,10 @@ function SkillCard({ skill, workspaceSkillPolicy, onUninstall, onOpen }: {
         disabledHere && "bg-dls-bg/50",
       )}
     >
-      <SkillAvatar name={skill.name} sizeClass="size-9" />
+      <SkillAvatar name={title} icon={entry?.catalog?.icon} sizeClass="size-9" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <p className="truncate text-sm font-semibold text-dls-text">{skill.name}</p>
+          <p className="truncate text-sm font-semibold text-dls-text">{title}</p>
           {/* TIPS: 列表混排全局与本工作区技能，用标签区分来源与可管理性（全局只读）。 */}
           <span
             className={cn(
@@ -58,8 +63,8 @@ function SkillCard({ skill, workspaceSkillPolicy, onUninstall, onOpen }: {
             </span>
           ) : null}
         </div>
-        {skill.description ? (
-          <p className="mt-0.5 line-clamp-2 text-xs text-dls-secondary">{skill.description}</p>
+        {summary ? (
+          <p className="mt-0.5 line-clamp-2 text-xs text-dls-secondary">{summary}</p>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-2 self-start" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
@@ -96,24 +101,33 @@ function SkillCard({ skill, workspaceSkillPolicy, onUninstall, onOpen }: {
  * 本工作区技能可卸载；全局技能不可卸载，但两者都可在当前工作区关闭。
  * 标题行提供搜索、恒为选中态的「我安装的」与「添加技能」入口。
  * @param open 是否打开
+ * @param remote 是否为远程工作区
+ * @param onTry 试用已安装的技能
  * @param projectDir 项目根目录
  * @param skills 已安装技能（本工作区 + 全局）
  * @param workspaceSkillPolicy 当前工作区技能可用性策略
  * @param onClose 关闭回调
  * @param onUninstall 卸载本工作区技能
  * @param onUpload 从本地上传技能
- * @param onRefresh 刷新技能列表
+ * @param loadGlobalSkillDetail 按路径读取全局技能详情
+ * @param onRefresh 刷新并返回技能列表
  */
-export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPolicy, onClose, onUninstall, onUpload, onRefresh }: {
+export function SkillsManagerModal({ open, remote, onTry, projectDir, skills, workspaceSkillPolicy, onClose, onUninstall, onUpload, loadGlobalSkillDetail, onRefresh }: {
   open: boolean;
+  remote: boolean;
+  onTry?: TrySkill;
   projectDir: string;
   skills: SkillItem[];
   workspaceSkillPolicy?: WorkspaceSkillPolicy;
   onClose: () => void;
   onUninstall: (name: string) => void;
   onUpload: () => void | Promise<void>;
-  onRefresh: () => void | Promise<void>;
+  loadGlobalSkillDetail: SkillDetailLoader;
+  onRefresh: () => Promise<SkillItem[]>;
 }) {
+  const catalog = useSkillHubCatalog(open && !remote, projectDir, skills);
+  const [preview, setPreview] = useState<SkillItem | null>(null);
+  const entry = preview && catalog.get(preview.path);
   const [hubOpen, setHubOpen] = useState(false);
   const [detailSkill, setDetailSkill] = useState<SkillItem | null>(null);
   const [uninstallTarget, setUninstallTarget] = useState<SkillItem | null>(null);
@@ -123,17 +137,23 @@ export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPol
   const visibleSkills = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     if (!keyword) return skills;
-    return skills.filter((skill) => (
-      skill.name.toLowerCase().includes(keyword) ||
-      (skill.description ?? "").toLowerCase().includes(keyword)
-    ));
-  }, [skills, query]);
+    return skills.filter((skill) => {
+      const entry = catalog.get(skill.path);
+      return [skill.name, skill.description, entry?.displayName, entry?.summary]
+        .some((value) => value?.toLowerCase().includes(keyword));
+    });
+  }, [skills, query, catalog]);
 
-  const installedSlugs = useMemo(() => {
-    const set = new Set<string>();
-    for (const skill of skills) set.add(skill.name.trim().toLowerCase());
-    return set;
-  }, [skills]);
+  const showLocal = (skill: SkillItem) => {
+    setPreview(null);
+    setHubOpen(false);
+    setDetailSkill(skill);
+  };
+  const confirmUninstall = (skill: SkillItem) => {
+    setPreview(null);
+    setHubOpen(false);
+    setUninstallTarget(skill);
+  };
 
   return (
     <>
@@ -164,7 +184,7 @@ export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPol
                 {t("project_extensions.my_installed")}
                 <span className="text-dls-secondary tabular-nums">{skills.length}</span>
               </Button>
-              <SkillAddMenu onUpload={onUpload} onOpenSkillHub={() => setHubOpen(true)} />
+              <SkillAddMenu disabled={remote || !projectDir} onUpload={onUpload} onOpenSkillHub={() => setHubOpen(true)} />
             </div>
           </DialogHeader>
 
@@ -187,23 +207,34 @@ export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPol
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {visibleSkills.map((skill) => (
                   <SkillCard
-                    key={`${skill.scope ?? "project"}:${skill.name}`}
+                    key={skill.path || skill.name}
                     skill={skill}
+                    entry={catalog.get(skill.path)}
                     workspaceSkillPolicy={workspaceSkillPolicy}
                     onUninstall={setUninstallTarget}
-                    onOpen={setDetailSkill}
+                    onOpen={catalog.has(skill.path) ? setPreview : showLocal}
                   />
                 ))}
               </div>
             )}
           </div>
+          {preview && entry && <SkillHubDetail skill={entry} installed
+            disabled={workspaceSkillPolicy?.disabledSkillNames.includes(preview.name)}
+            onTry={onTry} onClose={() => setPreview(null)} onLocal={() => showLocal(preview)}
+            onUninstall={preview.scope === "global" ? undefined : () => confirmUninstall(preview)}
+          />}
         </DialogContent>
       </Dialog>
 
       <SkillHubModal
         open={open && hubOpen}
         projectDir={projectDir}
-        installedSlugs={installedSlugs}
+        skills={skills}
+        catalog={catalog}
+        disabledNames={workspaceSkillPolicy?.disabledSkillNames}
+        onTry={onTry}
+        onLocal={showLocal}
+        onUninstall={confirmUninstall}
         onClose={() => setHubOpen(false)}
         onInstalled={onRefresh}
       />
@@ -211,6 +242,8 @@ export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPol
       <SkillDetailModal
         open={open && Boolean(detailSkill)}
         skill={detailSkill}
+        loadSkillDetail={detailSkill?.scope === "global" ? loadGlobalSkillDetail : undefined}
+        entry={detailSkill ? catalog.get(detailSkill.path) : undefined}
         projectDir={projectDir}
         onClose={() => setDetailSkill(null)}
       />
@@ -218,7 +251,7 @@ export function SkillsManagerModal({ open, projectDir, skills, workspaceSkillPol
       <ConfirmModal
         open={Boolean(uninstallTarget)}
         title={t("skills.uninstall_title")}
-        message={t("skills.uninstall_warning").replace("{name}", uninstallTarget?.name ?? "")}
+        message={t("skills.uninstall_warning").replace("{name}", (uninstallTarget && catalog.get(uninstallTarget.path)?.displayName) ?? uninstallTarget?.name ?? "")}
         confirmLabel={t("skills.uninstall")}
         cancelLabel={t("common.cancel")}
         confirmButtonVariant="destructive"

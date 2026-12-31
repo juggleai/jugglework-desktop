@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "@/components/ui/sonner";
 import { manualSessionCreation, manualSessionCreationKey } from "./manual-session-creation";
+import { queueGameBinding } from "../domains/session/chat/game-session-bindings";
 
 import { getMcpServerName, SUGGESTED_PLUGINS, type McpDirectoryInfo } from "@/app/constants";
 import type { EnablementContext } from "@/app/enablement";
 import { createClient, unwrap } from "@/app/lib/opencode";
 import { createLocalWorkspaceForRuntime } from "@/app/lib/local-workspace-create";
+import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import {
   createJuggleWorkServerClient,
   isLoopbackJuggleWorkServerUrl,
@@ -81,6 +83,7 @@ import { AiSettingsView } from "@/react-app/domains/settings/pages/ai-view";
 import { buildModelGroupRows } from "@/react-app/domains/settings/model-group-rows";
 // Side-effect imports: register extension config components into the registry.
 import "@/react-app/domains/settings/ollama-config";
+import { useOllamaInstallation } from "@/react-app/domains/settings/pages/use-ollama-installation";
 import "@/react-app/domains/settings/computer-use-config";
 import "@/react-app/domains/settings/browser-extension-config";
 import "@/react-app/domains/settings/jugglework-voice-config";
@@ -147,6 +150,7 @@ import { DebugView } from "@/react-app/domains/settings/pages/debug-view";
 import { EnvironmentView } from "@/react-app/domains/settings/pages/environment-view";
 import { ExtensionsView } from "@/react-app/domains/settings/pages/extensions-view";
 import { CloudMarketplacesView } from "@/react-app/domains/settings/pages/cloud-marketplaces-view";
+import { readDesktopPluginBridge, useDesktopPluginCatalog } from "./desktop-plugin-catalog";
 import { McpView, type SkillItem } from "@/react-app/domains/settings/pages/mcp-view";
 import { ProjectExtensionsPanel } from "@/react-app/domains/settings/pages/project-extensions/project-extensions-panel";
 import type { WorkspacePluginRow } from "@/react-app/domains/settings/pages/project-extensions/types";
@@ -187,6 +191,7 @@ import {
   workspaceSetRuntimeActive,
   workspaceSetSelected,
   desktopBridge,
+  desktopHostPlatform,
   type WorkspaceInfo,
   type WorkspaceList,
   revealDesktopItemInDir,
@@ -443,6 +448,10 @@ function isHostMarketplaceUnauthorized(error: unknown): boolean {
 }
 
 export type SettingsSurfaceProps = {
+  /** 打开技能面板的会话，切换时丢弃旧面板的试用回调。 */
+  skillSessionId?: string;
+  /** 把已安装的技能和提示词带回原会话。 */
+  onTrySkill?: import("@/react-app/domains/settings/pages/project-extensions/skill-hub-detail").TrySkill;
   embedded?: boolean;
   contentOnly?: boolean;
   /** Render the full plugin catalog when the dedicated Plugins app owns this embedded settings runtime. */
@@ -1172,7 +1181,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     toast.error(error instanceof Error ? error.message : t("app.unknown_error"));
   }, []);
   const handleModelPickerOpen = useCallback(() => {
-    void providerAuthStore.runCloudProviderSync("model_picker_open");
+    return providerAuthStore.runCloudProviderSyncForReadiness("model_picker_open");
   }, [providerAuthStore]);
   const modelPicker = useModelPicker({
     client: opencodeClient,
@@ -1224,6 +1233,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         await opencodeClient.session.create({ directory: selectedWorkspaceRoot || undefined }),
       );
       createdSessionId = session.id;
+      queueGameBinding(selectedWorkspace, session.id);
       if (paletteCreationContextRef.current === paletteCreationContext) {
         navigate(workspaceSessionRoute(selectedWorkspaceId, session.id));
       }
@@ -1235,7 +1245,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       toast.dismiss(pendingToast);
     }
     });
-  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
+  }, [navigate, opencodeClient, opencodeBaseUrl, paletteCreationContext, selectedWorkspace, selectedWorkspaceId, selectedWorkspaceRoot, selectedWorkspaceEndpoint?.token]);
   // Settings refreshes provider auth whenever the picker opens (the session
   // route does not need this; its provider state is kept fresh elsewhere).
   useEffect(() => {
@@ -2448,7 +2458,10 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     setGoogleWorkspaceConnected,
     restartLocalServer: restartExtensionLocalServer,
     connectMcp: async (entry) => {
-      await connectionsStore.connectMcp(entry);
+      const connected = await connectionsStore.connectMcp(entry);
+      if (!connected && entry.id === "computer-use" && desktopHostPlatform() === "windows") {
+        throw new Error(t("mcp.connect_failed"));
+      }
     },
     refreshMcpServers: () => connectionsStore.refreshMcpServers(),
     providers,
@@ -2483,7 +2496,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   }, [connectionsStore]);
   const extensionItems = useMemo(
     () => buildExtensionItems({
-      quickConnect: connectionsStore.quickConnect,
+      quickConnect: connectionsStore.quickConnect.filter((entry) => entry.id !== "web-clone" &&
+        (entry.id !== "computer-use" || desktopHostPlatform() === 'darwin' || (!isRemoteWorkspace && desktopHostPlatform() === 'windows'))),
       mcpServers: connectionsSnapshot.mcpServers,
       installedSkills: extensionsStore.skills(),
       importedCloudPlugins: extensionsSnapshot.importedCloudPlugins,
@@ -2495,13 +2509,22 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       isBuiltInConnected: extensionController.isConnected,
       isBuiltInEnabled: isJuggleWorkExtensionEnabled,
     }),
-    [connectionsSnapshot.mcpServers, connectionsStore.quickConnect, enablementContext, extensionController, extensionsSnapshot, extensionsStore, orgMcpConnections.connections],
+    [connectionsSnapshot.mcpServers, connectionsStore.quickConnect, enablementContext, extensionController, extensionsSnapshot, extensionsStore, orgMcpConnections.connections, isRemoteWorkspace],
   );
   const standaloneCatalogSkills = useMemo(
     () => filterStandaloneCatalogSkills(globalSkills),
     [globalSkills],
   );
+  const { installed: ollamaInstalled } = useOllamaInstallation(Boolean(props.pluginCatalogOnly) && !builtInExtensionsDisabled, true);
+  const desktopPluginInventoryEnabled = props.pluginCatalogOnly && !builtInExtensionsDisabled;
+  const { catalog: desktopPluginCatalog, status: desktopPluginCatalogStatus } = useDesktopPluginCatalog(
+    desktopPluginInventoryEnabled ? readDesktopPluginBridge() : undefined,
+  );
+  const desktopPluginEntries = desktopPluginCatalogStatus === "ready" ? desktopPluginCatalog?.entries : undefined;
   const customizationInstalledItems = useMemo(() => globalCustomizationInstalledItems({
+    includeOffice: Boolean(desktopPluginInventoryEnabled && readDesktopPluginBridge()),
+    ollamaInstalled,
+    desktopPluginEntries,
     plugins: extensionsSnapshot.cloudOrgPlugins,
     hostInstallations: hostMarketplaceSnapshot.registry?.installations ?? [],
     skills: standaloneCatalogSkills,
@@ -2535,7 +2558,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         url: item.builtInEntry?.url,
       })),
     ],
-  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
+  }), [catalogOrganizationKey, cloudSession.activeOrgName, cloudSession.activeOrganization, desktopPluginEntries, desktopPluginInventoryEnabled, extensionItems.builtInItems, extensionsSnapshot.cloudOrgPlugins, hasOrganizationCatalog, hostMarketplaceSnapshot.registry?.installations, ollamaInstalled, orgMcpConnections.connections, publicConnectorEntries, sessionPluginItems, standaloneCatalogSkills, standaloneGlobalConnectors]);
   usePublishAppNavigationPluginItems(props.pluginCatalogOnly ? customizationInstalledItems : null);
   const workspaceVisiblePlugins = useMemo<WorkspacePluginRow[]>(() => {
     const catalogPlugins = customizationInstalledItems.filter((item) => item.section === "plugins").flatMap((item) => {
@@ -2796,11 +2819,12 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       if (!juggleworkClient) {
         throw new Error("JuggleWork server is unavailable. Start or reconnect the server before creating a workspace.");
       }
-      await createLocalWorkspaceForRuntime(juggleworkClient, {
+      const created = await createLocalWorkspaceForRuntime(juggleworkClient, {
         folderPath: folder,
         name: workspaceName,
         preset,
       });
+      void prefetchCreatedWorkspaceProviders(created.workspace, { baseUrl, token });
       setCreateWorkspaceOpen(false);
       await refreshRouteState();
     } catch (error) {
@@ -3172,6 +3196,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
               builtInEntries={extensionItems.builtInItems.flatMap((item) => item.builtInEntry ? [item.builtInEntry] : [])}
               enablementContext={enablementContext}
               builtInExtensionsDisabled={builtInExtensionsDisabled}
+              desktopPluginManagementDisabled={checkDesktopRestriction({ restriction: "allowManageExtensions" })}
               builtInConnectingName={connectionsSnapshot.mcpConnectingName}
               configSlotForBuiltIn={extensionController.configSlotForEntry}
               isBuiltInConnected={extensionController.isConnected}
@@ -3256,6 +3281,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
           const sessionSkills = extensionsSnapshot.skills;
           return (
             <ProjectExtensionsPanel
+              key={JSON.stringify([selectedWorkspaceId, selectedWorkspaceRoot, props.skillSessionId])}
+              onTrySkill={props.skillSessionId && !isRemoteWorkspace ? props.onTrySkill : undefined}
               projectDir={selectedWorkspaceRoot}
               isRemoteWorkspace={isRemoteWorkspace}
               busy={busy}
@@ -3269,7 +3296,11 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
               workspacePluginPolicy={workspacePluginPolicy}
               pluginError={sessionPluginError}
               onUninstallSkill={(name) => { void extensionsStore.uninstallSkill(name); }}
-              onRefreshSkills={() => { void extensionsStore.refreshSkills({ force: true }); }}
+              loadGlobalSkillDetail={loadGlobalSkillDetail}
+              onRefreshSkills={async () => {
+                await extensionsStore.refreshSkills({ force: true });
+                return extensionsStore.skills();
+              }}
               onUploadSkill={async () => {
                 const dir = (await pickDirectory({ title: t("project_extensions.upload_skill") })) as string | null;
                 if (!dir) return;
@@ -3674,7 +3705,6 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         onPickFolder={() => pickDirectory({ title: t("onboarding.authorize_folder") }) as Promise<string | null>}
         submitting={createWorkspaceBusy}
         localError={createWorkspaceError}
-        showProjectLabel={false}
         remoteSubmitting={createWorkspaceRemoteBusy}
         remoteError={createWorkspaceRemoteError}
       />
@@ -3744,6 +3774,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       <ModelPickerModal
         open={modelPicker.open}
         options={modelPicker.options}
+        loadState={modelPicker.loadState}
+        preview={modelPicker.preview?.filter(row => !disabledProviders.includes(row.providerID))}
         query={modelPicker.query}
         setQuery={modelPicker.setQuery}
         target="default"

@@ -1,6 +1,16 @@
 /** @jsxImportSource react */
+import { Film } from "lucide-react";
 
 type RailIconProps = { active: boolean };
+
+/** 视频工坊与右侧工具面板共用胶片轮廓；选中时按主题反色。 */
+export function JuggleMotionRailIcon({ active, className }: RailIconProps & { className?: string }) {
+  // 导航按钮选中时会给直接子 SVG 加 fill-current，胶片需要保持镂空。
+  const iconClassName = active
+    ? [className, "rounded-[3px] bg-black text-white dark:bg-white dark:text-black"].filter(Boolean).join(" ")
+    : className;
+  return <Film aria-hidden="true" className={iconClassName} style={{ fill: "none" }} data-jugglemotion-rail-icon={active ? "active" : "outline"} />;
+}
 
 // 房屋与评审矢量来源：Codex 26.1111.21308 的 home-light-20、home-fill-light-20、pull-request-open-light-20。
 /** 本地工作区图标：圆角房屋轮廓，选中时填充并保留透明门洞。 */
@@ -50,6 +60,45 @@ export function ContactsRailIcon({ active }: RailIconProps) {
       {/* TIPS: 不能继承 Rail 的 fill-current；内部人形必须显式使用反色。 */}
       <circle cx="12" cy="11" r="2.5" fill={active ? detailColor : "none"} stroke={detailColor} strokeWidth="1.5" />
       <path d="M7.5 18.5v-.75a3.25 3.25 0 0 1 3.25-3.25h2.5a3.25 3.25 0 0 1 3.25 3.25v.75" fill="none" stroke={detailColor} strokeWidth="1.65" />
+    </svg>
+  );
+}
+
+/** 游戏工坊图标：选中时机身实心，十字键与按键反色镂空，避免变成纯黑块。 */
+export function JuggleGameRailIcon({ active }: RailIconProps) {
+  const detailColor = active ? "var(--dls-active)" : "currentColor";
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-jugglegame-rail-icon={active ? "filled" : "outline"}
+    >
+      <path
+        d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"
+        fill={active ? "currentColor" : "none"}
+        stroke={active ? "none" : "currentColor"}
+        strokeWidth="1.65"
+      />
+      {/* TIPS: 描边图标被 Rail 的 fill-current 填充后会糊成黑块；细节必须显式反色。 */}
+      <path d="M6.2 11h3.6M8 9.2v3.6" fill="none" stroke={detailColor} strokeWidth="1.7" data-jugglegame-rail-dpad />
+      <circle cx="15.1" cy="11.6" r="1.05" fill={detailColor} stroke="none" />
+      <circle cx="18" cy="9.1" r="1.05" fill={detailColor} stroke="none" />
+    </svg>
+  );
+}
+
+/** 工作流图标。选中时填充三个节点，连线与节点跟随导航主题色。 */
+export function WorkflowRailIcon({ active, size = 20 }: RailIconProps & { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor"
+      strokeWidth={active ? 2 : 1.8} fill={active ? "currentColor" : "none"}>
+      <path d="M8 12h1a3 3 0 0 0 3-3v-.5a3 3 0 0 1 3-3h1M9 12a3 3 0 0 1 3 3v.5a3 3 0 0 0 3 3h1" fill="none" />
+      <rect x="2" y="9" width="6" height="6" rx="1.8" />
+      <rect x="16" y="2.5" width="6" height="6" rx="1.8" />
+      <rect x="16" y="15.5" width="6" height="6" rx="1.8" />
     </svg>
   );
 }

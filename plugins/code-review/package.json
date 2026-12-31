@@ -1,0 +1,10 @@
+{
+  "name": "@jugglework/code-review-workbench-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build ./index.html --target browser --outdir ./dist --minify --env disable",
+    "check": "pnpm --dir ../.. exec tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler plugins/code-review/src/main.ts",
+    "test": "bun --conditions=development test ./tests"
+  }
+}

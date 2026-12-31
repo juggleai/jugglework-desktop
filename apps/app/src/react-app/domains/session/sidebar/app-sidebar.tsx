@@ -1,4 +1,7 @@
 /** @jsxImportSource react */
+import { prepareWorkflowDraft } from "../surface/composer-state-store";
+import { requestComposerFocus } from "../surface/composer/focus-request";
+import { WorkflowRailIcon } from "@/react-app/design-system/navigation-rail-icons";
 import * as React from "react";
 import {
   AlertCircle,
@@ -21,6 +24,7 @@ import {
   Share2,
   Folder,
   FolderOpen,
+  Gamepad2,
   Tag,
   X,
 } from "lucide-react";
@@ -28,6 +32,7 @@ import { LayoutGroup, LazyMotion, Reorder, domMax, m, useDragControls } from "mo
 
 import { getDisplaySessionTitle } from "../../../../app/lib/session-title";
 import type { WorkspaceInfo } from "../../../../app/lib/desktop";
+import { isLocalGame, migrateGameSessions, readGameLibraries, restoreGameArchive, withGameArchives } from "./game-session-migration";
 import { JuggleWorkDenHelpLink } from "../../workspace/jugglework-den-help-link";
 import { isRemoteWorkerUnreachableState } from "../../workspace/remote-workspace-diagnostics";
 import type { OpenCreateWorkspace } from "../../workspace/types";
@@ -138,6 +143,7 @@ import type { FlattenedSessionRow, RecentSessionEntry, SessionListItem, SessionT
 import {
   useSessionManagementStore,
   usePinnedSessionIds,
+  usePinnedSessionList,
   useSessionOrder,
   useWorkspaceGroups,
   type SessionGroupDefinition,
@@ -151,11 +157,14 @@ import { useWorkspaceIndicatorStore } from "./workspace-indicator-store";
 import { setTaskScope, useTaskScope, useTaskScopeStore, workspaceTaskScope, type TaskScope } from "./task-scope-store";
 import { cn } from "@/lib/utils";
 import { WorkspaceIcon } from "../../../design-system/workspace-icon";
+import { desktopPluginLogo } from "../../../design-system/desktop-plugin-logo";
 import { getSessionActivityStatusLabel, type SessionActivityStatus } from "../status/session-activity-store";
 import { SessionDotMatrixLoader } from "./session-dot-matrix-loader";
 import { SessionCircularProgress } from "./session-circular-progress";
 
 /** 固定的左侧占位槽；loading 移到行尾后仍保留它，使会话标题与工作区标题对齐。 */
+const defaultStores = { useSessionManagementStore, useSidebarSectionsStore };
+const ListStores = React.createContext(defaultStores);
 const LEFT_ACTIVITY_SLOT = "flex size-4 shrink-0 items-center justify-center";
 
 /** Paper Desktop: unread #2FBE54, needs-action #E8933A (14px artboard → ~8px app). */
@@ -171,9 +180,11 @@ interface SessionLoadingIndicatorProps {
 function SessionLoadingIndicator({ status, isActiveWork }: SessionLoadingIndicatorProps) {
   if (!isActiveWork) return null;
 
-  const title = isSessionActivityStatus(status) && status !== "idle"
-    ? getSessionActivityStatusLabel(status)
-    : t("workspace_list.session_streaming");
+  const title = status === "checking"
+    ? t("workspace_list.session_checking_status")
+    : isSessionActivityStatus(status) && status !== "idle"
+      ? getSessionActivityStatusLabel(status)
+      : t("workspace_list.session_streaming");
 
   return (
     <span
@@ -181,6 +192,7 @@ function SessionLoadingIndicator({ status, isActiveWork }: SessionLoadingIndicat
       className="absolute right-2.5 top-1/2 z-10 flex size-5 -translate-y-1/2 items-center justify-center transition-opacity duration-150 group-hover/menu-sub-item:opacity-0 group-has-data-popup-open/menu-sub-item:opacity-0 group-has-[:focus-visible]/menu-sub-item:opacity-0"
       role="status"
       aria-label={title}
+      title={title}
     >
       <SessionCircularProgress className="dark:text-white" />
     </span>
@@ -249,14 +261,21 @@ type SessionMenuContentProps = {
 
 function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchived }: SessionMenuContentProps) {
   const ctx = useSidebarContext();
-  const { groups, assignments } = useWorkspaceGroups(workspaceId);
+  const { useSessionManagementStore } = React.useContext(ListStores);
+  const { groups, assignments } = useWorkspaceGroups(workspaceId, useSessionManagementStore);
   const store = useSessionManagementStore;
   const assignedGroupId = assignments[sessionId] ?? null;
+  const canExtractWorkflow = !isArchived && ctx.isLocalWorkspace?.(workspaceId);
+  const extractWorkflow = () => {
+    prepareWorkflowDraft(sessionId);
+    ctx.onOpenSession(workspaceId, sessionId);
+    requestAnimationFrame(() => requestComposerFocus(sessionId, "control"));
+  };
 
   if (variant === "dropdown") {
     return (
       <>
-        <DropdownMenuItem onClick={() => store.getState().togglePin(sessionId)}>
+        <DropdownMenuItem onClick={() => store.getState().togglePin(sessionId, workspaceId)}>
           {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
           {isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
         </DropdownMenuItem>
@@ -266,6 +285,11 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
             {t("workspace_list.rename_session")}
           </DropdownMenuItem>
         ) : null}
+        {canExtractWorkflow && (
+          <DropdownMenuItem onClick={extractWorkflow}>
+            <WorkflowRailIcon active={false} size={16} />提取为工作流
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <Tag className="size-4" />
@@ -330,7 +354,7 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
 
   return (
     <>
-      <ContextMenuItem onClick={() => store.getState().togglePin(sessionId)}>
+      <ContextMenuItem onClick={() => store.getState().togglePin(sessionId, workspaceId)}>
         {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
         {isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
       </ContextMenuItem>
@@ -340,6 +364,11 @@ function SessionMenuContent({ variant, sessionId, workspaceId, isPinned, isArchi
           {t("workspace_list.rename_session")}
         </ContextMenuItem>
       ) : null}
+      {canExtractWorkflow && (
+        <ContextMenuItem onClick={extractWorkflow}>
+          <WorkflowRailIcon active={false} size={16} />提取为工作流
+        </ContextMenuItem>
+      )}
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <Tag className="mr-2 size-4" />
@@ -413,6 +442,7 @@ function useSidebarSectionDialog() {
 }
 
 function MoveToSectionDropdownSub({ sessionId }: { sessionId: string }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const localScope = useTaskScope() === "local";
   const sections = useSidebarSectionsStore((state) => state.sections);
   const assignedSectionId = useSidebarSectionsStore((state) => state.assignments[sessionId] ?? null);
@@ -456,6 +486,7 @@ function MoveToSectionDropdownSub({ sessionId }: { sessionId: string }) {
 }
 
 function MoveToSectionContextSub({ sessionId }: { sessionId: string }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const localScope = useTaskScope() === "local";
   const sections = useSidebarSectionsStore((state) => state.sections);
   const assignedSectionId = useSidebarSectionsStore((state) => state.assignments[sessionId] ?? null);
@@ -502,6 +533,7 @@ function MoveToSectionContextSub({ sessionId }: { sessionId: string }) {
  * The trigger shares the heading's hover/focus/open reveal rules.
  */
 function SidebarListOptionsMenu({ revealClassName }: { revealClassName: string }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const sortMode = useSidebarSectionsStore((state) => state.sortMode);
   const dialog = useSidebarSectionDialog();
 
@@ -563,6 +595,7 @@ function SidebarSectionNameDialog({
   state: { mode: "create"; assignSessionId?: string } | { mode: "rename"; section: SidebarSection } | null;
   onClose: () => void;
 }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const [label, setLabel] = React.useState("");
   React.useEffect(() => {
     if (state) setLabel(state.mode === "rename" ? state.section.label : "");
@@ -641,6 +674,7 @@ function SessionActions({ className, sessionId, workspaceId, isPinned, isArchive
 type SessionHoverQuickActionsProps = {
   className?: string;
   sessionId: string;
+  workspaceId: string;
   isPinned: boolean;
   isArchived: boolean;
   relativeTime: string | null;
@@ -650,12 +684,13 @@ type SessionHoverQuickActionsProps = {
 function SessionHoverQuickActions({
   className,
   sessionId,
+  workspaceId,
   isPinned,
   isArchived,
   relativeTime,
 }: SessionHoverQuickActionsProps) {
   const ctx = useSidebarContext();
-  const store = useSessionManagementStore;
+  const store = React.useContext(ListStores).useSessionManagementStore;
 
   return (
     <div
@@ -672,7 +707,7 @@ function SessionHoverQuickActions({
         aria-label={isPinned ? t("session_management.unpin_session") : t("session_management.pin_session")}
         onClick={(event) => {
           event.stopPropagation();
-          store.getState().togglePin(sessionId);
+          store.getState().togglePin(sessionId, workspaceId);
         }}
       >
         {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
@@ -921,6 +956,7 @@ function RemoteConnectionIssueCard(props: {
 }
 
 export type AppSidebarProps = {
+  embeddedList?: { title: string; beforeGroups: React.ReactNode; stores: typeof defaultStores };
   workspaceSessionGroups: WorkspaceSessionGroup[];
   showInitialLoading?: boolean;
   selectedWorkspaceId: string;
@@ -983,14 +1019,41 @@ function isSessionActivityStatus(status: string | undefined): status is SessionA
 }
 
 export function AppSidebar(props: AppSidebarProps) {
+  const stores = props.embeddedList?.stores ?? defaultStores;
+  return <ListStores.Provider value={stores}><WorkspaceListBody {...props} /></ListStores.Provider>;
+}
+
+function WorkspaceListBody(props: AppSidebarProps) {
+  const { useSessionManagementStore, useSidebarSectionsStore } = React.useContext(ListStores);
   const storedTaskScope = useTaskScope();
   const taskScope = props.previewTaskScope ?? storedTaskScope;
   // Automation runs need a registered workspace so their sessions remain addressable,
   // but those internal directories are not user-created local workspaces and must not
   // appear in the ordinary workspace/session sidebar.
-  const sidebarWorkspaceSessionGroups = React.useMemo(
+  const visibleGroups = React.useMemo(
     () => props.workspaceSessionGroups.filter((group) => !group.workspace.automationManaged && !group.workspace.fileAssistantManaged && !group.workspace.hidden),
     [props.workspaceSessionGroups],
+  );
+  const libraries = React.useRef<ReturnType<typeof readGameLibraries> | null>(null);
+  // Seed the local mirror before the route's initial server group sync.
+  React.useLayoutEffect(() => {
+    if (props.embeddedList) return;
+    for (const group of visibleGroups) {
+      if (!isLocalGame(group.workspace)) continue;
+      try {
+        libraries.current ??= readGameLibraries(localStorage);
+        migrateGameSessions(group, libraries.current);
+      } catch (error) {
+        console.warn("[game-sidebar] local migration unavailable", error);
+        break;
+      }
+    }
+  }, [visibleGroups, props.embeddedList]);
+  const gameImports = useSessionManagementStore(state => state.gameImports);
+  const sidebarWorkspaceSessionGroups = React.useMemo(
+    () => props.embeddedList || !gameImports ? visibleGroups : visibleGroups.map(group =>
+      withGameArchives(group, gameImports[group.workspace.id]?.archived)),
+    [visibleGroups, gameImports, props.embeddedList],
   );
   const lastWorkspaceByScope = useTaskScopeStore((state) => state.lastWorkspaceByScope);
   const rememberWorkspace = useTaskScopeStore((state) => state.rememberWorkspace);
@@ -1017,7 +1080,7 @@ export function AppSidebar(props: AppSidebarProps) {
     const accessibleMainSessionIds = new Set(
       sidebarWorkspaceSessionGroups.flatMap((group) => group.sessions.filter(isMainSession).map((session) => session.id)),
     );
-    useSessionCompletionStore.getState().reconcile(statuses, accessibleMainSessionIds, visibleSessionIds);
+    if (!props.embeddedList) useSessionCompletionStore.getState().reconcile(statuses, accessibleMainSessionIds, visibleSessionIds);
   }, [props.sessionStatusById, sidebarWorkspaceSessionGroups, visibleSessionIds]);
 
   const expandWorkspace = React.useCallback((workspaceId: string) => {
@@ -1168,6 +1231,7 @@ export function AppSidebar(props: AppSidebarProps) {
   ]);
 
   const contextValue: SidebarContextValue = {
+    isLocalWorkspace: (id) => visibleGroups.some(({ workspace }) => workspace.id === id && workspace.workspaceType === "local"),
     selectedWorkspaceId: props.selectedWorkspaceId,
     selectedSessionId: props.selectedSessionId,
     visibleSessionIds,
@@ -1184,7 +1248,10 @@ export function AppSidebar(props: AppSidebarProps) {
     onCreateTaskInWorkspace: props.onCreateTaskInWorkspace,
     onOpenRenameSession: props.onOpenRenameSession,
     onOpenDeleteSession: props.onOpenDeleteSession,
-    onArchiveSession: props.onArchiveSession,
+    onArchiveSession: props.embeddedList || !gameImports || !props.onArchiveSession ? props.onArchiveSession : (id, archived) => {
+      if (!archived && restoreGameArchive(id)) return;
+      props.onArchiveSession?.(id, archived);
+    },
     onOpenCreateGroupModal: props.onOpenCreateGroupModal,
     onOpenRenameWorkspace: props.onOpenRenameWorkspace,
     onShareWorkspace: props.onShareWorkspace,
@@ -1233,9 +1300,9 @@ export function AppSidebar(props: AppSidebarProps) {
     [props.sessionStatusById, sidebarWorkspaceSessionGroups, unseenCompletedSessionIds],
   );
   React.useEffect(() => {
-    useWorkspaceIndicatorStore.getState().setLocalWorkspaceIndicator(localWorkspaceIndicator);
+    if (!props.embeddedList) useWorkspaceIndicatorStore.getState().setLocalWorkspaceIndicator(localWorkspaceIndicator);
   }, [localWorkspaceIndicator]);
-  const pinnedIds = useSessionManagementStore((state) => state.pinnedIds);
+  const pinnedIds = usePinnedSessionList(useSessionManagementStore);
   const pinnedSessions = React.useMemo(() => {
     const sessionsById = new Map<string, GlobalPinnedSessionEntry>();
     for (const group of workspaceSessionGroupsInScope) {
@@ -1289,9 +1356,7 @@ export function AppSidebar(props: AppSidebarProps) {
     openRenameSection: (section: SidebarSection) => setSectionDialog({ mode: "rename", section }),
   }), []);
 
-  return (
-    <SidebarContext.Provider value={contextValue}>
-    <SidebarSectionDialogContext.Provider value={sectionDialogContext}>
+  const shell = (content: React.ReactNode) => props.embeddedList ? content : (
       <Sidebar
         collapsible="offcanvas"
         className={cn(
@@ -1330,9 +1395,25 @@ export function AppSidebar(props: AppSidebarProps) {
             />
           )}
 
-          <div
+          {content}
+        </div>
+        <SidebarRail
+          className="right-[-8px]! translate-x-0! bg-transparent! hover:bg-transparent!"
+          style={{ cursor: "col-resize" }}
+          aria-label={props.onStartResize ? t("session.resize_workspace_column") : undefined}
+          title={props.onStartResize ? t("session.resize_workspace_column") : undefined}
+          onClick={props.onStartResize ? (event) => event.preventDefault() : undefined}
+          onPointerDown={props.onStartResize}
+        />
+      </Sidebar>
+  );
+  return (
+    <SidebarContext.Provider value={contextValue}>
+    <SidebarSectionDialogContext.Provider value={sectionDialogContext}>
+      {shell(<div
             className={cn(
-              "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--app-secondary-sidebar-bg)] md:-mr-px md:mb-1.5 md:ml-1 md:mt-[var(--session-shell-top-inset)] md:overflow-hidden md:rounded-l-[18px] md:border md:border-r-0 md:border-dls-border md:shadow-[0_1px_2px_rgba(0,0,0,0.04)]",
+              "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--app-secondary-sidebar-bg)]",
+              !props.embeddedList && "md:-mr-px md:mb-1.5 md:ml-1 md:mt-[var(--session-shell-top-inset)] md:overflow-hidden md:rounded-l-[18px] md:border md:border-r-0 md:border-dls-border md:shadow-[0_1px_2px_rgba(0,0,0,0.04)]",
               props.railPreviewActive && "md:rounded-r-[18px] md:border-r md:shadow-[0_18px_48px_rgba(15,23,42,0.18)] dark:md:shadow-[0_18px_48px_rgba(0,0,0,0.42)]",
               props.railPreviewActive && "pointer-events-auto",
             )}
@@ -1342,7 +1423,7 @@ export function AppSidebar(props: AppSidebarProps) {
             data-session-list-preview={props.railPreviewActive ? "true" : undefined}
           >
             <ListPanelHeader
-              title={taskScope === "remote" ? t("navigation.cloud_workspace") : t("navigation.local_workspace")}
+              title={props.embeddedList?.title ?? (taskScope === "remote" ? t("navigation.cloud_workspace") : t("navigation.local_workspace"))}
               titleOnly
               titleEnd={(
                 <button
@@ -1366,6 +1447,7 @@ export function AppSidebar(props: AppSidebarProps) {
                   data-sidebar="content"
                   className="no-scrollbar flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain [--radius:var(--radius-xl)] group-data-[collapsible=icon]:overflow-hidden"
                 >
+                  {props.embeddedList?.beforeGroups}
                   {taskScope === "local" ? (
                     <Reorder.Group
                       as="div"
@@ -1474,19 +1556,7 @@ export function AppSidebar(props: AppSidebarProps) {
                 ) : null}
               </div>
             </LazyMotion>
-          </div>
-        </div>
-        <SidebarRail
-          className="right-[-8px]! translate-x-0! bg-transparent! hover:bg-transparent!"
-          style={{ cursor: "col-resize" }}
-          aria-label={props.onStartResize ? t("session.resize_workspace_column") : undefined}
-          title={props.onStartResize ? t("session.resize_workspace_column") : undefined}
-          onClick={props.onStartResize ? (event) => {
-            event.preventDefault();
-          } : undefined}
-          onPointerDown={props.onStartResize}
-        />
-      </Sidebar>
+          </div>)}
       <SidebarSectionNameDialog state={sectionDialog} onClose={() => setSectionDialog(null)} />
     </SidebarSectionDialogContext.Provider>
     </SidebarContext.Provider>
@@ -1693,6 +1763,7 @@ function SidebarSessionList({
   manualSort: boolean;
   dataAttribute?: Record<string, string>;
 }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const ids = React.useMemo(() => entries.map((entry) => entry.session.id), [entries]);
   const items = entries.map((entry) => (
     <LocalRecentSessionItem
@@ -1777,6 +1848,7 @@ function LocalSidebarSection({
   onTitlePointerDown?: SidebarGroupDragStarter;
 }) {
   const ctx = useSidebarContext();
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const collapsed = useSidebarSectionsStore((state) => state.collapsedSectionIds.includes(section.id));
   const unseenCompletedSessionIds = useUnseenCompletedSessionIds();
   const acknowledgedAttentionSessionIds = useAcknowledgedAttentionSessionIds();
@@ -1898,6 +1970,7 @@ function LocalSidebarSection({
 
 /** Accepts a root session dragged from Recent or another custom section. */
 function SidebarSectionDropZone({ sectionId, children }: { sectionId: string; children: React.ReactNode }) {
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const [dragOver, setDragOver] = React.useState(false);
 
   return (
@@ -1938,7 +2011,7 @@ function SidebarSectionDropZone({ sectionId, children }: { sectionId: string; ch
 
 function LocalRecentSessionItem({ entry, reorderable = false }: { entry: RecentSessionEntry; reorderable?: boolean }) {
   const ctx = useSidebarContext();
-  const pinnedIds = usePinnedSessionIds();
+  const pinnedIds = usePinnedSessionIds(React.useContext(ListStores).useSessionManagementStore);
   const tree = useSessionTree(entry.group.sessions, ctx.sessionStatusById);
   const forcedExpandedSessionIds = React.useMemo(
     () => new Set(
@@ -2082,7 +2155,7 @@ function GlobalArchivedSessions({ entries }: { entries: GlobalArchivedSessionEnt
 
 function GlobalArchivedSessionItem({ group, session }: GlobalArchivedSessionEntry) {
   const ctx = useSidebarContext();
-  const pinnedIds = usePinnedSessionIds();
+  const pinnedIds = usePinnedSessionIds(React.useContext(ListStores).useSessionManagementStore);
   const tree = useSessionTree(group.sessions, ctx.sessionStatusById);
   const forcedExpandedSessionIds = React.useMemo(
     () => new Set(
@@ -2110,7 +2183,7 @@ function GlobalArchivedSessionItem({ group, session }: GlobalArchivedSessionEntr
 
 function GlobalPinnedSessionTree({ group, sessionId }: GlobalPinnedSessionEntry) {
   const ctx = useSidebarContext();
-  const pinnedIds = usePinnedSessionIds();
+  const pinnedIds = usePinnedSessionIds(React.useContext(ListStores).useSessionManagementStore);
   const tree = useSessionTree(group.sessions, ctx.sessionStatusById);
   const forcedExpandedSessionIds = React.useMemo(
     () => new Set(
@@ -2248,6 +2321,8 @@ function WorkspaceHeader({
   onClick,
   ...props
 }: WorkspaceHeaderProps) {
+  const isMotionProject = workspace.workspaceType === "local" && workspace.projectType === "motion" && Boolean(workspace.motionProjectId?.trim());
+  const projectBadgeClass = "pointer-events-none absolute -right-px -bottom-px rounded bg-[var(--app-secondary-sidebar-bg)]";
   return (
     <SidebarMenuButton
       {...props}
@@ -2268,6 +2343,11 @@ function WorkspaceHeader({
         ) : (
           <Folder className={cn("size-4.5", isLoading && "animate-pulse")} strokeWidth={1.8} />
         )}
+        {isLocalGame(workspace) ? (
+          <Gamepad2 aria-hidden="true" strokeWidth={2.2}
+            style={{ width: 10, height: 10 }}
+            className={projectBadgeClass} />
+        ) : isMotionProject ? desktopPluginLogo("jugglemotion", `${projectBadgeClass} size-2.5`) : null}
       </span>
       <div
         // TIPS: 默认仅给 loading 留出小槽，尽可能展示名称；悬浮、菜单打开或键盘聚焦时
@@ -2348,9 +2428,10 @@ function WorkspaceSidebarGroup({
     return "";
   })();
 
-  const pinnedIds = usePinnedSessionIds();
-  const orderIds = useSessionOrder(workspace.id);
-  const { groups: wsGroups, assignments: wsAssignments } = useWorkspaceGroups(workspace.id);
+  const { useSessionManagementStore, useSidebarSectionsStore } = React.useContext(ListStores);
+  const pinnedIds = usePinnedSessionIds(useSessionManagementStore);
+  const orderIds = useSessionOrder(workspace.id, useSessionManagementStore);
+  const { groups: wsGroups, assignments: wsAssignments } = useWorkspaceGroups(workspace.id, useSessionManagementStore);
   const sidebarSections = useSidebarSectionsStore((state) => state.sections);
   const sidebarSectionAssignments = useSidebarSectionsStore((state) => state.assignments);
   const store = useSessionManagementStore;
@@ -2444,7 +2525,10 @@ function WorkspaceSidebarGroup({
             onOpenChange={() => ctx.toggleWorkspaceExpanded(workspace.id)}
             className="group/collapsible"
           >
-            <div className="group/workspace-header relative max-md:hidden">
+            <div className="group/workspace-header relative max-md:hidden" onContextMenu={event => {
+              const trigger = event.currentTarget.querySelector<HTMLButtonElement>("[data-workspace-actions] button:last-child");
+              if (trigger) { event.preventDefault(); trigger.click(); }
+            }}>
               <WorkspaceHeader
                 workspace={workspace}
                 statusLabel={statusLabel}
@@ -2648,6 +2732,7 @@ function SessionGroupActions({ group, groups, workspaceId, count }: {
   const [expanded, setExpanded] = React.useState(false);
   const [renameOpen, setRenameOpen] = React.useState(false);
   const [renameLabel, setRenameLabel] = React.useState(group.label);
+  const { useSessionManagementStore } = React.useContext(ListStores);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleteDestination, setDeleteDestination] = React.useState(UNGROUPED_GROUP_ID);
   const otherGroups = groups.filter((candidate) => candidate.id !== group.id);
@@ -2851,7 +2936,7 @@ function GroupDropZone({ groupId, workspaceId, children }: {
   children: React.ReactNode;
 }) {
   const [dragOver, setDragOver] = React.useState(false);
-  const store = useSessionManagementStore;
+  const store = React.useContext(ListStores).useSessionManagementStore;
 
   return (
     <div
@@ -2912,6 +2997,7 @@ function GroupedSessionList({ sessionRows, groups, assignments, pinnedIds, tree,
   layoutDependency?: string;
 }) {
   const ctx = useSidebarContext();
+  const { useSidebarSectionsStore } = React.useContext(ListStores);
   const manualSort = useSidebarSectionsStore((state) => state.sortMode === "manual");
   const [previewCountByGroup, setPreviewCountByGroup] = React.useState<Record<string, number>>({});
 
@@ -3271,6 +3357,7 @@ function SessionMenuItem({
       />
       <SessionHoverQuickActions
         sessionId={session.id}
+        workspaceId={workspaceId}
         isPinned={isPinned}
         isArchived={isArchived}
         relativeTime={relativeTime}

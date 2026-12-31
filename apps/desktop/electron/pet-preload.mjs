@@ -8,6 +8,7 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld("__JUGGLEWORK_PET__", {
+  guide: (action) => ipcRenderer.invoke("jugglework:pet:guide", action),
   getViewport: () => ipcRenderer.invoke("jugglework:pet:viewport"),
   onViewport: (callback) => subscribe("jugglework:pet:viewport-changed", callback),
   getState: () => ipcRenderer.invoke("jugglework:pet:state"),

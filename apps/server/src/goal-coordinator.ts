@@ -49,6 +49,9 @@ export type GoalCoordinatorOptions = {
   }, signal: AbortSignal) => Promise<GoalDispatchOutcome>;
   /** Whether a run id is still known to the mutation coordinator (for orphan recovery). */
   isRunActive: (goal: SessionGoal, runId: string) => boolean;
+  stopBudgetRun?: (goal: SessionGoal, runId: string) => Promise<void>;
+  budgetIntervalMs?: number;
+  readTokens?: (goal: SessionGoal, signal: AbortSignal) => Promise<number | null>;
   intervalMs?: number;
   maxGoalsPerPass?: number;
   attemptTimeoutMs?: number;
@@ -90,6 +93,65 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
     }
   }
 
+  // Per-run timers are independent from workspace probes and dispatch latency.
+  // Always re-read the active run after async usage sampling before requesting abort.
+  const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  function clearWatch(id: string) {
+    clearTimeout(watches.get(id));
+    watches.delete(id);
+  }
+  function watch(goal: SessionGoal, misses = 0) {
+    const runId = goal.activeRunId;
+    if (closed || !options.stopBudgetRun || !goal.persistent || !runId || goal.status !== "active") return;
+    clearWatch(goal.id);
+    const { tokenLimit, tokens, deadline } = goal.persistent;
+    const sample = options.budgetIntervalMs ?? (tokenLimit && tokenLimit - tokens <= 100_000 ? 1000 : 5000);
+    const delay = Math.max(0, Math.min(deadline - Date.now(), tokenLimit ? sample : Infinity));
+    const handle = setTimeout(() => {
+      watches.delete(goal.id);
+      void enforce(goal.id, runId, misses).catch(() => {
+        log("goal_watch_failed", { goalId: goal.id });
+      });
+    }, delay);
+    handle.unref?.();
+    watches.set(goal.id, handle);
+  }
+
+  async function enforce(id: string, runId: string, misses: number) {
+    const current = () => {
+      const goal = closed ? null : options.store.get(id);
+      return goal?.activeRunId === runId && goal.status === "active" && options.isRunActive(goal, runId) ? goal : null;
+    };
+    let goal = current();
+    if (!goal?.persistent) return;
+    let tokens: number | null | undefined;
+    if (goal.persistent.tokenLimit && !goal.stopReason && Date.now() < goal.persistent.deadline) {
+      const sampling = goal;
+      const remaining = Math.max(1, goal.persistent.deadline - Date.now());
+      tokens = await guarded(signal => options.readTokens?.(sampling, AbortSignal.any([signal, AbortSignal.timeout(remaining)])) ?? Promise.resolve(null)).catch(() => null);
+      goal = current();
+      if (!goal?.persistent) return;
+      // The first response may not have usage yet. Unknown usage blocks the
+      // next dispatch, but a slow first response alone must not abort this run.
+      if (tokens === null) tokens = undefined;
+    }
+    const checked = options.store.checkBudget(goal, tokens);
+    if (checked.stopReason !== "time_budget" && checked.stopReason !== "token_budget") {
+      watch(checked);
+      return;
+    }
+    try {
+      await options.stopBudgetRun!(checked, runId);
+    } catch {
+      log("goal_budget_abort_failed", { goalId: id, attempts: misses + 1 });
+      if (!closed && misses < 2 && current()) {
+        const retry = setTimeout(() => void enforce(id, runId, misses + 1).catch(() => undefined), 2000);
+        retry.unref?.();
+        watches.set(id, retry);
+      }
+    }
+  }
+
   async function continueGoal(candidate: SessionGoal): Promise<void> {
     // Re-read: the candidate list can be stale by the time its turn comes.
     const goal = options.store.get(candidate.id);
@@ -104,9 +166,16 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
     });
     if (!eligible || closed) return;
 
+    let checked = goal;
+    if (goal.persistent?.tokenLimit) {
+      const tokens = await guarded((signal) => options.readTokens?.(goal, signal) ?? Promise.resolve(null)).catch(() => null);
+      if (closed) return;
+      checked = options.store.checkBudget(goal, tokens);
+      if (checked.execution !== "idle") return;
+    }
     let reserved;
     try {
-      reserved = options.store.reserveRun(goal.id, { trigger: "auto", expectedVersion: goal.version });
+      reserved = options.store.reserveRun(goal.id, { trigger: "auto", expectedVersion: checked.version });
     } catch (error) {
       // A concurrent user action or pass already changed the goal, or the cap was reached.
       if (error instanceof GoalStoreError) return;
@@ -118,6 +187,8 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
       ordinal: reserved.run.ordinal,
       idempotencyKey: reserved.run.idempotencyKey,
       prompt: {
+        ...(current.persistent?.model ? { model: current.persistent.model } : {}),
+        ...(current.persistent?.variant ? { variant: current.persistent.variant } : {}),
         parts: [goalRunPromptPart(current, { ordinal: reserved.run.ordinal, trigger: "auto" })],
         system: buildGoalEnvelope(current, { ordinal: reserved.run.ordinal, trigger: "auto" }),
       },
@@ -135,7 +206,8 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
     }
     const failures = (dispatchFailures.get(goal.id) ?? 0) + 1;
     dispatchFailures.set(goal.id, failures);
-    const stop: GoalStopReason | undefined = failures >= GOAL_DISPATCH_FAILURE_LIMIT ? "dispatch_failed" : undefined;
+    // A rejected/ambiguous admission is not a confirmed transient model failure.
+    const stop: GoalStopReason | undefined = goal.persistent || failures >= GOAL_DISPATCH_FAILURE_LIMIT ? "dispatch_failed" : undefined;
     options.store.markRunFailed(goal.id, reserved.run.ordinal, outcome.code, stop ? { stop } : {});
     if (stop) dispatchFailures.delete(goal.id);
     log("goal_auto_dispatch_failed", { goalId: goal.id, ordinal: reserved.run.ordinal, code: outcome.code, failures });
@@ -146,6 +218,7 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
    * coordinator no longer knows cannot finish by itself, so it is closed as
    * orphaned and the goal waits for the user rather than silently retrying.
    */
+  let firstPass = true;
   function recoverInterrupted(): void {
     for (const { goal, run } of options.store.interruptedRuns()) {
       if (run.state === "running" && run.runId && options.isRunActive(goal, run.runId)) continue;
@@ -154,7 +227,9 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
         log("goal_run_orphaned", { goalId: goal.id, ordinal: run.ordinal });
         continue;
       }
-      // Queued or dispatching without an accepted run: the dispatch outcome is unknown.
+      // Only reservations inherited on startup are ambiguous. A later pass may
+      // race with a live user request still awaiting admission.
+      if (!firstPass) continue;
       // Never re-dispatch it automatically; the user decides after seeing the checkpoint.
       options.store.markRunFailed(goal.id, run.ordinal, "interrupted", { stop: "run_lost" });
       log("goal_run_interrupted", { goalId: goal.id, ordinal: run.ordinal });
@@ -164,6 +239,7 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
   async function pass(): Promise<void> {
     if (closed) return;
     recoverInterrupted();
+    firstPass = false;
     if (!(await options.isAutoContinuationEnabled())) return;
     const candidates = options.store.autoContinuationCandidates().slice(0, maxGoalsPerPass);
     for (const goal of candidates) {
@@ -197,7 +273,7 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
         } while (rerun && !closed);
       } finally {
         running = null;
-        schedule(intervalMs);
+        if (!closed) schedule(options.store.nextPassDelay(intervalMs));
       }
     })();
     return running;
@@ -205,7 +281,25 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
 
   return {
     start() {
-      if (!closed) schedule(0);
+      if (closed) return;
+      options.store.setChangeListener((goal, event) => {
+        if (closed) return;
+        if (event === "run_started" || event === "resumed") watch(goal);
+        if (!goal.activeRunId || goal.status !== "active") clearWatch(goal.id);
+        if (event === "resumed" || event === "retry_scheduled") schedule(0);
+        // A short turn can end before the first sample. Account for it before a
+        // long wait. The normal pre-dispatch guard handles immediate continuations.
+        if (event === "run_ended" && goal.persistent?.tokenLimit && options.readTokens &&
+            (goal.status === "completed" || (goal.status === "active" && goal.execution === "idle" && goal.persistent.wakeAt))) {
+          void guarded(signal => options.readTokens!(goal, signal)).then(tokens => {
+            if (!closed && tokens != null && options.store.get(goal.id)?.version === goal.version) {
+              options.store.checkBudget(goal, tokens);
+            }
+          }).catch(() => undefined);
+        }
+      });
+      for (const { goal } of options.store.interruptedRuns()) watch(goal);
+      schedule(0);
     },
     /** Evaluate immediately, for example after a run ended. Safe to call repeatedly. */
     wake(): Promise<void> {
@@ -213,6 +307,8 @@ export function createGoalCoordinator(options: GoalCoordinatorOptions) {
     },
     async close() {
       closed = true;
+      options.store.setChangeListener(undefined);
+      for (const id of watches.keys()) clearWatch(id);
       if (timer) clearTimeout(timer);
       timer = null;
       for (const controller of controllers) controller.abort(new Error("Goal coordinator closed"));

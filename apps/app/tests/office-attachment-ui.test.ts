@@ -9,6 +9,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 describe("Office attachment UI affordances", () => {
   test("uses compact Office badges instead of exposing MIME subtypes", () => {
+    expect(getMediaBadge({ filename: "周报格式.md", mediaType: "application/x-jugglework-file-reference" })).toBe("MD");
     expect(getMediaBadge({ filename: "QuarterlyBrief.docx", mediaType: DOCX_MIME })).toBe("DOCX");
     expect(getMediaBadge({ filename: "LaunchRoadmap.PPTX", mediaType: PPTX_MIME })).toBe("PPTX");
     expect(getMediaBadge({ filename: "LaunchRoadmap.PPTX", mediaType: "application/octet-stream" })).toBe("PPTX");

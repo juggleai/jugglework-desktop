@@ -43,8 +43,7 @@ export function goalDraftPayload(draft: GoalDraft):
 }
 
 /**
- * Edits an existing goal's objective and criteria. Creating a goal does not
- * use a dialog: goal mode in the composer takes the objective from the message.
+ * Shared by the persistent composer draft and existing session goals.
  */
 export function GoalSetupDialog(props: {
   open: boolean;
@@ -156,6 +155,9 @@ export function GoalSetupDialog(props: {
 
 function executionLabel(goal: JuggleWorkSessionGoal): string {
   if (goal.status !== "active") return t(`goal.status_${goal.status}`);
+  if (goal.execution === "idle" && goal.persistent?.wakeAt && goal.persistent.wakeAt > Date.now()) {
+    return t(goal.persistent.retryCount ? "goal.retry_at" : "goal.wait_until", { time: new Date(goal.persistent.wakeAt).toLocaleTimeString() });
+  }
   return t(`goal.execution_${goal.execution}`);
 }
 
@@ -194,7 +196,7 @@ export function GoalCard(props: {
     >
       <div className="flex min-w-0 items-center gap-2">
         <GoalIcon size={14} className="shrink-0 text-gray-10" />
-        <span className="shrink-0 text-xs font-medium text-gray-11">{t("goal.card_label")}</span>
+        <span className="shrink-0 text-xs font-medium text-gray-11">{t("goal.persistent")}</span>
         <span className="min-w-0 flex-1 truncate text-sm text-gray-12" title={goal.objective}>{goal.objective}</span>
         <span
           className="shrink-0 rounded-full bg-gray-3 px-2 py-0.5 text-[11px] text-gray-11"
@@ -207,7 +209,10 @@ export function GoalCard(props: {
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-gray-9">
         <span data-testid="goal-criteria-progress">{t("goal.criteria_progress", { done: progress.done, total: progress.total })}</span>
         {unfinished ? (
-          <span data-testid="goal-continuations">{t("goal.continuations", { used: goal.continuationStreak, cap: goal.continuationCap })}</span>
+          <span data-testid="goal-continuations">
+            {goal.persistent && <span className="mr-2">∞ {t("goal.until", { time: new Date(goal.persistent.deadline).toLocaleString() })}
+              {goal.persistent.tokenLimit && ` · ${goal.persistent.tokens}/${goal.persistent.tokenLimit} tokens`}</span>}
+            {t("goal.continuations", { used: goal.continuationStreak, cap: goal.continuationCap })}</span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-0.5">
           <button type="button" className={iconButton} onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} aria-controls={`goal-criteria-${goal.id}`}
@@ -219,7 +224,7 @@ export function GoalCard(props: {
               {goal.status === "active" ? (
                 <button type="button" className={iconButton} disabled={!continuable} onClick={props.onContinue} data-testid="goal-continue" aria-label={t("goal.action_continue_label")}>
                   {props.pending ? <LoaderCircle size={13} className="animate-spin" /> : <Play size={13} />}
-                  {t("goal.action_continue")}
+                  {t(goal.persistent ? "goal.renew" : "goal.action_continue")}
                 </button>
               ) : (
                 <button type="button" className={iconButton} disabled={props.pending} onClick={props.onResume} data-testid="goal-resume" aria-label={t("goal.action_resume_label")}>

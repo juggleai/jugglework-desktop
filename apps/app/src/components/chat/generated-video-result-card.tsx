@@ -3,9 +3,11 @@ import { Check, Download, Expand, LoaderCircle, Video } from "lucide-react"
 
 import { useMessageList } from "@/components/chat/message-list-provider"
 import { Button } from "@/components/ui/button"
+import { useMotionHandoff } from "./motion-handoff"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/sonner"
 import { currentLocale } from "@/i18n"
+import { HyperFramesResultCard, VerifyHyperFramesParent } from "@/react-app/domains/session/panel/hyperframes-result"
 import { formatFileSize } from "@/lib/utils"
 import { notifyDesktopEvent } from "@/react-app/shell/desktop-notifications"
 import { notifyEvent } from "@/react-app/shell/notifications"
@@ -13,6 +15,7 @@ import {
   generatedVideoJobFromOutput,
   isGeneratedVideoJobRecent,
   type GeneratedVideoJob,
+  type TranscriptVideoJob,
 } from "./generated-video-result"
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "submission_unknown"])
@@ -61,8 +64,19 @@ function downloadObjectUrl(url: string, name: string) {
   anchor.click()
 }
 
-export function GeneratedVideoResultCard({ job: initialJob }: { job: GeneratedVideoJob }) {
+export function GeneratedVideoResultCard({ job }: { job: TranscriptVideoJob }) {
   const { client, workspaceId, sessionId } = useMessageList()
+  if (job.hyperframes && job.verifyParentOf) {
+    return <VerifyHyperFramesParent client={client} workspaceId={workspaceId} sessionId={sessionId}
+      assistantId={job.verifyParentOf} result={job.hyperframes} zh={currentLocale() === "zh"} />
+  }
+  if (job.hyperframes) return <HyperFramesResultCard result={job.hyperframes} zh={currentLocale() === "zh"} />
+  return <VideoJobCard job={job} />
+}
+
+function VideoJobCard({ job: initialJob }: { job: GeneratedVideoJob }) {
+  const { client, workspaceId, sessionId } = useMessageList()
+  const handoff = useMotionHandoff(workspaceId, sessionId)
   const [job, setJob] = React.useState(initialJob)
   const [open, setOpen] = React.useState(false)
   const [objectUrl, setObjectUrl] = React.useState<string | null>(null)
@@ -171,6 +185,13 @@ export function GeneratedVideoResultCard({ job: initialJob }: { job: GeneratedVi
             </div>
           </div>
         </div>
+        {handoff && job.status === "completed" && job.artifact?.mimeType === "video/mp4" &&
+          /^artifacts\/[a-z0-9-]+\.mp4$/.test(job.artifact.path) && job.artifact.bytes && job.artifact.bytes > 0 &&
+          job.artifact.bytes <= 64 * 1024 * 1024 ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => handoff({
+            jobId: job.id, name: job.artifact!.path.slice("artifacts/".length), bytes: job.artifact!.bytes!,
+          })}>导入视频动效工坊</Button>
+        ) : null}
         {job.artifact && objectUrl ? (
           <Button type="button" variant="ghost" size="sm" onClick={() => downloadObjectUrl(objectUrl, job.artifact!.name)}>
             <Download className="size-4" />{copy.download}

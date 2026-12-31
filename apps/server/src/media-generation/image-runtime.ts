@@ -1,3 +1,4 @@
+import { SessionImages } from "./session-images.js";
 import { createHash } from "node:crypto";
 import type { ImageGenerationMode, VideoModelRef } from "@jugglework/types/media-generation";
 import type { EnvService } from "../env-file.js";
@@ -20,7 +21,8 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 export class ToonflowImageRuntime {
-  constructor(private readonly options: { config: ServerConfig; env: EnvService; repository: ImageGenerationRepository }) {}
+  readonly sessionImages: SessionImages;
+  constructor(private readonly options: { config: ServerConfig; env: EnvService; repository: ImageGenerationRepository }) { this.sessionImages = new SessionImages(options); }
 
   async listModels(mode: ImageGenerationMode | undefined, context: Record<string, unknown>) {
     const response = record(await callOpenAiImageGenerationExtensionAction(

@@ -88,13 +88,14 @@ describe("composer sketch integration", () => {
   test("keeps the existing attachment-aware send, queue, steer, and removal lifecycle", () => {
     const source = readFileSync(composerPath, "utf8");
     const sessionSurface = readFileSync(sessionSurfacePath, "utf8");
-    expect(source).toContain("props.draft.trim().length > 0 || props.attachments.length > 0");
+    expect(source).toContain('const description = stripOfficePluginTokens(props.draft).replaceAll(hyperFramesToken, "").trim()');
+    expect(source).toContain("description.length > 0 || props.attachments.length > 0");
     expect(source).toContain('resolveComposerSubmitAction(props.busy) === "queue"');
     expect(source).toContain("void props.onQueue()");
     expect(source).toContain("props.onRemoveAttachment(attachment.id)");
     expect(sessionSurface).toContain("const nextDraft = buildDraft(text, attachments)");
     expect(sessionSurface).toContain("appendQueuedDraft(props.sessionId, nextDraft)");
-    expect(sessionSurface).toContain('sendDraft(claimed.draft, { delivery: "steer", admissionId: claimed.id })');
+    expect(sessionSurface).toContain('sendDraft(claimed.draft, { delivery: "steer", admissionId: claimed.id, claimId: claimed.id })');
     expect(sessionSurface).toContain("claimed.draft.attachments.forEach(revokeAttachmentPreview)");
   });
 });

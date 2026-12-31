@@ -90,6 +90,7 @@ import {
   brandingRestartReasons,
   brandingRestartSummary,
   hasWorkspaceBranding,
+  shouldPromptForBrandingRestart,
   workspaceBrandingFingerprint,
   type BrandingRestartReason,
   type DesktopHostPlatform,
@@ -592,6 +593,8 @@ export function ResourceSelectionPage() {
       return;
     }
 
+    const hostPlatform = onboardingHostPlatform();
+    const promptForBrandingRestart = shouldPromptForBrandingRestart(hostPlatform);
     setPreparingBranding(true);
     try {
       const { config: desktopConfig } = await refreshFresh();
@@ -618,14 +621,12 @@ export function ResourceSelectionPage() {
         applyBrandIcon(desktopConfig.brandIconUrl ?? null),
       ]);
 
-      // Only interrupt onboarding for branding this process could not finish
-      // applying. A wordmark, an accent color, or an icon that landed live all
-      // take effect immediately, and the bootstrap config written above keeps
-      // them applied on the next cold start.
-      const reasons = brandingRestartReasons(desktopConfig, onboardingHostPlatform(), {
+      // The bootstrap config was saved before applying live branding. On
+      // Windows and macOS, let the next normal launch finish deferred changes.
+      const reasons = brandingRestartReasons(desktopConfig, hostPlatform, {
         iconApplied: iconResult.ok,
       });
-      if (reasons.length === 0) {
+      if (!promptForBrandingRestart || reasons.length === 0) {
         markBrandingApplied(fingerprint);
         finishOnboarding();
         return;
@@ -642,6 +643,12 @@ export function ResourceSelectionPage() {
       }
       setBrandingRestart({ fingerprint, reasons, ...stagedUpdate, warning });
     } catch (error) {
+      if (!promptForBrandingRestart) {
+        // Branding preparation is best-effort on Windows and macOS. No fingerprint
+        // is recorded on failure, so a later refresh or launch can retry it.
+        finishOnboarding();
+        return;
+      }
       // Preparation itself failed, so there is no telling what applied. Offer
       // the restart as the recovery path, without recording a fingerprint that
       // would suppress the retry.

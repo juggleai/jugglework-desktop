@@ -1300,6 +1300,8 @@ test("initializes a prepared task conversation with a model acknowledgement but 
       sessionId: "scheduled-conversation",
       runId: "confirmation-run",
       generation: 1,
+      revision: 2,
+      title: "",
       origin: "local-renderer",
       startCommandCorrelationId: null,
       abortCommandCorrelationId: null,

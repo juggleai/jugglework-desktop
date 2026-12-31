@@ -10,12 +10,13 @@ import { requestCalendarReminderNavigation } from "../domains/calendar/calendar-
 import { MeetingPage } from "../domains/meeting/meeting-page";
 import { MeetingRoomHost } from "../domains/meeting/meeting-room";
 import { AppNavigationRail, APP_NAVIGATION_RAIL_WIDTH } from "./app-navigation-rail";
+import { AppInsetSurface } from "./app-inset-surface";
 /** @jsxImportSource react */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
-import { OpenGamePage } from "./openGamePage";
+import { JuggleGamePage } from "./juggleGamePage";
 import { ToonFactoryPage } from "./toonFactoryPage";
 import { AppsPage } from "./apps-page";
 import { CloudDocsPage } from "../domains/cloud-docs/cloud-docs-page";
@@ -26,21 +27,28 @@ import { SignedInSessionWorkspace } from "./signed-in-session-workspace";
 import { MAIN_WINDOW_SESSION_WORKSPACE_ID } from "../domains/session/sync/product-session-ipc";
 import { SettingsRoute } from "./settings-route";
 import { AutomationPage } from "../domains/automations/automation-page";
+import { appInsetSidebarCssWidth } from "./workspace-shell-layout";
+import { useUiStateStore } from "./ui-state-store";
+import { WorkflowPage } from "../domains/workflows/page";
+import { useWorkflowClient } from "../domains/workflows/provider";
 import { TaskPage } from "../domains/tasks/task-page";
 import { CalendarPage } from "../domains/calendar/calendar-page";
-import { ReviewPage } from "../domains/reviews/review-page";
+import { DownloadedReviewWorkbench } from "../domains/reviews/downloaded-review-workbench";
 import { AppNavigationSidebarPreviewProvider } from "./app-navigation-sidebar-preview";
 import { useAppNavigationSidebarPreview } from "./app-navigation-sidebar-preview";
+import { isDesktopPluginView, useDesktopPluginAvailability } from "./desktop-plugin-catalog";
 import { readActiveWorkspaceId, readLastSessionFor } from "./session-memory";
 import {
   WorkspaceShellActionsProvider,
   useWorkspaceShellActions,
 } from "./workspace-shell-actions";
 import {
+  legacyJuggleGameWorkspaceId,
   legacySessionRoute,
   parseWorkspaceAppPath,
   workspaceAppsRoute,
   workspaceChatRoute,
+  workspaceJuggleGameRoute,
   workspaceReviewsRoute,
   workspaceSessionRoute,
   workspaceSettingsRoute,
@@ -88,11 +96,23 @@ function WorkspaceAppRouteContent() {
   const navigate = useNavigate();
   const workspaceShellActions = useWorkspaceShellActions();
   const navigationPreview = useAppNavigationSidebarPreview();
-  const appPath = useMemo(
+  const requestedPath = useMemo(
     () => parseWorkspaceAppPath(location.pathname),
     [location.pathname],
   );
+  const desktopPlugins = useDesktopPluginAvailability();
+  const reviewsEnabled = desktopPlugins.allows("reviews");
+  const blockedWorkspaceId = requestedPath && isDesktopPluginView(requestedPath.view) && !desktopPlugins.allows(requestedPath.view)
+    ? requestedPath.workspaceId ?? ""
+    : null;
+  const blockedSessionId = blockedWorkspaceId ? readLastSessionFor(blockedWorkspaceId) : null;
+  // Keep the session mounted while waiting for the catalog, or when an active module is uninstalled.
+  const appPath = blockedWorkspaceId === null ? requestedPath : {
+    view: "session" as const, workspaceId: blockedWorkspaceId, sessionId: blockedSessionId,
+  };
   useCloudDocsWarmup(Boolean(appPath));
+  const workflowConnection = useWorkflowClient();
+  const sidebarWidth = useUiStateStore(state => state.workspaceLeftSidebarWidth);
   const [retainedSession, setRetainedSession] = useState<RetainedSessionTarget>(() => (
     initialSessionTarget(location.pathname, location.state)
   ));
@@ -114,7 +134,6 @@ function WorkspaceAppRouteContent() {
   const [appsMounted, setAppsMounted] = useState(() => appPath?.view === "apps");
   // The settings surface normally bootstraps the legacy workspace as soon as it mounts.
   const [settingsMounted, setSettingsMounted] = useState(() => !dualMainWindowBridge());
-  const [reviewsMounted, setReviewsMounted] = useState(() => appPath?.view === "reviews");
   const [retainedDocs, setRetainedDocs] = useState<{ tenantId: string; search: string } | null>(() => appPath?.view === "cloud-docs" ? { tenantId: appPath.tenantId, search: location.search } : null);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -134,6 +153,7 @@ function WorkspaceAppRouteContent() {
   const [automationSession, setAutomationSession] = useState<RetainedSessionTarget | null>(null);
   const [automationSessionHost, setAutomationSessionHost] = useState<HTMLDivElement | null>(null);
   const retainedSessionHost = useRef<HTMLDivElement>(null);
+  const [motionHost, setMotionHost] = useState<HTMLDivElement | null>(null);
   // Keep one session runtime and a stable portal container. Moving the container between
   // hosts preserves its React instance instead of mounting a second set of global controls.
   const [sessionContainer] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
@@ -159,8 +179,9 @@ function WorkspaceAppRouteContent() {
   const appsWorkspaceId = appPath?.view === "apps" ? appPath.workspaceId : null;
   const reviewsWorkspaceId = appPath?.view === "reviews" ? appPath.workspaceId : null;
   const toonFactoryWorkspaceId = appPath?.view === "toon-factory" ? appPath.workspaceId : null;
-  const gameWorkspaceId = appPath?.view === "opengame" ? appPath.workspaceId : null;
-  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId;
+  const gameWorkspaceId = appPath?.view === "jugglegame" ? appPath.workspaceId : null;
+  const motionWorkspaceId = appPath?.view === "jugglemotion" ? appPath.workspaceId : null;
+  const surfaceWorkspaceId = settingsWorkspaceId ?? chatWorkspaceId ?? appsWorkspaceId ?? reviewsWorkspaceId ?? toonFactoryWorkspaceId ?? gameWorkspaceId ?? motionWorkspaceId;
 
   useEffect(() => {
     const next = currentSession ?? (
@@ -184,10 +205,6 @@ function WorkspaceAppRouteContent() {
   }, [appPath?.view]);
 
   useEffect(() => {
-    if (appPath?.view === "reviews") setReviewsMounted(true);
-  }, [appPath?.view]);
-
-  useEffect(() => {
     if (appPath?.view === "cloud-docs") setRetainedDocs({ tenantId: appPath.tenantId, search: location.search });
   }, [appPath?.view, appPath?.view === "cloud-docs" ? appPath.tenantId : null, location.search]);
 
@@ -202,6 +219,10 @@ function WorkspaceAppRouteContent() {
   }, [appPath, location.pathname]);
 
   if (!appPath) {
+    const legacyGameWorkspaceId = legacyJuggleGameWorkspaceId(location.pathname);
+    if (legacyGameWorkspaceId) {
+      return <Navigate to={workspaceJuggleGameRoute(legacyGameWorkspaceId)} replace />;
+    }
     return <Navigate to="/session" replace />;
   }
   if (appPath.view === "toon-factory" && !appPath.workspaceId.trim()) {
@@ -214,12 +235,14 @@ function WorkspaceAppRouteContent() {
   const chatVisible = appPath.view === "chat";
   const appsVisible = appPath.view === "apps";
   const automationsVisible = appPath.view === "automations";
+  const workflowsVisible = appPath.view === "workflows";
   const tasksVisible = appPath.view === "tasks";
   const reviewsVisible = appPath.view === "reviews";
-  const openGameVisible = appPath.view === "opengame";
+  const juggleGameVisible = appPath.view === "jugglegame";
   const toonFactoryVisible = appPath.view === "toon-factory";
   const calendarVisible = appPath.view === "calendar";
   const cloudDocsVisible = appPath.view === "cloud-docs";
+  const dedicatedSurface = appPath.view !== "session";
   const sessionPath = activeSession.workspaceId
     ? workspaceSessionRoute(activeSession.workspaceId, activeSession.sessionId)
     : legacySessionRoute(activeSession.sessionId);
@@ -244,7 +267,8 @@ function WorkspaceAppRouteContent() {
       routeSessionId={displayedSession.sessionId}
       embedded={automationSessionVisible}
       onSessionTargetChange={automationSessionVisible ? openAutomationSession : undefined}
-      surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}
+      surfaceVisible={automationSessionVisible || !dedicatedSurface}
+      motionHost={motionWorkspaceId ? motionHost : null}
     />
   );
 
@@ -265,15 +289,25 @@ function WorkspaceAppRouteContent() {
   };
 
   return (
-    <div className="relative h-dvh min-h-screen w-full overflow-hidden">
+    <div className="relative h-dvh min-h-screen w-full overflow-hidden windows:[--workspace-brand-end:120px]">
+      {blockedWorkspaceId !== null && !desktopPlugins.pending ? (
+        <Navigate to={blockedWorkspaceId ? workspaceSessionRoute(blockedWorkspaceId, blockedSessionId) : "/session"} replace />
+      ) : null}
+      {/* Reserve the wordmark width plus a gap before collapsed title-bar controls. */}
+      <span
+        className="absolute left-4 top-3 z-[55] hidden w-max whitespace-nowrap text-[15px] leading-5 font-semibold tracking-tight text-black windows:block windows:titlebar-drag dark:text-white"
+        data-workspace-product-name
+      >
+        JuggleWork
+      </span>
       <div
         ref={retainedSessionHost}
-        className={settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible
+        className={dedicatedSurface
           ? navigationPreview.workspaceTarget
             ? "invisible absolute inset-0 z-50 h-full min-h-0 pointer-events-none [&_[data-session-list-preview=true]]:visible [&_[data-session-list-preview=true]]:pointer-events-auto [&_[data-session-preview-title-hover-guard]]:visible"
             : "hidden"
           : "h-full min-h-0"}
-        aria-hidden={(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || openGameVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible) && !navigationPreview.workspaceTarget || undefined}
+        aria-hidden={dedicatedSurface && !navigationPreview.workspaceTarget || undefined}
         data-testid="retained-session-surface"
       >
         {/* surfaceVisible gates behavior, not paint. Only the preview list and
@@ -355,30 +389,29 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
-      {reviewsMounted || reviewsVisible ? (
-        <div
-          className={reviewsVisible ? "absolute inset-0" : "hidden"}
-          aria-hidden={!reviewsVisible || undefined}
-          data-testid="workspace-reviews-surface"
-        >
-          <ReviewPage
-            active={reviewsVisible}
-            workspaceId={reviewsVisible ? appPath.workspaceId : activeSession.workspaceId}
-            reviewId={reviewsVisible ? appPath.reviewId : null}
-            onSelectReview={(reviewId) => navigate(workspaceReviewsRoute(
-              reviewsVisible ? appPath.workspaceId : activeSession.workspaceId,
-              reviewId,
-            ))}
-            onOpenReviewSession={(sessionId) => navigate(workspaceSessionRoute(reviewsVisible ? appPath.workspaceId : activeSession.workspaceId, sessionId))}
+      {reviewsEnabled && reviewsVisible ? (
+        <div className="absolute inset-0 flex bg-dls-sidebar mac:titlebar-drag" data-testid="workspace-reviews-surface">
+          <AppNavigationRail
+            workspaceId={appPath.workspaceId}
+            reviewsActive
             onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
             onOpenHome={() => navigate(sessionPath)}
-            onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))}
-            onOpenChat={() => navigate(workspaceChatRoute(activeSession.workspaceId))}
+            onOpenApps={() => navigate(workspaceAppsRoute(appPath.workspaceId))}
+            onOpenChat={() => navigate(workspaceChatRoute(appPath.workspaceId))}
+            onOpenReviews={() => undefined}
             onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)}
-            onOpenConnect={() => openSurfaceSettings("connect", location.pathname)}
             onOpenTaskSearch={workspaceShellActions.openTaskSearch}
             onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace}
           />
+          {!navigationPreview.workspaceTarget && <DownloadedReviewWorkbench
+            key={JSON.stringify([appPath.workspaceId, appPath.reviewId, desktopPlugins.reviewVersion])}
+            workspaceId={appPath.workspaceId}
+            reviewId={appPath.reviewId}
+            onOpenConnection={() => navigate(workspaceSettingsRoute(appPath.workspaceId, "connect"), {
+              state: { workspaceId: appPath.workspaceId, sessionId: readLastSessionFor(appPath.workspaceId), returnPath: location.pathname },
+            })}
+            onOpenReviewSession={(sessionId, workspaceId) => navigate(workspaceSessionRoute(workspaceId, sessionId) + (workspaceId === appPath.workspaceId ? "" : "?exact=1"))}
+          />}
         </div>
       ) : null}
 
@@ -407,8 +440,26 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
-      {openGameVisible ? (
-        <OpenGamePage key={appPath.workspaceId} workspaceId={appPath.workspaceId}
+      {motionWorkspaceId ? (
+        <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-dls-sidebar mac:titlebar-drag" data-testid="jugglemotion-surface">
+          <AppNavigationRail workspaceId={motionWorkspaceId}
+            onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
+            onOpenHome={() => navigate(sessionPath)}
+            onOpenApps={() => navigate(workspaceAppsRoute(motionWorkspaceId))}
+            onOpenChat={() => navigate(workspaceChatRoute(motionWorkspaceId))}
+            onOpenReviews={() => navigate(workspaceReviewsRoute(motionWorkspaceId))}
+            onOpenSettings={() => openSurfaceSettings("connect", location.pathname)}
+            onOpenTaskSearch={workspaceShellActions.openTaskSearch}
+            onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace} />
+          <AppInsetSurface>
+            {/* SessionRoute owns the live project list and dialogs; render outside its hidden host. */}
+            <div ref={setMotionHost} className="min-h-0 min-w-0 flex-1" />
+          </AppInsetSurface>
+        </div>
+      ) : null}
+
+      {juggleGameVisible ? (
+        <JuggleGamePage key={appPath.workspaceId} workspaceId={appPath.workspaceId}
           onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)}
           onOpenHome={() => navigate(sessionPath)}
           onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))}
@@ -449,6 +500,14 @@ function WorkspaceAppRouteContent() {
         </div>
       ) : null}
 
+      {workflowsVisible ? (
+        <div className="absolute inset-0 flex bg-dls-sidebar mac:titlebar-drag" data-testid="workspace-workflows-surface" style={{ "--jugglework-left-sidebar-width": appInsetSidebarCssWidth(sidebarWidth) } as React.CSSProperties}>
+          <AppNavigationRail workspaceId={activeSession.workspaceId} onOpenAccount={() => openSurfaceSettings("cloud-account", location.pathname)} onOpenHome={() => navigate(sessionPath)} onOpenApps={() => navigate(workspaceAppsRoute(activeSession.workspaceId))} onOpenChat={() => navigate(workspaceChatRoute(activeSession.workspaceId))} onOpenReviews={() => navigate(workspaceReviewsRoute(activeSession.workspaceId))} onOpenSettings={() => openSurfaceSettings("preferences", location.pathname)} onOpenTaskSearch={workspaceShellActions.openTaskSearch} onOpenCreateWorkspace={workspaceShellActions.openCreateWorkspace}/>
+          <AppInsetSurface testId="workflow-inset-surface">
+            <WorkflowPage key={workflowConnection?.client?.scope} {...workflowConnection} />
+          </AppInsetSurface>
+        </div>
+      ) : null}
       {tasksVisible ? (
         <div className="absolute inset-0" data-testid="workspace-tasks-surface">
           <TaskPage

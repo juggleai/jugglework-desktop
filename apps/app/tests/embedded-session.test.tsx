@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { UseWorkspaceRouteStateInput } from "../src/react-app/shell/use-workspace-route-state";
 import type { RouteSession, RouteWorkspace } from "../src/react-app/shell/route-workspaces";
 
+let hasCompletedOnboarding = false;
 mock.module("../src/react-app/kernel/local-provider", () => ({
-  useLocal: () => ({ prefs: { hasCompletedOnboarding: false } }),
+  useLocal: () => ({ prefs: { hasCompletedOnboarding } }),
 }));
 mock.module("../src/react-app/domains/cloud/den-auth-provider", () => ({
   useDenAuth: () => ({ status: "signed-out", isSignedIn: false }),
@@ -29,20 +30,22 @@ const originalActEnvironment = Object.getOwnPropertyDescriptor(globalThis, "IS_R
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let state: ReturnType<typeof useWorkspaceRouteState>;
 let pathname = "";
+let navigate: ReturnType<typeof useNavigate>;
 
 function Probe({ input }: { input: UseWorkspaceRouteStateInput }) {
   state = useWorkspaceRouteState(input);
   pathname = useLocation().pathname;
+  navigate = useNavigate();
   return null;
 }
 
-async function mount(input: Partial<UseWorkspaceRouteStateInput> = {}) {
+async function mount(input: Partial<UseWorkspaceRouteStateInput> = {}, initialPath = input.embedded ? "/automations" : "/session") {
   await act(async () => {
     renderer = TestRenderer.create(
-      <MemoryRouter initialEntries={["/automations"]}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="/workspace/:workspaceId/session/:sessionId?" element={
-            <Probe input={{ developerMode: false, onServerSettingsChanged: noop, onHostInfo: noop, ...input, routeSessionId: undefined }} />
+            <Probe input={{ developerMode: false, onServerSettingsChanged: noop, onHostInfo: noop, ...input }} />
           } />
           <Route path="*" element={
             <Probe input={{ developerMode: false, onServerSettingsChanged: noop, onHostInfo: noop, ...input }} />
@@ -54,16 +57,18 @@ async function mount(input: Partial<UseWorkspaceRouteStateInput> = {}) {
 }
 
 const workspace = { id: "workspace-a", path: "/test", workspaceType: "local", displayNameResolved: "Test" } as RouteWorkspace;
-async function seedWorkspace() {
+function populateWorkspace() {
   writeLastSessionFor(workspace.id, "remembered");
-  await act(async () => {
-    state.setWorkspaces([workspace]);
-    state.setLegacySelectedWorkspaceId(workspace.id);
-    state.setSessionsByWorkspaceId({ [workspace.id]: [{ id: "remembered" } as RouteSession] });
-  });
+  state.setWorkspaces([workspace]);
+  state.setLegacySelectedWorkspaceId(workspace.id);
+  state.setSessionsByWorkspaceId({ [workspace.id]: [{ id: "remembered" } as RouteSession] });
+}
+async function seedWorkspace() {
+  await act(async () => populateWorkspace());
 }
 
 beforeEach(() => {
+  hasCompletedOnboarding = false;
   const storage = new Map<string, string>();
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -132,14 +137,18 @@ describe("embedded session navigation", () => {
   });
 
   test("ordinary mode still falls back from a missing workspace", async () => {
-    await mount({ routeWorkspaceId: "missing", routeSessionId: "selected" });
+    hasCompletedOnboarding = true;
+    await mount({}, "/automations");
     await seedWorkspace();
-    expect(pathname).toBe("/workspace/workspace-a/session/selected");
+    await act(async () => navigate("/workspace/missing/session/selected"));
+    expect(pathname).toBe("/workspace/workspace-a/session");
   });
 
   test("ordinary mode still restores remembered sessions and uses browser navigation", async () => {
-    await mount({ routeWorkspaceId: workspace.id, routeSessionId: null });
+    hasCompletedOnboarding = true;
+    await mount({}, "/automations");
     await seedWorkspace();
+    await act(async () => navigate("/workspace/workspace-a/session"));
     expect(pathname).toBe("/workspace/workspace-a/session/remembered");
     await act(async () => state.navigateToWorkspaceSession(workspace.id, "other"));
     expect(pathname).toBe("/workspace/workspace-a/session/other");
@@ -172,14 +181,13 @@ describe("embedded session composition contract", () => {
     expect(page).toContain("{!props.embedded && shellConfig.sidebar && sidebarOpen ? (");
     expect(page).toContain('props.embedded && (sidebarOpen');
     expect(page).toContain('"rounded-l-none rounded-r-[18px] border-l-0"');
-    expect(page).toContain("style={props.embedded ? { left: 0 }");
+    expect(page).toMatch(/style=\{props\.embedded\s*\? \{ left: 0 \}/);
     expect(page).toContain("{sessionTopBar}");
     expect(page).not.toContain("data-embedded-session-back");
     expect(page).toContain("data-embedded-session-collapsed-controls");
-    expect(page).toContain("data-embedded-session-task-search");
+    expect(page).toContain("onOpenTaskSearch={props.sidebar.onOpenTaskSearch}");
     expect(page).toContain("data-embedded-session-sidebar-toggle");
     expect(page).toContain("showBadge={false}");
-    expect(page).toContain("{!props.embedded ? (");
     expect(page).toContain("<SessionSurface");
     expect(page).toContain("<SidePanel");
     expect(page).toContain("<FilesPanel");
@@ -190,6 +198,6 @@ describe("embedded session composition contract", () => {
     expect(page).toMatch(/WebkitAppRegion: "no-drag"[\s\S]+data-embedded-session-collapsed-controls/);
     expect(page).toMatch(/WebkitAppRegion: "no-drag"[\s\S]+data-session-topbar-actions/);
     expect(page).toMatch(/<AutomationSessionStatus[\s\S]+showBadge=\{false\}/);
-    expect(page).toMatch(/\{!props\.embedded \? \([\s\S]+\{workspaceName\}/);
+    expect(page).toContain("<SessionWorkspaceLabel name={props.embedded ? undefined : workspaceName}");
   });
 });

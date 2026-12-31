@@ -1,6 +1,6 @@
 import type { WorkspacePreset } from "../../../app/types";
 
-export type CreateWorkspaceScreen = "chooser" | "local" | "remote";
+export type CreateWorkspaceScreen = "chooser" | "local" | "remote" | "motion";
 
 export type OpenCreateWorkspace = (screen?: CreateWorkspaceScreen) => void;
 
@@ -15,21 +15,9 @@ export type RemoteWorkspaceInput = {
 };
 
 export type CreateWorkspaceOptions = {
+  motionTemplate?: string;
+  motionProjectId?: string;
   projectLabel?: string | null;
-};
-
-export type CreateWorkspaceProgress = {
-  runId: string;
-  startedAt: number;
-  stage: string;
-  error: string | null;
-  steps: Array<{
-    key: string;
-    label: string;
-    status: "pending" | "active" | "done" | "error";
-    detail?: string | null;
-  }>;
-  logs: string[];
 };
 
 export type CreateWorkspaceModalProps = {
@@ -38,13 +26,11 @@ export type CreateWorkspaceModalProps = {
   onClose: () => void;
   onConfirm: (preset: WorkspacePreset, folder: string | null, options?: CreateWorkspaceOptions) => void;
   onConfirmRemote?: (input: RemoteWorkspaceInput) => Promise<boolean> | boolean | void;
-  onConfirmWorker?: (preset: WorkspacePreset, folder: string | null, options?: CreateWorkspaceOptions) => void;
   onPickFolder: () => Promise<string | null>;
   onImportConfig?: () => void;
   importingConfig?: boolean;
   submitting?: boolean;
   localError?: string | null;
-  showProjectLabel?: boolean;
   remoteSubmitting?: boolean;
   remoteError?: string | null;
   showClose?: boolean;
@@ -52,17 +38,6 @@ export type CreateWorkspaceModalProps = {
   title?: string;
   subtitle?: string;
   confirmLabel?: string;
-  workerLabel?: string;
-  workerDisabled?: boolean;
-  workerDisabledReason?: string | null;
-  workerCtaLabel?: string;
-  workerCtaDescription?: string;
-  onWorkerCta?: () => void;
-  workerRetryLabel?: string;
-  onWorkerRetry?: () => void;
-  workerDebugLines?: string[];
-  workerSubmitting?: boolean;
-  submittingProgress?: CreateWorkspaceProgress | null;
   localDisabled?: boolean;
   localDisabledReason?: string | null;
 };

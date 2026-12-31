@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import type { UIMessage } from "ai";
 
 import { getMessagesText } from "@/components/chat/utils";
+import { toast } from "@/components/ui/sonner";
 import { currentLocale } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -43,6 +44,14 @@ export function buildSessionQuickNavigationEntries(messages: UIMessage[]): Sessi
   });
 }
 
+/** Preserve persisted ordering, preferring live previews and appending new turns. */
+export function mergeTaskEntries(index: SessionQuickNavigationEntry[] | undefined, live: SessionQuickNavigationEntry[]) {
+  if (!index?.length) return live;
+  const entries = new Map(index.map((entry) => [entry.messageId, entry]));
+  for (const entry of live) entries.set(entry.messageId, entry);
+  return [...entries.values()];
+}
+
 /** Resolve the last task turn that has crossed the reading activation line. */
 export function resolveActiveQuickNavigationIndex(
   messageTops: number[],
@@ -54,6 +63,7 @@ export function resolveActiveQuickNavigationIndex(
 
   let activeIndex = 0;
   for (let index = 0; index < messageTops.length; index += 1) {
+    if (messageTops[index] === Number.POSITIVE_INFINITY) continue;
     if ((messageTops[index] ?? Number.POSITIVE_INFINITY) > activationLine) break;
     activeIndex = index;
   }
@@ -67,7 +77,7 @@ export function resolveVisibleQuickNavigationIndices(
   viewportBottom: number,
 ) {
   return messageTops.flatMap((turnTop, index) => {
-    if (!Number.isFinite(turnTop)) return [];
+    if (turnTop === Number.POSITIVE_INFINITY) return [];
     const nextTurnTop = messageTops[index + 1];
     const turnBottom = Number.isFinite(nextTurnTop) ? nextTurnTop : contentBottom;
     return turnBottom > viewportTop && turnTop < viewportBottom ? [index] : [];
@@ -101,6 +111,10 @@ function messageElementsById(container: HTMLElement) {
 
 type SessionQuickNavigationProps = {
   messages: UIMessage[];
+  indexedEntries?: SessionQuickNavigationEntry[];
+  loadOlder?: () => Promise<boolean>;
+  historyCursor: string | null;
+  historyGeneration: string;
   containerRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   onNavigate: (messageId: string, behavior?: ScrollBehavior) => void;
@@ -109,12 +123,17 @@ type SessionQuickNavigationProps = {
 
 export function SessionQuickNavigation({
   messages,
+  indexedEntries,
+  loadOlder,
+  historyCursor,
+  historyGeneration,
   containerRef,
   contentRef,
   onNavigate,
   leftOffset = 8,
 }: SessionQuickNavigationProps) {
-  const entries = useMemo(() => buildSessionQuickNavigationEntries(messages), [messages]);
+  const entries = useMemo(() => mergeTaskEntries(indexedEntries, buildSessionQuickNavigationEntries(messages)), [indexedEntries, messages]);
+  const [pending, setPending] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [visibleTurnIndices, setVisibleTurnIndices] = useState<number[]>([]);
   const [visible, setVisible] = useState(false);
@@ -122,6 +141,29 @@ export function SessionQuickNavigation({
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const frameRef = useRef<number | null>(null);
   const zh = currentLocale() === "zh";
+
+  // Each committed page supplies the next cursor. Re-check the DOM before loading more.
+  const advanceJump = useEffectEvent((target: string) => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (messageElementsById(container).has(target)) {
+      onNavigate(target, "auto");
+      setPending(null);
+      return;
+    }
+    let cancelled = false;
+    const fail = () => {
+      if (cancelled) return;
+      setPending(null);
+      toast.warning(zh ? "无法定位该任务，请重试" : "Could not locate this task. Try again.");
+    };
+    if (!loadOlder) fail();
+    else void loadOlder().then((loaded) => { if (!loaded) fail(); }, fail);
+    return () => { cancelled = true; };
+  });
+  useEffect(() => {
+    if (pending) return advanceJump(pending);
+  }, [pending, historyCursor, historyGeneration]);
 
   const refresh = useCallback(() => {
     const container = containerRef.current;
@@ -140,6 +182,10 @@ export function SessionQuickNavigation({
     const messageTops = entries.map((entry) =>
       elements.get(entry.messageId)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
     );
+    // The text before the first mounted user row belongs to the preceding task.
+    const firstMounted = messageTops.findIndex(Number.isFinite);
+    const preceding = firstMounted < 0 ? entries.length - 1 : firstMounted - 1;
+    if (preceding >= 0) messageTops[preceding] = Number.NEGATIVE_INFINITY;
     const activationLine = containerRect.top + Math.min(
       ACTIVE_LINE_MAX_PX,
       container.clientHeight * ACTIVE_LINE_VIEWPORT_RATIO,
@@ -194,6 +240,7 @@ export function SessionQuickNavigation({
   return (
     <nav
       aria-label={navigationLabel}
+      aria-busy={Boolean(pending)}
       className="pointer-events-none absolute inset-y-5 z-20 flex w-11 items-center py-1"
       style={{ left: `${leftOffset}px` }}
       data-testid="session-quick-navigation"
@@ -233,7 +280,13 @@ export function SessionQuickNavigation({
               onClick={() => {
                 setActiveIndex(index);
                 setVisibleTurnIndices([index]);
-                onNavigate(entry.messageId, "smooth");
+                const container = containerRef.current;
+                if (container && messageElementsById(container).has(entry.messageId)) {
+                  setPending(null);
+                  onNavigate(entry.messageId, "smooth");
+                } else {
+                  setPending(entry.messageId);
+                }
               }}
             >
               <span

@@ -12,6 +12,7 @@
 /** @typedef {{ getJson(pathname: string): Promise<unknown> }} ManagedRuntimeClient */
 /** @typedef {import("@jugglework/types/desktop-remote-control").DesktopRemoteInteraction} DesktopRemoteInteraction */
 import { ManagedRuntimeClientError } from "./managed-runtime-client.mjs";
+import { remoteDirectoryGrant } from "../dist/runtime/desktop-remote-control.js";
 
 const INTERACTION_TTL_MS = 5 * 60 * 1000;
 const MAX_FALLBACK_SESSIONS = 200;
@@ -73,8 +74,9 @@ export function normalizeRemotePermissionInteraction(raw, sessionId, now = Date.
   const owner = ownership ? normalizedOwnership(sessionId, ownership)
     : payloadVersion === 1 ? { rootSessionId: sessionId, targetSessionId: sessionId, parentSessionId: null } : null;
   if (!owner) return null;
-  const action = isString(entry.action) ? entry.action : isString(entry.permission) ? entry.permission : "Permission required";
-  const resources = Array.isArray(entry.resources) ? entry.resources.filter(isString) : Array.isArray(entry.patterns) ? entry.patterns.filter(isString) : [];
+  const grant = entry.sessionID === sessionId ? remoteDirectoryGrant(entry) : null;
+  const action = grant?.action ?? (isString(entry.action) ? entry.action : isString(entry.permission) ? entry.permission : "Permission required");
+  const resources = grant?.requested ?? (Array.isArray(entry.resources) ? entry.resources.filter(isString) : Array.isArray(entry.patterns) ? entry.patterns.filter(isString) : []);
   const description = resources.length > 0 ? `${action}: ${resources.join(", ")}`.slice(0, 2000) : action.slice(0, 2000);
   const interaction = {
     id,
@@ -84,7 +86,8 @@ export function normalizeRemotePermissionInteraction(raw, sessionId, now = Date.
     status: /** @type {"pending"} */ ("pending"),
     title: action.slice(0, 500),
     description,
-    permittedResponses: [/** @type {"allow_once"} */ ("allow_once"), /** @type {"reject"} */ ("reject")],
+    permittedResponses: /** @type {Array<"allow_once" | "allow_always" | "reject">} */ (
+      grant ? ["allow_once", "allow_always", "reject"] : ["allow_once", "reject"]),
     resolution: null,
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + INTERACTION_TTL_MS).toISOString(),

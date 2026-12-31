@@ -250,6 +250,33 @@ function question(id: string, sessionID: string): PendingQuestion {
 }
 
 describe("authoritative interaction reply APIs", () => {
+  test("remote directory grants bind live pending, preserve origin and dispatch once only", async () => {
+    const engine = startMockOpencode();
+    engine.sessions.push({ id: "root" }, { id: "other" }, { id: "child", parentID: "root" });
+    const entry = { ...permission("p", "child"), permission: "external_directory", patterns: ["/outside/*"], always: ["/outside/*"] };
+    engine.permissions.push(entry, { ...entry, id: "existing" }, { ...entry, id: "wide", always: ["/*"] },
+      { ...entry, id: "shell", permission: "bash" });
+    const h = await startHarness(engine.server.port);
+    const reply = (id: string, extra = {}) => fetch(replyUrl(h.base, "child", id, "permission").replace(/reply$/, "remote-grant-reply"), {
+      method: "POST", headers: h.headers, body: JSON.stringify({ origin: "remote-control", commandCorrelationId: "cmd",
+        rootSessionId: "root", parentSessionId: "root", response: "allow_always", ...extra }),
+    });
+    for (const id of ["wide", "shell", "missing"]) expect((await reply(id)).ok).toBe(false);
+    for (const extra of [{ rootSessionId: "other" }, { parentSessionId: null }, { origin: "local-renderer" }, { resources: ["*"] }]) {
+      expect((await reply("p", extra)).ok).toBe(false);
+    }
+    expect(engine.permissionReplies).toEqual([]);
+    expect(await (await reply("p")).json()).toEqual({ interactionId: "p", status: "resolved" });
+    expect((await reply("p")).ok).toBe(false);
+    expect(engine.permissionReplies).toEqual([{ id: "p", body: { reply: "once" } }]);
+    expect(h.interactionResolutions.listTombstones()[0]).toMatchObject({ origin: "remote-control", commandCorrelationId: "cmd" });
+    const mode = await fetch(`${h.base}/workspace/ws_1/sessions/root/permission-mode`, { headers: h.headers });
+    const { grants } = await mode.json() as { grants: unknown[] };
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({ rootSessionId: "root", sourceTargetSessionId: "child", resources: ["/outside/*"],
+      exclusionRequestIds: ["existing", "wide"] });
+  });
+
   test("snapshots merge protocols across nested descendants without leaking unrelated or malformed sessions", async () => {
     const engine = startMockOpencode();
     engine.sessions.push(

@@ -319,6 +319,8 @@ export type LocalSkillCard = {
 
 /** SkillHub 技能市场检索返回的单个技能条目。 */
 export type SkillHubSkill = {
+  /** 技能目录提供的展示信息，旧版本或自建源可能缺失。 */
+  catalog?: { id?: string; icon?: string; installs?: number; examples?: string[] };
   id: number;
   slug: string;
   displayName: string;
@@ -443,6 +445,10 @@ export type DesktopFetchResult = {
 };
 
 export type WorkspaceCreateInput = {
+  projectType?: "motion";
+  motionProjectId?: string;
+  /** Register a server-created workspace without changing desktop selection. */
+  registerOnly?: boolean;
   folderPath: string;
   name?: string | null;
   preset?: string | null;
@@ -590,12 +596,120 @@ export type DesktopRemoteControlPolicyScope = {
   organizationId: string;
 };
 
-export type OpenGameProject = { id: string; title: string; speed: number; revision: string };
-export type OpenGameAction =
-  | { kind: "remix"; title: string }
-  | { kind: "open" | "export"; id: string }
-  | { kind: "tune"; id: string; revision: string; speed: number };
-export type OpenGameResult = { projects?: OpenGameProject[]; project?: OpenGameProject; exported?: boolean };
+export type JuggleGameStatus = "draft" | "building" | "ready" | "failed";
+/** One row of the workshop's file panel: what the preview ships, by name and size, never bytes. */
+export type JuggleGameFileEntry = { name: string; bytes: number };
+export type JuggleGameTemplate = {
+  cached?: boolean;
+  version?: string;
+  genre?: string;
+  coverSha256?: string;
+  bytes?: number;
+  sha256?: string;
+  id: string;
+  title: string;
+  description: string;
+  orientation: "portrait" | "landscape";
+  kind: "template" | "kit";
+  logic: boolean;
+  license: string;
+};
+export type JuggleGameChecks = {
+  validate?: { ok: boolean; errors: number; warnings: number; stale: boolean };
+  playtest?: { ok: boolean; verified: boolean; via?: "human" | "auto"; stale: boolean; failures: number; ms?: number };
+  /** Rules evidence: it answers "do the rules terminate and agree", never "does the game play". */
+  simulate?: {
+    ok: boolean;
+    over: boolean;
+    winners: string[];
+    tick: number | null;
+    scripts?: string | string[] | null;
+    stale: boolean;
+    ms?: number;
+    at?: string;
+  };
+  cover?: { orientation: "landscape" | "portrait"; width: number; height: number; file: string; stale: boolean; at?: string };
+};
+export type JuggleGameInitialized = { workspaceId: string; sessionId: string; gameProjectId: string };
+export type JuggleGameProject = {
+  gameWorkspaceId?: string;
+  workspacePath?: string;
+  sessionIds?: string[];
+  id: string;
+  title: string;
+  status: JuggleGameStatus;
+  revision: string;
+  speed: number;
+  /** Present only while the playable files still match the initial template. */
+  starterTitle?: string;
+  starterUnchanged?: boolean;
+  remixOf?: string;
+  sessionId?: string;
+  brief?: string;
+  /** The project ships a rules module, so simulation is meaningful and playtesting is not the only evidence. */
+  logic?: boolean;
+  externalEdit?: boolean;
+  checks?: JuggleGameChecks;
+  cover?: string;
+  /** Set only when the card came from a newer app: it can be read and exported, not edited. */
+  formatVersion?: number;
+  readOnly?: boolean;
+};
+export type JuggleGameIssue = { level: "error" | "warning"; code: string; message: string; file?: string; hint?: string };
+export type JuggleGameFile = { name: string; content?: string; base64?: string };
+/** A runnable package is not a backup: one goes to a player, the other goes back into the workshop. */
+export type JuggleGameArtifact = "runtime" | "backup";
+export type JuggleGameExportFormat = "zip" | "playable";
+export type JuggleGameAction =
+  | { kind: "create"; brief: string; templateId?: string }
+  | { kind: "remix"; title: string; templateId?: string }
+  | { kind: "templates" }
+  | { kind: "remote-catalog"; cacheOnly?: boolean }
+  | { kind: "remote-cover"; templateId: string; version: string }
+  | { kind: "pick-workspace-folder"; templateId: string }
+  | { kind: "create-workspace"; selectedFolder?: string; version?: string; draft: { kind: "remix"; title: string; templateId?: string } | { kind: "create"; brief: string; templateId?: string } }
+  | { kind: "try-template"; templateId: string; version?: string }
+  | { kind: "stop-template" }
+  | { kind: "open"; id: string; revision?: string; confirmExternal?: boolean }
+  | { kind: "export"; id: string; revision?: string; confirmExternal?: boolean; artifact?: JuggleGameArtifact; format?: JuggleGameExportFormat }
+  | { kind: "validate"; id: string }
+  | { kind: "bind"; id: string; revision: string; sessionId: string }
+  | { kind: "status"; id: string; status: JuggleGameStatus }
+  | { kind: "tune"; id: string; revision: string; speed: number }
+  | { kind: "files"; id: string }
+  | { kind: "file"; id: string; path: string }
+  | { kind: "write"; id: string; revision: string; files: JuggleGameFile[]; deletePaths?: string[]; replaceAll?: boolean };
+export type JuggleGameResult = {
+  coverUrl?: string;
+  gameWorkspaceId?: string;
+  workspaceRoot?: string;
+  projects?: JuggleGameProject[];
+  templates?: JuggleGameTemplate[];
+  project?: JuggleGameProject;
+  exported?: boolean;
+  /** The save dialog was dismissed: nothing was written and nothing failed. */
+  canceled?: boolean;
+  artifact?: JuggleGameArtifact;
+  format?: JuggleGameExportFormat;
+  /** Files, bytes and the revision the artifact was built from: what the summary needs to show. */
+  files?: number;
+  bytes?: number;
+  path?: string;
+  /** True when the project moved on while the artifact was being written. */
+  revisionChanged?: boolean;
+  legacyDirectory?: boolean;
+  /** The file panel's inventory, sent by `{ kind: "files" }`. */
+  listing?: JuggleGameFileEntry[];
+  /** A single read file, sent by `{ kind: "file" }`; binary answers with base64 instead of text. */
+  name?: string;
+  text?: string;
+  base64?: string;
+  binary?: boolean;
+  ok?: boolean;
+  issues?: JuggleGameIssue[];
+  warnings?: JuggleGameIssue[];
+  revision?: string;
+};
 
 export type ToonFactoryStatus = {
   running: boolean;
@@ -696,7 +810,43 @@ export type MeetingSemanticNativeEvent = MeetingSemanticKey & { seq: number } & 
   { kind: "closed"; reason: "manual" | "resized" | "target-closed" | "tracking-lost" | "native-write-failed" | "toolbar-gone" | "renderer-gone" | "unsupported-dpi" }
 );
 
+export type WindowsComputerUseControl = { task: string; text?: string };
+export type WindowsComputerUsePlan = {
+  id: string; task: string; targetId?: string;
+  dynamic?: boolean; resume?: boolean; segment?: number;
+  composite?: boolean; maxWrites?: number;
+  steps: Array<{ op: string; label: string }>;
+} & (
+  | { app: "notepad" | "calculator" | "checklist" | "request"; semantic?: boolean; targetTitle?: string }
+  | { app: "capability"; semantic: true; targetTitle: string; targetApp: string }
+);
+export type WindowsComputerUseRequest = { action: "list" | "status" | "revoke" } |
+  { action: "approve-plan"; id: string; planId: string; code: string; image: boolean } |
+  (WindowsComputerUseControl & { action: "approve-control"; id: string; code: string; image: boolean; seconds: number }) |
+  { action: "approve-text"; id: string; code: string; preview: string; image: boolean } |
+  { action: "notepad-test"; code: string } |
+  { action: "grant"; id: string; image: boolean; code: string };
+export type WindowsComputerUseSnapshot = {
+  windows?: { id: string; title: string; app: string }[];
+  active?: {
+    title: string; image: boolean; expires: number; task?: string; remainingActions?: number; planId?: string; running?: boolean;
+    totalSteps?: number; verifiedSteps?: number; currentOp?: string;
+  };
+  lastPlan?: {
+    paused?: boolean;
+    ok: boolean; verified: number; total: number; reason?: string; phase?: string; failedStep?: number; mayHaveExecuted?: boolean;
+  };
+  paired: boolean;
+  preview?: string;
+  control?: WindowsComputerUseControl;
+  plan?: WindowsComputerUsePlan;
+  expires?: number;
+  audit?: { at: number; code: string }[];
+  code?: string;
+};
+
 export type DesktopCommandMap = {
+  windowsComputerUse: { args: [request: WindowsComputerUseRequest]; result: WindowsComputerUseSnapshot };
   meetingScreenSources: { args: [requestId: string]; result: MeetingScreenSource[] };
   meetingScreenChoose: { args: [requestId: string, sourceId: string | null]; result: boolean };
   meetingMediaPermission: { args: [kind: "camera" | "microphone" | "screen", prompt?: boolean]; result: { granted: boolean; status: string; newlyGranted?: boolean } };
@@ -707,7 +857,7 @@ export type DesktopCommandMap = {
   meetingSharePresentation: { args: [sharing: boolean, captureId?: string, keepMeetingVisible?: boolean]; result: void };
   meetingWindowState: { args: []; result: { compact: boolean } };
   meetingDiagnosticsGet: { args: []; result: { storageAvailable: boolean; records: unknown[] } };
-  /** collabAnnotation: development-only multi-user annotation gate (JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1, unpackaged). */
+  /** collabAnnotation: packaged clients may check server support; unpackaged clients require JUGGLEWORK_MEETING_COLLAB_ANNOTATION=1. */
   meetingConfigGet: { args: []; result: { enabled: boolean; appId: number; filePath: string; collabAnnotation?: boolean } };
   meetingWindowFocus: { args: [target: "main" | "meeting"]; result: void };
   meetingWhiteboardOpen: { args: [input: { meetingId: string }]; result: { whiteboardId: string; scene: string | null } };
@@ -732,10 +882,10 @@ export type DesktopCommandMap = {
   /** Resolves ok once the canvas has drawn exactly this revision. */
   meetingAnnotationCollabScene: { args: [input: { collabId: string; revision: number; scene: MeetingSemanticScene;
     history: { canUndo: boolean; canClear: boolean } }]; result: { ok: boolean; reason?: string } };
-  openGameOpen: { args: [workspaceId: string, lease: string]; result: { projects: OpenGameProject[] } };
-  openGameAction: { args: [lease: string, action: OpenGameAction]; result: OpenGameResult };
-  openGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
-  openGameClose: { args: [lease?: string]; result: void };
+  juggleGameOpen: { args: [workspaceId: string, lease: string]; result: { gameWorkspaceId: string; projects: JuggleGameProject[]; legacyDirectory?: boolean; workspaceRoot?: string } };
+  juggleGameAction: { args: [lease: string, action: JuggleGameAction]; result: JuggleGameResult };
+  juggleGameLayout: { args: [lease: string, bounds: { x: number; y: number; width: number; height: number } | null]; result: void };
+  juggleGameClose: { args: [lease?: string]; result: void };
   toonFactoryOpen: { args: [workspaceId: string]; result: ToonFactoryStatus };
   toonFactoryHide: { args: []; result: void };
   toonFactoryClose: { args: []; result: void };
@@ -899,6 +1049,10 @@ export type DesktopCommandMap = {
     args: [options?: { title?: string; defaultPath?: string; multiple?: boolean }];
     result: string | string[] | null;
   };
+  /** 核验当前账号的运行成果，在内置文件浏览器打开或定位不支持的文件。 */
+  openWorkflowResult: { args: [input: { scope: string; runId: string; key: string }]; result: void };
+  /** 读取原生选择的工作流文件，返回受限的 Base64。 */
+  pickWorkflow: { args: []; result: string | null };
   pickFile: {
     args: [
       options?: {
@@ -916,6 +1070,7 @@ export type DesktopCommandMap = {
   };
   saveFileContent: {
     args: [options: {
+      atomic?: boolean;
       title?: string;
       defaultPath?: string;
       filters?: { name: string; extensions: string[] }[];
@@ -950,8 +1105,13 @@ export type DesktopCommandMap = {
     args: [params: { q?: string; sort?: string; namespace?: string; label?: string; page?: number; size?: number }];
     result: SkillHubSearchResult;
   };
+  /** 按本地技能的真实路径读取已安装版本的 SkillHub 展示信息。 */
+  skillhubInstalled: {
+    args: [projectDir: string, skills: Pick<LocalSkillCard, "name" | "path" | "scope">[]];
+    result: { path: string; skill: SkillHubSkill }[];
+  };
   skillhubInstall: {
-    args: [params: { projectDir?: string; namespace: string; slug: string; version?: string; scope?: "project" | "global" }];
+    args: [params: { projectDir?: string; namespace: string; slug: string; version?: string; scope?: "project" | "global"; skill?: SkillHubSkill }];
     result: SkillHubInstallResult;
   };
 

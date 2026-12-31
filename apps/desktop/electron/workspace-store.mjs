@@ -2,13 +2,65 @@
 // on-disk workspace state, per-workspace jugglework.json files, remote workspace
 // normalization/discovery, and the workspace-facing command operations.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, existsSync, readFileSync, statSync } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { juggleworkWorkspaceDisplayName, selectJuggleWorkWorkspaceForConnection } from "./remote-workspace.mjs";
+import { resolveDevModePaths, resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
 import { exportWorkspaceConfig, importWorkspaceConfig } from "./workspace-archive.mjs";
+
+const MAX_MOTION_BYTES = 1024 * 1024;
+const nonBlank = value => typeof value === "string" && value.trim().length > 0;
+
+function motionRegistration(entry) {
+  if (entry?.workspaceType === "remote" || entry?.hidden || entry?.fileAssistantManaged ||
+      entry?.projectType !== "motion" || !nonBlank(entry.motionProjectId)) return null;
+  return { projectType: "motion", motionProjectId: entry.motionProjectId };
+}
+
+function validMotionProject(project) {
+  if (!nonBlank(project?.id) || !Number.isInteger(project.revision) || project.revision < 1 ||
+      !Number.isInteger(project.fps) || project.fps < 1 || project.fps > 120 ||
+      !Array.isArray(project.scenes) || !project.scenes.length || project.scenes.length > 1000) return false;
+  const ids = new Set();
+  for (const scene of project.scenes) {
+    if (!nonBlank(scene?.id) || ids.has(scene.id) || !nonBlank(scene.title) ||
+        !Number.isInteger(scene.frames) || scene.frames < 1 || scene.frames > project.fps * 3600) return false;
+    ids.add(scene.id);
+  }
+  return true;
+}
+
+// Only probe the selected folder, never workspace list/recovery entries.
+async function detectMotion(folderPath) {
+  const file = path.join(folderPath, "motion.json");
+  const eligible = s => s.isFile() && s.nlink === 1 && s.size > 0 && s.size <= MAX_MOTION_BYTES;
+  try {
+    const before = await lstat(file);
+    if (!eligible(before)) return null;
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const current = await handle.stat();
+      if (!eligible(current) || before.dev !== current.dev || before.ino !== current.ino) return null;
+      const data = Buffer.alloc(current.size);
+      let offset = 0;
+      while (offset < data.length) {
+        const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
+        if (!bytesRead) return null;
+        offset += bytesRead;
+      }
+      if ((await handle.stat()).size !== data.length) return null;
+      const project = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+      return validMotionProject(project) ? { projectType: "motion", motionProjectId: project.id } : null;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null; // A missing, unreadable or invalid manifest is an ordinary folder.
+  }
+}
 
 const EMPTY_WORKSPACE_LIST = Object.freeze({
   selectedId: "",
@@ -178,9 +230,10 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
   }
 
   function juggleworkServerConfigPath() {
-    if (process.env.JUGGLEWORK_SERVER_CONFIG?.trim()) return path.resolve(process.env.JUGGLEWORK_SERVER_CONFIG.trim());
-    if (process.platform === "win32") return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "jugglework", "server.json");
-    return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "jugglework", "server.json");
+    const env = process.env.JUGGLEWORK_DEV_MODE === "1"
+      ? { ...process.env, ...resolveDevModePaths(app.getPath("userData")) }
+      : process.env;
+    return resolveJuggleWorkServerConfigPath(env);
   }
 
   // Earlier Electron alpha builds copied Tauri's jugglework-workspaces.json into
@@ -817,6 +870,9 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
       workspaceType: input.workspaceType === "remote" ? "remote" : "local",
       ...(input.fileAssistantManaged === true ? { fileAssistantManaged: true } : {}),
       ...(input.hidden === true ? { hidden: true } : {}),
+      ...motionRegistration(input),
+      ...(input.workspaceType !== 'remote' && !input.hidden && input.projectType === 'game' && input.gameProjectId
+        ? { projectType: 'game', gameProjectId: input.gameProjectId } : {}),
       remoteType: input.remoteType ?? null,
       baseUrl: input.baseUrl ?? null,
       directory: input.directory ?? null,
@@ -1011,6 +1067,27 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
     return nextState;
   }
 
+  async function syncGameWorkspaces(entries) {
+    const games = entries.filter(w => w.projectType === 'game' && w.gameProjectId && !w.hidden && w.workspaceType === 'local');
+    if (!games.length) return;
+    const state = await readWorkspaceState();
+    let changed = false;
+    for (const { id, name, path, preset, gameProjectId } of games) {
+      const old = state.workspaces.find(w => w.id === id);
+      if (!old) {
+        state.workspaces.push(normalizeWorkspaceEntry({ id, name, path, preset, projectType: 'game', gameProjectId }));
+      } else {
+        if (old.path !== path || old.workspaceType === 'remote' || old.fileAssistantManaged ||
+            (!old.hidden && old.projectType === 'game' && old.gameProjectId === gameProjectId)) continue;
+        delete old.hidden;
+        delete old.motionProjectId;
+        Object.assign(old, { projectType: 'game', gameProjectId });
+      }
+      changed = true;
+    }
+    if (changed) await writeWorkspaceState(state);
+  }
+
   async function mutateWorkspaceState(mutator) {
     const current = await readWorkspaceState();
     const next = await mutator({ ...current, workspaces: [...current.workspaces] });
@@ -1020,6 +1097,8 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
       ...workspace,
       ...(currentById.get(workspace.id)?.fileAssistantManaged === true ? { fileAssistantManaged: true } : {}),
       ...(currentById.get(workspace.id)?.hidden === true ? { hidden: true } : {}),
+      ...(currentById.get(workspace.id)?.projectType === 'game' && currentById.get(workspace.id).path === workspace.path
+        ? { projectType: 'game', gameProjectId: currentById.get(workspace.id).gameProjectId } : {}),
     }));
     return writeWorkspaceState(next);
   }
@@ -1074,15 +1153,30 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
       await writeWorkspaceJuggleWorkConfig(folderPath, defaultWorkspaceJuggleWorkConfig(folderPath, preset));
     }
 
-    return mutateWorkspaceState((state) => {
+    return mutateWorkspaceState(async (state) => {
       const key = workspacePathKey(workspace);
+      const previous = state.workspaces.find(entry => entry.workspaceType !== "remote" && workspacePathKey(entry) === key);
+      if (!requestedWorkspaceId && previous?.projectType) workspace.id = previous.id;
+      if (state.workspaces.some(entry => entry.id === workspace.id && entry.workspaceType === "remote")) {
+        throw new Error("Local workspace ID conflicts with a remote workspace");
+      }
+      if (previous?.projectType === "game") {
+        Object.assign(workspace, { projectType: "game", gameProjectId: previous.gameProjectId });
+      } else if ((!previous || isOrdinaryWorkspace(previous)) && isOrdinaryWorkspace(input) &&
+                 input.workspaceType !== "remote" && input.projectType !== "game") {
+        const motion = motionRegistration(input) ?? motionRegistration(previous) ??
+          (input.projectType == null ? await detectMotion(folderPath) : null);
+        if (motion) Object.assign(workspace, motion);
+      }
       state.workspaces = state.workspaces.filter(
-        (entry) => entry.id !== workspace.id && normalizeWorkspacePathKey(entry.path) !== key,
+        (entry) => entry.workspaceType === "remote" || (entry.id !== workspace.id && normalizeWorkspacePathKey(entry.path) !== key),
       );
       state.workspaces.push(workspace);
-      state.selectedId = workspace.id;
-      state.activeId = workspace.id;
-      state.watchedId = workspace.id;
+      if (input.registerOnly !== true) {
+        state.selectedId = workspace.id;
+        state.activeId = workspace.id;
+        state.watchedId = workspace.id;
+      }
       return state;
     });
   }
@@ -1338,6 +1432,7 @@ export function createWorkspaceStore({ app, defaultDenBaseUrl, defaultRequireSig
     setDesktopBootstrapConfig,
     setRuntimeActiveWorkspace,
     setSelectedWorkspace,
+    syncGameWorkspaces,
     updateRemoteWorkspace,
     updateWorkspaceDisplayName,
     writeWorkspaceJuggleWorkConfig,

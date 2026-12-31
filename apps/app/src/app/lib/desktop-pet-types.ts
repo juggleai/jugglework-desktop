@@ -33,7 +33,30 @@ export type PetTask = PetTarget & {
   stopping?: boolean;
 };
 
+export type GuideConfig = { operations?: boolean; handoff?: boolean; workspaceId: string; model?: { providerID: string; modelID: string }; voiceEnabled: boolean };
+export type GuideEngine = "local" | "realtime";
+export type GuideVoice = { continuous?: boolean; engine?: GuideEngine; kind: "start" | "release" | "cancel"; id: string };
+export type GuideReply = { id: string; kind: "recording" | "endpoint" | "error" | "partial" | "final"; text?: string; busy?: boolean };
+type GuideWindow = { id: string; name: string; width: number; height: number; number: number };
+export type GuideView = {
+  crossApp?: boolean; crossActive?: boolean; crossHint?: string;
+  automaticCalculator?: boolean; dialogue?: boolean; continuous?: boolean; notice?: string; turns?: number; latency?: number;
+  canVision?: boolean; screenAllowed?: boolean; demo?: boolean;
+  vision?: { revision?: number; texts?: number; controls?: number; matched?: number };
+  engine?: GuideEngine; online?: boolean;
+  open: boolean; mode: "guide" | "preview" | "operate";
+  operations?: boolean; operationApp?: "calculator" | "fonts" | "clock" | ""; confirmation?: { id: string; label: string };
+  summary?: string; handoff?: string;
+  phase: "switching" | "focusing" | "preparing" | "confirming" | "executing" | "idle" | "loading" | "starting" | "listening" | "decoding" | "thinking";
+  windows: GuideWindow[]; target?: GuideWindow; message?: string; heard?: string;
+  ax?: boolean; hotkey?: boolean; canPlan?: boolean; useModel: boolean; voiceEnabled?: boolean;
+};
+export type GuideAction = { type: "crossStart" | "continuous" | "forget" | "vision" | "screenPermission" | "visionDemo" } | { type: "engine"; engine: GuideEngine } | { type: "permissions" } | { type: "confirm"; id: string } | { type: "handoff" | "open" | "close" | "down" | "up" | "stop" } | { type: "select"; id: string }
+  | { type: "ask"; text: string } | { type: "mode"; mode: GuideView["mode"] } | { type: "model"; enabled: boolean };
+
 export type PetSnapshot = {
+  guideConfig?: GuideConfig;
+  guide?: GuideView;
   contextKey?: string;
   interaction?: PetInteraction;
   /** 主进程持有的发送中任务键；同一会话的所有宠物输入入口共用保护。 */
@@ -115,6 +138,13 @@ export type PetViewport = {
 
 /** 主窗口与原生宠物窗口共用的有限通信接口。 */
 export type DesktopPetBridge = {
+  guideTrial?: {
+    decode(id: string, pcm: Float32Array): Promise<string>;
+    session(id: string): ReturnType<import("./jugglework-server").JuggleWorkServerClient["createVoiceRealtimeSession"]>;
+    ready(): void;
+  };
+  onGuideVoice?(callback: (request: GuideVoice) => void): () => void;
+  guideResult?(result: GuideReply): void;
   getState(): Promise<PetSnapshot>;
   setVisible(visible: boolean): Promise<PetSnapshot>;
   focus(): Promise<void>;
@@ -125,6 +155,7 @@ export type DesktopPetBridge = {
 
 /** 宠物页面不获得普通桌面命令或访问令牌。 */
 export type PetWindowBridge = {
+  guide?(action: GuideAction): Promise<void>;
   getViewport(): Promise<PetViewport>;
   onViewport(callback: (viewport: PetViewport) => void): () => void;
   getState(): Promise<PetSnapshot>;

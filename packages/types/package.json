@@ -40,6 +40,11 @@
       "development": "./src/desktop-remote-control.ts",
       "default": "./dist/desktop-remote-control.js"
     },
+    "./workflows": {
+      "types": "./src/workflows.ts",
+      "development": "./src/workflows.ts",
+      "default": "./dist/workflows.js"
+    },
     "./automation": {
       "types": "./src/automation.ts",
       "development": "./src/automation.ts",
@@ -79,6 +84,11 @@
       "types": "./src/media-generation.ts",
       "development": "./src/media-generation.ts",
       "default": "./dist/media-generation.js"
+    },
+    "./motion-reference": {
+      "types": "./src/motion-reference.ts",
+      "development": "./src/motion-reference.ts",
+      "default": "./dist/motion-reference.js"
     },
     "./provider-credentials": {
       "types": "./src/provider-credentials.ts",

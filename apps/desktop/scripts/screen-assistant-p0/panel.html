@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>JuggleWork · 屏幕助手 P0</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}body{font:14px/1.6 system-ui;margin:26px;color:#1b2a38;background:#f6f9fa}
+small{letter-spacing:1px;color:#196553;font-weight:600}h1{font-size:23px;margin:4px 0 14px}
+p{margin:7px 0;color:#526471}section{background:white;padding:16px;border:1px solid #dce5e9;border-radius:14px;margin:15px 0}
+button,input{font:inherit;padding:9px 11px;border:1px solid #d9e3e7;border-radius:9px;background:white}
+button{cursor:pointer;color:#29453f;user-select:none}button:hover{background:#ecf8f3}button:disabled{opacity:.5}
+#talk{flex:1;background:#17614f;color:white;border:none}#talk[data-live=true]{background:#b34c34}
+.row{display:flex;gap:7px;margin:10px 0}input{width:0;flex:1}#phase{font-size:17px}
+#metrics,#info{font-size:12px;color:#627381;font-variant-numeric:tabular-nums}
+#info{border-top:1px solid #d7e0e5;padding-top:12px}#result{min-height:24px;word-break:break-all}
+</style>
+<small>JUGGLEWORK　/　P0</small><h1>屏幕助手</h1>
+<p>目标锁定在测试窗口 A。只在本机识别语音，松开后仅可滚动示例或标记按钮。</p>
+<section><b id="phase">正在准备…</b><p id="result">也可以输入文字体验</p><div id="metrics"></div></section>
+<div class="row"><button id="talk" disabled>按住说话　⌃ ⌥ J</button><button id="stop">停止 Esc</button></div>
+<form class="row"><input maxlength="80" placeholder="输入口令" autocomplete="off"><button>试一下</button></form>
+<div class="row"><button data-text>往下翻一页</button><button data-text>向上滚动</button><button data-text>导出在哪</button></div>
+<p>按住后等“请说话”再开口。录音上限 20 秒，超时丢弃。只在测试窗口里试用，关掉此面板即可退出。</p>
+<div id="info"></div><script type="module" src="./panel.js"></script></html>

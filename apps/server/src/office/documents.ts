@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, open, realpath, rm, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { FileArtifact } from "@jugglework/types/file-artifacts";
 import {
   getOfficeDocumentKind,
@@ -27,12 +27,14 @@ type Engine = Pick<
   | "tool"
   | "dispose"
   | "listTools"
->;
+> & Partial<Pick<OfficeEngine, "exportCopy">>;
 interface DocumentRecord {
   session: OfficeDocumentSession;
   absolutePath: string;
   identity: FileIdentity;
   loadingStartedAt: number | null;
+  copyPath?: string;
+  exporting?: boolean;
 }
 type ModelIdentity = Pick<OfficeDocumentSession, "pageId" | "engineFileId">;
 
@@ -304,6 +306,7 @@ export class OfficeDocuments {
     record: DocumentRecord,
     target: FileIdentity,
   ): Promise<boolean> {
+    if (record.copyPath && sameFileIdentity(await fileIdentity(record.copyPath), target)) return true;
     let current: FileIdentity;
     try {
       current = await fileIdentity(record.absolutePath);
@@ -381,9 +384,7 @@ export class OfficeDocuments {
         this.activeDocuments.delete(JSON.stringify([workspaceId, sessionId]));
       throw error;
     }
-    const currentFileSha256 = /\.docx$/i.test(resolved.file.relativePath)
-      ? await optionalSavedFileSha256(resolved.absolutePath)
-      : null;
+    const currentFileSha256 = await optionalSavedFileSha256(resolved.absolutePath);
     // TIPS: 两个 renderer 可在异步检查及摘要读取期间同时首次打开同一文件。
     // 发布前同步复查已有身份，复查与登记间不再 await，无需引入锁或第二套模型所有者。
     const admitted = [...this.documents.values()].reverse().find((record) =>
@@ -555,9 +556,9 @@ export class OfficeDocuments {
   ): Promise<OfficeDocumentSession> {
     const record = this.require(workspaceId, documentId);
     const session = record.session;
-    if (["external", "closed", "error"].includes(session.state))
+    if (record.exporting || ["external", "closed", "error"].includes(session.state))
       return structuredClone(session);
-    const editor = await this.options.engine.editor(record.absolutePath);
+    const editor = await this.options.engine.editor(record.copyPath ?? record.absolutePath);
     if (record.session !== session) return structuredClone(record.session);
     if (editor) {
       if (session.state === "opening") {
@@ -782,7 +783,9 @@ export class OfficeDocuments {
     final = false,
     expectedModel?: ModelIdentity,
   ): Promise<OfficeDocumentSession> {
-    const current = this.require(workspaceId, documentId).session;
+    const record = this.require(workspaceId, documentId);
+    if (record.exporting || record.copyPath) throw new ApiError(409, "office_copy_pending", "请先核对另存的副本，原文件不会被覆盖");
+    const current = record.session;
     const expected = { pageId: (expectedModel ?? current).pageId, engineFileId: (expectedModel ?? current).engineFileId };
     requireModel(current, expected);
     this.selections.assertDocumentSaveAllowed(workspaceId, documentId, expected);
@@ -821,6 +824,7 @@ export class OfficeDocuments {
       throw new ApiError(409, "office_not_ready", "文档尚未就绪，不能确认保存");
     const fileId = session.engineFileId;
     try {
+      await this.assertUnchanged(record);
       await this.options.checkFile?.(record.absolutePath);
       await this.options.prepareSave?.(structuredClone(model));
       requireLiveModel();
@@ -838,6 +842,7 @@ export class OfficeDocuments {
           );
       }
       for (let attempt = 0; attempt < (final ? 3 : 1); attempt++) {
+        await this.assertUnchanged(record);
         requireLiveModel();
         this.selections.assertDocumentSaveAllowed(workspaceId, documentId, model);
         record.session.state = "saving";
@@ -872,6 +877,12 @@ export class OfficeDocuments {
     }
   }
 
+  private async assertUnchanged(record: DocumentRecord): Promise<void> {
+    const expected = record.session.savedFileSha256;
+    if (!expected || await optionalSavedFileSha256(record.absolutePath) !== expected)
+      throw new ApiError(409, "office_file_changed", "原文件已在外部修改或移走，未覆盖原件");
+  }
+
   /** 用户确认丢弃未保存内容后，从原路径恢复故障文档；保留文档身份，重新建立原生模型。 */
   async recover(
     workspaceId: string,
@@ -893,11 +904,10 @@ export class OfficeDocuments {
     if (!resolved.file.exists)
       throw new ApiError(404, "file_not_found", "文档已不存在");
     await this.options.checkFile?.(resolved.absolutePath);
-    const editor = await this.options.engine.editor(record.absolutePath);
+    const editor = await this.options.engine.editor(record.copyPath ?? record.absolutePath);
     if (editor) await this.options.engine.close(editor.file_id, true);
-    const currentFileSha256 = /\.docx$/i.test(resolved.file.relativePath)
-      ? await optionalSavedFileSha256(resolved.absolutePath)
-      : null;
+    delete record.copyPath;
+    const currentFileSha256 = await optionalSavedFileSha256(resolved.absolutePath);
     const next: OfficeDocumentSession = {
       ...record.session,
       pageId: randomUUID(),
@@ -942,6 +952,7 @@ export class OfficeDocuments {
     documentId: string,
     decision: "save" | "discard" | "cancel",
     cleanupOwnerSessionId?: string,
+    expectedModel?: ModelIdentity,
   ): Promise<OfficeDocumentSession> {
     const record = this.require(workspaceId, documentId);
     if (cleanupOwnerSessionId !== undefined && record.session.ownerSessionId !== cleanupOwnerSessionId)
@@ -949,7 +960,10 @@ export class OfficeDocuments {
     if (decision === "cancel" || record.session.state === "closed")
       return structuredClone(record.session);
     await this.requireIdle(record);
-    const session = await this.get(workspaceId, documentId);
+    if (record.exporting || this.saves.has(documentId) || record.session.state === "saving")
+      throw new ApiError(409, "office_not_ready", "文档正在保存，请稍后重试");
+    let session = await this.get(workspaceId, documentId);
+    if (expectedModel) requireModel(session, expectedModel);
     if (cleanupOwnerSessionId !== undefined && (session.ownerSessionId !== cleanupOwnerSessionId || session.dirty || session.state === "external"))
       throw new ApiError(409, "office_cleanup_unavailable", "文档已有修改或归属已变化，不能自动清理");
     if (
@@ -958,9 +972,25 @@ export class OfficeDocuments {
       record.loadingStartedAt !== null
     )
       throw new ApiError(409, "office_not_ready", "文档正在载入，请稍候再关闭");
-    if (decision === "save" && session.state === "ready")
-      await this.save(workspaceId, documentId, true);
-    else if (decision === "save" && session.dirty)
+    if (decision === "save" && session.state === "ready") {
+      // 页面可能还有未提交的单元格输入。确认干净后用非强制关闭，绝不重写磁盘版本。
+      if (!session.dirty) {
+        const expected = session;
+        this.selections.assertDocumentSaveAllowed(workspaceId, documentId, expected);
+        await this.options.prepareSave?.(expected);
+        session = await this.get(workspaceId, documentId);
+        requireModel(session, expected);
+        if (session.state !== "ready" || this.saves.has(documentId))
+          throw new ApiError(409, "office_not_ready", "文档尚未就绪");
+      }
+      if (session.dirty) {
+        try { await this.save(workspaceId, documentId, true, session); }
+        catch (error) {
+          if (error instanceof ApiError) throw error;
+          throw new ApiError(409, "office_save_failed", "无法确认保存，请核对磁盘文件和当前文档");
+        }
+      }
+    } else if (decision === "save" && session.dirty)
       throw new Error("文档未就绪，无法保存关闭");
     const editor = session.engineFileId
       ? { file_id: session.engineFileId }
@@ -972,6 +1002,64 @@ export class OfficeDocuments {
     }
     if (editor)
       await this.options.engine.close(editor.file_id, decision === "discard");
+    return this.markClosed(record);
+  }
+
+  /** SDK 另存后模型改绑新路径，故只允许宿主明确发起“另存为并关闭”。 */
+  async closeToCopy(workspaceId: string, documentId: string, expected: ModelIdentity, path: string) {
+    const record = this.require(workspaceId, documentId);
+    const engine = this.options.engine;
+    if (!engine.exportCopy || !isAbsolute(path) || extname(path).toLowerCase() !== extname(record.absolutePath).toLowerCase())
+      throw new ApiError(400, "office_copy_target", "请选择同格式的新文件名");
+    await this.assertCopyTargetAllowed(path);
+    await this.requireIdle(record);
+    const session = await this.get(workspaceId, documentId);
+    requireModel(session, expected);
+    if (record.copyPath || session.state !== "ready" || !session.engineFileId || this.saves.has(documentId))
+      throw new ApiError(409, "office_not_ready", "文档尚未就绪");
+    const id = session.engineFileId;
+    this.selections.assertDocumentSaveAllowed(workspaceId, documentId, session);
+    await this.options.prepareSave?.(session);
+    if (/\.csv$/i.test(path)) {
+      const info = await engine.tool("sheet_get_sheet_info", { file_id: id });
+      if (!Array.isArray(info.sheets) || info.sheets.length !== 1)
+        throw new ApiError(409, "office_csv_single_sheet_required", "CSV 只能保存一张表");
+    }
+    await this.requireIdle(record);
+    requireModel(record.session, expected);
+    this.selections.assertDocumentSaveAllowed(workspaceId, documentId, session);
+    if (record.session.state !== "ready" || this.saves.has(documentId) || record.copyPath)
+      throw new ApiError(409, "office_not_ready", "文档尚未就绪");
+    const model = record.session;
+    record.exporting = true;
+    model.state = "saving";
+    try {
+      const reservation = await open(path, "wx", 0o600).catch(() => {
+        throw new ApiError(409, "office_copy_target", "请选择可写位置和未使用的新文件名");
+      });
+      await reservation.close();
+      requireModel(record.session, expected);
+      try {
+        await engine.exportCopy(id, path);
+        record.copyPath = path;
+        const info = await stat(path);
+        if (!info.isFile() || !info.size) throw new Error("副本为空");
+        requireModel(record.session, expected);
+        await engine.close(id, false);
+      } catch {
+        // 不重试未知写入，也不删除可能已包含用户内容的副本。
+        if ((await engine.editor(path).catch(() => null))?.file_id === id) record.copyPath = path;
+        throw new ApiError(409, "office_copy_pending", "请核对副本和当前文档");
+      }
+      return this.markClosed(record);
+    } finally {
+      delete record.exporting;
+      if (model.state === "saving") model.state = "ready";
+    }
+  }
+
+  private markClosed(record: DocumentRecord) {
+    const { workspaceId, documentId } = record.session;
     record.session.state = "closed";
     this.selections.retireDocument(workspaceId, documentId, record.session);
     record.session.engineFileId = null;

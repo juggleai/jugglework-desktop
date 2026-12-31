@@ -41,12 +41,13 @@ type FilesPanelProps = {
   busy: boolean;
   /** 远程工作区不启用本机文件操作。 */
   isRemoteWorkspace?: boolean;
+  showFullscreenButton?: boolean;
 };
 
 /**
  * 会话右侧【文件】面板：工作区目录树 + 已打开文件 + 工作区变更 diff
  *
- * 标签栏、目录树开关与全屏开关共用顶部一行；工作区只要存在未提交改动，「变更」
+ * 独立使用时，全屏开关位于文件标签栏；嵌入工具面板时，由外层标签栏提供。工作区只要存在未提交改动，「变更」
  * 就会作为标签栏里的第一个标签出现，和打开的文件标签并列——无论改动是 agent 改的
  * 还是你在外部编辑器改的。
  *
@@ -67,9 +68,11 @@ export function FilesPanel({
   opencodeToken,
   busy,
   isRemoteWorkspace = false,
+  showFullscreenButton = true,
 }: FilesPanelProps) {
   const surfaceVisible = useSessionSurfaceVisible();
   const session = useFilesPanelSession(sessionId);
+  const [cloudActionsTarget, setCloudActionsTarget] = React.useState<HTMLDivElement | null>(null);
   const cloudDocs = React.useSyncExternalStore(subscribeCloudDocTabs, () => cloudDocTabsSnapshot(sessionId));
   const cloudDocActive = session.activeKey === "cloud" && cloudDocs.tabs.some(tab => cloudDocTabKey(tab) === cloudDocs.active);
   // TIPS: 逐个取 action 而不是整包订阅 store —— 整包订阅会让任意会话的状态变化都触发本面板重渲染
@@ -259,7 +262,8 @@ export function FilesPanel({
             }))}
           />
         </div>
-        <Button
+        <div ref={setCloudActionsTarget} className="flex shrink-0 items-center gap-1 empty:hidden mac:titlebar-no-drag" />
+        {showFullscreenButton && <Button
           variant="ghost"
           size="icon-sm"
           className="shrink-0 mac:titlebar-no-drag"
@@ -268,7 +272,7 @@ export function FilesPanel({
           onClick={() => toggleFullscreen(sessionId)}
         >
           {session.fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-        </Button>
+        </Button>}
       </div>
 
       <div className="relative flex min-h-0 flex-1">
@@ -335,6 +339,7 @@ export function FilesPanel({
                   path={activeTab.path}
                   name={activeTab.name}
                   draft={session.drafts[activeTab.path]}
+                  cloudActionsTarget={cloudActionsTarget}
                 />
               </ArtifactActionsProvider>
             ) : (

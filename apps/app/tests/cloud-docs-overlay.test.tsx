@@ -44,7 +44,7 @@ async function fixture(mirrorRailHints = false) {
   const menuAction = mock(() => {});
   const restored = mock((_id: string) => {});
   const railHint = mock((_input: { instanceId: string; hint: { label: string; centerY: number; dark: boolean } | null }) => {});
-  (globalThis as any).window = { __JUGGLEWORK_ELECTRON__: { cloudDocs: {
+  (globalThis as any).window = { getComputedStyle: globalThis.getComputedStyle, __JUGGLEWORK_ELECTRON__: { cloudDocs: {
     setBounds: bounds, status,
     setRailHint: railHint,
     snapshot: () => new Promise<string | null>((resolve, reject) => captures.push({ resolve, reject })),

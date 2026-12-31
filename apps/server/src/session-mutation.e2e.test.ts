@@ -8,6 +8,7 @@ import { registerTrustedOpencodeProcess, startServer } from "./server.js";
 import { AutomationRepository } from "./automation/repository.js";
 import { AUTOMATION_PERMISSION_PROFILE, type AutomationDefinition } from "@jugglework/types/automation";
 import { opencodeAdmissionId } from "./opencode-admission.js";
+import { writeRuntimeOpencodeConfig } from "./runtime-opencode-config-store.js";
 import { runtimeDbPath } from "./runtime-db.js";
 import { createSessionMutationCoordinator } from "./session-mutation-coordinator.js";
 import { createSessionRunJournal } from "./session-run-journal.js";
@@ -69,6 +70,7 @@ function startMockOpencode(options?: { beforeDispose?: () => Promise<void> }) {
       sessionID?: string;
       finish?: string;
       summary?: boolean;
+      tokens?: { total: number };
       error?: unknown;
     };
   }>>();
@@ -1794,6 +1796,72 @@ describe("authoritative session mutation APIs", () => {
     expect(engine.statusRequests.length).toBeGreaterThanOrEqual(3);
   });
 
+  test("image jobs persist a single noReply turn, leave chat idle and supply the next edit context", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_picture";
+    engine.sessions.set(sessionId, { id: sessionId, title: "Images", directory: harness.root, time: { created: 1, updated: 1 } });
+    const calls: string[] = [];
+    const gate = deferred<void>();
+    const provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      calls.push(new URL(req.url).pathname);
+      await gate.promise;
+      return Response.json({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+    } });
+    stops.push(() => provider.stop(true));
+    const key = "JW_SESSION_PICTURE_TEST_" + provider.port;
+    process.env[key] = "fixture";
+    stops.push(() => { delete process.env[key]; });
+    await writeRuntimeOpencodeConfig(harness.config, "ws_1", () => ({ provider: {
+      fixture: { npm: "@ai-sdk/openai-compatible", env: [key], options: { baseURL: "http://127.0.0.1:" + provider.port + "/v1" },
+        models: { painter: { imageGeneration: { textToImage: true, imageToImage: true } } } },
+    } }));
+    const path = harness.base + "/workspace/ws_1/sessions/" + sessionId + "/image-jobs";
+    const headers = harness.collaboratorHeaders;
+    const request = { clientRequestId: crypto.randomUUID(), messageId: "msg_picture123456", prompt: "a cat",
+      model: { providerID: "fixture", modelID: "painter" }, aspectRatio: "3:2", style: "auto", references: [] };
+    const send = (body = request) => fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
+    const list = async () => (await (await fetch(path, { headers })).json()).items;
+    try {
+      const response = await send();
+      if (!response.ok) throw new Error(await response.text());
+      expect(response.status).toBe(202);
+      const first = await response.json();
+      expect(await (await send()).json()).toEqual(first);
+      expect((await send({ ...request, prompt: "changed" })).status).toBe(409);
+      expect(engine.messages.get(sessionId)?.[0]?.info.id).toBe(request.messageId);
+      expect(engine.prompts).toHaveLength(0);
+      expect(harness.server.hasActiveSessionRuns!()).toBe(false);
+      expect((await list())[0].status).toBe("running");
+    } finally { gate.resolve(); }
+    await waitUntil(async () => (await list())[0]?.status === "completed", 2000);
+    const result = (await list())[0];
+    expect(result.artifact.path).toMatch(/^artifacts\/image-.*\.png$/);
+    expect(calls).toEqual(["/v1/images/generations"]);
+    const chat = await fetch(runPath(harness.base, sessionId) + "/start", { method: "POST", headers,
+      body: JSON.stringify({ origin: "local-renderer", startCommandCorrelationId: null,
+        prompt: { parts: [{ type: "text", text: "把背景改成白色" }] } }) });
+    expect(chat.status).toBe(202);
+    expect(JSON.stringify(engine.prompts.at(-1)?.body)).toContain(result.artifact.path);
+    expect(calls).toHaveLength(1);
+    const edit = async (messageId: string, source: string) => fetch(harness.base + "/experimental/extensions/call", {
+      method: "POST", headers, body: JSON.stringify({ extensionId: "openai-image-generation", action: "image_generate",
+        context: { workspaceId: "ws_1", sessionId, messageId },
+        args: { prompt: "make it lighter", mode: "image-to-image", sourceImagePaths: [source] } }),
+    });
+    const changed = await edit("msg_edit_b", result.artifact.path);
+    if (!changed.ok) throw new Error(await changed.text());
+    const second = await changed.json();
+    expect(second.path).not.toBe(result.artifact.path);
+    expect((await (await edit("msg_edit_b", result.artifact.path)).json()).path).toBe(second.path);
+    expect((await edit("msg_edit_c", second.path)).status).toBe(200);
+    const versions = await list();
+    expect(versions).toHaveLength(3);
+    expect(versions[2].request.references[0].path).toBe(second.path);
+    expect(versions[2].size).toBe("1536x1024");
+    expect(calls).toEqual(["/v1/images/generations", "/v1/images/edits", "/v1/images/edits"]);
+  });
+
   test("noReply finishes once the engine saves the user turn", async () => {
     const engine = startMockOpencode();
     const harness = await startHarness(engine.server.port);
@@ -1918,6 +1986,67 @@ describe("authoritative session mutation APIs", () => {
     expect(await harness.server.reconcileActiveSessionRuns!()).toMatchObject([{ sessionId }]);
   });
 
+  test("reconciles a run closed by another journal writer once its own engine is idle", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_terminal_written_elsewhere";
+    const started = await fetch(`${runPath(harness.base, sessionId)}/start`, {
+      method: "POST",
+      headers: harness.collaboratorHeaders,
+      body: JSON.stringify({
+        origin: "local-renderer",
+        startCommandCorrelationId: "cmd_terminal_written_elsewhere",
+        prompt: { parts: [{ type: "text", text: "Run" }] },
+      }),
+    });
+    expect(started.status).toBe(202);
+    const { run } = await started.json();
+    engine.statuses.set(sessionId, { type: "busy" });
+    const journal = await createSessionRunJournal({ config: harness.config });
+    try {
+      journal.record({ event: "run_terminal", run, terminalReason: "aborted" });
+      expect(await harness.server.reconcileActiveSessionRuns!()).toMatchObject([{ runId: run.runId }]);
+      engine.statuses.delete(sessionId);
+      expect(await harness.server.reconcileActiveSessionRuns!()).toEqual([]);
+      expect(journal.listTerminals("ws_1").items).toMatchObject([{ runId: run.runId, terminalReason: "aborted" }]);
+      expect(journal.list("ws_1", sessionId).filter((event) => event.event === "run_terminal")).toHaveLength(1);
+    } finally {
+      journal.close();
+    }
+  });
+
+  test("a replacement engine that cannot find a restored session leaves the owning journal intact", async () => {
+    const engine = startMockOpencode();
+    const harness = await startHarness(engine.server.port);
+    const sessionId = "ses_restored_under_different_engine";
+    const started = await fetch(`${runPath(harness.base, sessionId)}/start`, {
+      method: "POST",
+      headers: harness.collaboratorHeaders,
+      body: JSON.stringify({
+        origin: "local-renderer",
+        startCommandCorrelationId: "cmd_different_engine",
+        prompt: { parts: [{ type: "text", text: "Run" }] },
+      }),
+    });
+    expect(started.status).toBe(202);
+    const { run } = await started.json();
+    await harness.server.stop(true);
+    stops.pop();
+    engine.missingMessageReads.add(sessionId);
+    engine.sessions.delete(sessionId);
+    const restarted = await startServer(harness.config);
+    stops.push(() => restarted.stop());
+    expect(await restarted.reconcileActiveSessionRuns()).toEqual([]);
+
+    const journal = await createSessionRunJournal({ config: harness.config });
+    try {
+      expect(journal.listActive()).toMatchObject([{ runId: run.runId }]);
+      expect(journal.listTerminals("ws_1").items).toEqual([]);
+    } finally {
+      journal.close();
+    }
+  });
+
   test("an idle engine with no terminal evidence settles the run as failed only after 60 seconds", async () => {
     const engine = startMockOpencode();
     const harness = await startHarness(engine.server.port);
@@ -1947,6 +2076,8 @@ describe("authoritative session mutation APIs", () => {
       // Window math is covered by the coordinator tests; this proves the route
       // reaches it: no terminal evidence keeps the run inside the window ...
       expect(await sample()).toBe(1);
+      const checking = await fetch(`${harness.base}/workspace/ws_1/session-runs`, { headers: harness.collaboratorHeaders });
+      expect(await checking.json()).toMatchObject({ items: [{ sessionId, checkingStatus: true }] });
       offset += 30_000;
       expect(await sample()).toBe(1);
       // ... and once the window has elapsed the run is settled as failed.
@@ -2952,6 +3083,23 @@ describe("goal automatic continuation", () => {
     return { engine, harness, goalPath, call, agent, endRun };
   }
 
+  test("persistent goals wait without polling the model and resume on the same model", async () => {
+    const { engine, goalPath, call, agent, endRun } = await autoHarness("ses_persistent");
+    const model = { providerID: "connected", modelID: "chat" };
+    const created = await call("POST", goalPath, { ...createBody, persistent: { minutes: 60 }, run: { model } });
+    expect(created.status).toBe(201);
+    expect(created.body.startError).toBeUndefined();
+    const progress = await agent("progress", { criteria: [], checkpoint: "CI queued", madeProgress: true, waitSeconds: 10 });
+    expect(progress.status).toBe(200);
+    await endRun(false);
+    await Bun.sleep(2500);
+    expect(engine.prompts).toHaveLength(1);
+    expect((await call("GET", goalPath)).body.item.persistent.wakeAt).toBeGreaterThan(Date.now());
+    await waitUntil(async () => engine.prompts.length === 2, 12000);
+    expect(engine.prompts[1]!.body).toMatchObject({ model });
+    expect((engine.prompts[1]!.body as any).system).toContain("CI queued");
+  }, 20000);
+
   test("a finished goal run is continued automatically with the goal envelope and a tagged request", async () => {
     const sessionId = "ses_goal_auto";
     const { engine, goalPath, call, endRun } = await autoHarness(sessionId);
@@ -3250,6 +3398,31 @@ describe("goal mode boundaries and recovery", () => {
     expect(continued.body.item).toMatchObject({ execution: "running", stopReason: null, continuationStreak: 0 });
     expect(engine.prompts).toHaveLength(2);
   }, 20_000);
+
+  test("persistent goals recover a clean transient model failure exactly once after backoff", async () => {
+    const sessionId = "ses_goal_retry_clean";
+    const { engine, harness, goalPath, call } = await goalEnv(sessionId);
+    const created = await call("POST", goalPath, { ...createBody, persistent: { minutes: 30, tokenLimit: 100000 } });
+    expect(created.body.item.execution).toBe("running");
+    const time = Date.now();
+    engine.statuses.set(sessionId, { type: "idle" });
+    engine.messages.set(sessionId, [
+      { info: { id: "user_first", sessionID: sessionId, role: "user", time: { created: time } },
+        parts: [{ type: "text", text: "test", metadata: { jugglework_goal: { goalId: created.body.item.id } } }] },
+      { info: { id: "msg_failed", parentID: "user_first", sessionID: sessionId, role: "assistant",
+        time: { created: time, completed: time }, tokens: { total: 0 }, error: { name: "APIError", data: { statusCode: 503 } } }, parts: [] },
+    ]);
+    await waitUntil(async () => {
+      await harness.server.reconcileActiveSessionRuns?.();
+      return (await call("GET", goalPath)).body.item.persistent.retryCount === 1;
+    }, 5000);
+    const retry = (await call("GET", goalPath)).body.item;
+    expect(retry.persistent.wakeAt).toBeGreaterThan(time + 9000);
+    expect(engine.prompts).toHaveLength(1);
+    await waitUntil(async () => engine.prompts.length >= 2, 14000);
+    expect(engine.prompts).toHaveLength(2);
+    expect(Date.now()).toBeGreaterThanOrEqual(retry.persistent.wakeAt);
+  }, 23000);
 
   test("an ordinary provider failure is not mistaken for a usage limit", async () => {
     const sessionId = "ses_goal_provider_plain";

@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { resolveJuggleWorkServerConfigPath } from "./runtime-config-paths.mjs";
+import { createWorkspaceStore } from "./workspace-store.mjs";
 import {
   collectTrustedLegacyHostTokenHashes,
   commandMatchesPackagedSidecar,
@@ -17,8 +19,8 @@ import {
   extraPathEntries,
   goBinPaths,
   prioritizeWorkspacePaths,
-  resolveJuggleWorkServerConfigPath,
   resolveOfficeEngineResourceDirectory,
+  resolveReferenceMediaTools,
   seedWorkspacePathsForEmbeddedServer,
   selectStickyJuggleWorkPortWorkspace,
   shouldReuseHealthyManagedRuntime,
@@ -167,6 +169,23 @@ describe("commandMatchesPackagedSidecar", () => {
 });
 
 describe("Electron managed runtime", () => {
+  it("marks missing or untrusted packaged reference tools unavailable but keeps development defaults", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "jugglework-reference-tools-"));
+    try {
+      const resources = path.join(root, "JuggleWork.app", "Contents", "Resources");
+      assert.equal(resolveReferenceMediaTools(false, resources), undefined);
+      assert.equal(resolveReferenceMediaTools(true, resources), null);
+      const mediaTools = path.join(resources, "mediaTools");
+      await mkdir(mediaTools, { recursive: true });
+      const suffix = process.platform === "win32" ? ".exe" : "";
+      for (const tool of ["ffmpeg", "ffprobe"]) {
+        await writeFile(path.join(mediaTools, `${tool}${suffix}`), "not a trusted executable", { mode: 0o755 });
+      }
+      assert.equal(resolveReferenceMediaTools(true, resources), null);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it("resolves Office resources from the application rather than working directory or external App", () => {
     for (const resourcesPath of ["/Applications/JuggleWork.app/Contents/Resources", "C:/Program Files/JuggleWork/resources"]) {
       assert.equal(resolveOfficeEngineResourceDirectory({ isPackaged: true, desktopRoot: "/unrelated/app.asar", resourcesPath }), path.join(resourcesPath, "office-engine"));
@@ -194,6 +213,7 @@ describe("Electron managed runtime", () => {
     let stopFailure = null;
     let stopChecks = 0;
     let activeSessionRuns = false;
+    let videoWorkshopInstalled = false;
 
     try {
       await mkdir(sidecarDir, { recursive: true });
@@ -237,6 +257,7 @@ describe("Electron managed runtime", () => {
         desktopRoot,
         listLocalWorkspacePaths: async () => [workspacePath],
         readDenBaseUrl: () => null,
+        videoWorkshopAvailable: async () => videoWorkshopInstalled,
         beforeStop: async () => {
           stopChecks++;
           if (stopFailure) throw stopFailure;
@@ -287,6 +308,11 @@ describe("Electron managed runtime", () => {
       const fileRuntime = await manager.ensureFileRuntime();
       assert.equal(fileRuntime.running, true);
       const firstServer = embeddedStartOptions;
+      assert.equal(await firstServer.videoWorkshopAvailable(), false);
+      videoWorkshopInstalled = true;
+      assert.equal(await firstServer.videoWorkshopAvailable(), true);
+      videoWorkshopInstalled = false;
+      assert.equal(await firstServer.videoWorkshopAvailable(), false);
       const engine = await manager.engineStart(workspacePath, { workspacePaths: [workspacePath] });
       assert.equal(embeddedStartOptions, firstServer);
       assert.equal(engine.runtime, "direct");
@@ -599,6 +625,76 @@ describe("resolveJuggleWorkServerConfigPath", () => {
       resolveJuggleWorkServerConfigPath({ XDG_CONFIG_HOME: "/tmp/xdg" }),
       "/tmp/xdg/jugglework/server.json",
     );
+  });
+
+  it("starts the Windows dev server with isolated app data and loads only the dev env file", {
+    skip: process.platform !== "win32",
+  }, async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "jugglework-dev-isolation-"));
+    const devUserData = path.join(root, "desktop-dev");
+    const installedAppData = path.join(root, "installed");
+    const devAppData = path.join(devUserData, "jugglework-dev-data", "home", "AppData", "Roaming");
+    const workspacePath = path.join(root, "workspace");
+    const previousEnv = { ...process.env };
+    const stopBeforeListening = new Error("Stop before opening the embedded server");
+    const app = {
+      isPackaged: false,
+      getPath(name) {
+        if (name === "userData") return devUserData;
+        if (name === "home") return root;
+        if (name === "exe") return path.join(root, "JuggleWork.exe");
+        throw new Error(`Unexpected app path: ${name}`);
+      },
+    };
+    const manager = createRuntimeManager({
+      app,
+      desktopRoot: path.join(root, "desktop"),
+      listLocalWorkspacePaths: async () => [workspacePath],
+      readDenBaseUrl: () => null,
+      startEmbeddedServer: async (options) => {
+        assert.equal(options.configPath, path.join(devAppData, "jugglework", "server.json"));
+        assert.equal(process.env.APPDATA, devAppData);
+        assert.equal(process.env.JW_TEST_DEV_ENV_VALUE, "dev");
+        assert.equal(process.env.JW_TEST_INSTALLED_ENV_VALUE, undefined);
+        throw stopBeforeListening;
+      },
+    });
+
+    try {
+      process.env.JUGGLEWORK_DEV_MODE = "1";
+      process.env.APPDATA = installedAppData;
+      delete process.env.JUGGLEWORK_SERVER_CONFIG;
+      delete process.env.JUGGLEWORK_ENV_STORE;
+      delete process.env.JW_TEST_DEV_ENV_VALUE;
+      delete process.env.JW_TEST_INSTALLED_ENV_VALUE;
+      await mkdir(workspacePath, { recursive: true });
+      for (const [appData, key, value] of [
+        [installedAppData, "JW_TEST_INSTALLED_ENV_VALUE", "installed"],
+        [devAppData, "JW_TEST_DEV_ENV_VALUE", "dev"],
+      ]) {
+        const configDir = path.join(appData, "jugglework");
+        await mkdir(configDir, { recursive: true });
+        await writeFile(path.join(configDir, "env.json"), JSON.stringify({ variables: [{ key, value }] }));
+      }
+      await writeFile(path.join(installedAppData, "jugglework", "server.json"), JSON.stringify({
+        workspaces: [{ id: "installed-workspace", path: workspacePath }],
+      }));
+      const store = createWorkspaceStore({
+        app,
+        defaultDenBaseUrl: "https://example.test",
+        defaultRequireSignin: false,
+        forceRequireSignin: false,
+      });
+      assert.deepEqual((await store.readWorkspaceState()).workspaces, []);
+      await assert.rejects(manager.engineStart(workspacePath, { workspacePaths: [workspacePath] }), (error) => error === stopBeforeListening);
+    } finally {
+      await manager.dispose();
+      for (const key of Object.keys(process.env)) {
+        if (!Object.hasOwn(previousEnv, key)) delete process.env[key];
+      }
+      Object.assign(process.env, previousEnv);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -36,6 +36,7 @@ async function startJuggleWorkServer(workspaceRoot: string, engineUrl?: string) 
     port: 0,
     token: "owt_test_token",
     hostToken: "owt_host_token",
+    configPath: join(workspaceRoot, ".jugglework", "config.json"),
     approval: { mode: "auto", timeoutMs: 1000 },
     corsOrigins: ["*"],
     workspaces: [{ id: "ws_1", name: "Workspace", path: workspaceRoot, preset: "starter", workspaceType: "local", ...(engineUrl ? { baseUrl: engineUrl } : {}) }],
@@ -129,6 +130,7 @@ describe("artifact file routes", () => {
   test("真实 prompt 用户消息 ID 贯通运行结束、文件交付与历史查询", async () => {
     const root = await createWorkspaceRoot();
     let forwardedMessageId = "";
+    let completedAt: number | undefined;
     const engine = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === "/session/status") return Response.json({});
@@ -141,6 +143,10 @@ describe("artifact file routes", () => {
         { info: { id: "msg_assistant", role: "assistant", parentID: forwardedMessageId }, parts: [
           { id: "prt_write", type: "tool", tool: "write", callID: "call_write", state: { status: "completed", input: { filePath: "reports/artifact-eval.docx" } } },
         ] },
+        ...(completedAt === undefined ? [] : [{
+          info: { id: "msg_final", role: "assistant", parentID: forwardedMessageId, finish: "stop", time: { created: completedAt, completed: completedAt } },
+          parts: [],
+        }]),
       ]);
       return Response.json({}, { status: 404 });
     } });
@@ -174,8 +180,11 @@ describe("artifact file routes", () => {
       if (previousToken === undefined) delete process.env.JUGGLEWORK_SERVER_TOKEN;
       else process.env.JUGGLEWORK_SERVER_TOKEN = previousToken;
     }
+    // A renderer observation alone cannot finish the run; the engine must have a final response.
+    completedAt = Date.now();
     const terminal = await fetch(`${runBase}/${run.runId}/observations`, { method: "POST", headers: auth(token), body: JSON.stringify({ status: "completed" }) });
     expect(terminal.status).toBe(200);
+    expect(await terminal.json()).toMatchObject({ cleared: true });
     const synced = await fetch(`${deliveries}/sync`, { method: "POST", headers: auth(token) });
     expect(synced.status).toBe(200);
     expect(await synced.json()).toMatchObject({

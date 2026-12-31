@@ -7,6 +7,7 @@ import {
   type RouteWorkspace,
 } from "../src/react-app/shell/route-workspaces";
 import {
+  legacyJuggleGameWorkspaceId,
   mergeWorkspaceRouteSession,
   parseWorkspaceAppPath,
   preserveWorkspaceRouteSession,
@@ -17,14 +18,31 @@ import {
   workspaceAppsRoute,
   workspaceReviewsRoute,
   workspaceToonFactoryRoute,
-  workspaceOpenGameRoute,
+  workspaceJuggleGameRoute,
+  workspaceJuggleMotionRoute,
 } from "../src/react-app/shell/workspace-routes";
 
 describe("workspace app path parsing", () => {
+  test("视频工坊只接受工作区路由并还原转义字符", () => {
+    const path = workspaceJuggleMotionRoute(" 工作区 / a ");
+    expect(path).toBe(`/workspace/${encodeURIComponent("工作区 / a")}/jugglemotion`);
+    expect(parseWorkspaceAppPath(`${path}/`)).toEqual({ view: "jugglemotion", workspaceId: "工作区 / a" });
+    expect(parseWorkspaceAppPath("/workspace/%20/jugglemotion")).toBeNull();
+    expect(parseWorkspaceAppPath("/jugglemotion")).toBeNull();
+    expect(() => workspaceJuggleMotionRoute(" ")).toThrow();
+  });
+
   test("round-trips a local game workshop workspace without accepting a global route", () => {
-    expect(parseWorkspaceAppPath(workspaceOpenGameRoute(" workspace a "))).toEqual({ view: "opengame", workspaceId: "workspace a" });
-    expect(parseWorkspaceAppPath("/opengame")).toBeNull();
-    expect(() => workspaceOpenGameRoute("  ")).toThrow();
+    expect(parseWorkspaceAppPath(workspaceJuggleGameRoute(" workspace a "))).toEqual({ view: "jugglegame", workspaceId: "workspace a" });
+    expect(parseWorkspaceAppPath("/jugglegame")).toBeNull();
+    expect(() => workspaceJuggleGameRoute("  ")).toThrow();
+  });
+
+  test("recognises the pre-rename game workshop path for redirection", () => {
+    expect(legacyJuggleGameWorkspaceId("/workspace/workspace-a/opengame")).toBe("workspace-a");
+    expect(legacyJuggleGameWorkspaceId("/workspace/a%20b/opengame/")).toBe("a b");
+    expect(legacyJuggleGameWorkspaceId("/workspace/workspace-a/jugglegame")).toBeNull();
+    expect(parseWorkspaceAppPath("/workspace/workspace-a/opengame")).toBeNull();
   });
 
   test("parses modern and legacy session routes", () => {
@@ -236,4 +254,11 @@ describe("workspace refresh order", () => {
       "workspace-a",
     ]);
   });
+});
+
+test("工作流深链独立于工作区项目", () => {
+  for (const path of ["/workflows", "/workflows/id/edit", "/workflows/id/runs", "/workflows/id/runs/run"]) {
+    expect(parseWorkspaceAppPath(path)).toEqual({ view: "workflows", workspaceId: null });
+  }
+  expect(parseWorkspaceAppPath("/workflows/id/edit/invalid")).toBeNull();
 });

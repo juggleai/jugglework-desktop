@@ -147,29 +147,20 @@ test("macOS uses the selected app identity/keychain, records signed bytes before
     app,
     identity: "selected-identity-hash",
     keychain: "/private/signing.keychain",
-    ignore: (file) => file.includes("/office-engine/") || file.endsWith("/Contents/Resources/toonFactoryV2/bun"),
+    ignore: (file) => file.includes("/office-engine/"),
   };
-  const executablePath = path.join(resourcesDirectory, "toonFactoryV2/bun");
   const steps = [];
-  const toonDependencies = {
-    signMediaTools() {
+  const mediaDependencies = {
+    signMediaTools(received, target) {
+      assert.equal(received, options);
+      assert.deepEqual(target, { platform: "darwin", arch: "arm64" });
       steps.push("media-sign");
       return () => steps.push("media-verify");
-    },
-    verifyToonBundle(directory, target) {
-      assert.equal(directory, path.dirname(executablePath));
-      assert.deepEqual(target, { platform: "darwin", arch: "arm64" });
-      steps.push("inventory");
-      return { executablePath };
-    },
-    verifyBunSignature(file) {
-      assert.equal(file, executablePath);
-      steps.push("upstream-signature");
     },
   };
   let sealed = false;
   await signMacApplication(options, {
-    ...toonDependencies,
+    ...mediaDependencies,
     run(command, args) {
       steps.push("office-sign");
       assert.equal(command, "codesign");
@@ -189,44 +180,25 @@ test("macOS uses the selected app identity/keychain, records signed bytes before
     },
   });
   assert.equal(sealed, true);
-  assert.deepEqual(steps, ["inventory", "upstream-signature", "media-sign", "office-sign", "app-sign", "inventory", "media-verify"]);
+  assert.deepEqual(steps, ["media-sign", "office-sign", "app-sign", "media-verify"]);
   await assert.rejects(
     signMacApplication(options, {
-      ...toonDependencies,
+      ...mediaDependencies,
       run: () => ({ status: 1 }),
       signApp: () => assert.fail("不能封存签名失败的应用"),
     }),
     /签名失败/,
   );
 
-  for (const boundary of ["verifyToonBundle", "verifyBunSignature"]) {
-    await assert.rejects(signMacApplication(options, {
-      ...toonDependencies,
-      [boundary]: () => { throw new Error(`${boundary} rejected`); },
-      run: () => assert.fail("must not sign anything before Bun passes"),
-      signApp: () => assert.fail("must not seal an untrusted Bun"),
-    }), new RegExp(`${boundary} rejected`));
-  }
-  await assert.rejects(signMacApplication({ ...options, ignore: () => false }, {
-    ...toonDependencies,
-    run: () => assert.fail("must preserve upstream Bun before signing"),
-    signApp: () => assert.fail("must not seal a mutable Bun"),
-  }), /must ignore exactly/);
-
-  let signed = false;
   await assert.rejects(signMacApplication(options, {
-    ...toonDependencies,
-    verifyToonBundle(...args) {
-      if (signed) throw new Error("Bundled Bun SHA-256 is not trusted");
-      return toonDependencies.verifyToonBundle(...args);
-    },
-    run: () => ({ status: 0 }),
-    signApp() { signed = true; },
-  }), /Bundled Bun SHA-256 is not trusted/);
+    signMediaTools: () => { throw new Error("media signature rejected"); },
+    run: () => assert.fail("must not sign Office before media passes"),
+    signApp: () => assert.fail("must not seal untrusted media"),
+  }), /media signature rejected/);
 
   await assert.rejects(
     signMacApplication(options, {
-      ...toonDependencies,
+      ...mediaDependencies,
       run(_command, args) {
         fs.appendFileSync(args.at(-1), "signed-again");
         return { status: 0 };

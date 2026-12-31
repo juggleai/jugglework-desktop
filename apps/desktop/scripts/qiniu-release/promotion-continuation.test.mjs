@@ -13,6 +13,7 @@ import { normalizeMacManifest } from "./manifest.mjs";
 import { metadataForBuffer } from "./metadata.mjs";
 
 const original = JSON.parse(readFileSync(new URL("../../release-records/1.2.31-candidate.json", import.meta.url), "utf8"));
+const uploaded1246 = JSON.parse(readFileSync(new URL("../../release-records/1.2.46-candidate.json", import.meta.url), "utf8"));
 const sha = "a".repeat(40);
 const stamp = "2026-10-30T00:00:00.000Z";
 
@@ -129,6 +130,59 @@ test("original 1.2.31 candidate semantics and exception text remain valid", () =
   assert.equal(plan.version, "1.2.31");
   assert.equal(assertPromotionEvidence(plan, original.evidence, EXCEPTIONS), original.evidence);
   assert.ok(Object.values(EXCEPTIONS).every((reason) => reason.includes("1.2.31") && reason.trim().length >= 20));
+});
+
+test("1.2.46 binds the new-origin continuation to reviewed digests, source, predecessor and trust evidence", async () => {
+  const plan = candidatePlan(uploaded1246, "/unused", standingOptions);
+  assert.equal(plan.origin, "https://downloads.jugglework.cn");
+  assert.equal(plan.channelManifest.url, `${plan.origin}/jugglework/releases/stable/mac/latest-mac.yml`);
+  assert.ok([...plan.objects, plan.manifest].every((item) => new URL(item.url).origin === plan.origin));
+  for (const change of [
+    (record) => { record.evidence.commit = record.sourceCommit = sha; },
+    (record) => { record.expectedPreviousChannelDigest = "e".repeat(64); },
+    (record) => { record.evidence.manifest.sha256 = "e".repeat(64); },
+    ...plan.objects.map(({ name }) => (record) => { record.evidence.artifacts.find((item) => item.name === name).sha256 = "e".repeat(64); }),
+  ]) {
+    const changed = structuredClone(uploaded1246);
+    change(changed);
+    assert.throws(() => candidatePlan(changed, "/unused", standingOptions), /exact uploaded 1.2.46/);
+  }
+  for (const change of [
+    (record) => { record.evidence.manifest.url = record.evidence.manifest.url.replace("jugglework.cn", "jugglechat.cn"); },
+    (record) => { record.evidence.canary = { result: "failed" }; },
+    (record) => { record.receipts.dmg.staple = "unavailable"; },
+    (record) => { record.evidence.workflow.cdn.cdnChecks[0].sha512 = record.evidence.manifest.sha512; },
+  ]) {
+    const changed = structuredClone(uploaded1246);
+    change(changed);
+    assert.throws(() => candidatePlan(changed, "/unused", standingOptions));
+  }
+  await assert.rejects(continuePromotion({ record: uploaded1246, directory: "/unused",
+    qiniu: { bucket: "juggleim" }, ...standingOptions }), /requires the jugglework bucket/);
+});
+
+test("only the serialized dev workflow can route 1.2.46 to the new bucket, after candidate load", async () => {
+  const repository = "fixture/jugglework-desktop";
+  const env = { ...environment("1.2.46"), GITHUB_REPOSITORY: repository,
+    GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/qiniu-desktop-release.yml@refs/heads/dev`, RUNNER_TEMP: "/private/unused" };
+  const calls = [];
+  const dependencies = {
+    loadCandidate: async () => { calls.push("load"); return { record: uploaded1246 }; },
+    adapter: ({ bucket }) => { calls.push(bucket); return { bucket }; },
+    continueRelease: async ({ verificationOnly }) => { calls.push(verificationOnly); },
+  };
+  for (const ref of [undefined, `${repository}/.github/workflows/other.yml@refs/heads/dev`, env.GITHUB_WORKFLOW_REF.replace(/dev$/, "main")]) {
+    await assert.rejects(main({ argv: [], environment: { ...env, GITHUB_WORKFLOW_REF: ref }, ...dependencies }), /serialized Qiniu/);
+  }
+  assert.deepEqual(calls, []);
+  await main({ argv: ["--validate-only"], environment: env, ...dependencies });
+  assert.deepEqual(calls.splice(0), ["load"]);
+  await main({ argv: [], environment: env, ...dependencies });
+  assert.deepEqual(calls.splice(0), ["load", "jugglework", false]);
+  await main({ argv: ["--verify-only"], environment: { ...env, PROMOTE: "false" }, ...dependencies });
+  assert.deepEqual(calls.splice(0), ["load", "jugglework", true]);
+  await main({ argv: ["--verify-only"], environment: { ...environment("1.2.39"), PROMOTE: "false", RUNNER_TEMP: env.RUNNER_TEMP }, ...dependencies });
+  assert.deepEqual(calls, ["load", "juggleim", true]);
 });
 
 test("1.2.35 runner-shaped candidate accepts nested standing workflow enum but rejects secrets without weakening bindings", () => {
@@ -274,6 +328,7 @@ function packageChecks({ media = true, fail = "", version = "1.2.34" } = {}) {
   const verifier = Object.fromEntries([
     ["verifyBundleMetadata", {}], ["verifyCodeSignature", {}], ["verifyMachOArchitectures", {}],
     ["verifyMacToonFactoryBundle", media ? { mediaTools: { manifest: { phase: "signed", signingTeam: "H7PDHSK3C7" } } } : {}],
+    ["verifyMacDownloadOnlyResources", media ? { manifest: { phase: "signed", signingTeam: "H7PDHSK3C7" } } : {}],
     ["verifyPackagedUpdaterConfiguration", {}], ["verifyAppleTrust", trust],
     ["verifyDmgTrust", { ...trust, signature: { status: "accepted", teamIdentifier: "H7PDHSK3C7" }, image: { status: "verified" } }],
   ].map(([name, result]) => [name, (...args) => {
@@ -316,6 +371,18 @@ test(`${version} freshly verifies both containers with current signed media and 
   await assert.rejects(verifyRestoredPackages(plan, { parent, platform: "linux" }), /requires macOS/);
 });
 }
+
+test("download-only candidates use the host media and no-bundled-plugin gate on both containers", async (t) => {
+  const parent = await temporary(t);
+  const version = "1.2.47";
+  const plan = candidatePlan(standingCandidate(version), parent, standingOptions);
+  const checks = packageChecks({ version });
+  const result = await verifyRestoredPackages(plan, { parent, ...checks });
+  assert.equal(result.status, "verified");
+  assert.equal(checks.calls.filter(([name]) => name === "verifyMacDownloadOnlyResources").length, 2);
+  assert.equal(checks.calls.some(([name]) => name === "verifyMacToonFactoryBundle"), false);
+  await assert.rejects(verifyRestoredPackages(plan, { parent, ...packageChecks({ version, media: false }) }), /signed media tools/);
+});
 
 test("restored immutable downloads require exact bytes and never overwrite local output", async (t) => {
   const parent = await temporary(t);

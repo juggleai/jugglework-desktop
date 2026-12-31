@@ -443,7 +443,10 @@ async function runAfterPack(context, dependencies = {}) {
 
 async function afterPack(context) {
   const { verifyMediaTools, verifyMediaExecutables } = await import("../electron/mediaTools.mjs");
-  const mediaRoot = path.join(resolvePackagedResourcesPath(context), "mediaTools");
+  const { verifyNoBundledDesktopPlugins } = require("./verify-no-bundled-desktop-plugins.cjs");
+  const resources = resolvePackagedResourcesPath(context);
+  verifyNoBundledDesktopPlugins(resources);
+  const mediaRoot = path.join(resources, "mediaTools");
   const target = { platform: context.electronPlatformName, arch: normalizeArch(context.arch) };
   if (target.platform === "win32") {
     const { exeName, verifyMeetingWindowDisplayWindows } = require("./prepare-meeting-window-display-windows.cjs");

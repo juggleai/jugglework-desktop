@@ -133,6 +133,7 @@ export function useSessionOlderHistory(input: {
 
   return {
     pages: data.pages,
+    cursor: cursorState.cursor,
     hasOlder: cursorState.cursor !== null,
     isLoadingOlder: loadingGeneration === generationKey,
     error: failure?.generationKey === generationKey ? failure.error : null,

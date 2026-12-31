@@ -30,16 +30,17 @@ mingw32-make SHELL=/bin/sh install-lib-static
 cp config.mak "$output/build-info/x264-config.mak"
 cp COPYING "$output/licenses/x264-COPYING"
 cd "$work/ffmpeg"
+# Reference analysis writes RGB24 frames as rawvideo to pipe:1.
 sh ./configure --prefix="$work/install" --cc="$CC" --arch="$cpu" --target-os=mingw32 --enable-cross-compile --cross-prefix="$host-" \
   --pkg-config="$sources/media-tools-pkg-config.sh" --pkg-config-flags=--static --extra-ldflags=-static \
   --disable-autodetect --disable-everything --disable-network --disable-nonfree \
   --enable-gpl --enable-libx264 --enable-static --disable-shared --disable-asm \
   --disable-doc --disable-debug --disable-ffplay --enable-ffmpeg --enable-ffprobe \
   --enable-protocol=file,pipe --enable-demuxer=mov,matroska,concat \
-  --enable-muxer=mp4,mov,ipod,image2,null \
+  --enable-muxer=mp4,mov,ipod,image2,null,rawvideo \
   --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,aac,mp3,opus,vorbis,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,wrapped_avframe \
   --enable-parser=h264,hevc,vp8,vp9,mpeg4video,mjpeg,aac,mpegaudio,opus,vorbis \
-  --enable-encoder=libx264,aac,mjpeg,wrapped_avframe,pcm_s16le \
+  --enable-encoder=libx264,aac,mjpeg,wrapped_avframe,pcm_s16le,rawvideo \
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc --enable-indev=lavfi \
   --enable-filter=scale,pad,setsar,fps,format,select,metadata,trim,setpts,anullsrc,apad,atrim,asetpts,aresample,aformat,anull,null,testsrc2,sine
 mingw32-make -j4 SHELL=/bin/sh V=1

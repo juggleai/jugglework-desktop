@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+while read -r module; do
+    insmod "$module"
+done < /modules.order
+while [ ! -b /dev/vda ]; do sleep 1; done
+mount -t squashfs -o ro /dev/vda /root
+test -x /root/usr/lib/systemd/systemd
+for fs in sys proc dev; do
+    mount -o move "/$fs" "/root/$fs"
+done
+exec switch_root /root /usr/lib/systemd/systemd

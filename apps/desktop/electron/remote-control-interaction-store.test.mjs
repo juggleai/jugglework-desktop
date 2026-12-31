@@ -1,8 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createRemoteControlInteractionStore } from "./remote-control-interaction-store.mjs";
+import { createRemoteControlInteractionStore, normalizeRemotePermissionInteraction } from "./remote-control-interaction-store.mjs";
 import { ManagedRuntimeClientError } from "./managed-runtime-client.mjs";
+
+test("only complete matching external directory scopes offer a session grant", () => {
+  const entry = { id: "p", sessionID: "s", permission: "external_directory", patterns: ["/tmp/project/*"], always: ["/tmp/project/*"] };
+  const choices = raw => normalizeRemotePermissionInteraction(raw, "s").permittedResponses;
+  assert.deepEqual(choices(entry), ["allow_once", "allow_always", "reject"]);
+  const v2 = { action: "read.external_directory", resources: ["/tmp/project"], save: ["/tmp/project/**"] };
+  for (const fields of [v2, { v2 }]) {
+    assert.deepEqual(choices({ id: "p", sessionID: "s", ...fields }), choices(entry));
+  }
+  for (const invalid of [{ permission: "bash" }, { always: [] }, { always: ["/tmp/*"] }, { always: ["*"] },
+    { always: [...entry.always, "/other/*"] }, { patterns: [...entry.patterns, null] },
+    { patterns: ["/tmp/../etc/*"], always: ["/tmp/../etc/*"] }]) {
+    assert.deepEqual(choices({ ...entry, ...invalid }), ["allow_once", "reject"]);
+  }
+});
 
 function fakeClient({ permissions = [], questions = [], snapshot = null, sessions = [{ id: "ses_1" }] } = {}) {
   const calls = [];

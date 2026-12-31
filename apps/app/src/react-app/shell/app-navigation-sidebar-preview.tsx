@@ -15,7 +15,9 @@ import { workspaceAppsRoute } from "./workspace-routes";
 import type { TaskScope } from "@/react-app/domains/session/sidebar/task-scope-store";
 import { ToonFactoryProjectSidebar, type ToonFactorySidebarRegistration } from "./toon-factory-sidebar";
 
-export type AppNavigationSidebarPreviewTarget = "automation" | "plugins" | "tasks" | "toon-factory";
+import { JuggleGameSidebar, type JuggleGameSidebarProps } from "./jugglegameSidebar";
+
+export type AppNavigationSidebarPreviewTarget = "automation" | "plugins" | "tasks" | "toon-factory" | "jugglegame";
 const CLOSE_DELAY = 120;
 
 type PreviewContextValue = {
@@ -29,6 +31,7 @@ type PreviewContextValue = {
   closePreview: () => void;
   publishPluginItems: (items: CustomizationInstalledItem[]) => void;
   publishTasksSidebar: (registration: TasksSidebarRegistration | null) => void;
+  publishGameSidebar: (registration: JuggleGameSidebarProps | null) => void;
   publishToonFactorySidebar: (registration: ToonFactorySidebarRegistration | null) => void;
 };
 
@@ -43,6 +46,7 @@ const PreviewContext = createContext<PreviewContextValue>({
   closePreview: () => undefined,
   publishPluginItems: () => undefined,
   publishTasksSidebar: () => undefined,
+  publishGameSidebar: () => undefined,
   publishToonFactorySidebar: () => undefined,
 });
 
@@ -53,6 +57,7 @@ export function AppNavigationSidebarPreviewProvider(props: { children: ReactNode
   const [workspaceTarget, setWorkspaceTarget] = useState<TaskScope | null>(null);
   const [pluginItems, setPluginItems] = useState<CustomizationInstalledItem[]>([]);
   const [tasksSidebar, setTasksSidebar] = useState<TasksSidebarRegistration | null>(null);
+  const [gameSidebar, publishGameSidebar] = useState<JuggleGameSidebarProps | null>(null);
   const [toonFactorySidebar, setToonFactorySidebar] = useState<ToonFactorySidebarRegistration | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const pointerInsideRef = useRef(false);
@@ -141,6 +146,7 @@ export function AppNavigationSidebarPreviewProvider(props: { children: ReactNode
     closePreview,
     publishPluginItems,
     publishTasksSidebar,
+    publishGameSidebar,
     publishToonFactorySidebar,
   }), [closePreview, onPreviewEnter, onPreviewLeave, onTriggerChange, onWorkspaceTriggerChange, publishPluginItems, publishTasksSidebar, publishToonFactorySidebar, sidebarOpen, target, workspaceTarget]);
 
@@ -152,6 +158,7 @@ export function AppNavigationSidebarPreviewProvider(props: { children: ReactNode
           target={target}
           pluginItems={pluginItems}
           tasksSidebar={tasksSidebar}
+          gameSidebar={gameSidebar}
           toonFactorySidebar={toonFactorySidebar}
           onMouseEnter={onPreviewEnter}
           onMouseLeave={onPreviewLeave}
@@ -194,6 +201,7 @@ function AppNavigationSidebarPreviewHost(props: {
   target: AppNavigationSidebarPreviewTarget;
   pluginItems: CustomizationInstalledItem[];
   tasksSidebar: TasksSidebarRegistration | null;
+  gameSidebar: JuggleGameSidebarProps | null;
   toonFactorySidebar: ToonFactorySidebarRegistration | null;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -224,6 +232,8 @@ function AppNavigationSidebarPreviewHost(props: {
     >
       {props.target === "automation" ? <AutomationSidebarPreview /> : props.target === "tasks" ? (
         props.tasksSidebar ? <TasksSidebar preview {...props.tasksSidebar} /> : null
+      ) : props.target === "jugglegame" ? (
+        props.gameSidebar ? <JuggleGameSidebar preview {...props.gameSidebar} /> : null
       ) : props.target === "toon-factory" ? (
         props.toonFactorySidebar ? <ToonFactoryProjectSidebar preview {...props.toonFactorySidebar} /> : null
       ) : (

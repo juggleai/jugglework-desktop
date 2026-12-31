@@ -1,9 +1,10 @@
 /** @jsxImportSource react */
-import { useEffect, type ReactNode } from "react";
+import { useGuidePreference } from "../screen-assistant/use-screen-guide";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Loader2, RefreshCw, Settings2 } from "lucide-react";
 
-import { desktopBridge } from "@/app/lib/desktop";
+import { desktopBridge, desktopHostPlatform } from "@/app/lib/desktop";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,13 +80,32 @@ const PERMISSIONS_QUERY_KEY = ["computer-use", "permissions"] as const;
 // Component
 // ---------------------------------------------------------------------------
 
-export function ComputerUseConfig({
+const WindowsComputerUseConfig = lazy(async () => {
+  const module = await import("./windows-computer-use-config");
+  return { default: module.WindowsComputerUseConfig };
+});
+
+export function ComputerUseConfig(props: ComputerUseConfigProps) {
+  const platform = desktopHostPlatform();
+  if (platform === "windows") {
+    return (
+      <Suspense fallback={<Loader2 role="status" className="size-4 animate-spin" />}>
+        <WindowsComputerUseConfig {...props} />
+      </Suspense>
+    );
+  }
+  if (platform === "darwin") return <MacComputerUseConfig {...props} />;
+  return null;
+}
+
+function MacComputerUseConfig({
   connected,
   connecting,
   onConnect,
   onRefresh,
   onPermissionsChange,
 }: ComputerUseConfigProps) {
+  const guide = useGuidePreference();
   const queryClient = useQueryClient();
 
   // Fresh TCC read via --check; works whether or not the setup GUI is open.
@@ -158,6 +178,15 @@ export function ComputerUseConfig({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {guide.available && <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={guide.enabled}
+            onChange={event => guide.set(event.target.checked ? "text" : "off")} />桌宠屏幕指引 · 内测</label>
+          <p className="text-xs text-muted-foreground">默认仅指引或预演。读取控件需在 macOS 的“隐私与安全”中允许“设备控制和数据访问”（辅助功能），无需录屏或连接 MCP。</p>
+          {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.operations}
+            onChange={event => guide.setOperations(event.target.checked)} />允许受限操作 · 计算器按键、字体册搜索和滚动，每步需手动确认</label>}
+          {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.voice}
+            onChange={event => guide.set(event.target.checked ? "voice" : "text")} />按住说话时将音频发送给现有实时听写服务</label>}
+        </div>}
         {error ? (
           <Alert variant="destructive">
             <CircleAlert />

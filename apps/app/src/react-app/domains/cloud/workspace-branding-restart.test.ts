@@ -12,6 +12,7 @@ import {
   brandingRestartReasons,
   brandingRestartSummary,
   hasWorkspaceBranding,
+  shouldPromptForBrandingRestart,
   workspaceBrandingFingerprint,
 } from "./workspace-branding-restart";
 
@@ -73,7 +74,17 @@ describe("workspace branding restart", () => {
     expect(brandingRestartReasons({ brandAppName: "Acme" }, null, applied)).toEqual([]);
   });
 
-  test("asks for a restart only for branding the startup path owns", () => {
+  test("defers branding without a prompt on Windows and macOS", () => {
+    expect(shouldPromptForBrandingRestart("windows")).toBe(false);
+    expect(shouldPromptForBrandingRestart("darwin")).toBe(false);
+  });
+
+  test("leaves the branding prompt policy unchanged on Linux and unknown hosts", () => {
+    expect(shouldPromptForBrandingRestart("linux")).toBe(true);
+    expect(shouldPromptForBrandingRestart(null)).toBe(true);
+  });
+
+  test("identifies branding the startup path owns", () => {
     // Off macOS the runtime path skips app.setName, so the Electron-level
     // name stays stock until the next launch.
     expect(brandingRestartReasons({ brandAppName: "Acme" }, "windows", applied)).toEqual(["app-name"]);

@@ -12,6 +12,7 @@ export const EXPECTED_OPENCODE_PLUGIN_BUNDLES = [
   "jugglework-extensions-preview.js",
   "jugglework-goal.js",
   "jugglework-mcp-workspace-policy.js",
+  "jugglework-jugglegame.js",
   "jugglework-office-attachments.js",
   "jugglework-safe-grep.js",
   "jugglework-screenshot-history.js",
@@ -133,7 +134,10 @@ function readDirectoryArg() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    process.stdout.write(`${JSON.stringify({ ok: true, ...verifyOpenCodePluginBundles(readDirectoryArg()) }, null, 2)}\n`);
+    const result = verifyOpenCodePluginBundles(readDirectoryArg());
+    // 默认构建会重建插件目录，同时验证宿主没有引用已被清理的插件源模块。
+    if (!process.argv.includes("--dir")) await import("../dist/workflows/routes.js");
+    process.stdout.write(`${JSON.stringify({ ok: true, ...result }, null, 2)}\n`);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

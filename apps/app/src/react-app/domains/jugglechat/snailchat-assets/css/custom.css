@@ -1742,7 +1742,7 @@
   animation: qr-show 400ms ease-in-out forwards;
 }
 
-.jg-login-qrcodebox {
+.jg-login-qr-panel {
   height: 250px;
   width: 250px;
   border-radius: 12px;

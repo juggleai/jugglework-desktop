@@ -170,7 +170,7 @@ export function imageModelsQueryOptions(client: JuggleWorkServerClient, scope: M
       const response = await client.callExtensionAction({
         extensionId: "openai-image-generation",
         action: "image_models_list",
-        args: { mode: "text-to-image" },
+        args: {},
         context: {
           workspaceId: scope.workspaceId,
           directory: scope.workspaceRoot,

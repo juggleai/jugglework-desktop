@@ -23,6 +23,45 @@ const plugin = (id: string, state: "ready" | "desktop_only" | "needs_signin"): D
 });
 
 describe("global Plugins sidebar", () => {
+  test("lists bundled Office plugins even without downloaded packages", () => {
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], includeOffice: true });
+    expect(items.filter(item => item.source === "public" && item.section === "plugins").map(item => item.id).sort())
+      .toEqual(["office:docx", "office:pptx", "office:xlsx"]);
+  });
+  test("shows installed desktop packages and opens the matching public catalog detail", async () => {
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
+      { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true },
+      { id: "jugglegame", name: "游戏工坊", version: "2.0.0", installedVersion: "1.0.0" },
+      { id: "toon-factory", name: "漫画工坊", version: "1.0.0", installedVersion: null },
+    ] });
+    expect(items.map(item => item.id).sort()).toEqual(["desktop-package:jugglegame", "desktop-package:jugglemotion"]);
+    const selected: string[] = [];
+    const renderer = await act(async () => TestRenderer.create(<CustomizationCatalogSidebar activeSection="plugins" installedItems={items}
+      onSelectSection={() => {}} onSelectInstalledItem={(item) => selected.push(`${item.source}/${item.detailId ?? item.id}`)} />));
+    const filmIcon = renderer.root.findByProps({ "data-desktop-plugin-logo": "jugglemotion" });
+    const button = renderer.root.findAllByType("button").find(node => node.findAllByProps({ "data-desktop-plugin-logo": "jugglemotion" }).includes(filmIcon));
+    expect(button).toBeDefined();
+    await act(async () => button!.props.onClick());
+    expect(selected).toEqual(["public/desktop-package:jugglemotion"]);
+    await act(async () => renderer.unmount());
+    expect(globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
+      { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: false },
+    ] })).toEqual([]);
+  });
+
+  test("uses the functional icons for built-in browser, computer use, and voice shortcuts", async () => {
+    const icons = [["jugglework-browser", "lucide-app-window"], ["computer-use", "lucide-monitor-cog"], ["jugglework-voice", "lucide-mic"]] as const;
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [],
+      localPlugins: icons.map(([id]) => ({ id: `builtin:${id}`, name: id, source: "public", iconSrc: "/jugglework-logo.png" })),
+    });
+    const renderer = await act(async () => TestRenderer.create(<CustomizationCatalogSidebar activeSection="plugins" installedItems={items} onSelectSection={() => {}} onSelectInstalledItem={() => {}} />));
+    for (const [id, icon] of icons) {
+      expect(renderer.root.findByProps({ "data-desktop-plugin-logo": id }).findByType("svg").props.className).toContain(icon);
+    }
+    expect(renderer.root.findAllByType("img")).toHaveLength(0);
+    await act(async () => renderer.unmount());
+  });
+
   test("routes categories to global views while leaving plugin discovery in application catalog mode", () => {
     const route = readFileSync(new URL("../src/react-app/shell/settings-route.tsx", import.meta.url), "utf8");
     expect(route).toContain('section === "plugins" ? "extensions/plugins" : section');
@@ -80,6 +119,33 @@ describe("global Plugins sidebar", () => {
       source: "organization",
       sourceLabel: undefined,
     }]);
+  });
+
+  test("omits the built-in Game Workshop shortcut without hiding a similarly named personal plugin", () => {
+    const items = globalCustomizationInstalledItems({
+      plugins: [],
+      skills: [],
+      connectors: [],
+      localPlugins: [
+        { id: "builtin:jugglegame", name: "JuggleGame", source: "public" },
+        { id: "personal:jugglegame", name: "JuggleGame", source: "personal" },
+        { id: "builtin:browser", name: "Browser", source: "public" },
+      ],
+    });
+    expect(items.map((item) => item.id)).toEqual(["builtin:browser", "personal:jugglegame"]);
+  });
+
+  test("omits the built-in Ollama integration without hiding an independently listed personal plugin", () => {
+    const items = globalCustomizationInstalledItems({
+      plugins: [],
+      skills: [],
+      connectors: [],
+      localPlugins: [
+        { id: "builtin:ollama", name: "Ollama", source: "public" },
+        { id: "personal:ollama", name: "Ollama", source: "personal" },
+      ],
+    });
+    expect(items.map((item) => item.id)).toEqual(["personal:ollama"]);
   });
 
   test("uses host registry records as the authoritative Installed plugin inventory", () => {

@@ -88,7 +88,7 @@ describe("secondary app inset shells", () => {
     const tasks = read("react-app/domains/tasks/task-page.tsx");
     for (const source of [automation, reviews, apps, tasks]) {
       expect(source).toContain("useWorkspaceShellLayout({ expandedRightWidth: 520 })");
-      expect(source).toContain('"--jugglework-left-sidebar-width": appInsetSidebarCssWidth(leftSidebarWidth)');
+      expect(source).toMatch(/"--jugglework-left-sidebar-width": (?:props\.hostLayout \? `\$\{props\.hostLayout\.sidebarWidth\}px` : )?appInsetSidebarCssWidth\(leftSidebarWidth\)/);
       expect(source).toContain("<AppSecondarySidebarResizeHandle");
       expect(source).toContain("startLeftSidebarResize");
       expect(source).toContain("<AppSecondarySidebarTopControls");
@@ -167,9 +167,9 @@ describe("secondary app inset shells", () => {
     const meetingStyles = read("react-app/domains/meeting/meeting.css");
 
     expect(meetingPage).not.toContain("查看日程");
-    expect(meetingPage).toContain("upcomingForHome.slice(0, 4).map((entry) => renderHomeItem(entry, true))");
-    expect(meetingPage).toContain("historyForHome.map((entry) => renderHomeItem(entry))");
-    expect(meetingPage).toContain("if (upcoming || current.status === \"live\") openPreview(current)");
+    expect(meetingPage).toContain("upcomingForHome.slice(0, 4).map((occurrence) => renderCalendarHomeItem(occurrence, true))");
+    expect(meetingPage).toContain("historyForHome.map(renderHistoryItem)");
+    expect(meetingPage).toContain('if (current.status === "live") openPreview(current);');
     expect(meetingPage).toContain("onClick={() => void run(() => startCalendarOccurrence(occurrence))}");
     expect(meetingStyles).toContain(".home-meeting-item:hover .home-meeting-start");
     expect(meetingStyles).toContain(".home-meeting-item:focus-within .home-meeting-start");
@@ -219,9 +219,9 @@ describe("secondary app inset shells", () => {
   test("reveals only the retained workspace list above dedicated app surfaces", () => {
     const workspaceRoute = read("react-app/shell/workspace-app-route.tsx");
     const previewHost = read("react-app/shell/app-navigation-sidebar-preview.tsx");
-    const wrapper = workspaceRoute.slice(workspaceRoute.indexOf("className={settingsVisible ||"), workspaceRoute.indexOf('data-testid="retained-session-surface"'));
+    const wrapper = workspaceRoute.slice(workspaceRoute.indexOf("className={dedicatedSurface"), workspaceRoute.indexOf('data-testid="retained-session-surface"'));
     expect(workspaceRoute).toContain("navigationPreview.workspaceTarget");
-    expect(wrapper).toContain("settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible");
+    expect(workspaceRoute).toContain('const dedicatedSurface = appPath.view !== "session"');
     expect(wrapper).toContain('"invisible absolute inset-0 z-50');
     expect(wrapper).toContain("[&_[data-session-list-preview=true]]:visible");
     expect(wrapper).toContain("[&_[data-session-list-preview=true]]:pointer-events-auto");
@@ -229,7 +229,7 @@ describe("secondary app inset shells", () => {
     expect(wrapper).toContain(': "hidden"');
     expect(wrapper).toContain(': "h-full min-h-0"');
     expect(wrapper).not.toContain("opacity-0");
-    expect(workspaceRoute).toContain("surfaceVisible={automationSessionVisible || !(settingsVisible || chatVisible || appsVisible || automationsVisible || tasksVisible || reviewsVisible || toonFactoryVisible || calendarVisible || meetingsVisible || cloudDocsVisible)}");
+    expect(workspaceRoute).toContain("surfaceVisible={automationSessionVisible || !dedicatedSurface}");
     expect(previewHost).toContain("workspaceTarget: TaskScope | null");
     expect(previewHost).toContain("onWorkspaceTriggerChange");
   });

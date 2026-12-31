@@ -25,7 +25,7 @@ class FakeDataChannel extends EventTarget {
   }
 }
 
-function setup(options: { lease?: boolean; maxRecordingMs?: number; permission?: boolean; timeoutMs?: number } = {}) {
+function setup(options: { language?: string; lease?: boolean; maxRecordingMs?: number; permission?: boolean; timeoutMs?: number } = {}) {
   const channel = new FakeDataChannel();
   const track = {
     enabled: true,
@@ -54,7 +54,7 @@ function setup(options: { lease?: boolean; maxRecordingMs?: number; permission?:
   let emptyCount = 0;
   let released = 0;
   const controller = new VoiceDictationController({
-    sessionId: "session-test",
+    sessionId: "session-test", language: options.language,
     createSession: async () => ({
       ok: true,
       clientSecret: "short-lived-secret",
@@ -91,6 +91,17 @@ function setup(options: { lease?: boolean; maxRecordingMs?: number; permission?:
 }
 
 describe("voice dictation controller", () => {
+  test("screen guide requests zh transcription and leaves automatic turn detection and tools off", async () => {
+    const state = setup({ language: "zh" });
+    expect(await state.controller.start()).toBeTrue();
+    const { session } = JSON.parse(state.channel.sent[0]!);
+    expect(session.audio.input.transcription.language).toBe("zh");
+    expect(session.audio.input.turn_detection).toBeNull();
+    expect(session.tools).toEqual([]);
+    state.controller.dispose();
+    expect(state.track.stopped).toBeTrue();
+  });
+
   test("records, commits manually, and delivers one final transcript", async () => {
     const state = setup();
     expect(await state.controller.start()).toBeTrue();

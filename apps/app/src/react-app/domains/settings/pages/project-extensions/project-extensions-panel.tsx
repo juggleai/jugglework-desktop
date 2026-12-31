@@ -110,12 +110,15 @@ export function ProjectExtensionsPanel(props: ProjectExtensionsPanelProps) {
       />
       <SkillsManagerModal
         open={modal === "skill"}
+        remote={props.isRemoteWorkspace}
+        onTry={props.onTrySkill}
         projectDir={props.projectDir}
         skills={props.installedSkills}
         workspaceSkillPolicy={props.workspaceSkillPolicy}
         onClose={() => setModal(null)}
         onUninstall={props.onUninstallSkill}
         onUpload={props.onUploadSkill}
+        loadGlobalSkillDetail={props.loadGlobalSkillDetail}
         onRefresh={props.onRefreshSkills}
       />
       <PluginsManagerModal

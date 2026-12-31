@@ -2,8 +2,10 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { normalizeToonFactoryArch, verifyToonFactoryBundle } from "../electron/toonFactoryBundle.mjs";
+import { normalizeToonFactoryArch } from "../electron/toonFactoryBundle.mjs";
+import { createRequire } from "node:module";
 import { verifyMediaTools } from "../electron/mediaTools.mjs";
+const { verifyNoBundledDesktopPlugins } = createRequire(import.meta.url)("./verify-no-bundled-desktop-plugins.cjs");
 
 function fail(message) {
   throw new Error(`[verify-packaged-linux] ${message}`);
@@ -16,7 +18,7 @@ function readArg(args, name) {
   return index >= 0 ? args[index + 1]?.trim() ?? "" : "";
 }
 
-export function findPackagedToonFactoryBundle(directory) {
+function findPackagedResources(directory) {
   const root = path.resolve(directory);
   if (!existsSync(root) || !lstatSync(root).isDirectory() || lstatSync(root).isSymbolicLink()) {
     fail(`Package directory is missing or invalid: ${root}`);
@@ -26,8 +28,8 @@ export function findPackagedToonFactoryBundle(directory) {
   function visit(current) {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const child = path.join(current, entry.name);
-      if (entry.name === "toonFactoryV2" && path.basename(current) === "resources") {
-        candidates.push(child);
+      if (entry.name === "app.asar" && entry.isFile() && path.basename(current) === "resources") {
+        candidates.push(current);
         continue;
       }
       if (entry.isDirectory() && !entry.isSymbolicLink()) visit(child);
@@ -36,18 +38,18 @@ export function findPackagedToonFactoryBundle(directory) {
   visit(root);
 
   if (candidates.length !== 1) {
-    fail(`Expected exactly one resources/toonFactoryV2 in ${root}, found ${candidates.length}`);
+    fail(`Expected exactly one resources/app.asar in ${root}, found ${candidates.length}`);
   }
   return candidates[0];
 }
 
-export function verifyPackagedLinux(directory, arch, trustedRelease, verifyMedia = verifyMediaTools) {
+export function verifyPackagedLinux(directory, arch, verifyMedia = verifyMediaTools) {
   const expectedArch = normalizeToonFactoryArch(arch);
   const packageRoot = path.resolve(directory);
-  const toonFactoryRoot = findPackagedToonFactoryBundle(packageRoot);
-  const bundle = verifyToonFactoryBundle(toonFactoryRoot, { platform: "linux", arch: expectedArch }, trustedRelease);
-  const mediaTools = verifyMedia(path.join(path.dirname(toonFactoryRoot), "mediaTools"), { platform: "linux", arch: expectedArch });
-  return { ok: true, packageRoot, arch: expectedArch, toonFactoryRoot, bundle, mediaTools };
+  const resources = findPackagedResources(packageRoot);
+  verifyNoBundledDesktopPlugins(resources);
+  const mediaTools = verifyMedia(path.join(resources, "mediaTools"), { platform: "linux", arch: expectedArch });
+  return { ok: true, packageRoot, arch: expectedArch, resources, mediaTools };
 }
 
 export function main(args = process.argv.slice(2)) {

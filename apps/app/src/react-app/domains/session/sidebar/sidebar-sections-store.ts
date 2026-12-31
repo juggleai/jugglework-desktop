@@ -17,6 +17,7 @@ export type SidebarSection = {
 };
 
 type SidebarSectionsState = {
+  importedGameSectionIds?: string[];
   sortMode: ChatSortMode;
   sections: SidebarSection[];
   /** Order of top-level sidebar groups: pinned, projects, recent, and custom sections. */
@@ -77,7 +78,7 @@ export function normalizeSectionLabel(label: string): string {
   return label.replace(/\s+/g, " ").trim().slice(0, MAX_SECTION_LABEL_LENGTH);
 }
 
-export const useSidebarSectionsStore = create<SidebarSectionsState & SidebarSectionsActions>()(
+export const createSidebarSectionsStore = (storageKey: string) => create<SidebarSectionsState & SidebarSectionsActions>()(
   persist(
     (set) => ({
       sortMode: "recent",
@@ -156,7 +157,7 @@ export const useSidebarSectionsStore = create<SidebarSectionsState & SidebarSect
         })),
     }),
     {
-      name: "jugglework.react.sidebarSections",
+      name: storageKey,
       version: 1,
       storage: createJSONStorage(() => localStorage),
       merge: (persisted, current) => {
@@ -175,3 +176,5 @@ export const useSidebarSectionsStore = create<SidebarSectionsState & SidebarSect
     },
   ),
 );
+
+export const useSidebarSectionsStore = createSidebarSectionsStore("jugglework.react.sidebarSections");

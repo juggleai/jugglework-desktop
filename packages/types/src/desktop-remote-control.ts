@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { SESSION_PERMISSION_PROFILE_VERSION } from "./session-permission-modes.js"
+export { remoteDirectoryGrant } from "./session-permission-modes.js"
 
 export { SESSION_PERMISSION_PROFILE_VERSION }
 
@@ -180,6 +181,15 @@ export const desktopRemoteOperationValues = [
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.list",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
+  "session.group.list",
+  "session.group.create",
+  "session.group.rename",
+  "session.group.assign",
+  "session.group.delete",
 ] as const
 
 export const desktopRemoteOperationSchema = z.enum(desktopRemoteOperationValues)
@@ -189,6 +199,8 @@ export const desktopRemoteReadOperationValues = [
   "workspace.list",
   "session.list",
   "session.snapshot",
+  "session.pin.list",
+  "session.group.list",
 ] as const satisfies readonly DesktopRemoteOperation[]
 
 export const desktopRemoteMutationOperationValues = [
@@ -200,6 +212,13 @@ export const desktopRemoteMutationOperationValues = [
   "session.pending.cancel",
   "interaction.permission.reply",
   "interaction.question.reply",
+  "session.pin.set",
+  "session.archive",
+  "session.delete",
+  "session.group.create",
+  "session.group.rename",
+  "session.group.assign",
+  "session.group.delete",
 ] as const satisfies readonly DesktopRemoteOperation[]
 
 export const desktopRemoteDescendantOperationValues = [
@@ -350,6 +369,15 @@ export const desktopRemoteRequiredFeatureGatesByOperation = {
     "sessionMutation",
     "interactions",
   ],
+  "session.pin.list": ["enrollment", "readOnlyControl"],
+  "session.pin.set": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.archive": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.delete": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.group.list": ["enrollment", "readOnlyControl"],
+  "session.group.create": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.group.rename": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.group.assign": ["enrollment", "readOnlyControl", "sessionMutation"],
+  "session.group.delete": ["enrollment", "readOnlyControl", "sessionMutation"],
 } as const satisfies Record<
   DesktopRemoteOperation,
   readonly (keyof Omit<DesktopRemoteFeatureGates, "schemaVersion">)[]
@@ -699,17 +727,19 @@ const interactionBaseShape = {
   expiresAt: dateTimeSchema.nullable(),
 } as const
 
+const remotePermissionResponse = z.enum(["allow_once", "allow_always", "reject"])
+
 export const desktopRemotePermissionInteractionV1Schema = z
   .object({
     ...interactionBaseShape,
     type: z.literal("permission"),
     description: z.string().trim().max(2_000),
     permittedResponses: z
-      .array(z.enum(["allow_once", "reject"]))
+      .array(remotePermissionResponse)
       .min(1)
-      .max(2)
+      .max(3)
       .refine((responses) => new Set(responses).size === responses.length, "responses must be unique"),
-    resolution: z.enum(["allow_once", "reject"]).nullable(),
+    resolution: remotePermissionResponse.nullable(),
   })
   .strict()
 
@@ -1013,6 +1043,83 @@ const sessionPendingCancelRequestSchema = z
       .strict(),
   })
   .strict()
+// Session management. session.pin.list is workspace-scoped like session.list;
+// the per-session operations are bound to one session like session.abort.
+const sessionPinListRequestSchema = z
+  .object({
+    operation: z.literal("session.pin.list"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema }).strict(),
+  })
+  .strict()
+const sessionPinSetRequestSchema = z
+  .object({
+    operation: z.literal("session.pin.set"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({ workspaceId: identifierSchema, sessionId: identifierSchema, pinned: z.boolean() })
+      .strict(),
+  })
+  .strict()
+const sessionArchiveRequestSchema = z
+  .object({
+    operation: z.literal("session.archive"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({ workspaceId: identifierSchema, sessionId: identifierSchema, archived: z.boolean() })
+      .strict(),
+  })
+  .strict()
+const sessionDeleteRequestSchema = z
+  .object({
+    operation: z.literal("session.delete"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema, sessionId: identifierSchema }).strict(),
+  })
+  .strict()
+const sessionGroupListRequestSchema = z
+  .object({
+    operation: z.literal("session.group.list"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema }).strict(),
+  })
+  .strict()
+const sessionGroupCreateRequestSchema = z
+  .object({
+    operation: z.literal("session.group.create"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema, label: z.string().min(1).max(120) }).strict(),
+  })
+  .strict()
+const sessionGroupRenameRequestSchema = z
+  .object({
+    operation: z.literal("session.group.rename"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({ workspaceId: identifierSchema, groupId: identifierSchema, label: z.string().min(1).max(120) })
+      .strict(),
+  })
+  .strict()
+const sessionGroupAssignRequestSchema = z
+  .object({
+    operation: z.literal("session.group.assign"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z
+      .object({
+        workspaceId: identifierSchema,
+        sessionId: identifierSchema,
+        groupId: identifierSchema.nullable(),
+      })
+      .strict(),
+  })
+  .strict()
+const sessionGroupDeleteRequestSchema = z
+  .object({
+    operation: z.literal("session.group.delete"),
+    payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+    arguments: z.object({ workspaceId: identifierSchema, groupId: identifierSchema }).strict(),
+  })
+  .strict()
 const permissionReplyRequestSchema = z
   .object({
     operation: z.literal("interaction.permission.reply"),
@@ -1022,7 +1129,7 @@ const permissionReplyRequestSchema = z
         workspaceId: identifierSchema,
         sessionId: identifierSchema,
         interactionId: identifierSchema,
-        response: z.enum(["allow_once", "reject"]),
+        response: remotePermissionResponse,
       })
       .strict(),
   })
@@ -1037,7 +1144,7 @@ const permissionReplyV2RequestSchema = z
       targetSessionId: identifierSchema,
       parentSessionId: identifierSchema.nullable(),
       interactionId: identifierSchema,
-      response: z.enum(["allow_once", "reject"]),
+      response: remotePermissionResponse,
     }).strict(),
   })
   .strict()
@@ -1103,6 +1210,15 @@ export const desktopRemoteOperationRequestSchema = z.union([
     sessionPendingCancelRequestSchema,
     permissionReplyRequestSchema,
     questionReplyRequestSchema,
+    sessionPinListRequestSchema,
+    sessionPinSetRequestSchema,
+    sessionArchiveRequestSchema,
+    sessionDeleteRequestSchema,
+    sessionGroupListRequestSchema,
+    sessionGroupCreateRequestSchema,
+    sessionGroupRenameRequestSchema,
+    sessionGroupAssignRequestSchema,
+    sessionGroupDeleteRequestSchema,
   ]),
   z.union([
     sessionSnapshotV2RequestSchema,
@@ -1122,7 +1238,77 @@ const interactionResolutionResultSchema = z
   })
   .strict()
 
+/** A session pin. `pinnedAt` is epoch milliseconds; lists are newest first. */
+export const desktopRemoteSessionPinSchema = z
+  .object({ sessionId: identifierSchema, pinnedAt: z.number().int().nonnegative() })
+  .strict()
+export type DesktopRemoteSessionPin = z.infer<typeof desktopRemoteSessionPinSchema>
+const sessionPinsResultSchema = z
+  .object({ pins: z.array(desktopRemoteSessionPinSchema).max(1_000) })
+  .strict()
+
+/** A session group definition inside one workspace. */
+export const desktopRemoteSessionGroupSchema = z
+  .object({ id: identifierSchema, label: z.string().min(1).max(120) })
+  .strict()
+export type DesktopRemoteSessionGroup = z.infer<typeof desktopRemoteSessionGroupSchema>
+export const desktopRemoteSessionGroupStateSchema = z
+  .object({
+    groups: z.array(desktopRemoteSessionGroupSchema).max(1_000),
+    assignments: z.record(identifierSchema, identifierSchema),
+  })
+  .strict()
+export type DesktopRemoteSessionGroupState = z.infer<typeof desktopRemoteSessionGroupStateSchema>
+const sessionGroupsResultSchema = z
+  .object({ state: desktopRemoteSessionGroupStateSchema })
+  .strict()
+
 export const desktopRemoteOperationResultSchema = z.union([
+    z.object({
+      operation: z.literal("session.pin.list"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionPinsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.pin.set"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionPinsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.archive"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: z.object({ sessionId: identifierSchema, archived: z.boolean() }).strict(),
+    }).strict(),
+    z.object({
+      operation: z.literal("session.group.list"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionGroupsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.group.create"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionGroupsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.group.rename"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionGroupsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.group.assign"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionGroupsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.group.delete"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: sessionGroupsResultSchema,
+    }).strict(),
+    z.object({
+      operation: z.literal("session.delete"),
+      payloadVersion: z.literal(DESKTOP_REMOTE_PAYLOAD_VERSION),
+      result: z.object({ sessionId: identifierSchema, deleted: z.literal(true) }).strict(),
+    }).strict(),
     z
       .object({
         operation: z.literal("session.create"),

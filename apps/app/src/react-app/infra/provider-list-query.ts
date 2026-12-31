@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { clearPickerPreview } from "./model-picker-preview";
 import { isManagedProvider } from "@jugglework/types/provider-credentials";
 import { managedProviderEpoch, managedProviderSwitchPending, useManagedProviderEpoch } from "../../app/lib/managed-provider-scope";
 import { readDenSettings, readDenUserId } from "../../app/lib/den";
@@ -73,6 +74,7 @@ export async function removeDeletedProviderFromQueries(
 ) {
   const endpoint = providerListEndpoint(baseUrl);
   if (!endpoint) return;
+  clearPickerPreview();
   const removed = deletedProvidersByWorkspace.get(endpoint) ?? new Set<string>();
   removed.add(providerId);
   deletedProvidersByWorkspace.set(endpoint, removed);

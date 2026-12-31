@@ -70,7 +70,9 @@ export function useSettingsExtensionController(input: SettingsExtensionControlle
       if (extensionId === "google-workspace") input.setGoogleWorkspaceConnected(connected);
     },
     computerUse: {
-      connected: input.mcpServers.some((server) => server.name === "computer-use"),
+      connected: typeof window !== "undefined" && window.__JUGGLEWORK_ELECTRON__?.meta?.platform === "windows"
+        ? input.mcpServers.some((server) => server.name === "computer-use" && server.config.type === "local" && server.config.enabled !== false) && input.enablementContext.mcpStatuses?.["computer-use"]?.status === "connected"
+        : input.mcpServers.some((server) => server.name === "computer-use"),
       connecting: input.mcpConnectingName === entry.name,
       onConnect: () => input.connectMcp(entry),
       onRefresh: input.refreshMcpServers,

@@ -1,4 +1,5 @@
 import { getMcpServerName, type McpDirectoryInfo } from "../../../app/constants";
+import { LEGACY_IDENTIFIERS } from "../../../app/legacy-names";
 
 const EXTENSION_DISABLED_KEY_PREFIX = "jugglework.extension.disabled.";
 const EXTENSION_ENABLED_KEY_PREFIX = "jugglework.extension.enabled.";
@@ -9,11 +10,30 @@ export function getExtensionId(entry: McpDirectoryInfo): string {
   return entry.id ?? entry.serverName ?? getMcpServerName(entry);
 }
 
+/** Built-in extension ids that predate the current naming. */
+const LEGACY_EXTENSION_IDS: Record<string, string> = { jugglegame: LEGACY_IDENTIFIERS.extensionId };
+
+/** Reads a stored flag, migrating a legacy key to the current id on first access. */
+function readExtensionFlag(prefix: string, id: string): string | null {
+  if (typeof window === "undefined") return null;
+  const key = `${prefix}${id}`;
+  const current = window.localStorage.getItem(key);
+  if (current !== null) return current;
+  const legacy = LEGACY_EXTENSION_IDS[id];
+  if (!legacy) return null;
+  const legacyKey = `${prefix}${legacy}`;
+  const previous = window.localStorage.getItem(legacyKey);
+  if (previous === null) return null;
+  window.localStorage.setItem(key, previous);
+  window.localStorage.removeItem(legacyKey);
+  return previous;
+}
+
 export function isJuggleWorkExtensionEnabled(entry: McpDirectoryInfo): boolean {
   if (typeof window === "undefined") return Boolean(entry.defaultEnabled);
   const id = getExtensionId(entry);
-  if (!entry.defaultEnabled) return window.localStorage.getItem(`${EXTENSION_ENABLED_KEY_PREFIX}${id}`) === "1";
-  return window.localStorage.getItem(`${EXTENSION_DISABLED_KEY_PREFIX}${id}`) !== "1";
+  if (!entry.defaultEnabled) return readExtensionFlag(EXTENSION_ENABLED_KEY_PREFIX, id) === "1";
+  return readExtensionFlag(EXTENSION_DISABLED_KEY_PREFIX, id) !== "1";
 }
 
 export function setJuggleWorkExtensionEnabled(entry: McpDirectoryInfo, enabled: boolean) {
@@ -75,7 +95,7 @@ export async function setJuggleWorkExtensionEnabledWithLifecycle(
 export function isJuggleWorkExtensionHidden(entryOrId: McpDirectoryInfo | string): boolean {
   const id = typeof entryOrId === "string" ? entryOrId : getExtensionId(entryOrId);
   if (typeof window === "undefined") return false;
-  const stored = window.localStorage.getItem(`${EXTENSION_HIDDEN_KEY_PREFIX}${id}`);
+  const stored = readExtensionFlag(EXTENSION_HIDDEN_KEY_PREFIX, id);
   if (stored === "1") return true;
   if (stored === "0") return false;
   return typeof entryOrId !== "string" && entryOrId.defaultHidden === true;

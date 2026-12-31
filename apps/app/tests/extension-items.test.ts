@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import type { McpDirectoryInfo } from "../src/app/constants";
+import { JUGGLEWORK_EXTENSION_CATALOG, type McpDirectoryInfo } from "../src/app/constants";
+import { t } from "../src/i18n";
 import type { DenExternalMcpConnection } from "../src/app/lib/den";
 import type { McpServerEntry } from "../src/app/types";
 import {
@@ -78,6 +79,19 @@ function orgMcpConnection(input: Partial<DenExternalMcpConnection> = {}): DenExt
 }
 
 describe("extension item projection", () => {
+  test("Website Clone's composer descriptor is off by default and retains its skill and icon", () => {
+    const entry = JUGGLEWORK_EXTENSION_CATALOG.find(({ id }) => id === "web-clone")!;
+    const result = buildExtensionItems({
+      quickConnect: [entry], mcpServers: [], installedSkills: [], importedCloudPlugins: {}, cloudMarketplaces: [],
+      enablementContext: {}, isBuiltInConnected: () => false, isBuiltInEnabled: () => false,
+    });
+    expect(result.builtInItems[0]).toMatchObject({
+      id: "builtin:web-clone", name: t("web_clone.title"), source: "builtin", installState: "available", active: false,
+      builtInEntry: { iconSrc: "/ext-web-clone.svg" },
+      resources: [{ id: "web-clone", type: "skill" }],
+    });
+  });
+
   test("classifies an MCP-backed built-in as a plugin-owned connector resource", () => {
     const computerUse: McpDirectoryInfo = {
       ...availableBuiltIn,

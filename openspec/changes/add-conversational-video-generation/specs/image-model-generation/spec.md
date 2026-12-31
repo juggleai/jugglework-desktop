@@ -59,34 +59,65 @@ Generated images SHALL be validated by MIME type, file signature, size, workspac
 - **THEN** JuggleWork rejects the result without publishing an artifact
 
 ### Requirement: Composer image-generation mode
-The desktop composer SHALL expose image generation as an explicit add-menu mode, SHALL discover ready text-to-image models in the active workspace, and SHALL carry the selected model and normalized generation parameters into the image-generation tool request without changing the normal chat-model selection.
+The desktop SHALL scope the explicit image-generation selection to one draft in the active conversation and leave the selected chat model unchanged.
 
 #### Scenario: Ready image model enables the menu entry
-- **WHEN** the active workspace has at least one configured, credential-ready text-to-image model
-- **THEN** the add menu enables Image generation and activating it shows model, aspect-ratio, and style controls above the prompt editor
-
-#### Scenario: No ready image model hides the menu entry
-- **WHEN** image-model discovery is loading, fails, or returns no ready text-to-image models
-- **THEN** the add menu does not display the Image generation entry
+- **WHEN** discovery returns a credential-ready image model, including an edit-only model
+- **THEN** the add menu offers Image generation with model, aspect-ratio and style controls
+- **AND** an edit-only selection requires compatible source images before submission
 
 #### Scenario: Provider state changes while image generation is selected
-- **WHEN** a provider mutation succeeds or image discovery is pending, fetching, failed, or no longer contains the selected model
-- **THEN** discovery is refreshed for the captured endpoint and workspace scope and the effective image model list is empty until that refresh succeeds
-- **AND** the composer exits image generation without choosing another model when the selected model is absent from the settled result
+- **WHEN** discovery is pending, failed or no longer contains the selected model
+- **THEN** the composer preserves the draft and blocks generation until the selection is valid
+- **AND** it never silently switches models or sends the prompt as ordinary chat
 
-#### Scenario: Selected parameters are submitted deterministically
-- **WHEN** a member submits a prompt while Image generation is active
-- **THEN** the generated request names the selected provider and model, maps the selected aspect ratio to a normalized size, applies the selected style instruction, and routes generation through `jugglework_image_generate`
+#### Scenario: Existing and new attachments
+- **WHEN** a member enters image mode with attachments
+- **THEN** existing images require confirmation and newly added images are selected by default
+- **AND** the member can remove or reorder references before sending
+- **AND** invalid, unconfirmed or incompatible attachments block submission
+
+#### Scenario: Submit one draft
+- **WHEN** the host accepts the request or the member queues the draft
+- **THEN** the composer consumes that draft's image chip and restores ordinary chat without waiting for generation
+- **AND** a subsequent completion cannot replace new draft content
+- **AND** a validation failure before admission preserves the original draft
 
 #### Scenario: Member exits image generation
-- **WHEN** the member closes the Image generation chip
-- **THEN** the parameter controls disappear and subsequent prompts resume the ordinary chat submission path
+- **WHEN** the member closes the chip before sending
+- **THEN** the composer keeps the text and visible attachments, hides the controls and makes no request
+- **AND** previous images remain available for edits in the conversation
+
+### Requirement: Conversation image jobs
+A capable workspace service SHALL persist an explicit image prompt as a user message without requesting a chat response and execute the validated image request independently of the chat run.
+
+#### Scenario: Selected parameters are submitted deterministically
+- **WHEN** the member submits zero, one or multiple ordered references
+- **THEN** the service selects text generation, single-image editing or multi-image editing respectively, validates the selected model and reference content, maps the aspect ratio and applies style once
+- **AND** a legacy host may use the existing tool instruction for text-only generation but cannot silently omit references
+
+#### Scenario: Duplicate or interrupted submission
+- **WHEN** a submission is replayed with the same request identifier and unchanged payload
+- **THEN** at most one image generation is dispatched and one user message is persisted
+- **AND** conflicting payloads are rejected
+- **AND** after interruption the service reconciles a saved image by digest or reports an uncertain result without automatically resubmitting
+
+#### Scenario: Continue an edit in ordinary chat
+- **WHEN** the member requests an edit after explicit mode has ended
+- **THEN** the agent receives ordered visible conversation image history and instructions to use the requested source or ask for clarification
+- **AND** questions and critiques are to be answered without generating an image
+- **AND** missing or changed references cannot be silently replaced by text generation
+
+#### Scenario: Restore an edit or redo
+- **WHEN** the member chooses Edit on a result or Redo on a previous task
+- **THEN** Edit selects the result as the new reference and Redo restores the original prompt, parameters and ordered sources
+- **AND** neither action submits until the member sends the draft
 
 ### Requirement: Generated image result presentation
 The desktop SHALL present a successfully generated workspace image as a persistent inline transcript preview and SHALL let the member download it or save a copy to a chosen location.
 
 #### Scenario: Image generation completes successfully
-- **WHEN** `jugglework_image_generate` returns a validated image artifact
+- **WHEN** a conversation job or `jugglework_image_generate` returns a validated image artifact
 - **THEN** the completed task displays a thumbnail with the generated filename and model, clicking the thumbnail opens a larger preview, and the image also appears in the task artifact list
 
 #### Scenario: Member exports a generated image

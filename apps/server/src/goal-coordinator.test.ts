@@ -14,12 +14,12 @@ afterEach(async () => {
 
 const base = { workspaceId: "ws", sessionId: "ses", objective: "Ship export", criteria: [{ text: "CSV works" }, { text: "Docs", required: false }] };
 
-async function setup(overrides: Partial<Parameters<typeof createGoalCoordinator>[0]> = {}, cap?: number) {
+async function setup(overrides: Partial<Parameters<typeof createGoalCoordinator>[0]> = {}, cap?: number, persistent?: import("./goal-store.js").PersistentOptions, now?: () => number) {
   const root = await mkdtemp(join(tmpdir(), "goal-coordinator-"));
   roots.push(root);
-  const store = await createGoalStore({ path: join(root, "runtime.sqlite") });
+  const store = await createGoalStore({ path: join(root, "runtime.sqlite"), now });
   stores.push(store);
-  const goal = store.create({ ...base, ...(cap ? { continuationCap: cap } : {}) });
+  const goal = store.create({ ...base, persistent, ...(cap ? { continuationCap: cap } : {}) });
   const dispatched: Array<{ ordinal: number; key: string; prompt: Record<string, unknown> }> = [];
   let outcome: GoalDispatchOutcome | ((ordinal: number) => GoalDispatchOutcome) = { kind: "started", runId: "run_auto" };
   const state = { status: "idle" as "idle" | "busy", interaction: false, activeRun: false, enabled: true, workspaceOk: true, activeRunIds: new Set<string>() };
@@ -311,3 +311,117 @@ describe("goal coordinator", () => {
   });
 });
 
+
+test("persistent continuation respects the session budget and pins the selected model", async () => {
+  const model = { providerID: "provider", modelID: "model" };
+  for (const total of [99, 100, null]) {
+    const { coordinator, store, goal, finishFirstRun, dispatched } = await setup(
+      { readTokens: async () => total }, undefined, { minutes: 60, tokenLimit: 100, model, variant: "high" },
+    );
+    finishFirstRun();
+    await coordinator.wake();
+    if (total === 99) {
+      expect(dispatched[0]?.prompt).toMatchObject({ model, variant: "high" });
+      expect(store.get(goal.id)?.persistent?.tokens).toBe(99);
+    } else {
+      expect(dispatched).toHaveLength(0);
+      expect(store.get(goal.id)).toMatchObject({ execution: "waiting_user", stopReason: total === null ? "usage_unknown" : "token_budget" });
+    }
+    await coordinator.close();
+  }
+});
+
+test("in-flight token guard stops only the matching run and preserves the reason", async () => {
+  const stopped: string[] = [];
+  const { store, goal, coordinator, state } = await setup({
+    budgetIntervalMs: 10, readTokens: async () => 120,
+    stopBudgetRun: async (_, runId) => { stopped.push(runId); },
+  }, undefined, { minutes: 60, tokenLimit: 100 });
+  state.activeRunIds.add("live");
+  store.reserveRun(goal.id, { trigger: "create" });
+  store.markRunStarted(goal.id, 1, "live");
+  coordinator.start();
+  try {
+    await Bun.sleep(80);
+    expect(stopped).toEqual(["live"]);
+    const ended = store.observeRunTerminal("ws", "ses", "live", "aborted");
+    expect(ended).toMatchObject({ execution: "waiting_user", stopReason: "token_budget" });
+  } finally { await coordinator.close(); }
+});
+
+test("a stale budget read cannot abort a replacement run or a paused goal", async () => {
+  let finish!: (n: number) => void;
+  const pending = new Promise<number>(resolve => { finish = resolve; });
+  const stopped: string[] = [];
+  const { store, goal, coordinator, state } = await setup({
+    budgetIntervalMs: 5, readTokens: () => pending,
+    stopBudgetRun: async (_, id) => { stopped.push(id); },
+  }, undefined, { minutes: 60, tokenLimit: 100 });
+  state.activeRunIds.add("live");
+  store.reserveRun(goal.id, { trigger: "create" });
+  const live = store.markRunStarted(goal.id, 1, "live");
+  coordinator.start();
+  try {
+    await Bun.sleep(30);
+    store.pause(goal.id, live.version);
+    finish(150);
+    await Bun.sleep(30);
+    expect(stopped).toEqual([]);
+    expect(store.get(goal.id)?.status).toBe("paused");
+  } finally { await coordinator.close(); }
+});
+
+test("sampling does not invalidate pause or roll back a newer usage reading", async () => {
+  const { store, goal, coordinator } = await setup({}, undefined, { minutes: 30, tokenLimit: 100 });
+  try {
+    store.checkBudget(goal, 50);
+    store.checkBudget(goal, 20);
+    expect(store.pause(goal.id, goal.version)).toMatchObject({ status: "paused", persistent: { tokens: 50 } });
+  } finally { await coordinator.close(); }
+});
+
+test("a time-only deadline stops the active run independently of scheduler polling", async () => {
+  let creating = true;
+  const stopped: string[] = [];
+  const { store, goal, coordinator, state } = await setup({
+    stopBudgetRun: async (current, id) => { stopped.push(id + "/" + current.stopReason); },
+  }, undefined, { minutes: 30 }, () => Date.now() - (creating ? 1_800_000 - 80 : 0));
+  state.activeRunIds.add("live");
+  store.reserveRun(goal.id, { trigger: "create" });
+  store.markRunStarted(goal.id, 1, "live");
+  creating = false;
+  coordinator.start();
+  try {
+    await Bun.sleep(200);
+    expect(stopped).toEqual(["live/time_budget"]);
+  } finally { await coordinator.close(); }
+});
+
+test("a scheduler pass during user dispatch leaves the fresh reservation intact", async () => {
+  const { coordinator, store, goal } = await setup();
+  try {
+    await coordinator.wake();
+    store.reserveRun(goal.id, { trigger: "create" });
+    await coordinator.wake();
+    expect(store.runs(goal.id)[0].state).toBe("queued");
+    expect(store.markRunStarted(goal.id, 1, "accepted").activeRunId).toBe("accepted");
+  } finally { await coordinator.close(); }
+});
+
+test("a short final turn records usage without reopening a completed goal", async () => {
+  const { coordinator, store, goal, state } = await setup({ readTokens: async () => 120 }, undefined, { minutes: 30, tokenLimit: 100 });
+  state.activeRunIds.add("live");
+  coordinator.start();
+  try {
+    store.reserveRun(goal.id, { trigger: "create" });
+    store.markRunStarted(goal.id, 1, "live");
+    store.reportProgress("ws", "ses", {
+      criteria: [{ id: goal.criteria[0]!.id, status: "met", evidence: "verified CSV" }],
+      checkpoint: "done", madeProgress: true,
+    });
+    store.requestCompletion("ws", "ses");
+    store.observeRunTerminal("ws", "ses", "live", "completed");
+    await Bun.sleep(30);
+    expect(store.get(goal.id)).toMatchObject({ status: "completed", stopReason: null, persistent: { tokens: 120 } });
+  } finally { await coordinator.close(); }
+});

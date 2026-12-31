@@ -13,7 +13,9 @@ const bootstrap = {};
 mock.module("../src/app/lib/analytics", () => ({ captureAnalyticsEvent() {}, initAnalytics() {} }));
 mock.module("../src/app/lib/den", () => ({ readDenBootstrapConfig: () => bootstrap, readDenSettings: () => ({}), createDenClient() {}, setDenBootstrapConfig() {} }));
 mock.module("../src/app/lib/den-handoff", () => ({ exchangeHandoffAndSignIn() {} }));
-mock.module("../src/app/lib/toon-factory-auth-lifecycle", () => ({ closeToonFactoryForDenSession() {} }));
+const toonFactoryAuthLifecycle = await import("../src/app/lib/toon-factory-auth-lifecycle");
+const realToonFactoryAuthLifecycle = { ...toonFactoryAuthLifecycle };
+mock.module("../src/app/lib/toon-factory-auth-lifecycle", () => ({ ...realToonFactoryAuthLifecycle, closeToonFactoryForDenSession() {} }));
 mock.module("../src/react-app/domains/cloud/den-auth-provider", () => ({ useDenAuth: () => ({ status: signedIn ? "signed-in" : "signed-out", isSignedIn: signedIn }) }));
 mock.module("../src/react-app/domains/cloud/forced-signin-page", () => ({ ForcedSigninPage: () => <div data-page="signin" /> }));
 mock.module("../src/react-app/domains/cloud/org-onboarding-page", () => ({ OrgOnboardingPage: () => <div data-page="onboarding" /> }));
@@ -33,6 +35,9 @@ mock.module("../src/react-app/domains/automations/automation-activity-provider",
 mock.module("../src/react-app/domains/automations/automation-run-notification-coordinator", () => ({ AutomationRunNotificationCoordinator: empty }));
 mock.module("../src/react-app/domains/tasks/product-task-notification-coordinator", () => ({ ProductTaskNotificationCoordinator: empty }));
 mock.module("../src/react-app/domains/settings/state/host-marketplace-plugins-provider", () => ({ HostMarketplacePluginsProvider: passthrough }));
+// Provider catalog synchronization is separate from Stop and needs the outer desktop config provider.
+mock.module("../src/react-app/domains/connections/provider-auth/file-window-provider-sync", () => ({ FileWindowProviderSyncCoordinator: empty }));
+mock.module("../src/react-app/domains/workflows/provider", () => ({ WorkflowProvider: passthrough }));
 
 // Reference cleanup must never hold up Stop acknowledgement or navigation.
 const firstRelease = mock(() => new Promise<never>(() => {}));

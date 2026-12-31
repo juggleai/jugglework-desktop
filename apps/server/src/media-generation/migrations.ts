@@ -113,5 +113,13 @@ export function migrateMediaGenerationDatabase(database: AutomationSqlite): void
         ON video_generation_jobs(workspace_id, session_id, client_request_id) WHERE session_id IS NOT NULL AND request_hash IS NOT NULL`);
       database.run("INSERT INTO media_generation_schema_migrations(version, applied_at) VALUES (?, ?)", [5, Date.now()]);
     }
+    if (applied < 6) {
+      database.exec(`CREATE TABLE IF NOT EXISTS session_image_turns (
+        job_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, session_id TEXT NOT NULL,
+        message_id TEXT NOT NULL, request_json TEXT NOT NULL, phase TEXT NOT NULL, digest TEXT,
+        UNIQUE (workspace_id, session_id, message_id)
+      )`);
+      database.run("INSERT INTO media_generation_schema_migrations(version, applied_at) VALUES (?, ?)", [6, Date.now()]);
+    }
   });
 }

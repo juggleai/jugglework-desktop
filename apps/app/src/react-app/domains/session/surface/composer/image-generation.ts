@@ -1,3 +1,4 @@
+import type { ImageGenerationCapabilities } from "@jugglework/types/media-generation";
 import type {
   ComposerDraft,
   ComposerImageAspectRatio,
@@ -11,6 +12,8 @@ export type ComposerImageModelOption = {
   providerName: string;
   modelName: string;
   managed?: boolean;
+  capabilities?: ImageGenerationCapabilities;
+  sessionImageJobs?: boolean;
 };
 
 export const IMAGE_ASPECT_RATIO_OPTIONS: ReadonlyArray<{
@@ -50,6 +53,8 @@ export function parseComposerImageModels(payload: unknown): ComposerImageModelOp
     const option: ComposerImageModelOption = {
       providerID,
       modelID,
+      ...(payload.sessionImageJobs === true ? { sessionImageJobs: true } : {}),
+      ...(isRecord(candidate.capabilities) ? { capabilities: candidate.capabilities as ImageGenerationCapabilities } : {}),
       ...(candidate.managed === true ? { managed: true } : {}),
       providerName: typeof candidate.providerName === "string" && candidate.providerName.trim()
         ? candidate.providerName.trim()
@@ -116,4 +121,23 @@ export function mergeImageGenerationSystemContext(
   const instruction = imageGenerationSystemInstruction(draft);
   if (!instruction) return base || undefined;
   return base ? `${base}\n\n${instruction}` : instruction;
+}
+
+export function supportsReferenceCount(model: ComposerImageModelOption, count: number) {
+  const cap = model.capabilities;
+  if (!count) return cap?.textToImage ?? !cap;
+  if (!model.sessionImageJobs || count > Math.min(16, cap?.inputImage?.maxCount ?? 16)) return false;
+  return count === 1 ? !!cap?.imageToImage : !!cap?.multiImageToImage;
+}
+
+export function imageReferenceIssue(model: ComposerImageModelOption | null,
+  attachments: ComposerDraft["attachments"], pending: string[] = []) {
+  if (!model) return "composer.model_unavailable";
+  const limits = model.capabilities?.inputImage;
+  if (attachments.some(a => !["image/png", "image/jpeg", "image/webp"].includes(a.mimeType)
+    || (limits?.mimeTypes?.length && !limits.mimeTypes.includes(a.mimeType))
+    || a.size > Math.min(limits?.maxBytes ?? Infinity, 25 * 1024 * 1024))) return "image.invalid";
+  if (attachments.some(a => pending.includes(a.id))) return "image.confirm";
+  if (!supportsReferenceCount(model, attachments.length)) return attachments.length ? "image.incompatible" : "image.required";
+  return null;
 }

@@ -1,3 +1,4 @@
+import { imageTurnContext } from "../media-generation/session-images.js";
 import { resolve } from "node:path";
 import type { createOpencodeClient } from "@opencode-ai/sdk/v2/client";
 import {
@@ -14,9 +15,11 @@ import {
   responseLanguageInstruction,
   type ResponseLanguage,
 } from "@jugglework/types/response-language";
+import { readSessionTaskIndex } from "../opencode-db.js";
 import { ApiError } from "../errors.js";
 import type { EnvService } from "../env-file.js";
 import { createTextModelResolver, withSignal } from "../text-model-inference.js";
+import { parseGuideRequest, planGuideStep } from "./screen-assistant.js";
 import { generatePromptSuggestion, readPromptSuggestionRequest, suggestionReadError } from "../session-prompt-suggestions.js";
 import { admitOpencodePrompt, type AdmissionIdentity } from "../opencode-admission.js";
 import { currentRunTerminalStatus } from "../session-completion-evidence.js";
@@ -39,6 +42,14 @@ import {
   type SessionGroupDefinition,
   type SessionGroupState,
 } from "../session-groups.js";
+import {
+  forgetSessionPin,
+  importSessionPins,
+  normalizeSessionPinId,
+  readSessionPins,
+  SessionPinLimitError,
+  setSessionPinned,
+} from "../session-pins.js";
 import type { ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
 import { SessionPendingOperationError, type SessionPendingOperationStore } from "../session-pending-operations.js";
 import type { SessionModelPreferenceStore } from "../session-model-preferences.js";
@@ -69,6 +80,7 @@ type OpencodeClientResult<T, E> =
 type UnwrapOpencodeResult = <T, E>(result: OpencodeClientResult<T, E>, path: string) => NonNullable<T>;
 
 interface RegisterSessionRoutesOptions {
+  sessionImages?: import("../media-generation/session-images.js").SessionImages;
   routes: Route[];
   config: ServerConfig;
   env: EnvService;
@@ -93,6 +105,7 @@ interface RegisterSessionRoutesOptions {
   dispatchSessionAbort: (config: ServerConfig, workspace: WorkspaceInfo, sessionId: string) => Promise<boolean>;
   sessionMutations: SessionMutationCoordinator;
   readRunTerminalStatus?: (workspaceId: string, sessionId: string, runId: string) => "completed" | "failed" | "aborted" | null;
+  hasRecordedTerminal?: import("../session-run-journal.js").SessionRunJournal["hasRecordedTerminal"];
   listRunTerminals?: import("../session-run-journal.js").SessionRunJournal["listTerminals"];
   listLifecycleFeed?: import("../session-run-journal.js").SessionRunJournal["listFeed"];
   ackLifecycleFeed?: import("../session-run-journal.js").SessionRunJournal["ackFeed"];
@@ -568,7 +581,8 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       // state instead of blocking runtime shutdown forever.
       const restoredStarting = active.status === "starting" &&
         sessionMutations.isRestored(workspace.id, active.sessionId, active.runId);
-      if (active.status === "starting" && !restoredStarting) continue;
+      const recordedTerminal = options.hasRecordedTerminal?.(active);
+      if (active.status === "starting" && !restoredStarting && !recordedTerminal) continue;
       let engineStatus: NormalizedEngineSessionStatus;
       try {
         engineStatus = await readEngineSessionStatus(workspace, active.sessionId, signal);
@@ -577,13 +591,29 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         continue;
       }
       try {
+        signal?.throwIfAborted();
+        if (recordedTerminal) {
+          // An older runtime may have closed the shared row while our engine
+          // kept working. Only release admission once our engine is also idle.
+          if (engineStatus === "idle" && sessionMutations.discardRun(active)) {
+            finalizeClearedRun(workspace.id, active.sessionId, active.runId);
+          }
+          continue;
+        }
         if (engineStatus === "idle") {
           const terminalRead = active.status === "aborting"
             ? { available: true as const, status: null }
             : await readCurrentRunTerminalStatus(workspace, active, signal);
           if (!terminalRead.available) continue;
-          const terminal = terminalRead.status;
           signal?.throwIfAborted();
+          if ("sessionMissing" in terminalRead && terminalRead.sessionMissing &&
+            sessionMutations.isRestored(workspace.id, active.sessionId, active.runId)) {
+            // A different engine's 404 is not evidence that the owning engine
+            // stopped a run restored from a shared journal.
+            sessionMutations.discardRun(active);
+            continue;
+          }
+          const terminal = terminalRead.status;
           if (terminal === "failed" || terminal === "aborted") {
             sessionMutations.observe({ workspaceId: workspace.id, sessionId: active.sessionId, runId: active.runId, status: terminal });
             finalizeClearedRun(workspace.id, active.sessionId, active.runId);
@@ -791,6 +821,18 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
     return value.trim();
   }
+
+  addRoute(routes, "POST", "/workspace/:id/screen-assistant/plan-step", "host", async (ctx) => {
+    ensureWritable(config);
+    const signal = AbortSignal.any([ctx.request.signal, AbortSignal.timeout(11000)]);
+    const body = parseGuideRequest(await readJsonBody(ctx.request));
+    const workspace = await withSignal(signal, () => resolveWorkspaceWithoutBootstrap(config, ctx.params.id));
+    if (workspace.workspaceType !== "local") throw new ApiError(403, "local_only", "Local workspace required");
+    const catalog = await readModelCatalog(workspace, signal);
+    const model = await resolveSuggestionModel(workspace, body.model, catalog, signal);
+    if (!model) throw new ApiError(409, "guide_model_unavailable", "Model unavailable");
+    return jsonResponse(await planGuideStep(body, model, signal, ctx.request.signal));
+  });
 
   addRoute(routes, "POST", "/workspace/:id/sessions/:sessionId/prompt-suggestions", "client", async (ctx) => {
     const deadline = new AbortController();
@@ -1028,6 +1070,58 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     return jsonResponse({ state: result.state, updatedAt: result.updatedAt });
   });
 
+  // Session pins live next to session groups in the runtime SQLite database so
+  // the desktop sidebar and remote clients read the same pinned list.
+  addRoute(routes, "GET", "/workspace/:id/session-pins", "client", async (ctx) => {
+    const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
+    return jsonResponse(await readSessionPins(config, workspace.id));
+  });
+
+  addRoute(routes, "PUT", "/workspace/:id/session-pins/:sessionId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = normalizeSessionPinId(ctx.params.sessionId);
+    if (!sessionId) throw new ApiError(400, "invalid_payload", "sessionId is required");
+    try {
+      const result = await setSessionPinned(config, workspace.id, sessionId, true);
+      sessionGroupEvents.record(workspace.id, "pinned", { sessionId });
+      return jsonResponse(result);
+    } catch (error) {
+      if (error instanceof SessionPinLimitError) throw new ApiError(409, "pin_limit_reached", error.message);
+      throw error;
+    }
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/session-pins/:sessionId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = normalizeSessionPinId(ctx.params.sessionId);
+    if (!sessionId) throw new ApiError(400, "invalid_payload", "sessionId is required");
+    const result = await setSessionPinned(config, workspace.id, sessionId, false);
+    sessionGroupEvents.record(workspace.id, "unpinned", { sessionId });
+    return jsonResponse(result);
+  });
+
+  // One-time migration of the desktop's old localStorage pins. Only adds.
+  addRoute(routes, "POST", "/workspace/:id/session-pins/import", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    if (!Array.isArray(body.sessionIds)) throw new ApiError(400, "invalid_payload", "sessionIds must be an array");
+    const requested = [...new Set(body.sessionIds.map(normalizeSessionPinId).filter(Boolean))];
+    // The old localStorage pins were global, so keep only this workspace's sessions.
+    const existing = requested.length
+      ? new Set((await listWorkspaceSessions(workspace, {}) ?? []).map((session) => session.id))
+      : new Set<string>();
+    const sessionIds = requested.filter((sessionId) => existing.has(sessionId));
+    const result = await importSessionPins(config, workspace.id, sessionIds);
+    sessionGroupEvents.record(workspace.id, "pinned");
+    return jsonResponse(result);
+  });
+
   addRoute(routes, "GET", "/workspace/:id/session-groups/events", "client", async (ctx) => {
     const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
     const sinceRaw = ctx.url.searchParams.get("since");
@@ -1044,6 +1138,18 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
     const item = await readWorkspaceSession(workspace, sessionId);
     return jsonResponse({ item });
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/sessions/:sessionId/task-index", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const sessionId = (ctx.params.sessionId ?? "").trim();
+    if (!sessionId || workspace.workspaceType !== "local") return jsonResponse({ items: [] });
+    const session = await readWorkspaceSession(workspace, sessionId);
+    if (session.id !== sessionId || !session.directory || resolve(session.directory) !== resolve(workspace.directory || workspace.path)) {
+      throw new ApiError(404, "session_not_found", "Session not found in workspace");
+    }
+    ctx.request.signal.throwIfAborted();
+    return jsonResponse({ items: readSessionTaskIndex(sessionId, session.directory) });
   });
 
   addRoute(routes, "GET", "/workspace/:id/sessions/:sessionId/messages", "client", async (ctx) => {
@@ -1210,6 +1316,7 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       if (latest.at(-1)?.info.id !== edit.lastMessageId) throw historyChanged();
       for (const messageID of suffix) {
         unwrapOpencodeResult(await engine.session.deleteMessage({ sessionID: sessionId, messageID }), path);
+        options.sessionImages?.forget(workspace.id, sessionId, messageID);
       }
     };
   }
@@ -1254,9 +1361,14 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       await validateExplicitModel(workspace, input.prompt.model as { providerID: string; modelID: string });
     }
     let run;
+    let imageBoundary = input.editHistory?.messageId;
     try {
       let title = "";
-      try { title = (await readWorkspaceSession(workspace, input.sessionId)).title ?? ""; } catch {
+      try {
+        const session = await readWorkspaceSession(workspace, input.sessionId);
+        title = session.title ?? "";
+        if (isRecord(session.revert) && typeof session.revert.messageID === "string") imageBoundary = session.revert.messageID;
+      } catch {
         // Title is presentation metadata. Admission authority must not depend on
         // a second engine read when status already proved the session runnable.
       }
@@ -1267,6 +1379,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         ? await readCurrentRunTerminalStatus(workspace, active)
         : { available: true as const, status: null };
       const terminal = terminalRead.available ? terminalRead.status : null;
+      if (active && engineStatus === "idle" && options.hasRecordedTerminal?.(active)) {
+        if (sessionMutations.discardRun(active)) finalizeClearedRun(workspace.id, input.sessionId, active.runId);
+        active = sessionMutations.getActive(workspace.id, input.sessionId);
+        if (active) throw new SessionMutationError("session_busy", active.runId);
+      }
+      if (active && "sessionMissing" in terminalRead && terminalRead.sessionMissing &&
+        sessionMutations.isRestored(workspace.id, input.sessionId, active.runId)) {
+        sessionMutations.discardRun(active);
+        throw new ApiError(404, "session_not_found", "Session not found");
+      }
       if (active && (terminal === "failed" || terminal === "aborted")) {
         sessionMutations.observe({ workspaceId: workspace.id, sessionId: input.sessionId, runId: active.runId, status: terminal });
         finalizeClearedRun(workspace.id, input.sessionId, active.runId);
@@ -1443,6 +1565,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       try {
         const beforeDispatch = await prepareSubmission();
         const edit = input.editHistory ? await prepareHistoryEdit(workspace, input.sessionId, input.editHistory, input.prompt) : null;
+        // Reconcile against engine-visible messages so undo/history edits cannot resurrect old images.
+        if (!input.prompt.noReply && options.sessionImages && Array.isArray(input.prompt.parts)) {
+          const turns = options.sessionImages.list(workspace.id, input.sessionId);
+          if (turns.length) {
+            const visible = await readWorkspaceSessionMessages(workspace, input.sessionId, { limit: 80 });
+            const ids = visible.items.map(item => item.info.id);
+            const context = imageTurnContext(turns, imageBoundary ? ids.filter(id => id < imageBoundary!) : ids);
+            if (context) input.prompt.parts.unshift({ type: "text", synthetic: true, text: context });
+          }
+        }
         await dispatchSessionPromptAsync(
           config,
           workspace,
@@ -1572,7 +1704,13 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       // Another observer/pump may already have cleared this exact run. Return
       // persisted authority, never infer completion from an empty active list.
       const terminalStatus = options.readRunTerminalStatus?.(workspace.id, input.sessionId, input.runId);
-      if (terminalStatus) return jsonResponse({ cleared: true, run: null, terminalStatus });
+      if (terminalStatus) {
+        if (current && await readEngineSessionStatus(workspace, current.sessionId) !== "idle") {
+          return jsonResponse({ cleared: false, run: current, terminalStatus: null });
+        }
+        if (current && sessionMutations.discardRun(current)) finalizeClearedRun(workspace.id, current.sessionId, current.runId);
+        return jsonResponse({ cleared: true, run: null, terminalStatus });
+      }
       if (input.status === "idle" || input.status === "completed") {
         const active = sessionMutations.getActive(workspace.id, input.sessionId);
         if (!active || active.runId !== input.runId) {
@@ -1590,6 +1728,10 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
         const terminalRead = await readCurrentRunTerminalStatus(workspace, active);
         if (!terminalRead.available) {
           return jsonResponse({ cleared: false, run: active, terminalStatus: null });
+        }
+        if (terminalRead.sessionMissing && sessionMutations.isRestored(workspace.id, active.sessionId, active.runId)) {
+          sessionMutations.discardRun(active);
+          throw new SessionMutationError("run_mismatch", null);
         }
         const terminal = terminalRead.status;
         if (!terminal) {
@@ -1620,6 +1762,33 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     } catch (error) {
       remapSessionMutationError(error);
     }
+  }
+
+  const images = options.sessionImages;
+  if (images) {
+    const imagePath = "/workspace/:id/sessions/:sessionId/image-jobs";
+    addRoute(routes, "GET", imagePath, "client", async ctx => {
+      const sessionId = parseRunIdentifier(ctx.params.sessionId, "sessionId");
+      const workspace = await resolveWorkspace(config, ctx.params.id);
+      await readWorkspaceSession(workspace, sessionId);
+      return jsonResponse({ items: await images.recover(workspace, sessionId) });
+    });
+    addRoute(routes, "POST", imagePath, "client", async ctx => {
+      ensureWritable(config);
+      requireClientScope(ctx, "collaborator");
+      const sessionId = parseRunIdentifier(ctx.params.sessionId, "sessionId");
+      const workspace = await resolveWorkspace(config, ctx.params.id);
+      await readWorkspaceSession(workspace, sessionId);
+      const jobId = await images.submit(workspace, sessionId, await readJsonBody(ctx.request), async request => {
+        const response = await startSessionRun(ctx, {
+          sessionId, origin: "local-renderer", startCommandCorrelationId: request.clientRequestId, whenBusy: "reject",
+          prompt: { messageID: request.messageId, noReply: true,
+            parts: [{ type: "text", text: request.prompt, metadata: { composerTextSource: "user", imageRequestId: request.clientRequestId } }] },
+        });
+        if (!response.ok) throw new ApiError(response.status, "image_admission_failed", "Session rejected this image request.");
+      });
+      return jsonResponse({ jobId }, 202);
+    });
   }
 
   addRoute(routes, "POST", "/workspace/:id/sessions/:sessionId/runs/start", "client", async (ctx) => {
@@ -1734,7 +1903,11 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
   addRoute(routes, "GET", "/workspace/:id/session-runs", "client", async (ctx) => {
     requireClientScope(ctx, "collaborator");
     const workspace = await resolveWorkspaceWithoutBootstrap(config, ctx.params.id);
-    return jsonResponse({ items: sessionMutations.listActive(workspace.id) });
+    const checkingSessionIds = new Set(sessionMutations.listCheckingSessionIds(workspace.id));
+    return jsonResponse({
+      items: sessionMutations.listActive(workspace.id).map((run) =>
+        checkingSessionIds.has(run.sessionId) ? { ...run, checkingStatus: true } : run),
+    });
   });
 
   addRoute(routes, "GET", "/session-lifecycle/feed", "client", async (ctx) => {
@@ -1804,10 +1977,13 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
       finalizeClearedRun(workspace.id, sessionId, active.runId);
     }
     try {
+      if (deleted === true) options.sessionImages?.forget(workspace.id, sessionId);
       onSessionDeleted?.(workspace.id, sessionId);
     } catch {
       // Session-owned state cleanup must never fail the engine deletion.
     }
+    await forgetSessionPin(config, workspace.id, sessionId);
+    sessionGroupEvents.record(workspace.id, "unpinned", { sessionId });
 
     return jsonResponse({ ok: true });
   });
@@ -1846,5 +2022,16 @@ export function registerSessionRoutes(options: RegisterSessionRoutesOptions) {
     }
   }
 
-  return { reconcileWorkspaceActiveRuns, startGoalRunInternally };
+  async function abortGoalRunInternally(
+    context: Pick<RequestContext, "config" | "approvals" | "reloadEvents" | "tokens">,
+    workspaceId: string, sessionId: string, runId: string,
+  ) {
+    const url = new URL("http://127.0.0.1/internal/goal-budget");
+    await abortSessionRun({
+      ...context, url, request: new Request(url, { method: "POST" }),
+      params: { id: workspaceId }, actor: { type: "host", scope: "collaborator" },
+    }, { sessionId, runId, abortCommandCorrelationId: "budget-" + runId });
+  }
+
+  return { reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
 }

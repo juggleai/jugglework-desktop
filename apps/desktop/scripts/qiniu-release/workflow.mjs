@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { metadataForBuffer } from "./metadata.mjs";
 import { CHANNEL_MANIFEST_CACHE_CONTROL, RELEASE_CDN_ORIGIN, promotionLockKey } from "./constants.mjs";
 import { cdnFailureDetails, readBackDigest, verifyCdnObject } from "./cdn.mjs";
-import { assertEvidenceMatchesPlan, assertLocalVerification, assertPromotionEvidence } from "./evidence.mjs";
+import { assertEvidenceMatchesPlan, assertLocalVerification, assertPromotionEvidence, windowsPreCanaryException } from "./evidence.mjs";
 import { standingPolicyException, standingPolicyEvidence } from "./standing-policy.mjs";
 import { assertBootstrap, proveBootstrapAbsence, requiresBootstrap } from "./bootstrap.mjs";
 
@@ -143,9 +143,12 @@ export async function promoteChannel(plan, evidence, {
   const notarizationException = notarizationExceptionReason
     ? { scope: `stable-${plan.version}-only`, reason: notarizationExceptionReason.trim() }
     : null;
-  const preCanaryException = preCanaryExceptionReason && (!standingPolicy || evidence.canary == null)
-    ? (standingPolicy ? standingPolicyException(plan, preCanaryExceptionReason) : { scope: `stable-${plan.version}-only`, reason: preCanaryExceptionReason.trim() })
-    : null;
+  let preCanaryException = null;
+  if (preCanaryExceptionReason && ((!standingPolicy && plan.platform !== "windows") || evidence.canary == null)) {
+    if (plan.platform === "windows") preCanaryException = windowsPreCanaryException(plan, preCanaryExceptionReason);
+    else if (standingPolicy) preCanaryException = standingPolicyException(plan, preCanaryExceptionReason);
+    else preCanaryException = { scope: `stable-${plan.version}-only`, reason: preCanaryExceptionReason.trim() };
+  }
   const cacheException = cacheExceptionReason
     ? { scope: `stable-${plan.version}-only`, reason: cacheExceptionReason.trim() }
     : null;
@@ -163,6 +166,7 @@ export async function promoteChannel(plan, evidence, {
       channelKey: plan.channelManifest.key,
       overwrite: !initialization,
       ...(initialization ? { expectedAbsent: initialization } : {}),
+      ...(preCanaryException && plan.platform === "windows" ? { preCanaryException } : {}),
       cacheControl: metadataException ? null : { conditional: true, value: CHANNEL_MANIFEST_CACHE_CONTROL, verifiedBeforeRefresh: true },
       refreshUrl: plan.channelManifest.url,
       readBack: { sha256: plan.manifest.sha256, size: plan.manifest.size },

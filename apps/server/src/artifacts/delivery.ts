@@ -415,6 +415,19 @@ export class FileDeliveryService {
     return this.list(workspaceId, sessionId);
   }
 
+  /** 宿主直接生成的文件仅在原运行仍有效、磁盘结果一致时发布。 */
+  async publishGeneratedFile(workspaceId: string, origin: ArtifactOrigin, path: string, size: number, signal: AbortSignal) {
+    const observed = await this.options.inspect(workspaceId, path);
+    signal.throwIfAborted();
+    const registry = this.registry(workspaceId);
+    const turn = registry.list(origin.sessionId).turns.find(item => item.turnId === origin.turnId);
+    if (!observed?.exists || observed.value !== path || observed.size !== size || !turn ||
+        turn.runIds.at(-1) !== origin.runId || turn.finishedRunIds.includes(origin.runId)) throw new Error("artifact_confirmation_failed");
+    const key = `generated:${path}`;
+    registry.track(origin, { key, source: "tool", path });
+    registry.confirm(origin, key, observed);
+  }
+
   /** 补充用户明确指定的现有文件；不扫描工作区，不把失败生成的残留自动登记。 */
   async registerOutputs(
     workspaceId: string,

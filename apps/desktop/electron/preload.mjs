@@ -129,10 +129,58 @@ if (!candidatePreload) {
 }
 
 if (!candidatePreload) contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-canary") ? {
+    hyperframesCanaryReadiness: () => ipcRenderer.invoke("jugglework:hyperframes-canary:readiness"),
+    hyperframesSession: args => ipcRenderer.invoke("jugglework:hyperframes-canary:session", args),
+  } : {}),
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-menu") ? { hyperframesMenuVisible: true } : {}),
+  ...(process.isMainFrame && process.argv.includes("--jugglework-hyperframes-chat") ? {
+    hyperframesChatEnabled: true,
+    hyperframesStudio: input => ipcRenderer.invoke('jugglework:hyperframes:studio', input),
+    hyperframesSyncHistory: input => ipcRenderer.invoke('jugglework:hyperframes:sync-history', input),
+    ensureHyperframesRuntime: () => ipcRenderer.invoke('jugglework:hyperframes:ensure'),
+  } : {}),
+  ...(process.argv.includes("--jugglework-desktop-plugin-development") ? { desktopPluginDevelopment: true } : {}),
+  desktopPluginCatalog: () => ipcRenderer.invoke("jugglework:desktop-plugin:catalog"),
+  hyperframesPluginStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:hyperframes-status"),
+  videoWorkshopStatus: () => ipcRenderer.invoke("jugglework:desktop-plugin:video-workshop-status"),
+  ollamaStatus: () => ipcRenderer.invoke("jugglework:ollama:status"),
+  ollamaInstall: () => ipcRenderer.invoke("jugglework:ollama:install"),
+  desktopPluginInstall: (id, version) => ipcRenderer.invoke("jugglework:desktop-plugin:install", id, version),
+  desktopPluginUninstall: id => ipcRenderer.invoke("jugglework:desktop-plugin:uninstall", id),
+  codeReviewPluginAvailable: workspaceId => ipcRenderer.invoke("jugglework:code-review-plugin:available", workspaceId),
+  codeReviewPluginOpen: (workspaceId, snapshot) => ipcRenderer.invoke("jugglework:code-review-plugin:open", workspaceId, snapshot),
+  codeReviewWorkbenchMount: input => ipcRenderer.invoke("jugglework:code-review-workbench-host:mount", input),
+  codeReviewWorkbenchBounds: (mountId, bounds, layout) => ipcRenderer.invoke("jugglework:code-review-workbench-host:bounds", mountId, bounds, layout),
+  codeReviewWorkbenchRailHint: (mountId, hint) => ipcRenderer.invoke("jugglework:code-review-workbench-host:rail-hint", mountId, hint),
+  codeReviewWorkbenchClose: mountId => ipcRenderer.invoke("jugglework:code-review-workbench-host:close", mountId),
+  codeReviewWorkbenchReply: reply => ipcRenderer.invoke("jugglework:code-review-workbench-host:reply", reply),
+  codeReviewWorkbenchOnRequest: listener => {
+    const channel = "jugglework:code-review-workbench-host:request";
+    const handler = (_event, request) => listener(request);
+    ipcRenderer.on(channel, handler);
+    return () => ipcRenderer.removeListener(channel, handler);
+  },
+  onGameInitialized(callback) {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("jugglegame:initialized", handler);
+    return () => ipcRenderer.removeListener("jugglegame:initialized", handler);
+  },
   invokeDesktop(command, ...args) {
     return ipcRenderer.invoke("jugglework:desktop", command, ...args);
   },
   pet: {
+    ...(process.argv.includes("--jugglework-screen-trial") ? { guideTrial: {
+      decode: (id, pcm) => ipcRenderer.invoke("jugglework:guide:decode", id, pcm),
+      session: id => ipcRenderer.invoke("jugglework:guide:session", id),
+      ready: () => ipcRenderer.send("jugglework:guide:ready"),
+    } } : {}),
+    guideResult: (result) => ipcRenderer.send("jugglework:pet:guide-result", result),
+    onGuideVoice(callback) {
+      const handler = (_event, request) => callback(request);
+      ipcRenderer.on("jugglework:pet:guide-voice", handler);
+      return () => ipcRenderer.removeListener("jugglework:pet:guide-voice", handler);
+    },
     /** 读取原生宠物的实际可见状态与任务展示快照。 */
     getState: () => ipcRenderer.invoke("jugglework:pet:state"),
     /** 显示或隐藏唯一宠物窗口。 */
@@ -468,16 +516,18 @@ if (!candidatePreload) contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__"
     },
   },
   browser: {
-    show(bounds) { return ipcRenderer.invoke("jugglework:browser:show", bounds); },
+    show(bounds, context) { return ipcRenderer.invoke("jugglework:browser:show", bounds, context); },
     hide() { return ipcRenderer.invoke("jugglework:browser:hide"); },
     openUrl(url, provider) { return ipcRenderer.invoke("jugglework:browser:openUrl", url, provider); },
     navigate(url) { return ipcRenderer.invoke("jugglework:browser:navigate", url); },
+    openLocalPreview(url, context, fromLauncher) { return ipcRenderer.invoke("jugglework:browser:openLocalPreview", url, context, fromLauncher); },
     back() { return ipcRenderer.invoke("jugglework:browser:back"); },
     forward() { return ipcRenderer.invoke("jugglework:browser:forward"); },
     reload() { return ipcRenderer.invoke("jugglework:browser:reload"); },
     setBounds(bounds) { return ipcRenderer.invoke("jugglework:browser:bounds", bounds); },
     getState() { return ipcRenderer.invoke("jugglework:browser:state"); },
-    createTab(url) { return ipcRenderer.invoke("jugglework:browser:createTab", url); },
+    createTab(url, launcherId) { return ipcRenderer.invoke("jugglework:browser:createTab", url, launcherId); },
+    ensureTab() { return ipcRenderer.invoke("jugglework:browser:ensureTab"); },
     closeTab(tabId) { return ipcRenderer.invoke("jugglework:browser:closeTab", tabId); },
     closeAllTabs() { return ipcRenderer.invoke("jugglework:browser:closeAllTabs"); },
     selectTab(tabId) { return ipcRenderer.invoke("jugglework:browser:selectTab", tabId); },

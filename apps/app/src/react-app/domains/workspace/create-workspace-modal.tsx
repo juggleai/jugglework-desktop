@@ -1,7 +1,6 @@
 /** @jsxImportSource react */
 import {
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   type SetStateAction,
@@ -51,9 +50,6 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
     screen,
     selectedFolder,
     pickingFolder,
-    showProgressDetails,
-    now,
-    projectLabel,
     remoteUrl,
     remoteToken,
     remoteDisplayName,
@@ -66,9 +62,6 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
   const setScreen = (value: SetStateAction<CreateWorkspaceScreen>) => setLocal("screen", value);
   const setSelectedFolder = (value: SetStateAction<string | null>) => setLocal("selectedFolder", value);
   const setPickingFolder = (value: SetStateAction<boolean>) => setLocal("pickingFolder", value);
-  const setShowProgressDetails = (value: SetStateAction<boolean>) => setLocal("showProgressDetails", value);
-  const setNow = (value: SetStateAction<number>) => setLocal("now", value);
-  const setProjectLabel = (value: SetStateAction<string>) => setLocal("projectLabel", value);
   const setRemoteUrl = (value: SetStateAction<string>) => setLocal("remoteUrl", value);
   const setRemoteToken = (value: SetStateAction<string>) => setLocal("remoteToken", value);
   const setRemoteDisplayName = (value: SetStateAction<string>) => setLocal("remoteDisplayName", value);
@@ -78,25 +71,8 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
   const showClose = props.showClose ?? true;
   const submitting = props.submitting ?? false;
   const remoteSubmitting = props.remoteSubmitting ?? false;
-  const workerSubmitting = props.workerSubmitting ?? false;
-  const progress = props.submittingProgress ?? null;
-  const workerDisabled = Boolean(props.workerDisabled);
-  const showProjectLabel = props.showProjectLabel ?? true;
-  const workerDisabledReason = (props.workerDisabledReason ?? "").trim();
-  const workerDebugLines = useMemo(
-    () => (props.workerDebugLines ?? []).flatMap((line) => {
-      const trimmed = line.trim();
-      return trimmed ? [trimmed] : [];
-    }),
-    [props.workerDebugLines],
-  );
-  const hasSelectedFolder = Boolean(selectedFolder?.trim());
   const localError = (props.localError ?? "").trim() || null;
   const remoteError = (props.remoteError ?? "").trim() || null;
-  const elapsedSeconds = useMemo(() => {
-    if (!progress?.startedAt) return 0;
-    return Math.max(0, Math.floor((now - progress.startedAt) / 1000));
-  }, [now, progress]);
 
   const headerTitle = (() => {
     switch (screen) {
@@ -125,16 +101,6 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
     if (!props.open) return;
     dispatchLocal({ type: "reset", screen: props.initialScreen ?? "chooser" });
   }, [props.initialScreen, props.open]);
-
-  // Tick the "elapsed" clock while submitting.
-  useEffect(() => {
-    if (!submitting) {
-      setShowProgressDetails(false);
-      return;
-    }
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [submitting]);
 
   // Focus the URL field when the remote screen opens.
   useEffect(() => {
@@ -171,10 +137,8 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
     );
   };
 
-  const handleLocalSubmit = async () => {
-    props.onConfirm(preset, selectedFolder, {
-      projectLabel: projectLabel.trim() || null,
-    });
+  const handleLocalSubmit = () => {
+    props.onConfirm(preset, selectedFolder);
   };
 
   return (
@@ -262,35 +226,12 @@ export function CreateWorkspaceModal(props: CreateWorkspaceModalProps) {
         {screen === "local" ? (
           <CreateWorkspaceLocalPanel
             selectedFolder={selectedFolder}
-            hasSelectedFolder={hasSelectedFolder}
             pickingFolder={pickingFolder}
-            onPickFolder={() => void handlePickFolder()}
-            projectLabel={showProjectLabel ? projectLabel : ""}
-            onProjectLabelInput={setProjectLabel}
-            showProjectLabel={showProjectLabel}
             submitting={submitting}
             localError={localError}
-            onClose={props.onClose}
-            onSubmit={() => void handleLocalSubmit()}
+            onPickFolder={() => void handlePickFolder()}
+            onSubmit={handleLocalSubmit}
             confirmLabel={props.confirmLabel}
-            workerLabel={props.workerLabel}
-            onConfirmWorker={props.onConfirmWorker}
-            preset={preset}
-            workerSubmitting={workerSubmitting}
-            workerDisabled={workerDisabled}
-            workerDisabledReason={workerDisabledReason}
-            workerCtaLabel={props.workerCtaLabel}
-            workerCtaDescription={props.workerCtaDescription}
-            onWorkerCta={props.onWorkerCta}
-            workerRetryLabel={props.workerRetryLabel}
-            onWorkerRetry={props.onWorkerRetry}
-            workerDebugLines={workerDebugLines}
-            progress={progress}
-            elapsedSeconds={elapsedSeconds}
-            showProgressDetails={showProgressDetails}
-            onToggleProgressDetails={() =>
-              setShowProgressDetails((prev) => !prev)
-            }
           />
         ) : null}
 

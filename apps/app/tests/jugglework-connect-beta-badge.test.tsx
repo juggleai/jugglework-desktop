@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { t } from "../src/i18n";
 import { ExtensionCard } from "../src/react-app/design-system/extension-card";
-import { SettingsBetaBadge } from "../src/react-app/domains/settings/shell/settings-page";
+
+for (const key of ["localStorage", "sessionStorage"]) {
+  Object.defineProperty(globalThis, key, { configurable: true, value: {
+    getItem: () => null, setItem: () => undefined, removeItem: () => undefined,
+  } });
+}
+const { SettingsBetaBadge } = await import("../src/react-app/domains/settings/shell/settings-page");
 
 describe("JuggleWork Connect beta label", () => {
   test("renders the client navigation, pitch, and connection card as beta", () => {

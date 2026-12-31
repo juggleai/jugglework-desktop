@@ -235,9 +235,20 @@ export function verifyMeetingEntitlements(appPath) {
 export function verifyMacToonFactoryBundle(appPath, requestedArch) {
   const root = path.join(appPath, "Contents", "Resources", "toonFactoryV2");
   const bundle = verifyToonFactoryBundle(root, { platform: "darwin", arch: requestedArch });
+  const mediaTools = verifyMacHostMediaTools(appPath, requestedArch);
+  return { ...bundle, ...verifyMacBunSignature(bundle.executablePath), mediaTools };
+}
+
+function verifyMacHostMediaTools(appPath, requestedArch) {
   const mediaTools = verifyMediaTools(path.join(appPath, "Contents/Resources/mediaTools"), { platform: "darwin", arch: requestedArch }, { phase: "signed", team: EXPECTED_TEAM_ID });
   verifyMediaExecutables(mediaTools);
-  return { ...bundle, ...verifyMacBunSignature(bundle.executablePath), mediaTools };
+  return mediaTools;
+}
+
+export function verifyMacDownloadOnlyResources(appPath, requestedArch) {
+  const { verifyNoBundledDesktopPlugins } = require("./verify-no-bundled-desktop-plugins.cjs");
+  verifyNoBundledDesktopPlugins(path.join(appPath, "Contents/Resources"));
+  return verifyMacHostMediaTools(appPath, requestedArch);
 }
 
 function commandAssessment(command, args) {
@@ -404,10 +415,10 @@ function verifyReleaseBundle(appPath, { expectedArch, expectedVersion, migrated 
   const metadata = verifyBundleMetadata(appPath, expectedVersion);
   const signature = verifyCodeSignature(appPath);
   const architecture = verifyMachOArchitectures(appPath, expectedArch);
-  const toonFactory = verifyMacToonFactoryBundle(appPath, expectedArch);
+  const mediaTools = verifyMacDownloadOnlyResources(appPath, expectedArch);
   const officeEngine = verifyPackagedOfficeEngine(appPath, expectedArch);
   if (metadata.bundleIdentifier !== signature.identifier) fail("Bundle metadata and signed identifier disagree");
-  return { architecture, metadata, signature, toonFactory, officeEngine, ...(migrated ? { updater: verifyPackagedUpdaterConfiguration(appPath, { migrated }) } : {}) };
+  return { architecture, metadata, signature, mediaTools, officeEngine, ...(migrated ? { updater: verifyPackagedUpdaterConfiguration(appPath, { migrated }) } : {}) };
 }
 
 export function verifyPackagedOfficeEngine(appPath, requestedArch) {
@@ -598,7 +609,7 @@ export async function main() {
     && metadata.bundleVersion.localeCompare("1.2.41", "en", { numeric: true }) >= 0;
   const updater = verifyPackagedUpdaterConfiguration(appPath, { migrated });
   const signature = verifyCodeSignature(appPath);
-  const toonFactory = verifyMacToonFactoryBundle(appPath, requestedArch);
+  const mediaTools = verifyMacDownloadOnlyResources(appPath, requestedArch);
   const officeEngine = verifyPackagedOfficeEngine(appPath, requestedArch);
   const trust = verifyAppleTrust(appPath);
   const expectedContainer = { expectedArch: requestedArch, expectedVersion: version || null, migrated };
@@ -647,7 +658,7 @@ export async function main() {
     const outputPath = path.resolve(verificationOutput);
     writeFileSync(outputPath, `${JSON.stringify(localVerification, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
   }
-  process.stdout.write(`${JSON.stringify({ ok: true, appPath, architecture, metadata, updater, signature, toonFactory, officeEngine, trust, zip, dmg, dmgTrust, verificationOutput: verificationOutput || null, localVerification, tray, opencodePlugins, nativeModules, uiControlMcp }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, appPath, architecture, metadata, updater, signature, mediaTools, officeEngine, trust, zip, dmg, dmgTrust, verificationOutput: verificationOutput || null, localVerification, tray, opencodePlugins, nativeModules, uiControlMcp }, null, 2)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

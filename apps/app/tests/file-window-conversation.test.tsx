@@ -241,12 +241,13 @@ test.each([
     expect(recoveredPrompt).toMatchObject({ model: { providerID: "provider", modelID: "fallback" }, variant: "low", parts: [{ type: "text", text: "keep local draft" }] });
     expect(recoveredPrompt.agent ?? null).toBe(recoveryAgent);
     await act(async () => { composer().onDraftChange("keep local draft"); });
-    await act(async () => { emit({ type: "server.connected", properties: {} }); });
+    // Reconnect also refetches the snapshot; make its status agree with the event.
     busy = true;
     await act(async () => {
+      emit({ type: "server.connected", properties: {} });
       emit({ type: "session.status", properties: { sessionID: session.id, status: { type: "busy" } } });
-      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    for (let i = 0; i < 20 && !composer().busy; i++) await act(async () => { await Bun.sleep(10); });
     expect(composer().busy).toBe(true);
     await act(async () => { await composer().onStop(); });
     expect(calls.some((call) => call.path.endsWith("/runs/run_mount/abort"))).toBe(true);

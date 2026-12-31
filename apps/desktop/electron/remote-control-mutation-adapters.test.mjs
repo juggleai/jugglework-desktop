@@ -23,8 +23,8 @@ function fakeWorkspaceStore() {
   };
 }
 
-/** @param {{ postResult?: unknown, getStatus?: number, sessionDirectory?: string, workspaces?: any[] | null }} [options] */
-function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WORKSPACE_PATH, workspaces = null } = {}) {
+/** @param {{ postResult?: unknown, getStatus?: number, sessionDirectory?: string, workspaces?: any[] | null, patchResult?: unknown, deleteError?: Error | null }} [options] */
+function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WORKSPACE_PATH, workspaces = null, patchResult = undefined, deleteError = null } = {}) {
   const calls = [];
   return {
     calls,
@@ -53,6 +53,9 @@ function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WOR
       if (pathname.endsWith("/abort")) {
         return postResult ?? { run: serverRun({ status: "aborting", abortCommandCorrelationId: body.abortCommandCorrelationId, abortRequestedAt: 1002, updatedAt: 1002 }), abortRequested: true };
       }
+      if (pathname.endsWith("/session-groups")) {
+        return postResult ?? GROUP_RESPONSE;
+      }
       if (pathname === `/workspace/${WORKSPACE_ID}/sessions`) {
         return postResult === undefined
           ? { item: { id: "ses_created", directory: WORKSPACE_PATH }, started: false }
@@ -79,7 +82,23 @@ function fakeManagedClient({ postResult, getStatus = 404, sessionDirectory = WOR
           updatedAt: 1003,
         } };
       }
+      if (pathname.includes("/session-pins/")) {
+        return postResult ?? { pins: [{ sessionId: SESSION_ID, pinnedAt: 5 }] };
+      }
       return postResult;
+    },
+    async patchJson(pathname, body, options) {
+      calls.push({ method: "PATCH", pathname, body, options });
+      if (pathname.includes("/session-groups")) return patchResult ?? GROUP_RESPONSE;
+      if (patchResult !== undefined) return patchResult;
+      return { item: { id: SESSION_ID, directory: sessionDirectory, time: { created: 1, updated: 2, ...(body.archived ? { archived: 3 } : {}) } } };
+    },
+    async deleteJson(pathname, options) {
+      calls.push({ method: "DELETE", pathname, options });
+      if (deleteError) throw deleteError;
+      if (pathname.includes("/session-pins/")) return { pins: [] };
+      if (pathname.includes("/session-groups/")) return GROUP_RESPONSE;
+      return { ok: true };
     },
   };
 }
@@ -511,6 +530,23 @@ test("permission reply uses the authoritative endpoint and forwards response and
   assert.equal(client.calls.some((call) => call.pathname.includes("/opencode/")), false);
 });
 
+test("remote grants require verified workspace binding and preserve authoritative ownership", async () => {
+  const client = fakeManagedClient({ getStatus: 200, postResult: { interactionId: "p", status: "resolved" },
+    workspaces: [{ id: WORKSPACE_ID, path: WORKSPACE_PATH }] });
+  const permission = interactionRegistration(harness({ client }).registrations, "interaction.permission.reply");
+  const binding = { workspaceId: WORKSPACE_ID, rootSessionId: SESSION_ID, rootVerified: true };
+  const input = { payloadVersion: 2, correlationId: "cmd", arguments: { workspaceId: WORKSPACE_ID, rootSessionId: SESSION_ID,
+    targetSessionId: "ses_child", parentSessionId: SESSION_ID, interactionId: "p", response: "allow_always" } };
+  for (const override of [{ workspaceId: "other" }, { rootVerified: false }, { rootSessionId: "other" }]) {
+    await assert.rejects(permission.execute({ ...input, context: { remoteSessionBinding: { ...binding, ...override } } }));
+  }
+  assert.equal(client.calls.some(call => call.method === "POST"), false);
+  await permission.execute({ ...input, context: { remoteSessionBinding: binding } });
+  assert.deepEqual(client.calls.find(call => call.method === "POST"), { method: "POST",
+    pathname: "/workspace/ws_test/sessions/ses_child/interactions/p/permission/remote-grant-reply",
+    body: { origin: "remote-control", commandCorrelationId: "cmd", rootSessionId: SESSION_ID, parentSessionId: SESSION_ID, response: "allow_always" } });
+});
+
 test("question reply preserves answer IDs and values on the authoritative endpoint", async () => {
   const client = fakeManagedClient({
     getStatus: 200,
@@ -654,4 +690,125 @@ test("persistent remote permission responses are rejected before managed-server 
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "invalid_request");
   assert.equal(client.calls.some((call) => call.method === "POST"), false);
+});
+
+const LOCAL_WORKSPACES = [{ id: WORKSPACE_ID, name: "Test", path: WORKSPACE_PATH, workspaceType: "local" }];
+
+async function runManagement(operation, args, clientOptions = {}) {
+  const client = fakeManagedClient({ getStatus: 200, workspaces: LOCAL_WORKSPACES, ...clientOptions });
+  const { registrations } = harness({ client });
+  const registration = registrations.find((candidate) => candidate.operation === operation);
+  assert.ok(registration, `${operation} is registered`);
+  const validated = registration.validateArguments(args, 1);
+  try {
+    return { client, value: await registration.execute({ arguments: validated, payloadVersion: 1, correlationId: "cmd-1", context: bindingContext() }) };
+  } catch (error) {
+    return { client, error };
+  }
+}
+
+test("session.pin.set pins with PUT and unpins with DELETE after verifying the session", async () => {
+  const pinned = await runManagement("session.pin.set", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, pinned: true });
+  assert.deepEqual(pinned.value, { pins: [{ sessionId: SESSION_ID, pinnedAt: 5 }] });
+  assert.deepEqual(pinned.client.calls.filter((call) => call.method !== "GET").map((call) => [call.method, call.pathname]),
+    [["PUT", `/workspace/${WORKSPACE_ID}/session-pins/${SESSION_ID}`]]);
+
+  const unpinned = await runManagement("session.pin.set", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, pinned: false });
+  assert.deepEqual(unpinned.value, { pins: [] });
+  assert.deepEqual(unpinned.client.calls.filter((call) => call.method !== "GET").map((call) => call.method), ["DELETE"]);
+});
+
+test("session.archive patches archived state and confirms it was applied", async () => {
+  const archived = await runManagement("session.archive", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, archived: true });
+  assert.deepEqual(archived.value, { sessionId: SESSION_ID, archived: true });
+  const patch = archived.client.calls.find((call) => call.method === "PATCH");
+  assert.deepEqual([patch.pathname, patch.body], [`/workspace/${WORKSPACE_ID}/sessions/${SESSION_ID}`, { archived: true }]);
+
+  const restored = await runManagement("session.archive", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, archived: false });
+  assert.deepEqual(restored.value, { sessionId: SESSION_ID, archived: false });
+
+  const notApplied = await runManagement("session.archive", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, archived: true },
+    { patchResult: { item: { id: SESSION_ID, time: { archived: 0 } } } });
+  assert.ok(notApplied.error instanceof RemoteControlOperationExecutionError);
+  assert.equal(notApplied.error.code, "internal_error");
+});
+
+test("session.delete deletes only a session in the authorized workspace", async () => {
+  const deleted = await runManagement("session.delete", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID });
+  assert.deepEqual(deleted.value, { sessionId: SESSION_ID, deleted: true });
+  assert.deepEqual(deleted.client.calls.filter((call) => call.method === "DELETE").map((call) => call.pathname),
+    [`/workspace/${WORKSPACE_ID}/sessions/${SESSION_ID}`]);
+
+  const foreign = await runManagement("session.delete", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID }, { sessionDirectory: "/elsewhere" });
+  assert.equal(foreign.error?.code, "session_not_found");
+  assert.equal(foreign.client.calls.some((call) => call.method === "DELETE"), false);
+
+  const missing = await runManagement("session.delete", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID },
+    { deleteError: managedHttpError(404, "not_found") });
+  assert.equal(missing.error?.code, "session_not_found");
+});
+
+const GROUP_RESPONSE = {
+  state: { groups: [{ id: "grp_1", label: "进行中" }], assignments: { [SESSION_ID]: "grp_1" } },
+  updatedAt: 10,
+};
+
+test("session.group.* operations mutate workspace groups after authorization", async () => {
+  const created = await runManagement("session.group.create", { workspaceId: WORKSPACE_ID, label: "进行中" });
+  assert.deepEqual(created.value, { state: GROUP_RESPONSE.state });
+  assert.deepEqual(created.client.calls.filter((call) => call.method === "POST").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups`, { label: "进行中" }]]);
+
+  const renamed = await runManagement("session.group.rename", { workspaceId: WORKSPACE_ID, groupId: "grp_1", label: "待验收" });
+  assert.deepEqual(renamed.client.calls.filter((call) => call.method === "PATCH").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups/grp_1`, { label: "待验收" }]]);
+
+  const assigned = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: "grp_1" });
+  assert.deepEqual(assigned.client.calls.filter((call) => call.method === "PATCH").map((call) => [call.pathname, call.body]),
+    [[`/workspace/${WORKSPACE_ID}/session-groups/assignments/${SESSION_ID}`, { groupId: "grp_1" }]]);
+
+  const unassigned = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: null });
+  assert.deepEqual(unassigned.client.calls.filter((call) => call.method === "PATCH").map((call) => call.body), [{ groupId: null }]);
+
+  const deleted = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" });
+  assert.deepEqual(deleted.client.calls.filter((call) => call.method === "DELETE").map((call) => call.pathname),
+    [`/workspace/${WORKSPACE_ID}/session-groups/grp_1`]);
+
+  const foreign = await runManagement("session.group.assign", { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, groupId: "grp_1" },
+    { sessionDirectory: "/elsewhere" });
+  assert.equal(foreign.error?.code, "session_not_found");
+});
+
+test("session.group mutations reject malformed arguments and responses", async () => {
+  const { registrations } = harness({ client: fakeManagedClient({ getStatus: 200, workspaces: LOCAL_WORKSPACES }) });
+  const find = (operation) => registrations.find((candidate) => candidate.operation === operation);
+  assert.throws(() => find("session.group.create").validateArguments({ workspaceId: WORKSPACE_ID, label: "  " }, 1));
+  assert.throws(() => find("session.group.rename").validateArguments({ workspaceId: WORKSPACE_ID, groupId: "grp_1" }, 1));
+  assert.throws(() => find("session.group.assign").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: SESSION_ID }, 1));
+  assert.throws(() => find("session.group.delete").validateArguments({ workspaceId: WORKSPACE_ID, groupId: "grp_1", extra: 1 }, 1));
+  const bad = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" }, { deleteError: null });
+  assert.ok(bad.value);
+  const invalid = await runManagement("session.group.delete", { workspaceId: WORKSPACE_ID, groupId: "grp_1" }, {});
+  assert.ok(invalid.value);
+});
+
+test("session management operations reject malformed arguments", () => {
+  const { registrations } = harness({ client: fakeManagedClient({ getStatus: 200, workspaces: LOCAL_WORKSPACES }) });
+  const find = (operation) => registrations.find((candidate) => candidate.operation === operation);
+  assert.throws(() => find("session.pin.set").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: SESSION_ID }, 1));
+  assert.throws(() => find("session.pin.set").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, pinned: "yes" }, 1));
+  assert.throws(() => find("session.archive").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: "", archived: true }, 1));
+  assert.throws(() => find("session.delete").validateArguments({ workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, extra: 1 }, 1));
+});
+
+test("archive and delete fail closed when the runtime client lacks PATCH/DELETE", async () => {
+  const client = fakeManagedClient({ getStatus: 200, workspaces: LOCAL_WORKSPACES });
+  delete client.patchJson;
+  delete client.deleteJson;
+  const { registrations } = harness({ client });
+  const archive = registrations.find((candidate) => candidate.operation === "session.archive");
+  await assert.rejects(
+    archive.execute({ arguments: { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, archived: true }, payloadVersion: 1, correlationId: "c", context: bindingContext() }),
+    (error) => error instanceof RemoteControlOperationExecutionError && error.code === "internal_error",
+  );
 });

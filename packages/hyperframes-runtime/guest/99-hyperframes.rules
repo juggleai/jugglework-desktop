@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="virtio-ports", ATTR{name}=="hyperframes", SYMLINK+="virtio-ports/hyperframes", OWNER="65534", MODE="0600", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hyperframes.service"

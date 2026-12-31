@@ -32,7 +32,11 @@ Desktop SHALL NOT remove imported cloud providers or their credentials merely be
 - **AND** ordinary cached provider-list reads revalidate expired entries and await the fresh result
 
 ### Requirement: Sign-out cleanup is bound to the departing session
-Desktop SHALL clear the local Cloud session without waiting for workspace cleanup. When the workspace host and ID are known at sign-out, Desktop SHALL capture that target and the departing deployment and organization before clearing the session, and SHALL use the captured target rather than the active route for cleanup. Desktop SHALL remove only providers recorded in that workspace's import baseline on sign-out and SHALL retain failed provider records for recovery. Shared credentials remain subject to server-side ownership checks.
+Desktop SHALL clear the local Cloud session without waiting for workspace cleanup. Cleanup SHALL use the captured workspace target rather than the current route, remove only providers in that workspace's import baseline, and retain failed provider records for recovery. Shared credentials remain subject to server-side ownership checks.
+
+#### Scenario: Sign-out target is known
+- **WHEN** the workspace host and ID are known at sign-out
+- **THEN** Desktop captures that target and the departing deployment and organization before clearing the session
 
 #### Scenario: The active route changes at sign-out
 - **WHEN** sign-out clears the active organization and the route switches workspace or unmounts before cleanup runs
@@ -59,7 +63,12 @@ Desktop SHALL keep Cloud-managed model discovery and new requests scoped to the 
 #### Scenario: Background refresh for a verified workspace
 - **WHEN** provider synchronization refreshes an already verified, unchanged account, organization and workspace
 - **THEN** the existing verified grants remain usable during the refresh
-- **AND** a confirmed authorization rejection or a changed or withdrawn existing grant is fenced before further reconciliation
+- **AND** a confirmed session authorization rejection invalidates all grants in that session before further reconciliation
+
+#### Scenario: One provider changes during a verified workspace refresh
+- **WHEN** Cloud reports that an existing managed provider has changed or been withdrawn under the same verified session and organization
+- **THEN** Desktop suspends that provider before further reconciliation
+- **AND** requests through other verified providers in the workspace remain authorized
 
 ### Requirement: Desktop recognizes both managed router generations
 Desktop SHALL recognize `managedIdentity=jwork_router` as the canonical managed routing identity and SHALL recognize the legacy `juggle_router` managed discriminator when the canonical field is absent.

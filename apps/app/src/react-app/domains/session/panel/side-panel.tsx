@@ -3,10 +3,18 @@ import * as React from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  Film,
+  Folders,
+  Gamepad2,
   Globe,
   Loader2,
+  Maximize2,
+  Minimize2,
+  PanelsTopLeft,
   Plus,
   RotateCw,
+  Settings2,
+  Terminal,
 } from "lucide-react";
 import { useDragControls } from "motion/react";
 
@@ -19,11 +27,14 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { t } from "../../../../i18n";
+import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 
 import { ArtifactIcon } from "../artifacts/artifact-icon";
 import { ArtifactPanel } from "../artifacts/artifact-panel";
 import {
   type BrowserPanelTab,
+  inPanelWorkspace,
   usePanelTabStore,
   type PanelTab as PanelTabEntry,
   useActivePanelTab,
@@ -46,7 +57,13 @@ type SidePanelProps = {
   workspaceId: string | null;
   workspaceRoot: string;
   isRemoteWorkspace?: boolean;
+  hyperFramesScopeKey?: string | null;
   onClose: () => void;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  renderLauncher: (tabId: string, empty: boolean) => React.ReactNode;
+  renderTool: (tab: Exclude<PanelTabEntry, BrowserPanelTab | { type: "artifact" }>) => React.ReactNode;
+  onNewTab: () => void;
 };
 
 // HMR can remount this module without unmounting BrowserPanelContent, leaving
@@ -104,6 +121,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
       <div ref={tabRef} className="relative">
         <PanelTab
           active={active}
+          aria-pressed={active}
           onClick={() => onSelect(tab.id)}
           onPointerDown={tab.type === "browser" ? (event) => {
             if (event.button !== 0) {
@@ -131,9 +149,11 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             ) : (
               <Globe />
             )
-          ) : (
+          ) : tab.type === "artifact" ? (
             <ArtifactIcon type={tab.preview} />
-          )}
+          ) : tab.type === "design" ? (
+            <PanelsTopLeft />
+          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <HyperFramesIcon /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose
@@ -148,13 +168,16 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
 
 type BrowserPanelContentProps = {
   tab: BrowserPanelTab;
+  workspaceId: string | null;
+  sessionId: string;
+  isRemoteWorkspace: boolean;
 };
 
-function BrowserPanelContent({
-  tab,
-}: BrowserPanelContentProps) {
+function BrowserPanelContent({ tab, workspaceId, sessionId, isRemoteWorkspace }: BrowserPanelContentProps) {
   const isAvailable = Boolean(getElectronBrowser());
+  const context = React.useMemo(() => ({ tabId: tab.id, workspaceId, sessionId, local: !isRemoteWorkspace }), [tab.id, workspaceId, sessionId, isRemoteWorkspace]);
   const [urlInput, setUrlInput] = React.useState(tab.url);
+  const [navigationFailed, setNavigationFailed] = React.useState(false);
   const urlFocusedRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const urlInputRef = React.useRef<HTMLInputElement>(null);
@@ -169,8 +192,12 @@ function BrowserPanelContent({
   }, [tab.id, tab.url]);
 
   const navigate = React.useCallback(() => {
-    void getElectronBrowser()?.navigate?.(urlInput);
-  }, [urlInput]);
+    setNavigationFailed(false);
+    const browser = getElectronBrowser();
+    const request = /^file:/i.test(urlInput.trim()) ? browser?.openLocalPreview?.(urlInput, context) : browser?.navigate?.(urlInput);
+    if (!request) { setNavigationFailed(true); return; }
+    void request.catch(() => setNavigationFailed(true));
+  }, [urlInput, context]);
 
   const back = React.useCallback(() => {
     void getElectronBrowser()?.back?.();
@@ -234,6 +261,11 @@ function BrowserPanelContent({
         return;
       }
 
+      // A tool tab can be closed in favor of a neighboring browser tab while
+      // Electron still has a different browser tab selected.
+      try { await browser.selectTab?.(tab.id); } catch { if (disposed) return; }
+      if (disposed) return;
+
       shownRef.current = false;
       lastBoundsRef.current = null;
       boundsFrameRef.current = window.requestAnimationFrame(watchBounds);
@@ -253,7 +285,7 @@ function BrowserPanelContent({
       }
 
       if (!shownRef.current) {
-        browser.show?.(bounds);
+        browser.show?.(bounds, context);
         shownRef.current = true;
         lastBoundsRef.current = bounds;
         return;
@@ -293,10 +325,11 @@ function BrowserPanelContent({
       shownRef.current = false;
       lastBoundsRef.current = null;
     };
-  }, [isAvailable]);
+  }, [isAvailable, tab.id, context]);
 
   return (
     <>
+      {navigationFailed ? <div role="alert" className="shrink-0 border-b border-border px-3 py-1 text-xs text-destructive">{t("browser.navigation_failed")}</div> : null}
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-background px-2 mac:bg-background/80 mac:backdrop-blur-2xl mac:backdrop-saturate-150">
         {isAvailable ? (
           <>
@@ -390,13 +423,31 @@ export function SidePanel({
   workspaceId,
   workspaceRoot,
   isRemoteWorkspace = false,
+  hyperFramesScopeKey,
   onClose,
+  fullscreen,
+  onToggleFullscreen,
+  renderLauncher,
+  renderTool,
+  onNewTab,
 }: SidePanelProps) {
-  const { tabs } = useSessionPanelState(sessionId);
-  const activeTab = useActivePanelTab(sessionId);
+  const { tabs: sessionTabs } = useSessionPanelState(sessionId);
+  const tabs = React.useMemo(() => sessionTabs.filter(tab => inPanelWorkspace(tab, workspaceId) &&
+    (tab.type !== "hyperframes" || (hyperFramesScopeKey && tab.projectKey === hyperFramesScopeKey))),
+    [sessionTabs, workspaceId, hyperFramesScopeKey]);
+  const selectedTab = useActivePanelTab(sessionId, workspaceId);
+  const activeTab = selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
   const isBrowserAvailable = Boolean(getElectronBrowser());
+  const [emptyLauncherId] = React.useState(() => `launcher:${crypto.randomUUID()}`);
+  const visibleTabs: PanelTabEntry[] = activeTab ? tabs : [
+    { id: emptyLauncherId, type: "launcher", label: t("session.tools_new_tab") },
+  ];
 
-  const { createTab, closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
+  const { closeTab, selectTab, reorderTabs } = useSidePanelTabs(sessionId);
+  const closePanelTab = (tab: PanelTabEntry) => {
+    closeTab(tab);
+    if (tab.type !== "browser" && tabs.length === 1) onClose();
+  };
 
   const seedArtifactOverflowControlAction = React.useMemo<JuggleWorkControlAction | null>(() => {
     if (!import.meta.env.DEV) return null;
@@ -576,47 +627,58 @@ export function SidePanel({
     <TooltipProvider delay={1000}>
       <div className="flex h-full flex-col">
         <div className="shrink-0 border-b border-border bg-background mac:bg-background/80 mac:backdrop-blur-2xl mac:backdrop-saturate-150">
-          <div className="flex h-10 items-center gap-1 border-b border-border/60 px-2">
+          <div className={`flex h-10 items-center gap-1 border-b border-border/60 px-2${fullscreen ? " mac:titlebar-drag" : ""}`}>
             <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto">
               <PanelTabList
-                values={tabs.map((tab) => tab.id)}
+                values={visibleTabs.map((tab) => tab.id)}
                 onReorder={reorderTabs}
+                className="mac:titlebar-no-drag"
               >
-                {tabs.map((tab) => (
+                {visibleTabs.map((tab) => (
                   <SidePanelTab
                     key={tab.id}
                     tab={tab}
-                    active={tab.id === activeTab?.id}
+                    active={tab.id === (activeTab?.id ?? emptyLauncherId)}
                     onSelect={selectTab}
-                    onClose={closeTab}
+                    onClose={activeTab ? closePanelTab : onClose}
                   />
                 ))}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="shrink-0"
+                          onClick={onNewTab}
+                          aria-label={t("session.tools_new_tab")}
+                        >
+                          <Plus />
+                        </Button>
+                      )}
+                    />
+                    <TooltipContent>{t("session.tools_new_tab")}</TooltipContent>
+                  </Tooltip>
               </PanelTabList>
             </div>
-            {isBrowserAvailable ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={() => createTab()}
-                      aria-label="New tab"
-                    >
-                      <Plus />
-                    </Button>
-                  )}
-                />
-                <TooltipContent>New tab</TooltipContent>
-              </Tooltip>
+            {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
+              || activeTab?.type === "design" || activeTab?.type === "motion" || activeTab?.type === "game" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
+              || (isBrowserAvailable && activeTab?.type === "browser") ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 mac:titlebar-no-drag"
+                aria-label={fullscreen ? t("session_files.exit_fullscreen") : t("session_files.fullscreen")}
+                title={fullscreen ? t("session_files.exit_fullscreen") : t("session_files.fullscreen")}
+                onClick={onToggleFullscreen}
+              >
+                {fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              </Button>
             ) : null}
           </div>
         </div>
-        {!activeTab ? (
-          <PanelEmpty />
-        ) : null}
         {activeTab?.type === "browser" ? (
-          <BrowserPanelContent tab={activeTab} />
+          <BrowserPanelContent key={`${workspaceId}:${sessionId}:${activeTab.id}`} tab={activeTab} workspaceId={workspaceId} sessionId={sessionId} isRemoteWorkspace={isRemoteWorkspace} />
         ) : activeTab?.type === "artifact" ? (
           <div className="min-h-0 flex-1 overflow-hidden">
             <ArtifactPanel
@@ -629,16 +691,14 @@ export function SidePanel({
               onClose={onClose}
             />
           </div>
-        ) : null}
+        ) : (
+          <React.Fragment key={activeTab?.id ?? emptyLauncherId}>
+            {!activeTab || activeTab.type === "launcher"
+              ? renderLauncher(activeTab?.id ?? emptyLauncherId, !activeTab)
+              : renderTool(activeTab)}
+          </React.Fragment>
+        )}
       </div>
     </TooltipProvider>
-  );
-}
-
-function PanelEmpty() {
-  return (
-    <div className="flex h-full items-center justify-center p-4 text-center">
-      <p className="text-sm text-muted-foreground">Open an artifact or browser tab to get started.</p>
-    </div>
   );
 }

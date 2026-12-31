@@ -10,7 +10,16 @@ node apps/desktop/scripts/qiniu-release/cli.mjs plan \
 
 Production CI uses the manually dispatched `.github/workflows/qiniu-desktop-release.yml` workflow and the protected `qiniu-desktop-release` environment. Configure that environment's deployment-branch policy to allow only the protected `dev` branch; Qiniu publication checks out `dev` explicitly rather than accepting an arbitrary release ref. Its per-channel concurrency group has `cancel-in-progress: false`, so another run cannot overlap or cancel a publisher that may hold the Qiniu lock. Desktop stable and Alpha updater publication is Qiniu-only; GitHub release workflows do not publish updater assets or manifests.
 
-All commands require `--version`, `--channel`, `--platform`, `--arch`, `--dist`, and `--evidence`. Stable versions must be plain `X.Y.Z`. Alpha accepts plain versions and SemVer prereleases such as `1.2.16-alpha.1`; prereleases cannot target stable, and build metadata is rejected. Channels remain restricted to `stable` and `alpha`, the platform to `mac`, and architectures to `arm64`, `x64`, or `universal`. Supply `arm64,x64` for a mixed manifest. The expected local names are `jugglework-mac-<arch>-<version>.zip`, `.zip.blockmap`, `.dmg`, and `.dmg.blockmap`.
+Release commands require `--version`, `--channel`, `--platform`, `--arch`, `--dist`, and `--evidence`. Channels are `stable` and `alpha`. The macOS sequence below uses platform `mac` and architectures `arm64`, `x64`, or `universal`, with versioned ZIP and DMG pairs. Stable versions must be plain `X.Y.Z`; macOS Alpha also accepts SemVer prereleases, but build metadata is rejected. A complete Windows release uses `--platform windows --arch arm64,x64` with plain `X.Y.Z`, two architecture-specific EXE/blockmap pairs and one shared `latest.yml`.
+
+## Windows ARM64 NSIS release gate
+
+**1.2.45 incident:** all 2,507 files were present in the published installer archive. The bundled `Nsis7z` silently skipped 15 binaries compressed with the `ARM64` 7z filter, including `JuggleWork.exe`, and still returned success. An install directory, uninstall entry, valid signature, CDN checksum or successful extraction with a newer 7-Zip does not prove the app was installed.
+
+1. Build the desktop and its native resources with `TARGET=aarch64-pc-windows-msvc`, then package with the checked-in configuration: `pnpm --dir apps/desktop exec electron-builder --config electron-builder.yml --win --arm64 --publish never`. The Windows ARM64 NSIS hook pins the compatible `BCJ2` compression filter; this does not change the application architecture. Keep one embedded architecture per EXE. Do not invoke a custom packager that skips the hooks.
+2. The build gate inspects the actual EXE's embedded compression methods, rejects unsupported methods (including `ARM64`) and missing critical files, and checks the extracted main program's PE machine (`0xAA64`), not the NSIS bootstrapper's (which can be x86). The Windows Qiniu verifier repeats this on the final signed EXE; release evidence from 1.2.45 onward binds the result to that EXE's SHA-256.
+3. Before distributing a manually uploaded package, install **that exact final EXE** on native Windows ARM64 and open the main window. For a release candidate, use a clean install and test replacement of an existing x64 install where applicable. Verify the installed `JuggleWork.exe` is `0xAA64` and matches the verified payload; check the ARM64 helpers and record the installer SHA-256 with the result. A successful exit, shortcut, or `ELECTRON_RUN_AS_NODE` test does not replace GUI startup. Keep the physical-client upgrade/relaunch canary required for channel promotion. When changing 7-Zip, `Nsis7z` or the compression settings, also run a full-file comparison with the bundled decoder (path inventory and hashes), not just host `7za t`.
+4. If any check fails, stop before upload/promotion. If a broken installer has already been uploaded, stop distributing it; publish the verified replacement at a new immutable versioned key rather than overwriting a long-cached object.
 
 ## Routine Sequence
 
@@ -85,9 +94,38 @@ Risk: inherited long-lived cache headers may leave clients stale despite one mat
 
 Use `resume` only after a partial immutable upload. Existing keys are accepted only when Qiniu size and ETag exactly match local metadata; a mismatch fails and is never overwritten. Missing keys are uploaded in binary-first, manifest-last order. Do not use `upload-version` for an existing key because normal publication intentionally refuses it.
 
+### Exact 1.2.46 new-bucket continuation
+
+After separate production approval and review of the committed tooling and `apps/desktop/release-records/1.2.46-candidate.json` on `dev`, use **Qiniu Desktop Release** with `mode=promotion-only`, `version=1.2.46`, `channel=stable`, `platform=mac`, `candidate_record=apps/desktop/release-records/1.2.46-candidate.json`, and `standing_policy=stable-mac-arm64-standing-policy`. Use `verification_only=true` / `promote=false` for read-only diagnostics or `verification_only=false` / `promote=true` for the approved promotion. Other continuation candidates remain read-only.
+
+This job runs in the existing `qiniu-desktop-release-stable-mac` concurrency group and `qiniu-desktop-release` environment. Confirm `dev` is allowed, any required reviewers have approved, and the existing CI credentials can read `jugglework`, create/delete the owned lock, overwrite the exact Stable manifest key and refresh `downloads.jugglework.cn`. It reuses the five immutable objects, verifies restored package trust and fresh authenticated/public digests, and uses the existing promotion logic to verify the approved 1.2.45 predecessor and lock ownership before overwriting Stable. It never rebuilds or uploads an immutable object. A post-write failure in refresh, read-back or promotion evidence persistence retains the lock for audited recovery. Do not proceed to Den on failure or infer cache convergence from a successful read-back.
+
+### Local Windows Stable 1.2.46 first publication
+
+After separate production approval, use the local CLI's `promote-channel --bootstrap manual-transition-windows-1.2.46` only for exact Windows Stable `1.2.46` with `arm64,x64`. It targets bucket `jugglework` and only the shared channel object `https://downloads.jugglework.cn/jugglework/releases/stable/windows/latest.yml`. The mode is not a credential or a CI continuation option. It cannot be combined with `--expected-previous-channel-digest`, the macOS standing policy, or signing/cache exceptions. The `1.2.42` bootstrap remains separate; without bootstrap, `1.2.46` uses the ordinary approved-predecessor path.
+
+Reuse the original staging directory, plan inputs (including the same `--release-date` if used), and matching release evidence. Do not regenerate the versioned manifest or re-upload already verified immutable objects for this step. The default `plan` output and versioned manifest bytes are unchanged. Before promotion, require signed Windows local verification (including the trusted timestamp, ARM64 NSIS payload and post-sign blockmaps) and recorded Qiniu/CDN checks for all five immutable objects.
+
+For Windows Stable `1.2.46` and later, the operator may explicitly supply `--pre-canary-exception-reason TEXT` on each `promote-channel` (at least 20 characters after trimming). It applies only when the entire aggregate canary is absent, including with the exact `1.2.46` bootstrap. Failed, incomplete or mismatched evidence blocks promotion; do not remove or replace it to use the exception. A passing aggregate is used without recording a waiver. Without the flag, matching targeted-feed canaries from separate native physical ARM64 and x64 machines remain mandatory; use `verify-only --canary PATH` to attach the real aggregate. When used, the exception is written and verified on reread as `workflow.promotion.preCanaryException` with scope `stable-windows-<version>-only` and the trimmed reason. It does not establish that installation, relaunch or retained state were verified.
+
+Review the effective operation locally in PowerShell:
+
+```powershell
+node apps/desktop/scripts/qiniu-release/cli.mjs promote-channel `
+  --version 1.2.46 --channel stable --platform windows --arch arm64,x64 `
+  --bucket jugglework --dist $dist --evidence $evidence `
+  --bootstrap manual-transition-windows-1.2.46 `
+  --pre-canary-exception-reason "Operator authorized skipping only the absent Windows Stable 1.2.46 upgrade canary" `
+  --dry-run
+```
+
+Dry-run reports `overwrite: false` and `expectedAbsent`; it does not prove remote absence. Before an approved live run, serialize it against other `stable/windows` publishers. The live path rechecks immutable Qiniu/CDN bytes, verifies authenticated Qiniu absence both before and after the exact public Qiniu `404` (`Document not found`), and repeats that sequence under the owned Windows Stable promotion lock. If either source shows an existing object, stop; never delete it to make bootstrap pass. The tool inserts the channel manifest without overwrite, verifies size/ETag, conditionally sets and verifies `Cache-Control: no-cache, no-store, must-revalidate`, refreshes the CDN, verifies public SHA-256 and size, and writes and rereads evidence with both absence proofs before releasing its lock. A potentially mutating failure retains the lock for audited recovery. This tooling change does not authorize a live run or Den updates.
+
+For an approved promotion to an existing Windows Stable channel, omit `--bootstrap` and use `--expected-previous-channel-digest $approvedSha256` with the authenticated, independently approved predecessor SHA-256. Use the actual release version and reason. Remove `--dry-run` only for the approved, serialized live run.
+
 ## Lock Recovery
 
-The production workflow serializes runs by channel with `cancel-in-progress: false`; do not bypass that workflow for production promotion. The Qiniu lock is defense in depth, not a substitute for scheduler concurrency.
+The production workflow serializes runs by channel with `cancel-in-progress: false`; do not bypass that workflow for production promotion except for the separately approved local Windows Stable 1.2.46 first-publication procedure above. The Qiniu lock is defense in depth, not a substitute for serializing publishers.
 
 Lock contention means another publisher may be active. Inspect CI concurrency and the lock's Qiniu `putTime`; textual and JSON `putTime` values are normalized to exact decimal strings so JavaScript number precision cannot collapse distinct timestamps. Do not delete a live lock. After confirming the publisher has terminated and the channel state is understood, record the operator and reason, dry-run recovery, then recover explicitly:
 

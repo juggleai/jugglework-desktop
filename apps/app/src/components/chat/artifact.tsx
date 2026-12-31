@@ -173,7 +173,7 @@ export function ChangeCounts({ change }: { change: { additions: number; deletion
   </span>;
 }
 
-export function ArtifactCards({ artifacts, turnId, onUndo }: { artifacts: ArtifactItem[]; turnId?: string; onUndo?: () => void }) {
+export function ArtifactCards({ artifacts, turnId, onUndo, designRow }: { artifacts: ArtifactItem[]; turnId?: string; onUndo?: () => void; designRow?: React.ReactNode }) {
   const actions = useArtifactActions();
   const [confirmUndo, setConfirmUndo] = React.useState(false);
   const [visibleCount, setVisibleCount] = React.useState(3);
@@ -183,7 +183,7 @@ export function ArtifactCards({ artifacts, turnId, onUndo }: { artifacts: Artifa
   };
   const changes = artifacts.flatMap((artifact) => artifact.change ? [artifact.change] : []);
   const totals = changes.reduce((sum, change) => ({ additions: sum.additions + change.additions, deletions: sum.deletions + change.deletions }), { additions: 0, deletions: 0 });
-  if (!artifacts.length) return null;
+  if (!artifacts.length && !designRow) return null;
   const allVisible = visibleCount >= artifacts.length;
   const remainingCount = Math.max(0, artifacts.length - visibleCount);
   return (
@@ -192,7 +192,7 @@ export function ArtifactCards({ artifacts, turnId, onUndo }: { artifacts: Artifa
       data-testid="turn-artifacts"
     >
       <section className="overflow-hidden rounded-2xl border border-border bg-background" aria-label={t("artifact.turn_files")} data-testid="artifact-summary">
-        <header className="flex flex-wrap items-center gap-3 border-b border-border px-3 py-3 sm:px-4">
+        {artifacts.length > 0 && <header className="flex flex-wrap items-center gap-3 border-b border-border px-3 py-3 sm:px-4">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground" aria-hidden="true">
             <FileDiff className="size-5" />
           </span>
@@ -211,9 +211,10 @@ export function ArtifactCards({ artifacts, turnId, onUndo }: { artifacts: Artifa
           >
             {t("artifact.view_changes")}
           </Button>
-        </header>
+        </header>}
         <div>
           <div id={listId} className="flex min-w-0 flex-col">
+            {designRow}
             {artifacts.slice(0, visibleCount).map((artifact) => (
               <ArtifactCard key={artifact.id} artifact={artifact} compact onViewChange={actions ? () => openChanges(artifact) : undefined} />
             ))}

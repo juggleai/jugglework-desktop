@@ -13,6 +13,7 @@ toolsets:
 files:
   - electron/**/*
   - "!electron/**/*.test.mjs"
+  - "!electron/screen-assistant/probe-fixture.mjs"
   - dist/runtime/**/*
   - dist/preload/**/*
   - server/**/*
@@ -21,16 +22,18 @@ files:
   - "!node_modules/.pnpm/@jugglework+types*/node_modules/@jugglework/types/src/**"
   - package.json
 extraResources:
-  - from: resources/openGame
-    to: openGame
-  - from: resources/toonFactoryV2
-    to: toonFactoryV2
+  - from: electron/web-clone-collector.mjs
+    to: host-tools/web-clone-collector.mjs
   - from: resources/mediaTools
     to: mediaTools
   - from: ../app/dist
     to: app-dist
   - from: resources/skills
     to: skills
+    filter:
+      - "**/*"
+      - "!public-skills/jugglegame-authoring{,/**}"
+      - "!public-skills/web-clone{,/**}"
   - from: server/dist/opencode-plugins
     to: opencode-plugins
     filter:
@@ -50,9 +53,10 @@ asarUnpack:
   - node_modules/.pnpm/@lydell+node-pty*/**
   - node_modules/node-pty/**
 npmRebuild: true
-beforePack: scripts/electron-before-pack-windows.cjs
+beforePack: scripts/prepare-handsfree-windows.cjs
 afterPack: scripts/electron-after-pack.cjs
 afterSign: scripts/electron-after-sign.cjs
+artifactBuildCompleted: scripts/electron-verify-windows-installer.cjs
 mac:
   fileAssociations:
     - ext: docx
@@ -78,9 +82,8 @@ mac:
   # 使用 builder 实际选定的身份签 SDK、刷新哈希，再封存主应用；不能重复改写 SDK。
   sign: scripts/electron-sign-macos.cjs
   signIgnore:
+    - "/Contents/Frameworks/HyperFrames[.]app(/|$)"
     - "/Contents/Resources/office-engine/"
-    # Preserve the pinned upstream Developer ID signature and byte inventory.
-    - "/Contents/Resources/toonFactoryV2/bun$"
     # Explicitly signed by our hook before recording post-sign hashes and sealing the app.
     - "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$"
   icon: resources/icons/icon.icns
@@ -154,10 +157,25 @@ linux:
       url: https://downloads.jugglechat.cn/jugglework/releases/stable/linux
 win:
   icon: resources/icons/icon.ico
-  # Preserve the pinned upstream Bun bytes and signature; its manifest binds SHA-256.
-  signExts:
-    - "!bun.exe"
   extraResources:
+    - from: ../../packages/handsfree
+      to: handsfree
+      filter:
+        - bin/jugglework-handsfree-computer-use.mjs
+        - src/windows-mcp.mjs
+    - from: .dev-helpers/handsfree/${arch}
+      to: handsfree
+      filter:
+        - node.exe
+        - native/Windows/JuggleWork.ComputerUse.Windows.exe
+        - native/Windows/JWChecklist.exe
+        - native/Windows/JWRequest.exe
+    # Native Windows window icon and a PNG fallback for the tray/notifications.
+    - from: resources/icons
+      to: icons
+      filter:
+        - icon.png
+        - icon.ico
     - from: .dev-helpers/window-display/${arch}
       to: helpers
       filter:
@@ -182,4 +200,6 @@ nsis:
   script: null
   guid: 6fbd4568-b529-5610-b7ba-24eb7d10b064
   include: build/installer.nsh
+  # Verify one embedded payload per installer; never ship an ambiguous multi-arch EXE.
+  buildUniversalInstaller: false
 artifactName: jugglework-${os}-${arch}-${version}.${ext}

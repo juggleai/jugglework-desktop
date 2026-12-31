@@ -313,7 +313,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -344,7 +344,7 @@ describe("workspace import preview", () => {
       expect(imported.preview).toEqual(preview);
       expect(await pathExists(auditLogPath("workspace"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -363,7 +363,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const response = await fetch(`http://127.0.0.1:${server.port}/workspace/workspace/import`, {
@@ -383,7 +383,7 @@ describe("workspace import preview", () => {
       expect(body.code).toBe("invalid_workspace_import_preview_fingerprint");
       expect(await pathExists(auditLogPath("workspace"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -401,7 +401,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const response = await fetch(`http://127.0.0.1:${server.port}/workspace/workspace/import`, {
@@ -426,7 +426,7 @@ describe("workspace import preview", () => {
       expect(await pathExists(join(workspace, "opencode.jsonc"))).toBe(false);
       expect(await pathExists(auditLogPath("workspace"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -444,7 +444,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -472,7 +472,7 @@ describe("workspace import preview", () => {
       expect(await readFile(join(workspace, ".opencode", "agents", "demo.md"), "utf8")).toBe("Demo agent\n");
       expect(await readFile(auditLogPath("workspace"), "utf8")).toContain("Imported workspace config");
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -514,7 +514,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -543,7 +543,7 @@ describe("workspace import preview", () => {
       expect(await readFile(join(workspace, ".opencode", "tools", "shared.ts"), "utf8")).toBe("shared tool\n");
       expect(await readFile(auditLogPath("workspace"), "utf8")).toContain("Imported workspace config (remove 3)");
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -568,7 +568,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -592,7 +592,7 @@ describe("workspace import preview", () => {
       expect(await pathExists(join(workspace, ".opencode", "commands", "old-command.md"))).toBe(false);
       expect(await pathExists(join(workspace, ".opencode", "agents", "old.md"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -611,7 +611,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -646,7 +646,7 @@ describe("workspace import preview", () => {
       expect(await readFile(join(workspace, "opencode.jsonc"), "utf8")).toContain("changed-after-preview");
       expect(await pathExists(auditLogPath("workspace"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -667,7 +667,7 @@ describe("workspace import preview", () => {
     serverConfig.approval = { mode: "manual", timeoutMs: 5000 };
     const server = await startServer(serverConfig) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -707,7 +707,7 @@ describe("workspace import preview", () => {
       expect(await readFile(join(workspace, "opencode.jsonc"), "utf8")).toContain("changed-during-approval");
       expect(await pathExists(auditLogPath("workspace"))).toBe(false);
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -725,7 +725,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const response = await fetch(`http://127.0.0.1:${server.port}/workspace/workspace/import`, {
@@ -744,7 +744,7 @@ describe("workspace import preview", () => {
       const body = await response.json() as { code: string };
       expect(body.code).toBe("invalid_workspace_import_preview_fingerprint");
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {
@@ -766,7 +766,7 @@ describe("workspace import preview", () => {
     process.env.JUGGLEWORK_DATA_DIR = dataDir;
     const server = await startServer(makeServerConfig(workspace, dataDir)) as {
       port: number;
-      stop: (force?: boolean) => void;
+      stop: (force?: boolean) => Promise<void>;
     };
     try {
       const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -794,7 +794,7 @@ describe("workspace import preview", () => {
         "blocks new skill directory\n",
       );
     } finally {
-      server.stop(true);
+      await server.stop(true);
       if (originalDataDir === undefined) {
         delete process.env.JUGGLEWORK_DATA_DIR;
       } else {

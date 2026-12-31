@@ -19,6 +19,7 @@ import {
 import {
   desktopFetch,
   desktopFetchViaMain,
+  desktopHostPlatform,
   getDesktopBootstrapConfig as getDesktopBootstrapConfigFromShell,
   readInitialDesktopBootstrapConfig,
   setDesktopBootstrapConfig as setDesktopBootstrapConfigInShell,
@@ -954,6 +955,7 @@ let desktopBootstrapConfig: DenBootstrapConfig = {
 };
 
 export type DenAppVersionMetadata = {
+  platform?: "mac" | "windows";
   minAppVersion: string;
   latestAppVersion: string;
   publishedDesktopVersions: string[];
@@ -1658,6 +1660,25 @@ function readStringArray(value: unknown): string[] {
 function getDenAppVersionMetadata(payload: unknown): DenAppVersionMetadata | null {
   if (!isRecord(payload)) return null;
 
+  // Only legacy responses may use the cross-platform compatibility fields.
+  if (!("platforms" in payload)) return parseVersionFields(payload);
+  if (!isRecord(payload.platforms)) return null;
+
+  const host = desktopHostPlatform();
+  if (host !== "darwin" && host !== "windows") return null;
+  const platform = host === "darwin" ? "mac" : "windows";
+  const group = payload.platforms[platform];
+  if (!isRecord(group)) return null;
+  // Never synthesize a published release from a partial platform inventory.
+  const stable = (v: unknown): v is string =>
+    typeof v === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v);
+  const { minAppVersion, latestAppVersion, publishedDesktopVersions } = group;
+  if (!stable(minAppVersion) || !stable(latestAppVersion) || !Array.isArray(publishedDesktopVersions) ||
+      !publishedDesktopVersions.every(stable) || !publishedDesktopVersions.includes(latestAppVersion)) return null;
+  return { platform, minAppVersion, latestAppVersion, publishedDesktopVersions };
+}
+
+function parseVersionFields(payload: Record<string, unknown>): DenAppVersionMetadata | null {
   const latestAppVersion =
     typeof payload.latestAppVersion === "string" ? payload.latestAppVersion.trim() : "";
   if (!latestAppVersion) return null;

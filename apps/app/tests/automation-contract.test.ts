@@ -387,8 +387,9 @@ describe("Desktop automation catalog and routes", () => {
     const editor = page.slice(page.indexOf("function AutomationEditor"), page.indexOf("type ConnectorOption"));
     expect(editor).toContain("const [dependenciesResolvedFor, setDependenciesResolvedFor] = useState<string | null>(null)");
     expect(editor).toContain("setDependencies(EMPTY_DEPENDENCIES)");
-    expect(editor).toContain("setDependenciesResolvedFor(requestedWorkspaceId)");
-    expect(editor).toContain("dependenciesResolvedFor === dependencyWorkspaceId");
+    expect(editor).toContain("const dependencyScope = JSON.stringify([dependencyWorkspaceId, providerEpoch, catalogRevision])");
+    expect(editor).toContain("setDependenciesResolvedFor(dependencyScope)");
+    expect(editor).toContain("dependenciesResolvedFor === dependencyScope");
     expect(editor).toContain('"正在加载可用模型，请稍候"');
     expect(editor.match(/disabled=\{saving \|\| !prompt\.trim\(\) \|\| !dependenciesReady\}/g)).toHaveLength(2);
   });

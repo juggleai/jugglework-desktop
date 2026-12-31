@@ -150,7 +150,7 @@ export function createWorkspaceProviderCredentialResolver(options: {
   reconcileSubmittedVideo?: boolean;
 }) {
   const authority = managedProviderAuthority(options.config);
-  const active = (workspaceId: string) => authority.forWorkspace(workspaceId);
+  const active = (workspaceId: string, providerId?: string) => authority.forWorkspace(workspaceId, providerId);
   const snapshot = async (workspaceId: string, signal?: AbortSignal) => {
     signal?.throwIfAborted();
     const entries = await options.env.list();
@@ -166,14 +166,14 @@ export function createWorkspaceProviderCredentialResolver(options: {
     },
     beforeDispatch(workspaceId: string, providerID: string, providerConfig: unknown) {
       if (!isManagedProvider(providerID, providerConfig)) return undefined;
-      const captured = active(workspaceId);
+      const captured = active(workspaceId, providerID);
       return () => {
-        if (!captured || captured !== active(workspaceId)) throw new ApiError(403, "managed_provider_scope_unavailable", "Managed model scope is unavailable.");
+        if (!captured || captured !== active(workspaceId, providerID)) throw new ApiError(403, "managed_provider_scope_unavailable", "Managed model scope is unavailable.");
       };
     },
     /** Validate explicit engine submissions without restricting non-managed providers. */
     async prepareTextSubmission(workspace: WorkspaceInfo, model: { providerID: string; modelID: string }) {
-      const captured = active(workspace.id);
+      const captured = active(workspace.id, model.providerID);
       const deny = () => { throw new ApiError(403, "managed_provider_scope_unavailable", "Managed model scope is unavailable."); };
       if (isManagedProvider(model.providerID) && !captured) deny();
       const effective = await readEffectiveWorkspaceOpencodeConfig(options.config, workspace, { readOnly: true });
@@ -181,7 +181,7 @@ export function createWorkspaceProviderCredentialResolver(options: {
       const imports = importedProviders(await inspectJuggleWorkWorkspaceConfig(options.config, workspace.id));
       if (!isManagedProvider(model.providerID, provider) && !imports.some((entry) => entry.providerId === model.providerID)) return undefined;
 
-      const guard = () => { if (!captured || captured !== active(workspace.id)) deny(); };
+      const guard = () => { if (!captured || captured !== active(workspace.id, model.providerID)) deny(); };
       guard();
       if (!isRecord(provider) || !isRecord(provider.models) || !Object.hasOwn(provider.models, model.modelID) ||
         (Array.isArray(effective.disabled_providers) && effective.disabled_providers.includes(model.providerID))) deny();
@@ -204,6 +204,7 @@ export function createWorkspaceProviderCredentialResolver(options: {
       const current = captured && captured === active(workspaceId) && (scopeCurrent?.() ?? true) ? captured : null;
       const all = catalog.all.flatMap((provider) => {
         if (!isManagedProvider(provider.id, provider) && !imports.some((entry) => entry.providerId === provider.id)) return [provider];
+        if (!current || current !== active(workspaceId, provider.id)) return [];
         const entry = matchingImport({ imports, workspaceId, providerID: provider.id, authority: current });
         if (!entry || !catalog.connected.includes(provider.id)) return [];
         const credential = resolveProviderCredentialFromSnapshot({ imports, entries, workspaceId, providerID: provider.id,
@@ -221,18 +222,18 @@ export function createWorkspaceProviderCredentialResolver(options: {
         })) };
     },
     async resolve(input: { workspaceId: string; providerID: string; modelID?: string; declaredEnvKeys: readonly string[]; providerConfig?: unknown }, signal?: AbortSignal) {
-      const captured = active(input.workspaceId);
+      const captured = active(input.workspaceId, input.providerID);
       const current = await snapshot(input.workspaceId, signal);
       return resolveProviderCredentialFromSnapshot({ ...input, ...current, processEnv: process.env,
-        authority: options.reconcileSubmittedVideo ? undefined : captured === active(input.workspaceId) ? captured : null });
+        authority: options.reconcileSubmittedVideo ? undefined : captured === active(input.workspaceId, input.providerID) ? captured : null });
     },
     async organizationProviderProvenance(input: { workspaceId: string; providerID: string; modelID: string; declaredEnvKeys: readonly string[]; providerConfig: unknown }) {
-      const captured = active(input.workspaceId);
+      const captured = active(input.workspaceId, input.providerID);
       const current = await snapshot(input.workspaceId);
       const reserved = input.declaredEnvKeys.filter(isCloudGatewayCredentialEnvName);
       if (reserved.length !== 1) return null;
       const owned = matchingImport({ ...input, imports: current.imports, declaredEnvKey: reserved[0],
-        authority: options.reconcileSubmittedVideo ? undefined : captured === active(input.workspaceId) ? captured : null });
+        authority: options.reconcileSubmittedVideo ? undefined : captured === active(input.workspaceId, input.providerID) ? captured : null });
       return owned ? { cloudProviderId: owned.cloudProviderId, organizationId: owned.organizationId! } : null;
     },
     async canDispatch(workspace: WorkspaceInfo, input: { providerID?: string; url: string; digest: string }) {
@@ -243,6 +244,7 @@ export function createWorkspaceProviderCredentialResolver(options: {
         if (captured !== active(workspace.id)) return false;
         const url = new URL(input.url);
         return current.imports.some((entry) => {
+          if (captured !== active(workspace.id, entry.providerId)) return false;
           if (input.providerID && entry.providerId !== input.providerID) return false;
           const provider = isRecord(effective.provider) ? effective.provider[entry.providerId] : null;
           if (!isRecord(provider)) return false;

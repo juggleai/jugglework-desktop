@@ -141,8 +141,12 @@ export function CloudSessionProvider({ children }: CloudSessionProviderProps) {
   return <CloudSessionContext.Provider value={value}>{children}</CloudSessionContext.Provider>;
 }
 
+export function useOptionalCloudSession() {
+  return React.use(CloudSessionContext);
+}
+
 export function useCloudSession() {
-  const context = React.use(CloudSessionContext);
+  const context = useOptionalCloudSession();
 
   if (!context) {
     throw new Error("useCloudSession must be used within a CloudSessionProvider");

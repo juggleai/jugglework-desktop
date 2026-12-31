@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ForwardedRef } from "react";
 import { LexicalComposer } from "@lexical/react/LexicalComposer.js";
+import { createPortal } from "react-dom";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin.js";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable.js";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary.js";
@@ -14,6 +15,8 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getNearestNodeFromDOMNode,
+  $getNodeByKey,
+  setDOMUnmanaged,
   $getRoot,
   $getSelection,
   $nodesOfType,
@@ -44,6 +47,8 @@ import { parseCloudDocToken, type CloudDocReference } from "@/app/lib/cloud-doc-
 import { openCloudDocTab } from "@/app/lib/cloud-doc-tabs";
 import { toast } from "@/components/ui/sonner";
 import { t } from "@/i18n";
+import { useLocale } from "@/i18n/use-locale";
+import { pluginTagIcon, pluginTagIconClass } from "./plugin-tag-icon";
 import type { InitialConfigType } from "@lexical/react/LexicalComposer.js";
 import { decodeComposerMentionValue, encodeComposerMentionValue, type ComposerMentionKind } from "./mention-encoding";
 import {
@@ -51,6 +56,7 @@ import {
   composerCapabilityTagClassName,
   composerCapabilityTagTitlePrefix,
   composerCapabilityToken,
+  localizedCapabilityLabel,
   parseComposerCapabilityToken,
   type ComposerCapabilityKind,
 } from "./capability-tags";
@@ -63,7 +69,7 @@ import { ListNode, ListItemNode } from "@lexical/list";
 import { HeadingNode } from "@lexical/rich-text";
 import { ComposerSelectionToolbar } from "./selection-toolbar";
 import { ComposerOfficeInstructionNode, ComposerOfficeSelectionTagNode, $createOfficeInstructionNode, $readOfficeComposerDraft, $syncOfficeInstructionNode, registerOfficeSelectionEditing, OfficeComposerContext } from "./office-selection-node";
-import { getComposerOfficeGroups, releasableOfficeReferences, useComposerStateStore, type ComposerPastePart } from "../composer-state-store";
+import { getComposerCapabilities, getComposerOfficeGroups, releasableOfficeReferences, useComposerStateStore, type ComposerPastePart } from "../composer-state-store";
 import type { OfficeComposerGroup } from "./office-selection-draft";
 
 const EXTERNAL_SYNC_TAG = "composer-external-sync";
@@ -302,6 +308,7 @@ function $createComposerSlashCommandNode(commandName: string) {
  */
 class ComposerSkillNode extends TextNode {
   __skillName: string;
+  __label?: { displayName: string; icon?: string };
   __capabilityKind: ComposerCapabilityKind;
 
   static override getType() {
@@ -309,16 +316,17 @@ class ComposerSkillNode extends TextNode {
   }
 
   static override clone(node: ComposerSkillNode) {
-    return new ComposerSkillNode(node.__skillName, node.__capabilityKind, node.__key);
+    return new ComposerSkillNode(node.__skillName, node.__capabilityKind, node.__key, node.__label);
   }
 
   static override importJSON(serializedNode: SerializedComposerSkillNode) {
     return $createComposerSkillNode(serializedNode.skillName, serializedNode.capabilityKind ?? "skill");
   }
 
-  constructor(skillName = "", capabilityKind: ComposerCapabilityKind = "skill", key?: NodeKey) {
+  constructor(skillName = "", capabilityKind: ComposerCapabilityKind = "skill", key?: NodeKey, label?: ComposerSkillNode["__label"]) {
     super(composerCapabilityToken(capabilityKind, skillName), key);
     this.__skillName = skillName;
+    this.__label = label;
     this.__capabilityKind = capabilityKind;
   }
 
@@ -334,21 +342,37 @@ class ComposerSkillNode extends TextNode {
 
   override createDOM(_config: EditorConfig) {
     const dom = document.createElement("span");
-    dom.className = composerCapabilityTagClassName(this.__capabilityKind);
-    dom.textContent = this.__skillName;
+    const plugin = this.__capabilityKind === "extension" || (this.__capabilityKind === "skill" && this.__skillName === "web-clone");
+    dom.className = composerCapabilityTagClassName(plugin ? "extension" : this.__capabilityKind);
+    const localized = localizedCapabilityLabel(this.__capabilityKind, this.__skillName);
+    const displayName = localized ?? (this.__label?.displayName || this.__skillName);
+    dom.textContent = displayName;
+    const icon = this.__label?.icon;
+    if (plugin) {
+      const slot = document.createElement("span");
+      slot.className = pluginTagIconClass;
+      slot.setAttribute("aria-hidden", "true");
+      setDOMUnmanaged(slot);
+      dom.prepend(slot);
+    } else if (icon && /^(https:\/\/|data:image\/)/i.test(icon)) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.className = "mr-1 size-4 rounded-sm";
+      image.draggable = false;
+      image.referrerPolicy = "no-referrer";
+      image.onerror = () => image.remove();
+      image.src = icon;
+      dom.prepend(image);
+    }
     dom.contentEditable = "false";
     dom.setAttribute("spellcheck", "false");
-    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${this.__skillName}`;
+    dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${localized ?? this.__skillName}`;
     return dom;
   }
 
-  override updateDOM(prevNode: ComposerSkillNode, dom: HTMLElement) {
-    if (prevNode.__skillName !== this.__skillName || prevNode.__capabilityKind !== this.__capabilityKind) {
-      dom.className = composerCapabilityTagClassName(this.__capabilityKind);
-      dom.textContent = this.__skillName;
-      dom.title = `${composerCapabilityTagTitlePrefix(this.__capabilityKind)}: ${this.__skillName}`;
-    }
-    return false;
+  override updateDOM(prevNode: ComposerSkillNode) {
+    return prevNode.__skillName !== this.__skillName || prevNode.__capabilityKind !== this.__capabilityKind
+      || prevNode.__label !== this.__label;
   }
 
   override canInsertTextBefore(): false {
@@ -368,8 +392,8 @@ class ComposerSkillNode extends TextNode {
   }
 }
 
-function $createComposerSkillNode(skillName: string, capabilityKind: ComposerCapabilityKind = "skill") {
-  return $applyNodeReplacement(new ComposerSkillNode(skillName, capabilityKind));
+function $createComposerSkillNode(skillName: string, capabilityKind: ComposerCapabilityKind = "skill", label?: ComposerSkillNode["__label"]) {
+  return $applyNodeReplacement(new ComposerSkillNode(skillName, capabilityKind, undefined, label));
 }
 
 function pastedTextChipLabel(lines: number) {
@@ -752,6 +776,7 @@ function setPrompt(
   attachments?: ComposerAttachmentToken[],
   officeGroups?: OfficeComposerGroup[],
   textOnly?: boolean,
+  sessionId?: string,
 ) {
   const root = $getRoot();
   root.clear();
@@ -804,7 +829,12 @@ function setPrompt(
     }
     const capability = parseComposerCapabilityToken(segment);
     if (capability) {
-      paragraph.append($createComposerSkillNode(capability.name, capability.kind));
+      const entry = sessionId && capability.kind === "skill"
+        ? getComposerCapabilities(useComposerStateStore.getState(), sessionId)
+          .find((item) => item.kind === "skill" && item.name === capability.name)
+        : undefined;
+      const label = entry?.displayName ? { displayName: entry.displayName, icon: entry.icon } : undefined;
+      paragraph.append($createComposerSkillNode(capability.name, capability.kind, label));
       continue;
     }
     if (segment.startsWith("@")) {
@@ -881,6 +911,7 @@ function OfficeSelectionEditingPlugin(props: { sessionId?: string; groups?: Offi
 
 function SyncPlugin(props: {
   textOnly?: boolean;
+  officeSessionId?: string;
   officeGroups?: OfficeComposerGroup[];
   value: string;
   mentions: Record<string, ComposerMentionKind>;
@@ -919,7 +950,7 @@ function SyncPlugin(props: {
       // Double-check inside the update in case another queued update
       // changed the state between the read above and this callback.
       if (!forceRebuild && serializePromptFromRoot() === props.value) return;
-      setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly);
+      setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly, props.officeSessionId);
       // $getRoot().selectEnd() doesn't work when the last node is a
       // token (chip) — Lexical can't position a cursor inside a token,
       // so the selection collapses to position 0. Use element-level
@@ -934,7 +965,7 @@ function SyncPlugin(props: {
         $getRoot().selectEnd();
       }
     }, { tag: EXTERNAL_SYNC_TAG });
-  }, [editor, props.attachments, props.mentions, props.pastedText, props.value, props.officeGroups, props.textOnly]);
+  }, [editor, props.attachments, props.mentions, props.pastedText, props.value, props.officeGroups, props.textOnly, props.officeSessionId]);
 
   return null;
 }
@@ -1221,6 +1252,45 @@ function MentionChipNavigationPlugin() {
   return null;
 }
 
+function LocalizedCapabilityLabelsPlugin() {
+  const [editor] = useLexicalComposerContext();
+  const locale = useLocale();
+  // Keep the atomic text node and its selection intact. React owns only the icon slot.
+  const [icons, setIcons] = useState(() => new Map<NodeKey, ReturnType<typeof createPortal>>());
+  useEffect(() => editor.registerMutationListener(ComposerSkillNode, mutations => {
+    const changes = editor.getEditorState().read(() => Array.from(mutations.keys(), key => {
+      const node = $getNodeByKey(key);
+      const slot = editor.getElementByKey(key)?.firstElementChild;
+      const icon = node instanceof ComposerSkillNode && slot?.tagName === "SPAN"
+        ? pluginTagIcon(node.__capabilityKind, node.__skillName) : null;
+      return [key, icon && slot ? createPortal(icon, slot, key) : null] as const;
+    }));
+    setIcons(previous => {
+      const next = new Map(previous);
+      for (const [key, portal] of changes) {
+        if (portal) next.set(key, portal);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }, { skipInitialization: false }), [editor]);
+  useEffect(() => {
+    editor.getEditorState().read(() => {
+      for (const node of $nodesOfType(ComposerSkillNode)) {
+        const label = localizedCapabilityLabel(node.__capabilityKind, node.__skillName);
+        const dom = label && editor.getElementByKey(node.getKey());
+        if (dom) {
+          // Preserve the optional icon, editor selection and draft token.
+          const text = dom.lastChild;
+          if (text?.nodeType === 3) text.nodeValue = label;
+          dom.title = `${composerCapabilityTagTitlePrefix(node.__capabilityKind)}: ${label}`;
+        }
+      }
+    });
+  }, [editor, locale]);
+  return <>{Array.from(icons.values())}</>;
+}
+
 function ImperativeHandlePlugin(props: { editorRef: ForwardedRef<LexicalPromptEditorHandle>; canAcceptPromptSuggestion: boolean }) {
   const [editor] = useLexicalComposerContext();
 
@@ -1344,7 +1414,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         editable: !props.disabled,
         nodes: [HeadingNode, ListNode, ListItemNode, LinkNode, ComposerCloudDocNode, ComposerMentionNode, ComposerSlashCommandNode, ComposerSkillNode, ComposerPastedTextNode, ComposerAttachmentNode, ComposerOfficeInstructionNode, ComposerOfficeSelectionTagNode],
         editorState: () => {
-          setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly);
+          setPrompt(props.value, props.mentions, props.pastedText, props.attachments, props.officeGroups, props.textOnly, props.officeSessionId);
         },
       }),
     [],
@@ -1437,6 +1507,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         {!props.textOnly && <OfficeSelectionEditingPlugin sessionId={props.officeSessionId} groups={props.officeGroups} />}
         <SyncPlugin
           textOnly={props.textOnly}
+          officeSessionId={props.officeSessionId}
           officeGroups={props.officeGroups}
           value={props.value}
           mentions={props.mentions}
@@ -1450,6 +1521,7 @@ export const LexicalPromptEditor = forwardRef<LexicalPromptEditorHandle, EditorP
         <AttachmentRemovePlugin onRemoveAttachment={props.onRemoveAttachment} />
         {!props.textOnly && <CloudDocClickPlugin sessionId={props.officeSessionId} />}
         <MentionChipNavigationPlugin />
+        <LocalizedCapabilityLabelsPlugin />
         <ImperativeHandlePlugin editorRef={ref} canAcceptPromptSuggestion={draftEmpty} />
       </div>
     </LexicalComposer>

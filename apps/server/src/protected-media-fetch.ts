@@ -116,13 +116,13 @@ const requestPinnedMedia: ProtectedMediaRequest = (target, signal) => new Promis
 
 export async function protectedMediaFetch(value: string, options: ProtectedMediaFetchOptions = {}): Promise<Response> {
   const resolver = options.resolver ?? defaultResolver;
-  const fetch = options.fetch ?? requestPinnedMedia;
+  const request = options.fetch ?? requestPinnedMedia;
   const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 120_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
   const maxRedirects = options.maxRedirects ?? 5;
   let target = await protectedTarget(value, resolver, signal);
   for (let redirects = 0; redirects <= maxRedirects; redirects += 1) {
-    const response = await fetch(target, signal);
+    const response = await request(target, signal);
     if (response.status < 300 || response.status >= 400) return response;
     const location = response.headers.get("location");
     await response.body?.cancel().catch(() => undefined);

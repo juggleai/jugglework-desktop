@@ -600,3 +600,27 @@ Successful navigation from an expanded task title, input target or create-task e
 #### Scenario: Last reminder disappears
 - **WHEN** the open panel loses its last reminder
 - **THEN** its collapse control remains available without a no-tasks hint
+
+### Requirement: Opt-in macOS screen guidance
+When enabled, the pet SHALL expose a screen guide beside its existing controls. Guidance and previews SHALL leave application state unchanged. Ordinary operation mode SHALL require explicit confirmation for each supported action. Speech capture SHALL share the microphone lease with dictation. A model's answer SHALL NOT authorize a write.
+
+#### Scenario: Request guidance without screen recording
+- **WHEN** a user selects a window with accessibility permission but no screen recording permission
+- **THEN** the guide can inspect supported system controls without capturing the screen
+- **AND** unsupported or ambiguous references do not trigger an action
+
+### Requirement: Limited cross-application speech in the P7 trial
+After explicit activation, the P7 trial SHALL accept final local Mandarin speech commands to open and bind the system Calculator, Clock and Font Book. It SHALL check application identity, foreground window and target control before acting. Only bounded arithmetic, clock view selection, font search, clearing the session's own unchanged search and supported scrolling may run without individual confirmations. The pet SHALL display a text response and resume listening after a completed turn.
+
+#### Scenario: Return to a previous calculation
+- **WHEN** a user switches away from Calculator and requests a follow-up calculation on return
+- **THEN** the guide reuses a verified result only if the process, window and displayed value still match
+- **AND** a mismatch or missing context requires a complete expression
+
+#### Scenario: Interrupt or stop a conversation
+- **WHEN** an unexpected focus change interrupts listening
+- **THEN** the guide discards the interrupted utterance and waits for an explicit application name
+- **WHEN** an operation cannot be verified
+- **THEN** the guide cancels remaining actions without replaying the write
+- **WHEN** the user stops the dialogue
+- **THEN** the guide releases the binding and stops microphone and screen capture

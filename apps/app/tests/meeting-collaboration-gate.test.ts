@@ -3,7 +3,7 @@ import { resolveCollabAnnotationGate } from "../src/react-app/domains/meeting/co
 
 const caps = (enabled: boolean) => async () => ({ enabled, leaseTtlMs: enabled ? 15000 : 0 });
 
-test("collaboration needs both the local development flag and the server opt-in", async () => {
+test("collaboration needs both the local gate and the server opt-in", async () => {
   expect(await resolveCollabAnnotationGate({ localFlag: true, capabilities: caps(true) })).toEqual({ enabled: true, leaseTtlMs: 15000 });
   expect(await resolveCollabAnnotationGate({ localFlag: true, capabilities: caps(false) })).toEqual({ enabled: false, reason: "server-disabled" });
   expect(await resolveCollabAnnotationGate({ localFlag: undefined, capabilities: caps(true) })).toEqual({ enabled: false, reason: "local-disabled" });

@@ -71,6 +71,12 @@ export function getSlashCommandQuery(value: string) {
   return match ? match[1] : null;
 }
 
+/** Empty string selects the mode without submitting. Null leaves other commands untouched. */
+export function persistentCommand(value: string): string | null {
+  const match = value.trim().match(/^\/(?:persistent|goal)(?:\s+([\s\S]*))?$/i);
+  return match ? match[1] ?? "" : null;
+}
+
 export function parseSlashCommandInvocation(value: string) {
   const match = value.trim().match(SLASH_COMMAND_INVOCATION_RE);
   if (!match) return null;

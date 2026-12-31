@@ -1,4 +1,6 @@
 export const DEV_OPENCODE_V2_READY = true;
+import { isSupportedFileWindowPath } from "../dist/runtime/file-window.js";
+import { readWorkflowFile, resolveWorkflowResultFile, writeAtomicFile } from "./workflow-files.mjs";
 import { createMeetingScreenPicker } from "./meeting-screen-picker.mjs";
 import { CALENDAR_WINDOW_GESTURE, applyCalendarWindowGesture } from "./calendar-window-gestures.mjs";
 import { createMeetingAnnotation } from "./meeting-annotation.mjs";
@@ -21,17 +23,23 @@ import { createCloudDocsPanel } from './cloud-docs-panel.mjs';
 import { createCloudDocAttachments } from "./cloud-doc-attachments.mjs";
 import { createCloudDocsApi } from "./cloud-docs-api.mjs";
 import { createNativeActionsApi } from "./native-actions-api.mjs";
+import { createOllamaInstaller } from "./ollama-installer.mjs";
 import "./socket-tos-compat.mjs";
-import { createOpenGameRuntime } from "./openGameRuntime.mjs";
+import { createJuggleGameRuntime } from "./juggleGameRuntime.mjs";
+import { renderPublicSpa } from "./web-clone-render.mjs";
+import { observationAction, workspaceIdForRoot } from "./juggleGameHost.mjs";
+import { createGameInitializer } from "./gameInitialize.mjs";
+import { createStarterPicker } from "./gameStarter.mjs";
 import { createToonFactoryRuntime } from "./toonFactoryRuntime.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import net from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   cp,
   mkdir,
+  realpath,
   readFile,
   readdir,
   rename,
@@ -43,8 +51,9 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { unzipSync } from "fflate";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { cacheSkillHubEntry, readSkillHubEntry } from "./skillhub-catalog.mjs";
 import { configureFakeMediaForTests, createMeetingPermissionRequester, installMediaPermissionHandlers } from "./media-permissions.mjs";
 import { resolveMacArchitectureDownloadUrl } from "./architecture-download.mjs";
 import { registerMigrationIpc } from "./migration.mjs";
@@ -53,6 +62,7 @@ import { createRuntimeIpcHandlers } from "./runtime-ipc.mjs";
 import { registerUpdaterIpc } from "./updater.mjs";
 import { createJoinableCleanup, waitForQuitCleanup } from "./quit-cleanup.mjs";
 import {
+  resolveComputerUseExecutable,
   checkComputerUsePermissions,
   getComputerUseMcpCommand,
   listRunningApps,
@@ -66,6 +76,7 @@ import {
   installBundledUiControlMcp,
 } from "./ui-control-mcp.mjs";
 import { installBundledSkillCollection } from "./bundled-jugglechat-skills.mjs";
+import { createWebCloneInstallation, prepareWebCloneInstallation, readInstalledWebClone, WEB_CLONE_ID } from "./web-clone-install.mjs";
 import { createJuggleChatSkillBridge } from "./jugglechat-skill-bridge.mjs";
 import { startRouterServer, stopRouterServer } from "./router-server.mjs";
 import { createApplicationMenu } from "./app-menu.mjs";
@@ -84,6 +95,8 @@ import { saveArtifactFileCopy, resolveArtifactExternalSource } from "./artifact-
 import { createMainProcessFetch, mainProcessFetchBody, mainProcessFetchResponse, selectMainProcessFetch } from "./main-fetch.mjs";
 import { createWorkspaceStore } from "./workspace-store.mjs";
 import { createWorkspaceActivityWatcher } from "./workspace-activity-watcher.mjs";
+import { readVision, createVisionSession } from "./screen-assistant/vision.mjs";
+import { createTrial } from "./screen-assistant/trial.mjs";
 import { createDesktopPet } from "./pet-window.mjs";
 import { installCloseToHide, windowAllClosedAction } from "./window-close-behavior.mjs";
 import { createRemoteControlSettingsStore } from "./remote-control-settings.mjs";
@@ -139,13 +152,17 @@ import {
   applyWindowsTaskbarIcon,
   windowsBrandAppUserModelId,
   windowsBrandShortcutDetails,
+  shouldRegisterWindowsShortcut,
   windowsBrandShortcutFileName,
   windowsInstalledShortcutFileName,
   windowsInstalledExecutablePath,
+  windowsStockIcon,
+  matchesWindowsStockShortcut,
   writeWindowsBrandShortcut,
   windowsIconFromNativeImage,
 } from "./brand-icon-windows.mjs";
 import { windowsTitleBarOptions, windowsTitleBarOverlay } from "./windows-titlebar.mjs";
+import { canaryScheme, readHyperframesCanaryConfig, registerHyperframesCanary } from "./hyperframes-canary.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -165,6 +182,7 @@ const {
   Notification: ElectronNotification,
   powerMonitor,
   powerSaveBlocker,
+  protocol,
   screen,
   session,
   shell,
@@ -184,11 +202,57 @@ const mainProcessFetch = createMainProcessFetch({
 });
 const NATIVE_DEEP_LINK_EVENT = "jugglework:deep-link-native";
 const REMOTE_CONTROL_POLICY_RECOVERY_EVENT = "jugglework:remote-control:policy-recovery";
+const crossApp = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P7";
+const automaticCalculator = crossApp || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P6";
+const dialogueTrial = automaticCalculator || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P5";
+const visionTrial = dialogueTrial || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P4";
+const screenTrial = visionTrial || (app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P3");
 const TAURI_APP_IDENTIFIER = "com.juggleai.jugglework";
 const DEV_APP_IDENTIFIER = "com.juggleai.jugglework.dev";
 const DESKTOP_PROTOCOL_SCHEME = "jugglework";
 const isDevMode = process.env.JUGGLEWORK_DEV_MODE === "1";
-const APP_NAME =
+let hyperFramesRenderer;
+let hyperFramesLaunchAllowed = () => false;
+async function initializeHyperFrames() {
+  if (hyperframesCanaryConfig || (app.isPackaged ? !packagedWorkshop : !isDevMode)) return;
+  const start = process.env.JUGGLEWORK_ELECTRON_START_URL;
+  const launch = () => ({
+    app, env: process.env, connected: process.connected, inspecting: Boolean(inspectorUrl()),
+  });
+  const eligible = () => start === process.env.JUGGLEWORK_ELECTRON_START_URL &&
+    (app.isPackaged ? hyperFramesReleaseAllowed(launch()) : hyperFramesDevAllowed(launch()));
+  if (!eligible()) {
+    console.info('[HyperFrames] launch rejected', {connected: process.connected, inspecting: Boolean(inspectorUrl()), local: process.env.JUGGLEWORK_HYPERFRAMES_DEV_GENERATION === '1', debugOff: remoteDebugPort === 0});
+    return;
+  }
+  let probing = !app.isPackaged;
+  async function authorize() {
+    const owner = mainWindow;
+    // Only the source-free startup probe may use the bootstrap policy.
+    const trusted = () => eligible() && !pluginMutation && !codeReviewContextWrites && owner === mainWindow &&
+      (owner ? !owner.isDestroyed() && !owner.webContents.isDestroyed() && !owner.webContents.isDevToolsOpened() &&
+        !owner.webContents.debugger.isAttached() && isTrustedCodeReviewAppUrl(owner.webContents.getURL()) : probing);
+    if (!trusted() || (!probing && !(await getHyperFramesStatus()).verifiedInstalled)) return false;
+    const policy = await fileWindowDesktopContext.read(owner);
+    return Boolean(trusted() && policy && policy.allowBuiltInExtensions !== false && policy.allowManageExtensions !== false);
+  }
+  // Packaged builds verify the notarized helper lazily on first use, under the installed plugin policy.
+  if (app.isPackaged) {
+    const renderer = createSharedElectronRenderer({ resourcesPath: process.resourcesPath, version: app.getVersion(), authorize });
+    hyperFramesRenderer = gateHyperFramesRenderer(renderer, authorize);
+    hyperFramesLaunchAllowed = eligible;
+    return;
+  }
+  const candidate = createDevSharedElectronRenderer({ launch, version: app.getVersion(), authorize });
+  const ready = await candidate.preflight(AbortSignal.timeout(30000));
+  probing = false;
+  if (ready) {
+    hyperFramesRenderer = gateHyperFramesRenderer(candidate, authorize);
+    hyperFramesLaunchAllowed = eligible;
+  }
+  console.info('[HyperFrames] signed local renderer:', ready ? 'ready' : 'preflight failed');
+}
+const APP_NAME = screenTrial ? path.basename(process.execPath) :
   process.env.JUGGLEWORK_ELECTRON_APP_NAME?.trim() ||
   (isDevMode ? "JuggleWork - Dev" : "JuggleWork");
 let currentDisplayAppName = APP_NAME;
@@ -206,7 +270,7 @@ const systemFiles = createSystemFileOpening({
 });
 const startupOfficeFiles = systemOfficeFilePaths(process.argv, { packaged: app.isPackaged });
 systemFiles.enqueue(startupOfficeFiles);
-const APP_IDENTIFIER =
+const APP_IDENTIFIER = crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
   process.env.JUGGLEWORK_ELECTRON_APP_IDENTIFIER?.trim() ||
   (isDevMode ? DEV_APP_IDENTIFIER : TAURI_APP_IDENTIFIER);
 if (process.env.JUGGLEWORK_ELECTRON_USE_MOCK_KEYCHAIN === "1") {
@@ -236,6 +300,7 @@ const uiControlServer = createUiControlServer({
   prepareOfficeSave: (document) => officePanel.prepareSave(document),
   readOfficeSelection: (document) => officePanel.readSelection(document),
   readOfficeText: (document) => officePanel.readText(document),
+  juggleGameRequest: (input) => juggleGameHostRequest(input),
 });
 
 // Terminal state is owned by the host, never by a mounted renderer view.
@@ -246,6 +311,24 @@ function defaultTerminalShell() {
 }
 
 import { TerminalManager, assertTerminalSender } from "./terminal-manager.mjs";
+import { withWorkshopRelease, createDesktopPluginCatalog, OFFICIAL_DESKTOP_PLUGIN_CATALOG, OFFICIAL_DESKTOP_PLUGIN_CDN } from "./desktopPluginCatalog.mjs";
+import { prepareToonFactoryInstallation, resolveInstalledToonFactory } from "./toonFactoryPlugin.mjs";
+import { prepareHyperFramesRuntimeInstallation } from './hyperframesRuntimeInstaller.mjs';
+import { gateHyperFramesRenderer, hyperFramesPluginId, prepareHyperFramesInstallation, readHyperFramesVerifiedState } from './hyperframesPlugin.mjs';
+import { url as inspectorUrl } from 'node:inspector';
+import { createSharedElectronRenderer, hyperFramesReleaseAllowed, createDevSharedElectronRenderer, hyperFramesDevAllowed } from './hyperframesRuntimeRenderer.mjs';
+import { registerHyperframesStudio } from './hyperframesStudio.mjs';
+import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
+import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
+import { juggleDesignPluginId, prepareJuggleDesignInstallation, readJuggleDesignVerifiedState } from "./juggleDesignPlugin.mjs";
+import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
+import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
+import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
+import { codeReviewPluginId, prepareFullCodeReviewInstallation } from "./codeReviewPlugin.mjs";
+import { createCodeReviewWorkbenchHost } from "./codeReviewWorkbenchHost.mjs";
+import { registerCodeReviewWorkbenchIPC } from "./codeReviewWorkbenchIPC.mjs";
+import { DOMESTIC_DESKTOP_PLUGIN_CATALOG } from "./codeReviewAcceptanceCatalog.mjs";
+import { devCatalogOptions } from "./desktopPluginDevCatalog.mjs";
 import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 
 // Production and development builds use separate JuggleWork identifiers so
@@ -255,17 +338,45 @@ import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 // Electron install from another local JuggleWork profile.
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_IDENTIFIER);
-if (app.isPackaged && process.env.JUGGLEWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION !== "1") {
+if (!screenTrial && app.isPackaged && process.env.JUGGLEWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION !== "1") {
   app.setAsDefaultProtocolClient(DESKTOP_PROTOCOL_SCHEME);
 }
 const userDataOverride = process.env.JUGGLEWORK_ELECTRON_USERDATA?.trim();
-if (userDataOverride) {
+if (!screenTrial && userDataOverride) {
   app.setPath("userData", userDataOverride);
 } else {
   app.setPath(
     "userData",
     path.join(app.getPath("appData"), APP_IDENTIFIER),
   );
+}
+
+const originalVoiceStore = process.env.JUGGLEWORK_ENV_STORE || path.join(os.homedir(), ".config/jugglework/env.json");
+if (screenTrial) {
+  const root = app.getPath("userData");
+  for (const kind of ["CONFIG", "CACHE", "STATE", "DATA"]) {
+    process.env["XDG_" + kind + "_HOME"] = path.join(root, "xdg", kind.toLowerCase());
+  }
+  process.env.OPENCODE_CONFIG_DIR = path.join(root, "opencode");
+  process.env.JUGGLEWORK_ENV_STORE = path.join(root, "env.json");
+  process.env.JUGGLEWORK_SERVER_CONFIG = path.join(root, "server.json");
+}
+
+const hyperframesCanaryConfig = readHyperframesCanaryConfig({ env: process.env, isPackaged: app.isPackaged, userData: app.getPath("userData") });
+const packagedIndexPath = path.join(process.resourcesPath, "app-dist", "index.html");
+let hyperframesCanary;
+if (hyperframesCanaryConfig) {
+  protocol.registerSchemesAsPrivileged([{ scheme: canaryScheme, privileges: { standard: true, stream: true } }]);
+  hyperframesCanary = registerHyperframesCanary({
+    config: hyperframesCanaryConfig, appUrl: hyperframesCanaryConfig.devAppUrl ?? pathToFileURL(packagedIndexPath).href, getOwner: () => mainWindow, ipcMain,
+    showSaveDialog: async owner => {
+      const result = await dialog.showSaveDialog(owner, {
+        title: "保存 Hyperframes Canary 参考视频", defaultPath: "hyperframes-canary.mp4",
+        filters: [{ name: "MP4", extensions: ["mp4"] }],
+      });
+      return result.canceled ? undefined : result.filePath;
+    },
+  });
 }
 
 // Resolve and cache the app icon (reused for BrowserWindow + mac dock).
@@ -283,8 +394,7 @@ function resolveAppIconPath() {
       : []),
     // Repo-relative path to the Electron resource icon set.
     path.resolve(__dirname, "../resources/icons/icon.png"),
-    // Packaged: electron-builder copies extraResources but we fall back to this
-    // if custom packaging ever exposes the icon here.
+    // Windows packages ship this separately from the icon embedded in the EXE.
     path.join(process.resourcesPath ?? "", "icons", "icon.png"),
   ];
   for (const candidate of candidates) {
@@ -385,8 +495,17 @@ function brandIconWindowsPath() {
   return path.join(app.getPath("userData"), "brand-icon.ico");
 }
 
-function defaultAppWindowsIconPath() {
-  return path.join(app.getPath("userData"), "jugglework-stock.ico");
+function defaultWindowsIcon() {
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, "icons", "icon.ico")
+    : path.resolve(__dirname, "../resources/icons/icon.ico");
+  return windowsStockIcon({
+    executable: windowsExecutablePath(),
+    packaged: app.isPackaged,
+    iconPath: !isDevMode && existsSync(iconPath) ? iconPath : null,
+    loadIcon: (file) => nativeImage.createFromPath(file),
+    fallback: APP_ICON_IMAGE,
+  });
 }
 
 let cachedWindowsProgramsPath = null;
@@ -440,25 +559,39 @@ function repairWindowsShortcutTarget(shortcutPath, details) {
 }
 
 async function registerWindowsBrandShortcut(appId, appIconPath) {
-  if (process.platform !== "win32") return null;
+  // A development profile can receive the production display name and a legacy
+  // marker pointing to the installed shortcut. Never write or remove it from dev.
+  if (!shouldRegisterWindowsShortcut(process.platform, app.isPackaged, isDevMode)) return null;
   const shortcutPath = windowsBrandShortcutPath();
-  const shortcutTempPath = `${shortcutPath}.${process.pid}.tmp.lnk`;
+  // Explorer indexes every .lnk under Programs, including abandoned staging files.
+  const shortcutTempPath = path.join(app.getPath("userData"), `shortcut-${randomUUID()}.lnk`);
   await mkdir(path.dirname(shortcutPath), { recursive: true });
-  // Recreate instead of replacing in place. Explorer can retain the old
-  // target and search metadata when a prior installer owned this path.
-  await rm(shortcutPath, { force: true });
-  await rm(shortcutTempPath, { force: true });
   const details = windowsBrandShortcutDetails({
     target: windowsExecutablePath(),
     appId,
     appIconPath,
     appName: currentDisplayAppName,
   });
-  const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
-  if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
-  await rename(shortcutTempPath, shortcutPath);
-  if (shell.readShortcutLink(shortcutPath).target !== details.target) {
-    repairWindowsShortcutTarget(shortcutPath, details);
+  let reuse = false;
+  if (appId === APP_IDENTIFIER && appIconPath === details.target && existsSync(shortcutPath)) {
+    try {
+      reuse = matchesWindowsStockShortcut(shell.readShortcutLink(shortcutPath), details);
+    } catch {
+      // Replace unreadable shortcuts using the same path as legacy icons.
+    }
+  }
+  if (!reuse) {
+    // Stage the replacement first so a failed write cannot remove the old shortcut.
+    try {
+      const written = writeWindowsBrandShortcut(shell, shortcutTempPath, details, false);
+      if (!written) throw new Error(`Windows rejected the organization shortcut: ${shortcutPath}`);
+      await rename(shortcutTempPath, shortcutPath);
+    } finally {
+      await rm(shortcutTempPath, { force: true });
+    }
+    if (shell.readShortcutLink(shortcutPath).target !== details.target) {
+      repairWindowsShortcutTarget(shortcutPath, details);
+    }
   }
   const previousShortcutPath = await readWindowsBrandShortcutMarker();
   if (previousShortcutPath && previousShortcutPath !== shortcutPath) {
@@ -472,7 +605,8 @@ async function registerWindowsBrandShortcut(appId, appIconPath) {
 }
 
 async function removeWindowsBrandShortcut() {
-  if (process.platform !== "win32") return;
+  // Match registration: a development profile must not touch the installed shortcut.
+  if (!shouldRegisterWindowsShortcut(process.platform, app.isPackaged, isDevMode)) return;
   const shortcutPath = await readWindowsBrandShortcutMarker();
   if (shortcutPath) await rm(shortcutPath, { force: true });
   await rm(windowsBrandShortcutMarkerPath(), { force: true });
@@ -526,7 +660,7 @@ async function applyAppIconImage(image, { taskbarIconPath = null, taskbarAppId =
         image,
         appId: taskbarAppId,
         appIconPath: taskbarIconPath,
-        relaunchCommand: windowsExecutablePath(),
+        relaunchCommand: `"${windowsExecutablePath()}"`,
         relaunchDisplayName: currentDisplayAppName,
       });
     } else {
@@ -544,23 +678,16 @@ async function applyDefaultAppIconImage(expectedSequence = null) {
   let taskbarIconPath = null;
   if (process.platform === "win32") {
     try {
-      await removeWindowsBrandShortcut();
       app.setAppUserModelId(APP_IDENTIFIER);
     } catch (error) {
-      return brandIconFailure("shortcut-remove-failed", error);
+      return brandIconFailure("os-apply-failed", error);
     }
-    if (image && !image.isEmpty()) {
+    const stock = defaultWindowsIcon();
+    image = stock.image;
+    taskbarIconPath = stock.appIconPath;
+    if (!image || image.isEmpty()) {
       try {
-        taskbarIconPath = defaultAppWindowsIconPath();
-        await writeWindowsIconFile(image, taskbarIconPath);
-      } catch (error) {
-        return brandIconFailure("stock-icon-unavailable", error);
-      }
-    } else {
-      try {
-        const executableIcon = await app.getFileIcon(process.execPath, { size: "large" });
-        if (executableIcon && !executableIcon.isEmpty()) image = executableIcon;
-        taskbarIconPath = process.execPath;
+        image = await app.getFileIcon(taskbarIconPath, { size: "large" });
       } catch (error) {
         return brandIconFailure("stock-icon-unavailable", error);
       }
@@ -777,10 +904,7 @@ async function registerWindowsDisplayShortcut() {
     await registerWindowsBrandShortcut(windowsBrandAppUserModelId(APP_IDENTIFIER, sourceUrl), iconPath);
     return;
   }
-  const stockImage = APP_ICON_IMAGE ?? await app.getFileIcon(windowsExecutablePath(), { size: "large" });
-  const iconPath = defaultAppWindowsIconPath();
-  await writeWindowsIconFile(stockImage, iconPath);
-  await registerWindowsBrandShortcut(APP_IDENTIFIER, iconPath);
+  await registerWindowsBrandShortcut(APP_IDENTIFIER, defaultWindowsIcon().appIconPath);
 }
 
 async function applyCachedBrandIcon(image, sourceUrl, expectedSequence = null) {
@@ -890,7 +1014,9 @@ const explicitCdpPort = Number.parseInt(
   process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? "",
   10,
 );
-const remoteDebugPort = devV2Profile ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
+const packagedWorkshop = app.isPackaged && process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(path.join(process.resourcesPath, "../Frameworks/HyperFrames.app/Contents/MacOS/HyperFrames"));
+const remoteDebugPort = devV2Profile || (packagedWorkshop && !(explicitCdpPort > 0)) || (!app.isPackaged && explicitCdpPort === 0) ? 0 : Number.isFinite(explicitCdpPort) && explicitCdpPort > 0
   ? explicitCdpPort
   : await findFreeCdpPort([9223, 9224, 9225, 9226, 9227]);
 if (remoteDebugPort > 0) {
@@ -900,6 +1026,7 @@ if (remoteDebugPort > 0) {
 // Make the resolved port available to the embedded server so it flows into
 // agent instructions via ensureJuggleWorkAgent → resolveAgentTemplate.
 process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT = String(remoteDebugPort);
+process.env.JUGGLEWORK_WORKFLOW_ROOT = path.join(app.getPath("documents"), "JuggleWork", "Workflows");
 process.env.JUGGLEWORK_AUTOMATION_ROOT = path.join(app.getPath("documents"), "JuggleWork", "Automations");
 
 // Apply extra Chromium flags from ELECTRON_EXTRA_LAUNCH_ARGS.
@@ -976,6 +1103,49 @@ const IDLE_ROUTER_INFO = Object.freeze({
 });
 
 let mainWindow = null;
+let windowsBroker;
+const windowsPipe = '\\\\.\\pipe\\jugglework-cua-desktopv2';
+function assertWindowsControlOwner(event) {
+  const owner = event.sender;
+  const frame = event.senderFrame;
+  if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed() ||
+      owner.isDestroyed() || owner !== mainWindow.webContents || !frame ||
+      frame !== owner.mainFrame || !isTrustedCodeReviewAppUrl(frame.url)) {
+    throw new Error("仅限本地主窗口");
+  }
+}
+
+async function getWindowsBroker(event) {
+  assertWindowsControlOwner(event);
+  if (windowsBroker) return windowsBroker;
+  const { createWindowsBroker } = await import("./windows-computer-use.mjs");
+  // Navigation, window teardown or a concurrent connection can occur during import.
+  assertWindowsControlOwner(event);
+  if (!windowsBroker) {
+    const owner = event.sender;
+    const root = app.isPackaged ? path.join(process.resourcesPath,'handsfree') : path.resolve(__dirname,'../../../packages/handsfree');
+    const broker = createWindowsBroker(root,async()=>{
+      if(owner.isDestroyed() || owner!==mainWindow?.webContents || !isTrustedCodeReviewAppUrl(owner.getURL())) return null;
+      const state=await workspaceStore.readWorkspaceState();
+      return state.workspaces.find(w=>w.id===state.activeId && w.workspaceType==='local')?.id;
+    },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,require("electron").globalShortcut);
+    const clearBroker=()=>{
+      if(windowsBroker===pending)windowsBroker=undefined;
+      broker.server.close();
+      owner.off('destroyed',clearBroker);
+      owner.off('did-start-navigation',onNavigate);
+      powerMonitor.off('lock-screen',broker.revoke); powerMonitor.off('suspend',broker.revoke);
+    };
+    const onNavigate=(_event,_url,inPlace)=>{if(!inPlace)broker.revoke();};
+    const pending=broker.start(windowsPipe,clearBroker);
+    windowsBroker=pending;
+    powerMonitor.on('lock-screen',broker.revoke);
+    powerMonitor.on('suspend',broker.revoke);
+    owner.on('did-start-navigation',onNavigate);
+    owner.once('destroyed',clearBroker);
+  }
+  return windowsBroker;
+}
 let meetingWindow = null;
 const requestMeetingPermission = createMeetingPermissionRequester(process.platform, systemPreferences, requestMainAppScreenRecording);
 // The whiteboard is embedded in the meeting window; the main process only
@@ -1113,9 +1283,11 @@ async function installBundledSkills() {
   }
   const results = [];
   for (const destination of destinations) {
+    await createWebCloneInstallation(destination).removeLegacy();
     for (const collection of ["jugglechat-skills", "public-skills"]) {
       const result = await installBundledSkillCollection(bundledSkillsPath(collection), destination, {
         ownershipMode: collection === "public-skills" ? "managed" : "force",
+        exclude: ["jugglegame-authoring", WEB_CLONE_ID],
       });
       results.push({ collection, destination, ...result });
       if (!result.skipped) {
@@ -1126,7 +1298,25 @@ async function installBundledSkills() {
       }
     }
   }
+  await syncWebCloneSkill(installedPluginOptions());
   return results;
+}
+
+function webCloneSkillsDirectory() {
+  const root = isDevMode ? path.join(app.getPath("userData"), "jugglework-dev-data", "config", "opencode") : globalOpencodeRoot();
+  return path.join(root, "skills");
+}
+
+function webCloneInstallation() {
+  return createWebCloneInstallation(webCloneSkillsDirectory());
+}
+
+async function syncWebCloneSkill(options) {
+  let skill;
+  try { skill = await readInstalledWebClone(options); }
+  catch (error) { await webCloneInstallation().uninstall(); throw error; }
+  if (skill) await webCloneInstallation().install(skill);
+  else await webCloneInstallation().uninstall();
 }
 
 const cloudDocAttachments = createCloudDocAttachments({
@@ -1156,6 +1346,13 @@ const browserPanel = createBrowserPanel({
   remoteDebugPort,
   getWindow: () => mainWindow,
   onDeepLink: (urls) => queueDeepLinks(urls),
+  resolvePreviewRoots: async (target) => {
+    const client = createManagedRuntimeClient({ getAccess: () => runtimeManager.managedServerAccess(), fetcher: mainProcessFetch });
+    const { workspaceId, initialCwd } = await createTerminalTargetResolver({ workspaceStore, client })(target);
+    const settings = /** @type {{hiddenCount?: number, folders?: unknown[]}} */ (await client.getJson(`/workspace/${encodeURIComponent(workspaceId)}/authorized-folders`));
+    return [initialCwd, ...(settings.hiddenCount === 0 && Array.isArray(settings.folders)
+      ? settings.folders.filter(folder => typeof folder === "string" && path.isAbsolute(folder)) : [])];
+  },
 });
 
 const workspaceStore = createWorkspaceStore({
@@ -1598,10 +1795,31 @@ function validateSkillName(raw) {
   return trimmed;
 }
 
+let webCloneRenderBusy = false;
 const runtimeManager = createRuntimeManager({
   app,
   desktopRoot: path.resolve(__dirname, ".."),
   listLocalWorkspacePaths: () => workspaceStore.listLocalWorkspacePaths(),
+  syncGameWorkspaces: entries => workspaceActivityWatcher.mutate(() => workspaceStore.syncGameWorkspaces(entries)),
+  videoWorkshopAvailable: async () => (await getVideoWorkshopStatus()).verifiedInstalled,
+  getHyperFramesRenderer: () => hyperFramesRenderer,
+  webCloneSkillDirectory: () => path.join(webCloneSkillsDirectory(), WEB_CLONE_ID),
+  renderWebClone: async (raw, collector, signal) => {
+    if (pluginMutation || !await readInstalledWebClone(installedPluginOptions()) || !await webCloneInstallation().isInstalled()) throw new Error("网站复刻插件未安装");
+    if (!mainWindow || mainWindow.isDestroyed() || webCloneRenderBusy) throw new Error("网站复刻渲染暂不可用");
+    webCloneRenderBusy = true;
+    try {
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+      return await renderPublicSpa({ raw, collector, signal: bounded, electron: { session, BrowserWindow }, confirm: async (url) => {
+        if (!mainWindow || mainWindow.isDestroyed() || bounded.aborted) return false;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: "question", message: "在隔离浏览器中采集公开页面？", detail: url,
+          buttons: ["取消", "渲染并采集"], defaultId: 0, cancelId: 0, signal: bounded,
+        });
+        return response === 1;
+      } });
+    } finally { webCloneRenderBusy = false; }
+  },
   // Lets the engine read its provider catalog from the connected private
   // cloud instead of the public mirror.
   readDenBaseUrl: () => workspaceStore.readDesktopBootstrapConfigSync()?.baseUrl ?? null,
@@ -1610,15 +1828,80 @@ const runtimeManager = createRuntimeManager({
       throw new Error("已取消运行时重启，文件修改保持打开");
   },
 });
+let pluginMutation = false;
+function pluginRegistryOptions() {
+  // Internal reconciliation already runs under mutateDownloadedPlugin's lock.
+  // Runtime consumers must continue to use the guarded installedPluginOptions.
+  return { registry: desktopPluginRegistry, target: desktopPluginTarget, trustedPublicKey: getDesktopPluginTrustKey() };
+}
+function installedPluginOptions() {
+  if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
+  return pluginRegistryOptions();
+}
+const resolveInstalledService = () => resolveInstalledJuggleGame(installedPluginOptions());
 const toonFactoryRuntime = createToonFactoryRuntime({
   app, getWindow: () => mainWindow, getAccess: () => runtimeManager.managedServerAccess(),
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "toonFactoryV2") : path.resolve(__dirname, "../resources/toonFactoryV2"),
+  resolveInstalledBundle: () => resolveInstalledToonFactory(installedPluginOptions()),
+  mediaToolsRoot: app.isPackaged ? path.join(process.resourcesPath, "mediaTools") : path.resolve(__dirname, "../resources/mediaTools"),
   packaged: app.isPackaged,
 });
-const openGameRuntime = createOpenGameRuntime({
+const gameWorkspaces = new Map();
+let pendingGameLease = null;
+async function ensureGameWorkspace(sourceId, directory, gameProjectId) {
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const source = workspaces.find(item => item.id === sourceId && item.workspaceType === "local" && !item.hidden);
+  if (!source) throw new Error("游戏工坊需要本地工作区");
+  if (!directory && source.projectType === "game") throw new Error("游戏工作区服务尚未就绪");
+  const scope = createHash("sha256").update(sourceId).digest("hex");
+  const folderPath = directory ?? path.join(app.getPath("userData"), "game-workspaces", scope);
+  const access = await runtimeManager.juggleworkServerInfo();
+  if (!access?.baseUrl || !access.hostToken) throw new Error("游戏工作区服务不可用");
+  const response = await nodeFetch(`${access.baseUrl}/workspaces/local`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
+    headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+    body: JSON.stringify({ folderPath, purpose: directory && !gameProjectId ? "jugglegame-project" : "jugglegame", gameProjectId }),
+  });
+  if (!response.ok) throw new Error(`游戏工作区初始化失败 (${response.status})`);
+  const { workspaceId } = await response.json();
+  if (typeof workspaceId !== "string" || !workspaceId || workspaceId === sourceId) throw new Error("游戏工作区无效");
+  gameWorkspaces.set(workspaceId, { id: workspaceId, path: folderPath, workspaceType: "local", sourceId });
+  if (!gameProjectId) await inheritManagedProviders(access, workspaceId, sourceId);
+  return workspaceId;
+}
+
+/**
+ * A hidden game workspace never passes through the renderer's cloud-provider
+ * sync, so it starts with no managed provider and its chat acts as if no model
+ * is available. Copy the source workspace's scope on every open so later cloud
+ * imports keep flowing into the game surface too. Best-effort: a provider
+ * problem must not block opening the project.
+ */
+async function inheritManagedProviders(access, workspaceId, sourceId) {
+  try {
+    const response = await nodeFetch(`${access.baseUrl}/workspace/${encodeURIComponent(workspaceId)}/managed-provider-inherit`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+      headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+      body: JSON.stringify({ from: sourceId }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+import { createGameWorkspaceRouter, indexedGames } from "./gameWorkspaceRouter.mjs";
+import { configuredTemplates } from "./gameTemplateDefaults.mjs";
+let gameCache;
+function templateCache() {
+  return gameCache ??= configuredTemplates(app.getPath("userData"));
+}
+const juggleGameRuntime = createJuggleGameRuntime({
   getWindow: () => mainWindow,
-  moduleRoot: app.isPackaged ? path.join(process.resourcesPath, "openGame") : path.resolve(__dirname, "../resources/openGame"),
+  downloadedOnly: true,
+  resolveInstalledService,
   async resolveWorkspace(id) {
+    const game = runtimeManager.gameWorkspace(id);
+    if (game) return game.path;
+    if (gameWorkspaces.has(id)) return gameWorkspaces.get(id).path;
     const { workspaces } = await workspaceStore.readWorkspaceState();
     const workspace = workspaces.find(item => item.id === id);
     if (!workspace || workspace.workspaceType !== "local" || !path.isAbsolute(workspace.path)) {
@@ -1627,11 +1910,94 @@ const openGameRuntime = createOpenGameRuntime({
     return workspace.path;
   },
 });
-function assertOpenGameHost(event) {
+const gameRouter = createGameWorkspaceRouter({
+  templateCache,
+  runtime: juggleGameRuntime,
+  ensure: ensureGameWorkspace,
+  publish: game => runtimeManager.publishGameWorkspace(game),
+  indexRoot: () => path.join(app.getPath("userData"), "game-workspace-index"),
+  async chooseDirectory() {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "选择或新建游戏工作区文件夹",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const root = await realpath(result.filePaths[0]);
+    if (path.dirname(root) === path.join(app.getPath("userData"), "game-workspaces")) throw new Error("请选择工坊管理目录以外的文件夹");
+    if (!path.basename(root) || existsSync(path.join(root, "JuggleGame"))) throw new Error("请选择新的游戏工作区文件夹");
+    return root;
+  },
+});
+function assertJuggleGameHost(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
     throw new Error("仅主窗口可访问游戏工坊");
   }
 }
+
+/**
+ * Agent-side observation requests arrive over the loopback control channel, keyed by workspace
+ * path rather than id: the plugin already knows the workspace it is bound to, and an id it
+ * guessed could belong to a workspace the person never opened.
+ */
+const gameStarters = createStarterPicker(templateCache);
+const initializeLocalGame = createGameInitializer({
+  pickStarter: gameStarters.pick,
+  userDataDir: app.getPath("userData"),
+  downloadedOnly: true,
+  resolveInstalledService,
+  resolveLocal: root => runtimeManager.localGameTarget(root),
+  confirm: async ({ root }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const en = !app.getLocale().startsWith("zh");
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: "question", title: "JuggleGame", defaultId: 0, cancelId: 0,
+      buttons: en ? ["Cancel", "Create game"] : ["取消", "创建游戏"],
+      message: en ? "This folder is not empty. Convert this workspace to a game workspace?" : "当前目录非空，是否将此工作区转换为游戏工作区？",
+      detail: `${root}\n${en ? "Creates a JuggleGame folder without replacing existing files." : "将新增 JuggleGame 文件夹，不覆盖现有文件。"}`,
+    });
+    return choice.response === 1;
+  },
+  publish: game => runtimeManager.publishGameWorkspace(game),
+});
+
+const gameToolRequests = createJuggleGameToolRequest({ resolveInstalledService, async resolveWorkspace(root) {
+  if (typeof root !== "string" || !path.isAbsolute(root)) return null;
+  const canonical = await realpath(root);
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const registered = [...gameWorkspaces.values(), ...workspaces].filter(w => w.workspaceType === "local" && !w.fileAssistantManaged);
+  for (const workspace of registered) {
+    if (await realpath(workspace.path).catch(() => null) === canonical) return canonical;
+  }
+  return runtimeManager.localGameTarget(canonical)?.path ?? null;
+} });
+
+async function juggleGameHostRequest(input) {
+  await requireDownloadedPlugin("jugglegame");
+  if (input?.action === "service") return gameToolRequests.request(input);
+  if (input?.action === "search-templates") await juggleGameRuntime.resolveService();
+  if (input?.action === "initialize" || input?.action === "search-templates") {
+    const { sessionId, brief, templateId, version, query, limit } = input.input ?? {};
+    const root = typeof input.root === "string" && path.isAbsolute(input.root) ? path.resolve(input.root) : null;
+    const ws = root && runtimeManager.localGameTarget(root);
+    if (!ws || typeof sessionId !== "string" || !/^[\w-]{8,128}$/.test(sessionId)) throw new Error("需要当前本地工作区的有效会话");
+    const session = await fileHostClient.getJson(`/workspace/${encodeURIComponent(ws.id)}/opencode/session/${encodeURIComponent(sessionId)}`);
+    if (!session || typeof session !== "object" || !("id" in session) || session.id !== sessionId ||
+        !("directory" in session) || typeof session.directory !== "string" || !session.directory ||
+        path.resolve(session.directory) !== root) throw new Error("会话与工作区不匹配");
+    if (input.action === "search-templates") return {templates:await gameStarters.search(query,limit)};
+    if (typeof brief !== 'string' || !brief.trim() || brief.length > 4000) throw Error('请输入游戏需求');
+    const result = await initializeLocalGame({ root, sessionId, brief, templateId, version });
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("jugglegame:initialized", {
+      workspaceId: result.workspaceId, sessionId, gameProjectId: result.id,
+    });
+    return result;
+  }
+  const action = observationAction(input?.action);
+  const { workspaces } = await workspaceStore.readWorkspaceState();
+  const workspaceId = workspaceIdForRoot([...gameWorkspaces.values(), ...workspaces], input?.root);
+  return await juggleGameRuntime.runIn(workspaceId, action, input?.input ?? {});
+}
+
 const runtimeIpcHandlers = createRuntimeIpcHandlers(runtimeManager);
 const fileHostClient = createManagedRuntimeClient({
   getAccess: () => runtimeManager.managedServerAccess(),
@@ -2399,8 +2765,35 @@ async function skillhubSearch(params = {}) {
 }
 
 /**
+ * 根据完整安装清单读取展示信息，兼容服务端的文件路径和桌面端的目录路径。
+ * @param {string} projectDir 当前项目根目录，全局设置传空字符串
+ * @param {Pick<import("@jugglework/types/desktop-ipc").LocalSkillCard, "path" | "name" | "scope">[]} skills 本地技能
+ */
+async function skillhubInstalled(projectDir, skills) {
+  const roots = projectDir ? await collectProjectSkillRoots(projectDir) : [];
+  const globalRoot = path.join(globalOpencodeRoot(), "skills");
+  const cacheDir = path.join(app.getPath("userData"), "skillhub");
+  const entries = await Promise.all(skills.map(async (skill) => {
+    try {
+      const name = validateSkillName(skill.name);
+      const directory = path.resolve(skill.path);
+      const candidates = skill.scope === "global" ? [globalRoot] : roots;
+      const dir = candidates.map((root) => path.join(root, name))
+        .find((dir) => dir === directory || path.join(dir, "SKILL.md") === directory);
+      if (!dir) return null;
+      const entry = await readSkillHubEntry(cacheDir, SKILLHUB_BASE, dir);
+      return entry ? { path: skill.path, skill: entry } : null;
+    } catch {
+      // 本地文件被删除或旧包查询失败时，其他技能仍能正常展示。
+      return null;
+    }
+  }));
+  return entries.filter(Boolean);
+}
+
+/**
  * 从 SkillHub 下载技能包（ZIP）并安装到指定作用域的技能目录。
- * @param {{ projectDir?: string, namespace?: string, slug?: string, version?: string, scope?: "project" | "global" }} params
+ * @param {{ projectDir?: string, namespace?: string, slug?: string, version?: string, scope?: "project" | "global", skill?: import("@jugglework/types/desktop-ipc").SkillHubSkill }} params
  * @returns {Promise<{ ok: boolean, installedPath?: string, skippedEntries?: string[], stdout?: string, stderr?: string, status?: number, message?: string }>}
  */
 async function skillhubInstall(params = {}) {
@@ -2430,6 +2823,7 @@ async function skillhubInstall(params = {}) {
     return execResult(false, "", `Unzip failed: ${error?.message ?? String(error)}`);
   }
 
+  if (!files["SKILL.md"]?.length) return execResult(false, "", "Skill package is missing SKILL.md");
   const skillRoot = await ensureSkillRoot(scope, projectDir);
   const destination = path.join(skillRoot, safeSlug);
   await rm(destination, { recursive: true, force: true });
@@ -2456,6 +2850,11 @@ async function skillhubInstall(params = {}) {
     return execResult(false, "", "Skill package contained no installable files");
   }
 
+  if (params.skill?.slug === safeSlug && params.skill.namespace === namespace) {
+    // 缓存失败不改变已完成的安装结果。
+    await cacheSkillHubEntry(path.join(app.getPath("userData"), "skillhub"), destination,
+      Buffer.from(files["SKILL.md"]).toString("utf8"), params.skill).catch(() => {});
+  }
   return {
     ok: true,
     installedPath: destination,
@@ -2684,21 +3083,33 @@ const desktopCommandHandlers = {
   "meetingSemanticAnnotationWrite": (event, input) => meetingAnnotation.writeSemantic(event, input),
   "meetingAnnotationCollabStart": async (event, expectedSpace) => meetingAnnotation.collabStart(event, expectedSpace),
   "meetingAnnotationCollabScene": (event, input) => meetingAnnotation.collabScene(event, input),
-  "openGameOpen": async (event, workspaceId, lease) => {
-    assertOpenGameHost(event);
-    return openGameRuntime.open(workspaceId, lease);
+  "juggleGameOpen": async (event, workspaceId, lease) => {
+    assertJuggleGameHost(event);
+    pendingGameLease = lease;
+    const game = runtimeManager.gameWorkspace(workspaceId);
+    if (game) {
+      const binding = (await indexedGames(app.getPath("userData"))).find(entry =>
+        entry.workspaceId === workspaceId && entry.root === game.path && entry.gameProjectId === game.gameProjectId);
+      if (pendingGameLease !== lease) throw new Error("游戏工坊已切换");
+      return gameRouter.open(workspaceId, workspaceId, lease, { path: game.path, gameProjectId: game.gameProjectId, file: binding?.file });
+    }
+    const gameWorkspaceId = await ensureGameWorkspace(workspaceId);
+    if (pendingGameLease !== lease) throw new Error("游戏工坊已切换");
+    return gameRouter.open(workspaceId, gameWorkspaceId, lease);
   },
-  "openGameAction": async (event, lease, input) => {
-    assertOpenGameHost(event);
-    return openGameRuntime.act(lease, input);
+  "juggleGameAction": async (event, lease, input) => {
+    assertJuggleGameHost(event);
+    return gameRouter.act(lease, input);
   },
-  "openGameLayout": async (event, lease, rect) => {
-    assertOpenGameHost(event);
-    openGameRuntime.layout(lease, rect);
+  "juggleGameLayout": async (event, lease, rect) => {
+    assertJuggleGameHost(event);
+    juggleGameRuntime.layout(lease, rect);
   },
-  "openGameClose": async (event, lease) => {
-    assertOpenGameHost(event);
-    openGameRuntime.close(lease);
+  "juggleGameClose": async (event, lease) => {
+    assertJuggleGameHost(event);
+    if (pendingGameLease === lease) pendingGameLease = null;
+    gameRouter.forget(lease);
+    juggleGameRuntime.close(lease);
   },
   "toonFactoryOpen": async (event, ...args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开漫剧工厂");
@@ -2794,7 +3205,7 @@ const desktopCommandHandlers = {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
         throw new Error("仅主窗口可同步文件模式配置");
       fileContextBootstrap.invalidate();
-      await fileWindowDesktopContext.sync(input);
+      await changeCodeReviewContext(() => fileWindowDesktopContext.sync(input));
   },
   "invalidateFileWindowProviderCatalog": async (event) => {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
@@ -2833,9 +3244,10 @@ const desktopCommandHandlers = {
       return workspaceStore.readWorkspaceState();
   },
   "workspaceSetSelected": async (event, ...args) => {
-      return workspaceStore.setSelectedWorkspace(typeof args[0] === "string" ? args[0] : "");
+      return changeCodeReviewContext(() => workspaceStore.setSelectedWorkspace(typeof args[0] === "string" ? args[0] : ""));
   },
   "workspaceSetRuntimeActive": async (event, ...args) => {
+      studio.invalidate();
       return workspaceStore.setRuntimeActiveWorkspace(typeof args[0] === "string" && args[0].trim() ? args[0] : null);
   },
   "workspaceCreate": async (event, ...args) => {
@@ -2851,11 +3263,15 @@ const desktopCommandHandlers = {
       return workspaceStore.updateWorkspaceDisplayName(args[0] ?? {});
   },
   "workspaceForget": async (event, ...args) => {
+      codeReviewWorkbenchIPC.invalidate();
       const workspaceId = String(args[0] ?? "").trim();
-      openGameRuntime.forget(workspaceId);
+      juggleGameRuntime.forget(workspaceId);
+      for (const [id, game] of gameWorkspaces) {
+        if (id === workspaceId || game.sourceId === workspaceId) { juggleGameRuntime.forget(id); gameWorkspaces.delete(id); }
+      }
       if (toonFactoryRuntime.state().workspaceId === workspaceId) await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearProjectGrants(workspaceId);
-      return workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId));
+      return changeCodeReviewContext(() => workspaceActivityWatcher.mutate(() => workspaceStore.forgetWorkspace(workspaceId)));
   },
   "workspaceAddAuthorizedRoot": async (event, ...args) => {
       return workspaceStore.addAuthorizedRoot(args[0] ?? {});
@@ -2961,7 +3377,9 @@ const desktopCommandHandlers = {
         bundledPath,
       });
   },
+  "windowsComputerUse": async (event, request) => (await getWindowsBroker(event)).settings(request),
   "getComputerUseMcpCommand": async (event, ...args) => {
+      if(process.platform==='win32') return (await getWindowsBroker(event)).command(windowsPipe);
       return getComputerUseMcpCommand();
   },
   "checkComputerUsePermissions": async (event, ...args) => {
@@ -3082,6 +3500,21 @@ const desktopCommandHandlers = {
       if (result.canceled) return null;
       return options.multiple ? result.filePaths : (result.filePaths[0] ?? null);
   },
+  /** 从工作流打开已经交付的本机文件，复用文件浏览器的分组和标签。 */
+  "openWorkflowResult": async (event, input) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("仅主窗口可打开工作流成果");
+    const target = await resolveWorkflowResultFile(await runtimeManager.juggleworkServerInfo(), input, nodeFetch);
+    if (isSupportedFileWindowPath(target)) await fileWindows.openLocal(target);
+    else shell.showItemInFolder(target);
+  },
+  /** 只从原生选择框读取单个工作流文件，限制原始字节数。 */
+  "pickWorkflow": async (event) => {
+    const result = await dialog.showOpenDialog(activeWindowFromEvent(event), {
+      title: "导入工作流文件", properties: ["openFile"], filters: [{ name: "工作流", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return readWorkflowFile(result.filePaths[0]);
+  },
   "pickFile": async (event, ...args) => {
       const options = args[0] ?? {};
       /** @type {import("electron").OpenDialogOptions["properties"]} */
@@ -3135,7 +3568,11 @@ const desktopCommandHandlers = {
         filters: options.filters,
       });
       if (result.canceled || !result.filePath) return null;
-      await writeFile(result.filePath, data);
+      if (options.atomic) {
+        await writeAtomicFile(result.filePath, data);
+      } else {
+        await writeFile(result.filePath, data);
+      }
       return result.filePath;
   },
   "importSkill": async (event, ...args) => {
@@ -3212,6 +3649,7 @@ const desktopCommandHandlers = {
   "skillhubSearch": async (event, ...args) => {
       return skillhubSearch(args[0] ?? {});
   },
+  "skillhubInstalled": async (event, projectDir, skills) => skillhubInstalled(projectDir, skills),
   "skillhubInstall": async (event, ...args) => {
       return skillhubInstall(args[0] ?? {});
   },
@@ -3268,7 +3706,7 @@ const desktopCommandHandlers = {
       );
   },
   "resetJuggleWorkState": async (event, ...args) => {
-      openGameRuntime.close();
+      juggleGameRuntime.close();
       await toonFactoryRuntime.close();
       await toonFactoryRuntime.clearAllProjectGrants();
       return workspaceActivityWatcher.mutate(() => workspaceStore.resetJuggleWorkState());
@@ -3579,6 +4017,12 @@ async function handleDesktopInvoke(event, command, ...args) {
     throw new Error(`Electron desktop bridge method is not implemented yet: ${command}`);
   }
   try {
+    const plugin = command.startsWith("toonFactory") && !["toonFactoryClose", "toonFactoryHide"].includes(command) ? "toon-factory"
+      : command.startsWith("juggleGame") && command !== "juggleGameClose" ? "jugglegame" : null;
+    if (plugin) {
+      assertTerminalSender(event, mainWindow);
+      await requireDownloadedPlugin(plugin);
+    }
     return await handler(event, ...args);
   } catch (error) {
     throw new Error(desktopErrorMessageWithCauses(error), { cause: error });
@@ -3599,7 +4043,8 @@ async function createMainWindow() {
   const bootSidecar = await readBrandIconSidecar();
   const bootSourceUrl = typeof bootSidecar?.sourceUrl === "string" ? bootSidecar.sourceUrl : null;
   const cachedBrandImage = bootSourceUrl ? resolveBrandIconImage() : null;
-  const windowIconImage = cachedBrandImage ?? APP_ICON_IMAGE;
+  const stockIcon = process.platform === "win32" && !cachedBrandImage ? defaultWindowsIcon() : null;
+  const windowIconImage = cachedBrandImage ?? stockIcon?.image ?? APP_ICON_IMAGE;
   if (process.platform === "win32" && cachedBrandImage && bootSourceUrl) {
     try {
       const taskbarIconPath = await ensureWindowsBrandIcon(cachedBrandImage);
@@ -3618,7 +4063,14 @@ async function createMainWindow() {
     title: currentDisplayAppName,
     appearance: windowAppearanceOptions,
     icon: windowIconImage,
-    ...(devV2Profile ? { webPreferences: { additionalArguments: ["--jw-dev-v2"] } } : {}),
+    webPreferences: {
+      devTools: !hyperFramesRenderer,
+      additionalArguments: devV2Profile ? ["--jw-dev-v2"] : ["--jugglework-desktop-plugin-development",
+        ...(screenTrial ? ["--jugglework-screen-trial"] : []),
+        ...((hyperFramesRenderer || (!app.isPackaged && isDevMode)) ? ["--jugglework-hyperframes-menu"] : []),
+        ...(hyperFramesRenderer ? ["--jugglework-hyperframes-chat"] : []),
+        ...(hyperframesCanary ? ["--jugglework-hyperframes-canary"] : [])],
+    },
   });
   if (devV2Profile) {
     await devV2Window?.close();
@@ -3626,14 +4078,42 @@ async function createMainWindow() {
     devV2Window = bindDevV2Window({ profile: devV2Profile, ipcMain, webContents: mainWindow.webContents,
       rendererUrl: process.env.JUGGLEWORK_ELECTRON_START_URL });
   }
-  mainWindow.webContents.on("render-process-gone", () => openGameRuntime.close());
-  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) openGameRuntime.close(); });
+  hyperframesCanary?.attach(mainWindow);
+  mainWindow.webContents.on("render-process-gone", () => juggleGameRuntime.close());
+  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) juggleGameRuntime.close(); });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
     record: (event, data) => readMeetingNativeDiagnostics.record?.(event, data),
   });
   ensureJuggleChatRouterServer();
   if (!desktopPet) {
     desktopPet = createDesktopPet({
+      screenAssistant: process.platform === "darwin" ? {
+        dialogue: dialogueTrial,
+        automaticCalculator, crossApp,
+        vision: dialogueTrial ? createVisionSession(path.join(process.resourcesPath,"vision")) : visionTrial ? (text, frame, signal) => readVision(path.join(process.resourcesPath, "vision"), text, frame, signal) : undefined,
+        trial: screenTrial ? createTrial({
+          visionTrial, dialogueTrial, automaticCalculator, crossApp,
+          profile: app.getPath("userData"), resources: process.resourcesPath, originalEnv: originalVoiceStore,
+          shell, systemPreferences,
+        }) : undefined,
+        powerMonitor,
+        binary: resolveComputerUseExecutable,
+        meetingActive: () => Boolean(meetingWindow && !meetingWindow.isDestroyed()),
+        async plan({ workspaceId, model }, input, signal) {
+          const access = await runtimeManager.juggleworkServerInfo();
+          if (!access?.hostToken || !access.baseUrl) throw new Error("host_unavailable");
+          const url = new URL(access.baseUrl);
+          if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || !["http:", "https:"].includes(url.protocol)) throw new Error("local_only");
+          url.pathname = "/workspace/" + encodeURIComponent(workspaceId) + "/screen-assistant/plan-step";
+          const reply = await nodeFetch(url.href, {
+            method: "POST", redirect: "error", signal,
+            headers: { "Content-Type": "application/json", "X-JuggleWork-Host-Token": access.hostToken },
+            body: JSON.stringify({ ...input, model }),
+          });
+          if (!reply.ok) throw new Error("plan_failed");
+          return reply.json();
+        },
+      } : undefined,
       BrowserWindow, screen, ipcMain, Menu,
       getMainWindow: () => mainWindow,
       preferencesPath: path.join(app.getPath("userData"), "desktop-pet.json"),
@@ -3657,6 +4137,9 @@ async function createMainWindow() {
   mainWindow.webContents.on("render-process-gone", () => cloudDocsPanel.detachWindow(docsOwnerWindow));
   if (cachedBrandImage && bootSourceUrl) {
     await applyCachedBrandIcon(cachedBrandImage, bootSourceUrl);
+  } else if (stockIcon && windowIconImage && !windowIconImage.isEmpty()) {
+    // Give Explorer a stable EXE resource before the first taskbar button exists.
+    await applyAppIconImage(windowIconImage, { taskbarIconPath: stockIcon.appIconPath });
   }
   applicationMenu.applyVisibility(mainWindow);
 
@@ -3666,10 +4149,13 @@ async function createMainWindow() {
   });
   mainWindow.setTitle(currentDisplayAppName);
 
+  if (process.platform === "win32") {
+    // Also covers the first show from the tray after a hidden launch.
+    mainWindow.setSkipTaskbar(false);
+  }
   mainWindow.once("ready-to-show", () => {
     mainWindow?.setTitle(currentDisplayAppName);
     if (!startMainWindowHidden) {
-      if (process.platform === "win32") mainWindow?.setSkipTaskbar(false);
       mainWindow?.show();
       flushPendingDeepLinks();
     }
@@ -3706,7 +4192,7 @@ async function createMainWindow() {
     officeSelectionBridge.cancel(officeComposerContents);
     cloudDocsPanel.closeWindow(docsOwnerWindow);
     browserPanel.destroy();
-    openGameRuntime.close();
+    juggleGameRuntime.close();
     void toonFactoryRuntime.close().catch(() => {});
     mainWindow = null;
   });
@@ -3719,6 +4205,7 @@ async function createMainWindow() {
     }
     if (!["jugglework-meeting", "jugglework-meeting-mini"].includes(details.frameName)) return;
     if (details.frameName === "jugglework-meeting") {
+      desktopPet?.pauseGuide();
       meetingWindow = child;
       child.on("closed", () => { cloudDocsPanel.closeWindow(child); if (meetingWindow === child) { meetingWindow = null; meetingCompact = null; } });
     } else {
@@ -3796,13 +4283,16 @@ async function createMainWindow() {
   });
 
   const startUrl = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+  if (hyperFramesRenderer && isDevMode && !app.isPackaged) {
+    mainWindow.webContents.once('did-finish-load', () => console.info('[HyperFrames] development window loaded'));
+  }
   if (startUrl) {
     await mainWindow.loadURL(startUrl);
   } else {
     await mainWindow.loadFile(mainWindowIndexPath(app));
   }
 
-  openDevelopmentDevTools(mainWindow.webContents, isDevMode);
+  openDevelopmentDevTools(mainWindow.webContents, isDevMode && !hyperFramesRenderer);
   void desktopPet?.restore().catch((error) => console.warn("[pet] 无法恢复宠物窗口", error));
 
   return mainWindow;
@@ -3827,6 +4317,186 @@ ipcMain.on("jugglework:desktop-notification-actions-not-ready", (event) => {
   desktopNotificationActionRelay.reset(event.sender.id);
 });
 ipcMain.handle("jugglework:desktop", handleDesktopInvoke);
+
+let desktopPluginCatalog;
+// Leave the old preview registry untouched: its read-only package is not a full workbench.
+const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath("userData"), "desktop-plugins", app.isPackaged ? "downloaded-v1" : "downloaded-dev-v1"), {
+  prepareInstallation: (directory, input) => {
+    switch (input.expected.id) {
+      case "jugglegame": return prepareJuggleGameInstallation(directory, input);
+      case WEB_CLONE_ID: return prepareWebCloneInstallation(directory, input);
+      case videoWorkshopPluginId: return prepareVideoWorkshopInstallation(directory, input);
+      case juggleDesignPluginId: return prepareJuggleDesignInstallation(directory, input);
+      case "toon-factory": return prepareToonFactoryInstallation(directory, input);
+      case "hyperframes-runtime": return prepareHyperFramesRuntimeInstallation(directory, input);
+      case hyperFramesPluginId: return prepareHyperFramesInstallation(directory, input);
+      case codeReviewPluginId: return prepareFullCodeReviewInstallation(directory, input);
+      default: throw new Error("DESKTOP_PLUGIN_UNSUPPORTED");
+    }
+  },
+});
+const desktopPluginTarget = `${process.platform}-${process.arch}`;
+function getDesktopPluginTrustKey() {
+  try {
+    return readFileSync(path.join(__dirname, "desktop-plugin-release-public.pem"), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+const getLegacyHyperFramesStatus = () => verifiedPluginStatus(readHyperFramesVerifiedState);
+async function getHyperFramesStatus() {
+  const workshop = await getVideoWorkshopStatus();
+  return workshop.includesHyperFrames ? workshop : getLegacyHyperFramesStatus();
+}
+const getVideoWorkshopStatus = () => verifiedPluginStatus(readVideoWorkshopVerifiedState);
+async function verifiedPluginStatus(readState) {
+  try {
+    const status = await readState(installedPluginOptions());
+    if (!pluginMutation) return status;
+  } catch { /* Busy or trust key unavailable. */ }
+  return { verifiedInstalled: false, installedVersion: null };
+}
+function isTrustedCodeReviewAppUrl(value) {
+    const url = new URL(value);
+    const start = process.env.JUGGLEWORK_ELECTRON_START_URL?.trim() || process.env.ELECTRON_START_URL?.trim();
+    const expected = start ? new URL(start) : pathToFileURL(app.isPackaged
+      ? path.join(process.resourcesPath, "app-dist/index.html") : path.resolve(__dirname, "../../app/dist/index.html"));
+    url.hash = expected.hash = "";
+    return url.href === expected.href;
+}
+let codeReviewContextWrites = 0;
+const codeReviewWorkbenchIPC = registerCodeReviewWorkbenchIPC({
+  ipcMain, getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+  readWorkspaceState: () => workspaceStore.readWorkspaceState(),
+  readPolicy: window => fileWindowDesktopContext.read(window),
+  isBlocked: () => pluginMutation || codeReviewContextWrites > 0,
+  workbench: createCodeReviewWorkbenchHost({ host: createDesktopPluginHost(), registry: desktopPluginRegistry,
+    getTrustKey: getDesktopPluginTrustKey, target: desktopPluginTarget }),
+});
+async function changeCodeReviewContext(update) {
+  studio.invalidate();
+  codeReviewContextWrites++;
+  codeReviewWorkbenchIPC.invalidate();
+  try { return await update(); } finally { codeReviewContextWrites--; }
+}
+function getDesktopPluginCatalog() {
+  return desktopPluginCatalog ??= createDesktopPluginCatalog({
+    catalogUrl: app.isPackaged
+      ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
+      : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
+    ...(isDevMode && !app.isPackaged ? { mapEntries: withWorkshopRelease } : {}),
+    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env }),
+    downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
+    trustedPublicKey: getDesktopPluginTrustKey(),
+    registry: desktopPluginRegistry,
+    target: desktopPluginTarget,
+    requiresRuntimeProof: () => true,
+    readVideoWorkshopStatus: getVideoWorkshopStatus,
+    readJuggleDesignStatus: () => verifiedPluginStatus(readJuggleDesignVerifiedState),
+    readHyperFramesStatus: getLegacyHyperFramesStatus,
+  });
+}
+
+const studio = registerHyperframesStudio({
+  ipcMain, dialog, getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+  allowed: () => Boolean(hyperFramesRenderer && hyperFramesLaunchAllowed() && !pluginMutation && !codeReviewContextWrites),
+  authorize: async event => {
+    await authorizeDesktopPlugins(event, true);
+    if (!(await getHyperFramesStatus()).verifiedInstalled) throw new Error("DESKTOP_PLUGIN_NOT_INSTALLED");
+  },
+  readWorkspaceState: () => workspaceStore.readWorkspaceState(),
+  access: id => runtimeManager.hyperframesStudioAccess(id),
+});
+let runtimeCheck;
+ipcMain.handle('jugglework:hyperframes:ensure', async event => {
+  if (!hyperFramesRenderer || event.senderFrame !== mainWindow?.webContents.mainFrame ||
+      !isTrustedCodeReviewAppUrl(event.senderFrame.url)) return false;
+  await authorizeDesktopPlugins(event, true);
+  runtimeCheck ??= hyperFramesRenderer.preflight(AbortSignal.timeout(120_000)).finally(() => { runtimeCheck = undefined; });
+  return runtimeCheck;
+});
+
+async function requireDownloadedPlugin(id) {
+  const policy = await fileWindowDesktopContext.read(mainWindow);
+  if (!policy || policy.allowBuiltInExtensions === false) throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
+  const installed = await desktopPluginRegistry.resolve("jugglework", id);
+  if (pluginMutation || !installed?.runtimeReady) throw new Error("DESKTOP_PLUGIN_NOT_INSTALLED");
+}
+
+async function mutateDownloadedPlugin(id, operation) {
+  if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
+  pluginMutation = true;
+  studio.invalidate();
+  try {
+    if (id === hyperFramesPluginId || id === videoWorkshopPluginId) hyperFramesRenderer?.invalidate();
+    if (id === "toon-factory") await toonFactoryRuntime.close();
+    if (id === "jugglegame") {
+      pendingGameLease = null;
+      await Promise.all([juggleGameRuntime.drain(), initializeLocalGame.drain(), gameToolRequests.drain()]);
+    }
+    if (id === codeReviewPluginId) codeReviewWorkbenchIPC.invalidate();
+    return await operation();
+  } finally { pluginMutation = false; }
+}
+
+async function authorizeDesktopPlugins(event, mutate) {
+  assertTerminalSender(event, mainWindow);
+  const config = await fileWindowDesktopContext.read(mainWindow);
+  assertTerminalSender(event, mainWindow);
+  if (!config || config.allowBuiltInExtensions === false || (mutate && config.allowManageExtensions === false)) {
+    throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
+  }
+}
+
+ipcMain.handle("jugglework:desktop-plugin:catalog", async event => {
+  await authorizeDesktopPlugins(event, false);
+  const catalog = await getDesktopPluginCatalog().list();
+  await authorizeDesktopPlugins(event, false);
+  return catalog;
+});
+ipcMain.handle("jugglework:desktop-plugin:hyperframes-status", async event => {
+  await authorizeDesktopPlugins(event, false);
+  const status = await getHyperFramesStatus();
+  await authorizeDesktopPlugins(event, false);
+  return status;
+});
+ipcMain.handle("jugglework:desktop-plugin:video-workshop-status", async event => {
+  await authorizeDesktopPlugins(event, false);
+  const status = await getVideoWorkshopStatus();
+  await authorizeDesktopPlugins(event, false);
+  return status;
+});
+const ollamaInstaller = createOllamaInstaller({
+  home: app.getPath("home"), temporaryDirectory: app.getPath("temp"),
+  openExternal: async (url) => {
+    const result = await openExternalUrl(url);
+    if (!result.ok) throw new Error("Could not open the official Ollama download page");
+  },
+});
+ipcMain.handle("jugglework:ollama:status", async event => {
+  await authorizeDesktopPlugins(event, false);
+  return ollamaInstaller.status();
+});
+ipcMain.handle("jugglework:ollama:install", event =>
+  ollamaInstaller.install(() => authorizeDesktopPlugins(event, true)));
+ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) => {
+  const authorize = () => authorizeDesktopPlugins(event, true);
+  await authorize();
+  await mutateDownloadedPlugin(id, async () => {
+    if (id === WEB_CLONE_ID) await webCloneInstallation().assertInstallable();
+    await getDesktopPluginCatalog().install(id, version, authorize);
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
+  });
+});
+ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
+  const authorize = () => authorizeDesktopPlugins(event, true);
+  await authorize();
+  await mutateDownloadedPlugin(id, async () => {
+    await getDesktopPluginCatalog().uninstall(id, authorize);
+    if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
+  });
+});
 ipcMain.handle("jugglework:shell:openExternal", async (_event, url) => {
   if (typeof url !== "string" || url.trim().length === 0) {
     return { ok: false, error: "empty url" };
@@ -3874,6 +4544,7 @@ fileEditor.registerIpc(ipcMain);
 
 registerMigrationIpc({ app, ipcMain });
 const { ensureAutoUpdater } = registerUpdaterIpc({
+  disabled: screenTrial,
   app,
   ipcMain,
   getMainWindow: () => mainWindow,
@@ -3948,7 +4619,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
         remoteSessionEventBridge?.stop(),
         remoteControlAgent?.stop(),
         remoteEventDiagnostics.flush(),
-        openGameRuntime.close(),
+        juggleGameRuntime.close(),
         toonFactoryRuntime.dispose(),
         disposeRuntimeBeforeQuit(),
         uiControlServer.stop(),
@@ -4009,6 +4680,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
       console.warn("[nuke] pending cleanup failed", error);
     });
     await workspaceStore.importBundledDesktopBootstrapConfigIfPreferred();
+    await initializeHyperFrames().catch(() => console.warn('[HyperFrames] initialization failed'));
     const bootstrapConfig = await workspaceStore.getDesktopBootstrapConfig();
     currentDisplayAppName = applyBrandAppName(bootstrapConfig.brandAppName, {
       fallbackName: APP_NAME,
@@ -4036,7 +4708,9 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
       });
     }
     if (process.platform === "win32") {
-      await registerWindowsDisplayShortcut();
+      await registerWindowsDisplayShortcut().catch((error) => {
+        console.warn("[brand-icon] could not update the Start Menu shortcut", error);
+      });
     }
     if (process.platform !== "linux") {
       await applyDesktopBootstrapBrandIcon(bootstrapConfig, applyBrandIconUrl);

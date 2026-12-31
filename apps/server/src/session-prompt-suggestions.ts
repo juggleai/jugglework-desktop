@@ -118,6 +118,15 @@ export function suggestionPayload(protocol: TextProtocol, context: unknown, upst
 }
 
 export function normalizeSuggestion(protocol: TextProtocol, value: unknown): string | null {
+  const text = completedTextModelOutput(protocol, value);
+  if (text === null) return null;
+  const normalized = text.trim();
+  if (!normalized || normalized.length > 240 || /[\r\n\u2028\u2029\p{Cc}]/u.test(normalized) ||
+    /[<>`{}\[\]]|<\||\|>|^(?:[-*#]|\d+[.)])\s|^\/|^["“「]/u.test(normalized)) return null;
+  return normalized;
+}
+
+export function completedTextModelOutput(protocol: TextProtocol, value: unknown): string | null {
   const body = record(value);
   let text: unknown;
   if (protocol === "openai-completions") {
@@ -137,14 +146,10 @@ export function normalizeSuggestion(protocol: TextProtocol, value: unknown): str
       !Array.isArray(part.content) || part.content.some((content: any) => !content || content.type !== "output_text" || typeof content.text !== "string"))) return null;
     text = visible.flatMap((part: any) => part.content.map((content: any) => content.text)).join("");
   }
-  if (typeof text !== "string") return null;
-  const normalized = text.trim();
-  if (!normalized || normalized.length > 240 || /[\r\n\u2028\u2029\p{Cc}]/u.test(normalized) ||
-    /[<>`{}\[\]]|<\||\|>|^(?:[-*#]|\d+[.)])\s|^\/|^["“「]/u.test(normalized)) return null;
-  return normalized;
+  return typeof text === "string" ? text : null;
 }
 
-async function readInferenceBody(response: Response, signal: AbortSignal): Promise<unknown> {
+export async function readInferenceBody(response: Response, signal: AbortSignal, maxBytes = 64 * 1024): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const abort = () => { void reader.cancel().catch(() => undefined); };
@@ -156,7 +161,7 @@ async function readInferenceBody(response: Response, signal: AbortSignal): Promi
       const result = await withSignal(signal, () => reader.read());
       if (result.done) break;
       length += result.value.byteLength;
-      if (length > 64 * 1024) return null;
+      if (length > maxBytes) return null;
       chunks.push(result.value);
     }
     try { return JSON.parse(Buffer.concat(chunks, length).toString("utf8")); } catch { return null; }

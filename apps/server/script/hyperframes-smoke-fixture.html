@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Producer smoke</title>
+<style>
+  body { margin: 0; }
+  #smoke { position: relative; width: 320px; height: 180px; background: #17223b; }
+  #tile {
+    position: absolute; left: 24px; top: 62px; width: 56px; height: 56px;
+    border-radius: 12px; background: #5eead4;
+    animation: slide 1s linear both;
+  }
+  @keyframes slide { to { transform: translateX(216px); } }
+</style>
+<body>
+  <main id="smoke" data-composition-id="smoke" data-width="320" data-height="180"
+        data-start="0" data-duration="1" data-no-timeline>
+    <div id="tile"></div>
+  </main>
+</body>
+</html>

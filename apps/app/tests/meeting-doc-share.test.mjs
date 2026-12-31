@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import ts from 'typescript';
-const source = await fs.readFile(new URL('../src/react-app/domains/meeting/doc-share.ts', import.meta.url), 'utf8');
-const url = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64');
-const { buildShareState, parseShareState, ShareFollower, ShareSender, SHARE_STALE_MS } = await import(url);
+import { buildShareState, parseShareState, ShareFollower, ShareSender, SHARE_STALE_MS } from '../src/react-app/domains/meeting/doc-share.ts';
 
 const identity = { meetingId: 'm1', shareId: 'shr_1', sessionId: 's1' };
 const slot = { id: 'shr_1', userId: 'alice', sessionId: 's1', kind: 'doc' };

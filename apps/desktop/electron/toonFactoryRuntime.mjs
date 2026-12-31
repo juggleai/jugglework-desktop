@@ -285,12 +285,14 @@ export async function terminateSidecarProcess(child, {
  * @param {Pick<import("electron").App, "getPath">} options.app
  * @param {() => ({ contentView: { addChildView(view: any): void, removeChildView(view: any): void }, getContentSize(): number[], webContents: { getZoomFactor(): number } } | null)} options.getWindow
  * @param {() => ({ baseUrl: string, clientToken: string } | null | Promise<{ baseUrl: string, clientToken: string } | null>)} options.getAccess
- * @param {string} options.moduleRoot
+ * @param {string} [options.moduleRoot] Host-owned bundled root.
+ * @param {() => Promise<{root: string, executablePath: string}>} [options.resolveInstalledBundle] Resolves and verifies the installed release on each launch.
+ * @param {string} [options.mediaToolsRoot] Host-owned media tools root, independent of the installed package.
  * @param {boolean} [options.packaged]
  * @param {Record<string, any>} [options.dependencies]
  * @param {number} [options.idleTimeoutMs]
  */
-export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot, packaged = false, dependencies = {}, idleTimeoutMs = TOON_FACTORY_IDLE_TIMEOUT_MS }) {
+export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot, resolveInstalledBundle, mediaToolsRoot, packaged = false, dependencies = {}, idleTimeoutMs = TOON_FACTORY_IDLE_TIMEOUT_MS }) {
   const View = dependencies.View ?? electron.View;
   const WebContentsView = dependencies.WebContentsView ?? electron.WebContentsView;
   const session = dependencies.session ?? electron.session;
@@ -319,14 +321,18 @@ export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot
   let idleTimer = null;
   const saveTargets = new Map();
   let directoryGrants = new Map();
-  const videoEditor = createToonFactoryVideoEditor({
+  const mediaRoot = mediaToolsRoot ?? (packaged && moduleRoot ? path.join(path.dirname(moduleRoot), "mediaTools") : undefined);
+  const videoEditor = mediaRoot ? createToonFactoryVideoEditor({
     isDirectoryGranted: directory => directoryGrants.has(directoryGrantKey(directory, platform)),
-    // moduleRoot is chosen by the host (packaged Resources or dev staging), never by a project.
-    mediaToolsRoot: path.join(path.dirname(moduleRoot), "mediaTools"),
+    mediaToolsRoot: mediaRoot,
     mediaTarget: { platform, arch },
     packaged,
-  });
-  let mediaRequests = createToonFactoryMediaRequests((input, signal) => videoEditor.execute(input, signal), directory => directoryGrants.has(directoryGrantKey(directory, platform)), platform);
+  }) : null;
+  const executeMedia = (input, signal) => {
+    if (!videoEditor) throw new Error("漫剧工厂媒体工具不可用");
+    return videoEditor.execute(input, signal);
+  };
+  let mediaRequests = createToonFactoryMediaRequests(executeMedia, directory => directoryGrants.has(directoryGrantKey(directory, platform)), platform);
   let mediaProjectDirectory = null;
   let mediaProjectRevision = 0;
   let approvedProjectDirectory = null;
@@ -508,7 +514,7 @@ export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot
     mediaProjectRevision += 1;
     let mediaFailure;
     try { await mediaRequests.close(); } catch (error) { mediaFailure = error; }
-    await videoEditor.stop();
+    await videoEditor?.stop();
     startup?.controller.abort(new Error("漫剧工厂启动已取消"));
     cancelIdleClose();
     ready = false; origin = null; requestedBounds = null;
@@ -569,11 +575,25 @@ export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot
     const signal = controller.signal;
     try {
     failure = null; workspaceId = id; workspaceScopeKey = toonFactoryWorkspaceScopeKey(id);
-    mediaRequests = createToonFactoryMediaRequests((input, signal) => videoEditor.execute(input, signal), directory => directoryGrants.has(directoryGrantKey(directory, platform)), platform);
+    mediaRequests = createToonFactoryMediaRequests(executeMedia, directory => directoryGrants.has(directoryGrantKey(directory, platform)), platform);
     mediaProjectDirectory = null;
     bridgeToken = randomBytes(32).toString("hex"); pageToken = randomBytes(32).toString("hex");
-    const verifiedBundle = verifyToonFactoryRuntimeBundle(moduleRoot, { platform, arch }, verifyBundle);
-    const entry = path.join(moduleRoot, "server", "jugglework.js");
+    let bundleRoot, bundledBun;
+    if (resolveInstalledBundle) {
+      const installed = await abortable(Promise.resolve().then(resolveInstalledBundle), signal);
+      const bunName = platform === "win32" ? "bun.exe" : "bun";
+      if (typeof installed?.root !== "string" || !path.isAbsolute(installed.root) ||
+          installed.executablePath !== path.join(installed.root, bunName)) {
+        throw Object.assign(new Error("无法验证已安装的漫剧工厂，请在扩展页面重新安装。"), { code: "TOON_FACTORY_PLUGIN_INVALID_PACKAGE" });
+      }
+      bundleRoot = installed.root;
+      bundledBun = installed.executablePath;
+    } else {
+      if (!moduleRoot) throw Object.assign(new Error("请先在扩展页面安装漫剧工厂。"), { code: "TOON_FACTORY_PLUGIN_NOT_INSTALLED" });
+      bundleRoot = moduleRoot;
+      bundledBun = verifyToonFactoryRuntimeBundle(bundleRoot, { platform, arch }, verifyBundle).executablePath;
+    }
+    const entry = path.join(bundleRoot, "server", "jugglework.js");
     await access(entry).catch(() => { throw new Error("漫剧工厂尚未构建，请先运行 pnpm build:toon-factory"); });
     dataDirectory = path.join(app.getPath("userData"), "toonFactoryV2", "workspaces", workspaceScopeKey);
     await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
@@ -583,13 +603,13 @@ export function createToonFactoryRuntime({ app, getWindow, getAccess, moduleRoot
     broker.listen(0, "127.0.0.1"); await once(broker, "listening", { signal });
     const bridgeAddress = broker.address();
     if (!bridgeAddress || typeof bridgeAddress === "string") throw new Error("模型桥接监听失败");
-    const bundledBun = verifiedBundle.executablePath;
     log = createWriteStream(path.join(dataDirectory, "runtime.log"), { flags: "a", mode: 0o600 });
     await once(log, "open");
+    signal.throwIfAborted();
     // Do not inherit JuggleWork/provider secrets into the independently running module.
     const env = Object.fromEntries(["PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "SystemRoot", "LANG", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
     const detached = platform !== "win32";
-    child = spawnSidecar(bundledBun, [entry], { cwd: moduleRoot, env: { ...env, NODE_ENV: "production", JUGGLEWORK_MANAGED: "1", TOONFLOW_DATA_DIR: dataDirectory,
+    child = spawnSidecar(bundledBun, [entry], { cwd: bundleRoot, env: { ...env, NODE_ENV: "production", JUGGLEWORK_MANAGED: "1", TOONFLOW_DATA_DIR: dataDirectory,
       TOONFLOW_BRIDGE_URL: `http://127.0.0.1:${bridgeAddress.port}`, TOONFLOW_BRIDGE_TOKEN: bridgeToken, TOONFLOW_SESSION_TOKEN: pageToken }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached });
     // Keep the referenced child and its pipes attached to Electron's lifecycle; detached only creates a POSIX process group.
     if (detached) detachedSidecars.add(child);

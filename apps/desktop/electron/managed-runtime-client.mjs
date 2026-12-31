@@ -133,7 +133,7 @@ export function createManagedRuntimeClient({
    * @param {{ signal?: AbortSignal }} [options]
    */
   async function postHostJson(pathname, body, options = {}) {
-    if (!/^\/workspace\/[^/]+\/office\/[^/]+\/selection-references\/review-confirmed$/.test(pathname))
+    if (!/^\/workspace\/[^/]+\/office\/[^/]+\/(?:selection-references\/review-confirmed|close-to-copy)$/.test(pathname))
       throw new TypeError("Managed host path is not an Office review endpoint.");
     return requestJson("POST", pathname, body, options, true);
   }
@@ -146,6 +146,25 @@ export function createManagedRuntimeClient({
    */
   async function putJson(pathname, body, options = {}) {
     return requestJson("PUT", pathname, body, options);
+  }
+
+  /**
+   * @param {string} pathname
+   * @param {unknown} body
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<unknown>}
+   */
+  async function patchJson(pathname, body, options = {}) {
+    return requestJson("PATCH", pathname, body, options);
+  }
+
+  /**
+   * @param {string} pathname
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<unknown>} Parsed JSON, or null for 204 No Content.
+   */
+  async function deleteJson(pathname, options = {}) {
+    return requestJson("DELETE", pathname, null, options);
   }
 
   /**
@@ -163,7 +182,7 @@ export function createManagedRuntimeClient({
   }
 
   /**
-   * @param {"GET" | "POST" | "PUT"} method
+   * @param {"GET" | "POST" | "PUT" | "PATCH" | "DELETE"} method
    * @param {string} pathname
    * @param {unknown} body
    * @param {{ signal?: AbortSignal }} [options]
@@ -267,5 +286,5 @@ export function createManagedRuntimeClient({
     }
   }
 
-  return Object.freeze({ getJson, postJson, putJson, postHostJson, putHostPermissionMode });
+  return Object.freeze({ getJson, postJson, putJson, patchJson, deleteJson, postHostJson, putHostPermissionMode });
 }

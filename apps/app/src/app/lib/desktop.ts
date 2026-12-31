@@ -66,6 +66,25 @@ export type BrowserProxyState = {
   proxy: { rules: string; authenticated: boolean } | null;
 };
 
+export type DesktopPluginCatalog = {
+  configured: boolean;
+  remoteFailed?: boolean;
+  entries: {
+    id: string;
+    name: string;
+    version: string;
+    installedVersion: string | null;
+    /** Local package verification by Electron main, including for offline entries. */
+    verifiedInstalled?: boolean;
+    enabled?: boolean;
+    includesHyperFrames?: boolean;
+  }[];
+};
+
+export type CodeReviewWorkbenchBounds = { x: number; y: number; width: number; height: number };
+export type CodeReviewWorkbenchLayout = { sidebarOpen: boolean; sidebarWidth: number };
+export type CodeReviewWorkbenchRequest = { mountId: string; requestId: string; input: unknown };
+
 // ---------------------------------------------------------------------------
 // Electron bridge surface
 // ---------------------------------------------------------------------------
@@ -73,6 +92,24 @@ export type BrowserProxyState = {
 declare global {
   interface Window {
     __JUGGLEWORK_ELECTRON__?: {
+      desktopPluginDevelopment?: true;
+      hyperframesPluginStatus?: () => Promise<{ verifiedInstalled: boolean; installedVersion: string | null }>;
+      hyperframesChatEnabled?: boolean;
+      desktopPluginCatalog?: () => Promise<DesktopPluginCatalog>;
+      videoWorkshopStatus?: () => Promise<{ verifiedInstalled: boolean; installedVersion: string | null }>;
+      ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
+      ollamaInstall?: () => Promise<"installed" | "external">;
+      desktopPluginInstall?: (id: string, version: string) => Promise<void>;
+      desktopPluginUninstall?: (id: string) => Promise<void>;
+      codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;
+      codeReviewPluginOpen?: (workspaceId: string, snapshot: import("@jugglework/types/reviews").ReviewWorkbenchSnapshot) => Promise<void>;
+      codeReviewWorkbenchMount?: (scope: { mountId: string; workspaceId: string; reviewId: string | null; bounds: CodeReviewWorkbenchBounds; layout: CodeReviewWorkbenchLayout }) => Promise<void>;
+      codeReviewWorkbenchBounds?: (mountId: string, bounds: CodeReviewWorkbenchBounds, layout: CodeReviewWorkbenchLayout) => Promise<void>;
+      codeReviewWorkbenchRailHint?: (mountId: string, hint: { label: string; centerY: number; dark: boolean } | null) => Promise<void>;
+      codeReviewWorkbenchClose?: (mountId: string) => Promise<void>;
+      codeReviewWorkbenchOnRequest?: (listener: (request: CodeReviewWorkbenchRequest) => void) => () => void;
+      codeReviewWorkbenchReply?: (reply: { mountId: string; requestId: string; result?: unknown; error?: string }) => Promise<void>;
+      onGameInitialized?: (callback: (event: import("@jugglework/types/desktop-ipc").JuggleGameInitialized) => void) => () => void;
       cloudDocs?: CloudDocsBridge;
       nativeActions?: import("../../react-app/domains/native-actions/types").NativeActionsBridge;
       desktopNotifications?: {
@@ -218,7 +255,7 @@ declare global {
         onLocation?: (callback: (input: { documentId: string; here: boolean }) => void) => () => void;
       };
       browser?: {
-        show?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+        show?: (bounds: { x: number; y: number; width: number; height: number }, context?: { tabId: string; workspaceId: string | null; sessionId: string; local: boolean }) => Promise<void>;
         hide?: () => Promise<void>;
         openUrl?: (url: string, provider?: "auto" | "builtin" | "external") => Promise<{
           provider: "builtin";
@@ -228,12 +265,14 @@ declare global {
           url: string;
         }>;
         navigate?: (url: string) => Promise<void>;
+        openLocalPreview?: (url: string, context: { tabId: string; workspaceId: string | null; sessionId: string; local: boolean }, fromLauncher?: boolean) => Promise<{ tabId: string }>;
         back?: () => Promise<void>;
         forward?: () => Promise<void>;
         reload?: () => Promise<void>;
         setBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
         getState?: () => Promise<BrowserStatePayload | null>;
-        createTab?: (url?: string) => Promise<{ tabId: string }>;
+        ensureTab?: () => Promise<BrowserStatePayload>;
+        createTab?: (url?: string, launcherId?: string) => Promise<{ tabId: string }>;
         closeTab?: (tabId: string) => Promise<string | null>;
         closeAllTabs?: () => Promise<string[]>;
         selectTab?: (tabId: string) => Promise<string>;
@@ -399,14 +438,14 @@ async function desktopFetchThroughMain(
     headers = Object.fromEntries(headersSource.entries());
     if (typeof init?.body === "string") {
       body = init.body;
-    } else if (init?.body instanceof FormData) {
+    } else if (init?.body instanceof FormData || init?.body instanceof Blob) {
       const request = new Request(url, { method, headers, body: init.body });
       headers = Object.fromEntries(request.headers.entries());
       bodyBytes = new Uint8Array(await request.arrayBuffer());
     } else if (input.body) {
-      // Request bodies are streams. Preserve multipart bytes and boundary;
-      // text bodies can continue through the existing IPC contract.
-      if (headersSource.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
+      // Binary media and multipart bodies cannot round-trip through UTF-8.
+      const contentType = headersSource.get("content-type") ?? "";
+      if (/^(?:multipart\/form-data|video\/|audio\/|image\/|application\/octet-stream)/i.test(contentType)) {
         bodyBytes = new Uint8Array(await input.clone().arrayBuffer());
       } else {
         body = await input.clone().text();
@@ -417,7 +456,7 @@ async function desktopFetchThroughMain(
     method = init?.method;
     headers = init?.headers ? Object.fromEntries(new Headers(init.headers).entries()) : undefined;
     body = typeof init?.body === "string" ? init.body : undefined;
-    if (init?.body instanceof FormData) {
+    if (init?.body instanceof FormData || init?.body instanceof Blob) {
       // Let Request supply the boundary: manually setting Content-Type here
       // would make it disagree with the serialized form body.
       const request = new Request(url, { method: method ?? "POST", headers, body: init.body });
@@ -661,6 +700,8 @@ const {
   engineInfo,
   engineDoctor,
   pickDirectory,
+  pickWorkflow,
+  openWorkflowResult,
   pickFile,
   saveFile,
   saveFileContent,
@@ -673,6 +714,7 @@ const {
   writeLocalSkill,
   uninstallSkill,
   listSkillFiles,
+  skillhubInstalled,
   skillhubSearch,
   skillhubInstall,
   npmPackageReadme,
@@ -694,10 +736,10 @@ const {
   desktopRemoteControlReregisterAndEnable,
   desktopRemoteControlCredentialDelete,
   desktopRemoteControlStatusRead,
-  openGameOpen,
-  openGameAction,
-  openGameLayout,
-  openGameClose,
+  juggleGameOpen,
+  juggleGameAction,
+  juggleGameLayout,
+  juggleGameClose,
   toonFactoryOpen,
   toonFactoryHide,
   toonFactoryClose,
@@ -716,10 +758,10 @@ const {
 } = desktopBridge;
 
 export {
-  openGameOpen,
-  openGameAction,
-  openGameLayout,
-  openGameClose,
+  juggleGameOpen,
+  juggleGameAction,
+  juggleGameLayout,
+  juggleGameClose,
   toonFactoryOpen,
   toonFactoryHide,
   toonFactoryClose,
@@ -777,6 +819,8 @@ export {
   engineInfo,
   engineDoctor,
   pickDirectory,
+  pickWorkflow,
+  openWorkflowResult,
   pickFile,
   saveFile,
   saveFileContent,
@@ -789,6 +833,7 @@ export {
   writeLocalSkill,
   uninstallSkill,
   listSkillFiles,
+  skillhubInstalled,
   skillhubSearch,
   skillhubInstall,
   npmPackageReadme,

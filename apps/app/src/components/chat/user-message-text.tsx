@@ -34,7 +34,7 @@ function readFormattedMessage(text: string) {
 
 type RenderText = (text: string, highlightQuery: string | undefined) => ReactNode
 
-function renderNode(node: LexicalNode, renderText: RenderText, query: string | undefined): ReactNode {
+function renderNode(node: LexicalNode, renderText: RenderText, query: string | undefined, inlineStart = false): ReactNode {
   const key = node.getKey()
   if ($isTextNode(node)) {
     let label = renderText(node.getTextContent(), query)
@@ -52,17 +52,18 @@ function renderNode(node: LexicalNode, renderText: RenderText, query: string | u
     : <ul key={key} className={theme.list.ul}>{children}</ul>
   if ($isHeadingNode(node)) {
     const Tag = node.getTag() as keyof typeof theme.heading
-    return <Tag key={key} className={theme.heading[Tag]}>{children}</Tag>
+    return <Tag key={key} className={theme.heading[Tag]} style={inlineStart ? { display: "inline" } : undefined}>{children}</Tag>
   }
+  if (inlineStart) return <span key={key}>{children}</span>
   return <div key={key} className="min-h-[1lh]">{children}</div>
 }
 
-export const UserMessageText = memo(function UserMessageText({ text, highlightQuery, renderText }: {
-  text: string; highlightQuery?: string; renderText: RenderText
+export const UserMessageText = memo(function UserMessageText({ text, highlightQuery, renderText, inlineStart = false }: {
+  text: string; highlightQuery?: string; renderText: RenderText; inlineStart?: boolean
 }) {
   const state = useMemo(() => readFormattedMessage(text), [text])
   if (!state) return <span className="whitespace-pre-wrap">{renderText(text, highlightQuery)}</span>
-  return <div className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-    {state.read(() => $getRoot().getChildren().map(node => renderNode(node, renderText, highlightQuery)))}
+  return <div className={`${inlineStart ? "contents" : "min-w-0"} whitespace-pre-wrap [overflow-wrap:anywhere]`}>
+    {state.read(() => $getRoot().getChildren().map((node, index) => renderNode(node, renderText, highlightQuery, inlineStart && index === 0)))}
   </div>
 })

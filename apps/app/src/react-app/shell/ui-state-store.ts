@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 export const PERSISTED_UI_STATE_KEY = "jugglework:ui-state:v1";
+export const GLOBAL_VOICE_SIDE_PANEL_KEY = "__jugglework_voice__";
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const LEGACY_WORKSPACE_LEFT_SIDEBAR_WIDTH_KEY = "jugglework.workspace-shell.left-width.v1";
 const LEGACY_WORKSPACE_RIGHT_SIDEBAR_EXPANDED_KEY = "jugglework.workspace-shell.right-expanded.v3";
@@ -14,7 +15,7 @@ export const DEFAULT_WORKSPACE_RIGHT_SIDEBAR_EXPANDED_WIDTH = 520;
 export const MIN_WORKSPACE_RIGHT_SIDEBAR_WIDTH = 320;
 export const MAX_WORKSPACE_RIGHT_SIDEBAR_WIDTH = 960;
 
-export const SIDE_PANEL_ITEMS = ["panel", "files", "extensions", "voice"] as const;
+export const SIDE_PANEL_ITEMS = ["launcher", "panel", "files", "extensions", "voice", "motion"] as const;
 export type SidePanelItem = (typeof SIDE_PANEL_ITEMS)[number];
 export type SidePanelState = Record<string, SidePanelItem | null>;
 

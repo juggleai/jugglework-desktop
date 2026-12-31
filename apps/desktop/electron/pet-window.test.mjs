@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDesktopPet, petViewportBounds } from "./pet-window.mjs";
 
-function fixture(loadPage = async () => {}) {
+function fixture(loadPage = async () => {}, screenAssistant) {
   const dir = mkdtempSync(join(tmpdir(), "juggle-pet-test-"));
   const instances = [], handlers = new Map();
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(name, handler) });
@@ -30,7 +30,7 @@ function fixture(loadPage = async () => {}) {
   }
   const main = { shows: 0, focuses: 0, show() { this.shows += 1; }, focus() { this.focuses += 1; }, isDestroyed: () => false, webContents: { send() {} } };
   const pref = join(dir, "pet.json");
-  const pet = createDesktopPet({ BrowserWindow: Window, screen, ipcMain, Menu: { buildFromTemplate: () => ({ popup() {} }) }, preferencesPath: pref, preloadPath: "/pet-preload", loadPage, getMainWindow: () => main });
+  const pet = createDesktopPet({ screenAssistant, BrowserWindow: Window, screen, ipcMain, Menu: { buildFromTemplate: () => ({ popup() {} }) }, preferencesPath: pref, preloadPath: "/pet-preload", loadPage, getMainWindow: () => main });
   return { pet, screen, instances, ipcMain, handlers, main, pref, move: (point) => { cursor = point; }, cleanup: () => { pet.dispose(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -362,4 +362,59 @@ test("pending and unconfirmed submissions protect the same task across editor ch
     f.reply({ result: { delivery: "sent" } });
     assert.equal((await retry).delivery, "sent");
   } finally { f.cleanup(); }
+});
+
+test("screen guide limits IPC to the right main frames and cancels on lock, host reset and hide", async () => {
+  const powerMonitor = new EventEmitter();
+  const messages = [];
+  let closed = 0;
+  const f = fixture(undefined, {
+    powerMonitor, binary: () => "test",
+    launch: () => ({
+      ready: Promise.resolve({ version: 2, permissions: { accessibility: false }, hotkey: 0 }),
+      windows: async () => ({ windows: [{ id: "first", name: "Calculator" }] }),
+      select: async () => ({ token: "private-binding" }), clear: async () => {},
+      close: () => { closed++; },
+    }),
+  });
+  try {
+    await f.pet.setVisible(true);
+    const main = { sender: f.main.webContents, senderFrame: f.main.webContents.mainFrame = {} };
+    const sender = f.instances[0].webContents;
+    const pet = { sender, senderFrame: sender.mainFrame = {} };
+    const guide = f.handlers.get("jugglework:pet:guide");
+    const get = () => f.handlers.get("jugglework:pet:state")();
+    f.main.webContents.send = (channel, message) => {
+      if (channel === "jugglework:pet:guide-voice") messages.push(message);
+    };
+    const publish = () => f.ipcMain.emit("jugglework:pet:publish", main, {
+      ready: true, contextKey: "account", tasks: [], guideConfig: { workspaceId: "private-workspace", voiceEnabled: true },
+    });
+    publish();
+    assert.throws(() => guide(main, { type: "open" }));
+    assert.throws(() => guide({ sender, senderFrame: {} }, { type: "open" }));
+    await guide(pet, { type: "open" });
+    await guide(pet, { type: "select", id: "first" });
+    assert.doesNotMatch(JSON.stringify(get()), /private-binding|private-workspace/);
+    await guide(pet, { type: "down" });
+    const id = messages[0].id;
+    f.ipcMain.emit("jugglework:pet:guide-result", pet, { kind: "recording", id });
+    assert.equal(get().guide.phase, "starting");
+    f.ipcMain.emit("jugglework:pet:guide-result", main, { kind: "recording", id });
+    assert.equal(get().guide.phase, "listening");
+    publish();
+    assert.equal(get().guide.phase, "listening");
+    powerMonitor.emit("lock-screen");
+    assert.equal(messages.at(-1).kind, "cancel");
+    assert.equal(get().guide.open, false);
+    await guide(pet, { type: "open" });
+    f.pet.resetHost();
+    assert.equal(get().guide, undefined);
+    publish();
+    await guide(pet, { type: "open" });
+    await f.pet.setVisible(false);
+    assert.equal(get().guide, undefined);
+    assert.equal(closed, 3);
+  } finally { f.cleanup(); }
+  assert.equal(powerMonitor.listenerCount("lock-screen"), 0);
 });

@@ -55,6 +55,7 @@ function SelectTrigger({
 }
 
 function SelectContent({
+  portalContainer,
   className,
   children,
   side = "bottom",
@@ -63,14 +64,15 @@ function SelectContent({
   alignOffset = 0,
   alignItemWithTrigger = false,
   ...props
-}: SelectPrimitive.Popup.Props &
+}: SelectPrimitive.Popup.Props & { portalContainer?: SelectPrimitive.Portal.Props["container"] } &
   Pick<
     SelectPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={portalContainer}>
       <SelectPrimitive.Positioner
+        positionMethod={portalContainer ? "fixed" : undefined}
         side={side}
         sideOffset={sideOffset}
         align={align}

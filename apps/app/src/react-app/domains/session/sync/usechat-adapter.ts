@@ -8,6 +8,7 @@ import { SYNTHETIC_SESSION_ERROR_MESSAGE_PREFIX } from "../../../../app/types";
 import { createSessionCompactionUIPart } from "../../../../app/lib/session-compaction";
 import { t } from "../../../../i18n";
 import { officeSelectionDisplay } from "./office-selection-display";
+import { officePluginDisplayPart } from "./office-plugin-display";
 import {
   classifyProviderLimit,
   type ProviderLimitKind,
@@ -339,6 +340,8 @@ export function snapshotToUIMessages(snapshot: JuggleWorkSessionSnapshot): UIMes
       parts: [
         ...message.parts.flatMap<UIMessage["parts"][number]>((part) => {
         if (part.type === "text") {
+          const officePlugin = message.info.role === "user" ? officePluginDisplayPart(part) : null;
+          if (officePlugin) return [officePlugin];
           if (part.synthetic || part.ignored || isGoalContinuationPart(part)) return [];
           const officeSelection = officeSelectionDisplay(part.metadata);
           return [{

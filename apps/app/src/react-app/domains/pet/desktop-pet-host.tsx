@@ -22,6 +22,7 @@ import { managedProviderEpoch } from "@/app/lib/managed-provider-scope";
 import { getModelBehaviorSummary } from "@/app/lib/model-behavior";
 import { type RouteWorkspace, workspaceLabel } from "@/react-app/shell/route-workspaces";
 import { latestRoot, sortedRoots, sessionTreeIds, reconcilePetTaskConnection, selectPetTaskPresentation } from "./pet-model";
+import { useScreenGuide } from "../screen-assistant/use-screen-guide";
 import { useDesktopPet } from "./use-desktop-pet";
 import { useSessionActivityStore } from "../session/status/session-activity-store";
 import { sessionTaskPresentation } from "../session/status/task-presentation";
@@ -93,6 +94,9 @@ export function DesktopPetHost(props: Props) {
   const pinnedVoiceTarget = snapshot?.interaction?.drafts.__quick__ ? snapshot.interaction.target : null;
   const voiceProject = pinnedVoiceTarget?.workspaceId ?? latestRoot([...entries.current.values()].flatMap((entry) => [...entry.sessions.values()].map((session) => ({ key: keyFor(entry.workspace.id, session.id), session, workspaceId: entry.workspace.id }))))?.workspaceId ?? props.selectedWorkspaceId;
   const voiceClient = entries.current.get(voiceProject)?.endpoint.client;
+  const selected = visible && props.workspaces.find(item => item.id === props.selectedWorkspaceId && item.workspaceType === "local");
+  const guideConfig = useScreenGuide(bridge, props.contextKey, props.selectedWorkspaceId,
+    selected ? props.endpointForWorkspace(selected) : null, props.defaultModel);
   const voiceAvailability = useVoiceService(voiceClient?.getVoiceRealtimeStatus, visible && Boolean(voiceClient));
 
   useEffect(() => {
@@ -108,10 +112,10 @@ export function DesktopPetHost(props: Props) {
   useEffect(() => {
     if (!bridge) return;
     const values = [...entries.current.values()];
-    bridge.publish({ contextKey: props.contextKey, ready: visible && (values.length > 0 || !props.workspaces.length), syncing: values.some((entry) => entry.syncing), partial: values.some((entry) => entry.partial) || values.length < props.workspaces.length,
+    bridge.publish({ guideConfig, contextKey: props.contextKey, ready: visible && (values.length > 0 || !props.workspaces.length), syncing: values.some((entry) => entry.syncing), partial: values.some((entry) => entry.partial) || values.length < props.workspaces.length,
       tasks: visible ? values.flatMap((entry) => entry.tasks) : [], locale: locale === "zh" ? "zh" : "en", theme: appearance,
       editing, mainComposerEditing, voicePhase: voice.phase, voiceAvailable: voiceAvailability === "available", voiceChecking: voiceAvailability === "checking", voiceError: voice.errorMessage, voiceText: transcript ? JSON.stringify(transcript) : undefined });
-  }, [bridge, props.contextKey, visible, revision, editing, mainComposerEditing, voice, transcript, appearance, locale, voiceAvailability, props.workspaces.length]);
+  }, [bridge, guideConfig, props.contextKey, visible, revision, editing, mainComposerEditing, voice, transcript, appearance, locale, voiceAvailability, props.workspaces.length]);
   useEffect(() => {
     if (visible) return;
     voiceRequest.current++;

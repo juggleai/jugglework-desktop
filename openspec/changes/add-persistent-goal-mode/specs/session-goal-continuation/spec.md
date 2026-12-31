@@ -168,3 +168,26 @@ Pause and cancellation SHALL revoke queued goal continuations atomically. Cancel
 - **WHEN** the user cancels the goal while its run is active
 - **THEN** the existing session abort path is requested and the goal becomes cancelled
 - **AND** delayed terminal events cannot enqueue another continuation
+
+### Requirement: Budgeted goals resume safely
+
+The desktop SHALL expose the same sustained execution controls through `/goal` and `/persistent`. Existing goals without a persistent budget SHALL retain their original continuation policy.
+
+#### Scenario: A timed wait spans a restart
+
+- **WHEN** a budgeted goal records a checkpoint and a future wake time
+- **THEN** the scheduler SHALL preserve both across restarts and avoid model calls during the wait
+- **AND** at wake time it SHALL recheck eligibility and budgets before continuing with the selected model
+- **AND** compaction SHALL include the objective, criteria and checkpoint with instructions to preserve later user constraints
+
+#### Scenario: An active run reaches a budget
+
+- **WHEN** the deadline expires or reported usage reaches the token threshold
+- **THEN** the scheduler SHALL request cancellation only for the matching active run and suspend automatic continuation
+- **AND** the card SHALL explain the stop and offer explicit continuation with a reset budget
+
+#### Scenario: A transient failure occurs before any tool activity
+
+- **WHEN** the current goal request has a verified temporary network or model failure without tool activity or partial text
+- **THEN** the scheduler MAY retry after 10 seconds and then 30 seconds, subject to the normal continuation gates
+- **AND** it SHALL exclude hard quota failures, authorization failures and ambiguous dispatch outcomes from automatic retry

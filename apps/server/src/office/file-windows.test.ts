@@ -2972,7 +2972,7 @@ for (const name of ["报告.docx", "数据.csv", "预算.xlsx", "汇报.pptx"]) 
     await f.action(window, "close", name);
     expect((await f.state(window)).tabs).toHaveLength(0);
     expect(page.webContents.isDestroyed()).toBe(true);
-    expect(f.closes).toEqual([{ decision: "discard" }]);
+    expect(f.closes).toEqual([{ decision: "discard", pageId: "page_A", engineFileId: "actual_A" }]);
     answers.close = 2;
   });
 }
@@ -3009,7 +3009,7 @@ test("已知 dirty 文档的页面提交失败不阻止用户明确放弃修改"
     expect(f.document.state).toBe("closed");
     expect(page.webContents.isDestroyed()).toBe(true);
     expect(f.saves).toEqual([]);
-    expect(f.closes).toEqual([{ decision: "discard" }]);
+    expect(f.closes).toEqual([{ decision: "discard", pageId: "page_A", engineFileId: "actual_A" }]);
   } finally {
     answers.close = 2;
   }
@@ -3265,9 +3265,12 @@ test("运行任务时关闭 Word 不销毁模型、原生视图或标签，任�
   await f.show(host);
   const view = [...host.children][0];
   f.preparation.closeError = "office_run_active";
-  await expect(f.call("jugglework:office:close", host, {
+  expect(await f.call("jugglework:office:close", host, {
     workspaceId: "ws", documentId: f.document.documentId,
-  })).rejects.toThrow("请等待文档相关任务结束及交付完成后重试");
+  })).toBe(false);
+  expect(answers.messages.at(-1)).toMatchObject({
+    type: "info", title: "暂不能关闭文档", message: "文档相关任务仍在运行或交付，文档保持打开。",
+  });
   expect(f.document.state).toBe("ready");
   expect(view.webContents.destroyed).toBe(false);
   expect((await f.state(host)).tabs).toHaveLength(1);
@@ -3280,6 +3283,41 @@ test("运行任务时关闭 Word 不销毁模型、原生视图或标签，任�
   expect(f.document.state).toBe("closed");
   expect(view.webContents.destroyed).toBe(true);
   expect((await f.state(host)).tabs).toHaveLength(0);
+});
+
+test.each([0, 1, 2])("XLSX 外部冲突：明确选择另存、放弃或取消 (%i)", async choice => {
+  const f = await fixture("汇总.xlsx");
+  await f.files.open({ workspaceId: "ws", sessionId: "ses", path: f.document.name });
+  const host = f.files.windows()[0];
+  await f.show(host);
+  const view = [...host.children][0];
+  f.document.dirty = true;
+  answers.close = 0;
+  answers.save = { canceled: false, filePath: join(f.root, "副本.xlsx") };
+  const post = f.client.postJson.bind(f.client);
+  f.client.postJson = async (path, body) => {
+    if (path.endsWith("/close") && (body as any).decision === "save") {
+      answers.close = choice;
+      throw Object.assign(new Error(), { status: 409, serverCode: "office_file_changed" });
+    }
+    return post(path, body);
+  };
+  const copies: unknown[] = [];
+  f.client.postHostJson = async (path, body) => {
+    expect(path).toBe("/workspace/ws/office/od_A/close-to-copy");
+    copies.push(body);
+    f.document.state = "closed";
+    return { document: f.document };
+  };
+  try {
+    expect(await f.call("jugglework:office:close", host, { workspaceId: "ws", documentId: "od_A" })).toBe(choice !== 2);
+    expect(answers.messages.at(-1)).toMatchObject({ title: "原文件已变化", defaultId: 2, cancelId: 2 });
+    const model = { pageId: "page_A", engineFileId: "actual_A" };
+    expect(copies).toEqual(choice === 0 ? [{ ...model, path: answers.save.filePath }] : []);
+    expect(f.closes).toEqual(choice === 1 ? [{ ...model, decision: "discard" }] : []);
+    expect(view.webContents.destroyed).toBe(choice !== 2);
+    expect(f.saves).toEqual([]);
+  } finally { answers.close = 2; }
 });
 
 test("PPT 只读保存关闭失败显示明确原因，保留原模型和标签，恢复后可重试", async () => {

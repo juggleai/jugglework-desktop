@@ -228,7 +228,7 @@ a:hover { text-decoration: underline; }
 
 .kv .k { color: var(--muted-2); }
 
-.codebox {
+.code-panel {
   margin-top: 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -404,7 +404,7 @@ export const TOY_UI_HTML = `<!doctype html>
                 <button class="btn" id="btn-copy">Copy JSON</button>
                 <button class="btn" id="btn-tokens">List tokens</button>
               </div>
-              <div class="codebox" id="connect"></div>
+              <div class="code-panel" id="connect"></div>
               <div class="list" id="tokens"></div>
 
               <div class="hr"></div>
@@ -412,7 +412,7 @@ export const TOY_UI_HTML = `<!doctype html>
               <div class="row">
                 <button class="btn" id="btn-export">Export workspace</button>
               </div>
-              <div class="codebox" id="export"></div>
+              <div class="code-panel" id="export"></div>
 
               <div class="hr"></div>
 

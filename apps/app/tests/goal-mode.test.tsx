@@ -19,7 +19,11 @@ const desktopConfig = await import("../src/react-app/domains/cloud/desktop-confi
 const extensions = await import("../src/react-app/domains/settings/extension-state");
 mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({ ...desktopConfig, useDesktopRestriction: () => false }));
 mock.module("../src/react-app/domains/settings/extension-state", () => ({ ...extensions, isJuggleWorkExtensionHidden: () => true }));
-mock.module("../src/components/model-select", () => ({ ModelSelect: () => null }));
+const { ModelQuickControls } = await import("../src/components/model-quick-controls");
+mock.module("../src/components/model-select", () => ({
+  ModelSelect: ({ controls }: { controls?: React.ComponentProps<typeof ModelQuickControls>["controls"] }) =>
+    controls ? <ModelQuickControls controls={controls} title="Model" onPick={() => {}} onClose={() => {}} /> : null,
+}));
 mock.module("../src/components/model-behavior-select", () => ({ ModelBehaviorSelect: () => null }));
 mock.module("../src/react-app/domains/session/surface/composer/context-usage", () => ({ ContextUsage: () => null }));
 mock.module("../src/components/ui/tooltip", () => {
@@ -127,24 +131,12 @@ test("setup draft requires an objective and a required criterion, and drops blan
   expect(goalDraftFromGoal(goal()).criteria.map((criterion) => criterion.id)).toEqual(["c1", "c2", "c3"]);
 });
 
-test("the + menu lists Goal next to Plan mode only in local workspaces, and picking it does not change the agent", async () => {
-  const onOpenGoal = mock();
-  const props = composerProps({ onOpenGoal });
-  const items = await openPlusMenu(props);
+test("the plus menu keeps Plan but does not duplicate the persistent control", async () => {
+  const items = await openPlusMenu(composerProps({ onPersistentChange: mock() }));
   const labels = menuLabels(items);
-  const planIndex = labels.findIndex((label) => label === "Plan mode");
-  const goalIndex = labels.indexOf("Goal");
-  expect(planIndex).toBeGreaterThanOrEqual(0);
-  // Same group, directly after Plan mode.
-  expect(goalIndex).toBe(planIndex + 1);
-  await act(async () => { items[goalIndex]!.props.onClick(); });
-  expect(onOpenGoal).toHaveBeenCalledTimes(1);
-  expect(props.onSelectAgent).not.toHaveBeenCalled();
-  await act(async () => view?.unmount());
-
-  // Without onOpenGoal (remote, sandbox or file host) there is no Goal entry.
-  const remoteItems = await openPlusMenu(composerProps({ isRemoteWorkspace: true }));
-  expect(menuLabels(remoteItems)).not.toContain("Goal");
+  expect(labels).toContain("Plan mode");
+  expect(labels).not.toContain("Goal");
+  expect(labels).not.toContain("Persistent");
 });
 
 test("the goal card shows criteria progress and the n/10 continuation count, and wires its controls", async () => {
@@ -381,18 +373,18 @@ const placeholderOf = () => {
   return editable?.props["aria-placeholder"] as string | undefined;
 };
 
-test("goal mode shows a closable Goal chip and the goal placeholder, like Plan mode", async () => {
-  const onCloseGoalMode = mock();
-  await act(async () => { view = TestRenderer.create(<ReactSessionComposer {...composerProps({ goalMode: true, onCloseGoalMode })} />); });
+test("persistent mode shows a closable chip and the goal placeholder", async () => {
+  const onPersistentChange = mock();
+  await act(async () => { view = TestRenderer.create(<ReactSessionComposer {...composerProps({ persistent: { minutes: 60 }, onPersistentChange })} />); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const chip = byTestId("composer-goal-mode-control");
   expect(chip).toHaveLength(1);
-  expect(chip[0]!.findAll((node) => node.type === "span").map((node) => node.children.join("")).join("")).toContain("Goal");
+  expect(chip[0]!.findAll((node) => node.type === "span").map((node) => node.children.join("")).join("")).toContain("Persistent");
   expect(placeholderOf()).toBe("Describe your goal, and set measurable expected outcomes for the best results");
   const close = chip[0]!.findAll((node) => node.type === "button")[0]!;
-  expect(close.props["aria-label"]).toBe("Exit goal mode");
+  expect(close.props["aria-label"]).toBe("Exit persistent mode");
   await act(async () => { close.props.onClick(); });
-  expect(onCloseGoalMode).toHaveBeenCalledTimes(1);
+  expect(onPersistentChange).toHaveBeenCalledWith();
   await act(async () => view?.unmount());
 
   // Outside goal mode there is no chip and the normal placeholder is used.
@@ -402,14 +394,15 @@ test("goal mode shows a closable Goal chip and the goal placeholder, like Plan m
   expect(placeholderOf()).toBe("Describe your task...");
 });
 
-test("the Goal menu entry is marked selected while goal mode is on", async () => {
-  const items = await openPlusMenu(composerProps({ onOpenGoal: mock(), goalMode: true }));
-  const goalItem = items[menuLabels(items).indexOf("Goal")]!;
-  expect(goalItem.props.className).toContain("bg-gray-3");
-  await act(async () => view?.unmount());
-  const idle = await openPlusMenu(composerProps({ onOpenGoal: mock(), goalMode: false }));
-  const idleGoal = idle[menuLabels(idle).indexOf("Goal")]!;
-  expect(idleGoal.props.className).not.toContain("bg-gray-3 text-gray-12");
+test("persistent command and legacy goal alias keep multiline objectives and reject unrelated commands", async () => {
+  const { persistentCommand } = await import("../src/react-app/domains/session/surface/composer/slash-command");
+  for (const name of ["goal", "persistent"]) {
+    expect(persistentCommand("/" + name)).toBe("");
+    expect(persistentCommand("/" + name + "  test\nverify")).toBe("test\nverify");
+  }
+  for (const value of ["/goals", "/persistent-extra", "explain /goal", "/new"]) {
+    expect(persistentCommand(value)).toBeNull();
+  }
 });
 
 test("the goal icon is drawn as an inline svg that follows the text color and size", async () => {
@@ -441,4 +434,78 @@ test("goal mode only turns plain text into a goal, and says why when it cannot",
 test("the client objective limit matches the server limit", async () => {
   const source = await Bun.file(new URL("../../server/src/goal-store.ts", import.meta.url)).text();
   expect(source).toContain(`export const GOAL_OBJECTIVE_MAX_CHARS = ${GOAL_OBJECTIVE_MAX_CHARS.toLocaleString("en-US").replace(/,/g, "_")};`);
+});
+
+test("persistent mode starts with one hour and edits the session budget", async () => {
+  const onPersistentChange = mock();
+  const onEditCriteria = mock();
+  const props = composerProps({ onPersistentChange, onEditCriteria });
+  await act(async () => { view = TestRenderer.create(<ReactSessionComposer {...props} />); });
+  const toggle = view!.root.findByProps({ "aria-label": "Persistent" });
+  await act(async () => { toggle.props.onClick(); });
+  expect(onPersistentChange).toHaveBeenCalledWith({ minutes: 60 });
+  await act(async () => { view!.update(<ReactSessionComposer {...props} persistent={{ minutes: 60 }} />); });
+  const selects = byTestId("composer-goal-mode-control")[0]!.findAllByType("select");
+  expect(selects).toHaveLength(2);
+  const settings = byTestId("composer-goal-mode-control")[0]!.findAllByType("button")[0]!;
+  await act(async () => { settings.props.onClick(); });
+  expect(onEditCriteria).toHaveBeenCalledTimes(1);
+  await act(async () => { selects[1]!.props.onChange({ target: { value: "100000" } }); });
+  expect(onPersistentChange).toHaveBeenCalledWith({ minutes: 60, tokenLimit: 100000 });
+});
+
+for (const draft of ["/goal", "/persistent"]) {
+  test(draft + " selects persistent mode without submitting a task", async () => {
+    const onPersistentChange = mock(), onDraftChange = mock(), onSend = mock();
+    const props = composerProps({ draft, onPersistentChange, onDraftChange, onSend });
+    await act(async () => { view = TestRenderer.create(<ReactSessionComposer {...props} />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const items = view!.root.findAll((node) => node.type === "button" && node.props.role === "menuitem");
+    expect(items).toHaveLength(1);
+    await act(async () => { items[0]!.props.onClick({ detail: 0 }); });
+    expect(onDraftChange).toHaveBeenCalledWith("");
+    expect(onPersistentChange).toHaveBeenCalledWith({ minutes: 60 });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+}
+
+test("busy persistent requests never enter the ordinary chat queue", async () => {
+  const onQueue = mock(), onSend = mock();
+  const props = composerProps({ draft: "/goal test", busy: true, onQueue, onSend, onPersistentChange: mock() });
+  await act(async () => { view = TestRenderer.create(<ReactSessionComposer {...props} />); });
+  const editor = view!.root.findAll(node => typeof node.props.onSubmit === "function" && node.props.officeSessionId === "goal")[0]!;
+  await act(async () => { await editor.props.onSubmit(); });
+  expect(onQueue).not.toHaveBeenCalled();
+  expect(onSend).toHaveBeenCalledTimes(1);
+});
+
+test("the reasoning slider follows the selected model's advertised variants", async () => {
+  const { getModelBehaviorSummary } = await import("../src/app/lib/model-behavior");
+  const change = mock();
+  const selectModel = async (keys: string[], variant: string) => {
+    const variants = Object.fromEntries(keys.map(key => [key, {}]));
+    const summary = getModelBehaviorSummary("custom", { variants } as Parameters<typeof getModelBehaviorSummary>[1], variant);
+    const props = composerProps({
+      selectedModel: { providerID: "custom", modelID: "model-" + keys.length },
+      modelBehaviorOptions: summary.options, modelVariant: summary.value, onModelVariantChange: change,
+    });
+    await act(async () => {
+      const composer = <ReactSessionComposer {...props} />;
+      if (view) view.update(composer);
+      else view = TestRenderer.create(composer);
+    });
+    return view!.root.findAllByProps({ type: "range" })[0];
+  };
+  const five = await selectModel(["max", "high", "xhigh", "low", "medium"], "medium");
+  expect(five!.props.max).toBe(4);
+  expect(five!.props.value).toBe(1);
+  await act(async () => { five!.props.onChange({ currentTarget: { valueAsNumber: 4 } }); });
+  expect(change).toHaveBeenLastCalledWith("max");
+  const two = await selectModel(["none", "high"], "max");
+  expect(two!.props.max).toBe(1);
+  expect(two!.props.value).toBe(1);
+  await act(async () => { two!.props.onChange({ currentTarget: { valueAsNumber: 0 } }); });
+  expect(change).toHaveBeenLastCalledWith("none");
+  expect(await selectModel(["high"], "high")).toBeUndefined();
+  expect(await selectModel([], "high")).toBeUndefined();
 });

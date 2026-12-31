@@ -8,11 +8,13 @@ import type { CloudMcpSubmitReadiness } from "../../connections/use-cloud-mcp-su
 import type { CloudMcpSubmissionResult } from "../../connections/cloud-mcp-submit-readiness";
 import { compactSession, isCompactSessionCommand, shellInSession } from "@/app/lib/opencode-session";
 import { isNewSessionCommand } from "../surface/composer/slash-command";
+import { needsCloudPreflight } from "../surface/composer/capability-tags";
 import { officeSubmissionFromDraft } from "../surface/composer/office-selection-draft";
 import { useComposerStateStore } from "../surface/composer-state-store";
 import { mergeImageGenerationSystemContext } from "../surface/composer/image-generation";
 import { mergeVideoGenerationSystemContext } from "../surface/composer/video-generation";
 import { buildJuggleWorkEnvSystemContext } from "./env-context";
+import { submitImageDraft } from "./image-submission";
 import { draftToParts } from "./draft-parts";
 import { claimSessionSubmission } from "./submission-guard";
 import { detectResponseLanguage } from "./response-language";
@@ -96,6 +98,17 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
     // TIPS: 后台队列同样持有并验证Office引用；预检失败保留完整草稿，不降级成纯文本。
     finishOffice = useComposerStateStore.getState().holdOfficeSubmission(sessionId, office.officeSelectionRefs ?? []);
     if (office.officeSelectionRefs?.length) await host.validateOfficeSelections(input.endpoint?.workspaceId ?? workspaceId, sessionId, office.officeSelectionRefs);
+    if (draft.imageGeneration?.sessionImageJobs) {
+      if (submission.delivery === "steer" || submission.editHistory || !input.endpoint) throw new Error(t("image.prompt"));
+      const endpoint = input.endpoint;
+      const available = () => input.isCurrent() && input.validateGeneration() &&
+        (!draft.imageGeneration?.managedScope || managedProviderConfirmationCurrent(scopeEpoch));
+      return await input.cloudSubmit({
+        skipGate: true, sessionId, validateBeforeSend: available,
+        send: () => submitImageDraft(draft, endpoint.client, endpoint.workspaceId, sessionId, available),
+      });
+    }
+    if (draft.imageGeneration && draft.attachments.length) throw new Error(t("image.incompatible"));
     const prepared = await input.prepare();
     if ("outcome" in prepared) return prepared;
     const { model, variant } = prepared;
@@ -108,7 +121,7 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
     const canDispatch = () => input.isCurrent() && input.validateGeneration()
       && (!usesManagedModel || managedProviderConfirmationCurrent(scopeEpoch));
     return await input.cloudSubmit({
-      skipGate: !draft.parts.some((part) => part.type === "capability" && ["cloud-skill", "cloud-mcp", "extension"].includes(part.kind)),
+      skipGate: !draft.parts.some((part) => part.type === "capability" && needsCloudPreflight(part.kind, part.name)),
       sessionId, providerModel: model ? { provider: model.providerID, model: model.modelID } : undefined,
       validateBeforeSend: canDispatch,
       send: async () => {
@@ -116,6 +129,9 @@ export async function submitSessionDraft(input: SessionDraftSubmissionInput) {
         let system: string | undefined;
         if (draft.mode !== "shell" && !compact && !draft.command) {
           parts = await draftToParts(draft, input.workspaceRoot, sessionId, input.endpoint);
+          if (submission.delivery !== "steer" && submission.syntheticText) {
+            parts.push({ type: "text", text: submission.syntheticText, synthetic: true });
+          }
           system = mergeVideoGenerationSystemContext(draft, mergeImageGenerationSystemContext(draft,
             input.hostKind === "file" ? undefined : await buildJuggleWorkEnvSystemContext(host, { cacheKey: sessionId, runtimeKey: input.runtimeKey })));
           system = [system, input.systemContext].filter(Boolean).join("\n\n") || undefined;

@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { ExtensionKind } from "../../app/constants";
 import type { EnablementResult } from "../../app/extensions";
 import { t } from "../../i18n";
@@ -13,6 +14,8 @@ export type ExtensionCardProps = {
   iconSlug?: string;
   /** Direct icon URL (e.g. local SVG). Takes priority over iconSlug. */
   iconSrc?: string;
+  /** Locally rendered artwork, taking priority over iconSrc and iconSlug. */
+  icon?: ReactNode;
   /** Related service URL used for favicon fallback when no icon is configured. */
   url?: string;
   /** Extension category badge. */
@@ -71,6 +74,7 @@ export function ExtensionCard(props: ExtensionCardProps) {
     description,
     iconSlug,
     iconSrc,
+    icon,
     url,
     kind = "mcp",
     connected: connectedProp = false,
@@ -121,7 +125,7 @@ export function ExtensionCard(props: ExtensionCardProps) {
           >
             {connecting ? (
               <Loader2 size={18} className="animate-spin text-dls-secondary" />
-            ) : resolvedIconSrc ? (
+            ) : icon ?? (resolvedIconSrc ? (
               <div className="flex size-6 items-center justify-center rounded-md bg-white">
                 <img src={resolvedIconSrc} alt="" width={16} height={16} loading="lazy" style={{ display: "block" }} />
               </div>
@@ -131,7 +135,7 @@ export function ExtensionCard(props: ExtensionCardProps) {
                 category={kind}
                 className="size-7 rounded-md shadow-inner"
               />
-            )}
+            ))}
           </div>
           {connected ? (
             <div className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border-2 border-dls-surface bg-green-9">

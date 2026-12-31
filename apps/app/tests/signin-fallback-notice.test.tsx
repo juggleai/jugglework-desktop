@@ -9,5 +9,5 @@ test("sign-in fallback shows the complete URL as a clickable link", () => {
 
   expect(html).toContain(`href="${url}"`);
   expect(html).toContain(url);
-  expect(html).toContain("Copy sign-in link");
+  expect(html).toContain(">Copy browser sign-in page</button>");
 });

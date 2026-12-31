@@ -3,6 +3,7 @@ import { sessionModelReadIsCurrent, sessionModelSeed } from "../kernel/session-m
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,7 +15,10 @@ import type {
 } from "@opencode-ai/sdk/v2/client";
 
 import { captureAnalyticsEvent } from "@/app/lib/analytics";
+import { rememberStoryboard, storyboardKey } from "@/app/lib/session-storyboards";
 import { createLocalWorkspaceForRuntime } from "@/app/lib/local-workspace-create";
+import { awaitMotionChatPlan, type MotionChatSource } from "@/app/lib/motion-chat-plan";
+import { prefetchCreatedWorkspaceProviders } from "./prefetch-created-workspace-providers";
 import { buildDiagnosticsBundleJson } from "@/app/lib/diagnostics-bundle";
 import { downloadTextAsFile } from "@/app/lib/download";
 import { createClient, unwrap } from "@/app/lib/opencode";
@@ -23,6 +27,7 @@ import { useDesktopPet } from "@/react-app/domains/pet/use-desktop-pet";
 import { DesktopPetHost } from "@/react-app/domains/pet/desktop-pet-host";
 import { abortSessionSafe, forkSession, listCommands, revertSession, setSessionArchived } from "@/app/lib/opencode-session";
 import { resolveModelContextLimit } from "@/react-app/domains/session/surface/composer/context-usage-data";
+import { prepareSkillDraft } from "@/react-app/domains/session/surface/composer-state-store";
 import { requestComposerFocus } from "@/react-app/domains/session/surface/composer/focus-request";
 import { useSessionManagementStore as sessionManagementStore } from "@/react-app/domains/session/sidebar/session-management-store";
 import {
@@ -31,6 +36,7 @@ import {
   reconcileCoordinatorProbeSessionIds,
 } from "@/react-app/domains/session/sidebar/utils";
 import {
+  isLoopbackJuggleWorkServerUrl,
   readJuggleWorkServerSettings,
   type JuggleWorkSessionModelPreference,
 } from "@/app/lib/jugglework-server";
@@ -67,6 +73,7 @@ import type {
 import {
   getWorkspaceTaskLoadErrorDisplay,
   isDesktopRuntime,
+  isElectronRuntime,
   isSandboxWorkspace,
   normalizeDirectoryPath,
   normalizeSessionStatus,
@@ -124,12 +131,28 @@ import { ReactSessionRuntime } from "@/react-app/domains/session/sync/runtime-sy
 import { useSessionActivityStore } from "@/react-app/domains/session/status/session-activity-store";
 import {
   applySessionRevert,
+  snapshotKey,
+  transcriptKey,
 } from "@/react-app/domains/session/sync/session-sync";
+import { hasHyperFramesTurn, prepareHyperFramesHistorySync } from "@/react-app/domains/session/sync/hyperframes-history-sync";
+import { sessionHistoryKey, type SessionHistoryData } from "@/react-app/domains/session/sync/session-history";
+import type { JuggleWorkSessionSnapshot } from "@/app/lib/jugglework-server";
+import type { UIMessage } from "ai";
 import { useModelBehavior } from "@/react-app/domains/session/surface/use-model-behavior";
 import { useSessionFindStore } from "@/react-app/domains/session/surface/find-store";
 import { useModelPicker } from "@/react-app/domains/session/modals/use-model-picker";
 import { CreateRemoteWorkspaceModal } from "@/react-app/domains/workspace/create-remote-workspace-modal";
 import { CreateWorkspaceModal } from "@/react-app/domains/workspace/create-workspace-modal";
+import { MotionWorkshop } from "./motion-workshop";
+import type { ShotTarget } from "../domains/session/panel/storyboard-import";
+import type { MotionComposition } from "@/app/lib/jugglework-server";
+import { hyperFramesToken } from "../domains/session/surface/composer/capability-tags";
+import { MotionWorkshopPage } from "./motion-workshop-page";
+import { useDesktopPluginAvailability } from "./desktop-plugin-catalog";
+import { MotionReferenceCreateDialog } from "./motion-reference-review";
+import { createPortal } from "react-dom";
+import { MotionHandoffContext, type MotionHandoff, type MotionSource } from "@/components/chat/motion-handoff";
+import type { LocalWorkspaceCreateInput, MotionReferenceSelection } from "@/app/lib/local-workspace-create";
 import type {
   CreateWorkspaceOptions,
   CreateWorkspaceScreen,
@@ -185,6 +208,7 @@ import { isOrdinaryWorkspace } from "@/app/lib/workspace-visibility";
 import { filterProviderList } from "@/app/utils/providers";
 import { ensureDesktopLocalJuggleWorkConnection } from "./desktop-local-jugglework";
 import { manualSessionCreation, manualSessionCreationKey } from "./manual-session-creation";
+import { queueGameBinding } from "../domains/session/chat/game-session-bindings";
 import { useManualSessionPending } from "./use-manual-session-pending";
 import { useReloadCoordinator } from "./reload-coordinator";
 import { useShellConfig } from "./shell-config";
@@ -258,6 +282,7 @@ function nextEvalUnavailableModel(current: ModelRef | null | undefined) {
 
 
 export type SessionRouteProps = {
+  motionHost?: HTMLDivElement | null;
   routeWorkspaceId?: string;
   routeSessionId?: string | null;
   /** Candidate hosts supply their resolved workspace and IPC-safe surface. */
@@ -607,6 +632,9 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   // One-way latch for "a refreshRouteState is currently running"; prevents
   // overlapping route refreshes from queueing up when the user clicks fast.
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const [handoff, setHandoff] = useState<(MotionHandoff & MotionSource) | null>(null);
+  const [motionTemplate, setMotionTemplate] = useState<string>();
+  const [motionReference, setMotionReference] = useState<MotionReferenceSelection>();
   const [createWorkspaceInitialScreen, setCreateWorkspaceInitialScreen] =
     useState<CreateWorkspaceScreen>("chooser");
   const [createWorkspaceBusy, setCreateWorkspaceBusy] = useState(false);
@@ -769,6 +797,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   const seedWorkspaceActivitySessions = useSessionActivityStore((state) => state.seedWorkspaceSessions);
   const sessionActivityByWorkspaceId = useSessionActivityStore((state) => state.statusesByWorkspaceId);
   const [coordinatorSessionIdsByWorkspace, setCoordinatorSessionIdsByWorkspace] = useState<Record<string, string[]>>({});
+  const [coordinatorCheckingIdsByWorkspace, setCoordinatorCheckingIdsByWorkspace] = useState<Record<string, string[]>>({});
   const [coordinatorProbeSessionIdsByWorkspace, setCoordinatorProbeSessionIdsByWorkspace] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
@@ -862,6 +891,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
           return {
             workspaceId,
             sessionIds: Array.from(new Set(response.items.map((run) => run.sessionId.trim()).filter(Boolean))).sort(),
+            checkingSessionIds: response.items.filter((run) => run.checkingStatus === true).map((run) => run.sessionId).sort(),
             observedRunGenerations,
           };
         } catch {
@@ -896,6 +926,20 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
           changed = true;
           if (sessionIds.length > 0) next[result.workspaceId] = sessionIds;
           else delete next[result.workspaceId];
+        }
+        return changed ? next : current;
+      });
+      setCoordinatorCheckingIdsByWorkspace((current) => {
+        const next = { ...current };
+        let changed = false;
+        for (const result of results) {
+          if (result.sessionIds === null) continue;
+          const checking = result.checkingSessionIds ?? [];
+          const previous = current[result.workspaceId] ?? [];
+          if (previous.length === checking.length && previous.every((id, index) => id === checking[index])) continue;
+          if (checking.length > 0) next[result.workspaceId] = checking;
+          else delete next[result.workspaceId];
+          changed = true;
         }
         return changed ? next : current;
       });
@@ -940,6 +984,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
           ...(coordinatorProbeSessionIdsByWorkspace[group.workspace.id] ?? []),
           ...(coordinatorSessionIdsByWorkspace[group.workspace.id] ?? []),
         ]),
+        new Set(coordinatorCheckingIdsByWorkspace[group.workspace.id] ?? []),
       );
       for (const session of group.sessions) {
         const status = effectiveStatuses[session.id];
@@ -947,7 +992,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       }
     }
     return next;
-  }, [coordinatorProbeSessionIdsByWorkspace, coordinatorSessionIdsByWorkspace, sessionActivityByWorkspaceId, workspaceSessionGroups]);
+  }, [coordinatorProbeSessionIdsByWorkspace, coordinatorSessionIdsByWorkspace, coordinatorCheckingIdsByWorkspace, sessionActivityByWorkspaceId, workspaceSessionGroups]);
 
   const workspaceConnectionStateById = useMemo(() => {
     const next: Record<string, WorkspaceConnectionState> = { ...workspaceConnectionOverrides };
@@ -998,8 +1043,8 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     setProviderConnectedIds,
     setDisabledProviderIds,
   });
-  const handleModelPickerOpen = useCallback(() => {
-    void refreshCloudProviderReadiness("model_picker_open");
+  const handleModelPickerOpen = useCallback(async () => {
+    return Boolean(await refreshCloudProviderReadiness("model_picker_open"));
   }, [refreshCloudProviderReadiness]);
   const modelPicker = useModelPicker({
     client: opencodeClient,
@@ -1327,6 +1372,64 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     void activateWorkspaceForNavigation(workspaceId);
   }, [activateWorkspaceForNavigation, activatingWorkspaceId, navigateToWorkspaceSession, props.embedded, selectedWorkspaceId, setLegacySelectedWorkspaceId, workspaceActivationErrorId]);
 
+  const [animationTarget, setAnimationTarget] = useState<(MotionComposition & { shot?: ShotTarget }) | null>(null);
+  const [animationIntent, setAnimationIntent] = useState<{ workspaceId: string; sessionId: string } | null>(null);
+  const consumeAnimationIntent = useCallback(() => setAnimationIntent(null), []);
+  const [motionEditorTarget, setMotionEditorTarget] = useState<{ shot?: ShotTarget; workspaceId: string; projectId: string; sessionId: string } | null>(null);
+  const consumeMotionEditorTarget = useCallback(() => setMotionEditorTarget(null), []);
+  const workshopPlugins = useDesktopPluginAvailability();
+  const motionEnabled = workshopPlugins.allows("jugglemotion") && !props.embedded;
+  const motionEnabledRef = useRef(false);
+  useLayoutEffect(() => {
+    motionEnabledRef.current = motionEnabled;
+    return () => { motionEnabledRef.current = false; };
+  }, [motionEnabled]);
+  const motionHostReady = Boolean(motionEnabled && isElectronRuntime() && client &&
+    isLoopbackJuggleWorkServerUrl(client.baseUrl) && juggleworkServerHostInfoState?.running &&
+    juggleworkServerHostInfoState.hostToken?.trim() && juggleworkServerHostInfoState.ownerToken?.trim());
+  const motionOriginRef = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    motionOriginRef.current = props.surfaceVisible !== false && motionHostReady ? {} : null;
+    return () => { motionOriginRef.current = null; };
+  }, [location.key, paletteSessionId, props.surfaceVisible, selectedWorkspaceId, selectedSessionId, motionHostReady, environmentRuntimeKey]);
+  const prepareMotionChat = useCallback((sessionId: string, turnId: string, sources: readonly MotionChatSource[]) => {
+    const endpoint = selectedWorkspaceEndpoint;
+    if (!client || !endpoint || !motionHostReady || !selectedWorkspace?.path ||
+        selectedWorkspace.workspaceType !== "local" || selectedWorkspace.hidden || selectedWorkspace.fileAssistantManaged ||
+        selectedWorkspace.projectType === "game" || isSandboxWorkspace(selectedWorkspace) || !motionOriginRef.current) {
+      throw new Error("视频动效工坊 需要已连接的本机桌面工作区。");
+    }
+    const origin = motionOriginRef.current;
+    const generation = workspaceNavigationGenerationRef.current;
+    const mayNavigate = () => motionOriginRef.current === origin && workspaceNavigationGenerationRef.current === generation && paletteSessionId === sessionId;
+    let started = false;
+    return () => {
+      if (started || !motionEnabledRef.current) return;
+      started = true;
+      const status = toast.info("视频动效工坊：正在等待分镜计划…", { duration: Infinity });
+      void (async () => {
+        try {
+          const plan = await awaitMotionChatPlan(
+            async (signal) => (await endpoint.client.getSessionSnapshot(endpoint.workspaceId, sessionId, { limit: 140, signal })).item,
+            sessionId, turnId, sources,
+          );
+          if (!motionEnabledRef.current) throw new Error(t("jugglemotion.unavailable"));
+          const result = await client.createSessionStoryboard(endpoint.workspaceId, { sessionId, requestId: turnId, ...plan });
+          if (result.activeId !== endpoint.workspaceId || !result.projectId) throw new Error("视频工程与当前工作区不匹配");
+          const workspaceId = selectedWorkspace.id;
+          rememberStoryboard(storyboardKey(workspaceId, sessionId), result.projectId);
+          if (mayNavigate()) setMotionEditorTarget({ workspaceId, sessionId, projectId: result.projectId });
+          toast.success("分镜已保存到当前工作区的 artifacts 目录。", { id: status, duration: 5000 });
+        } catch (error) {
+          toast.error("视频动效工坊 创建失败", { id: status, duration: 10000, description: error instanceof Error && error.name === "TimeoutError" ? "等待 视频动效工坊 计划超时。" : describeWorkspaceCreateError(error) });
+        }
+      })();
+    };
+  }, [client, motionHostReady, paletteSessionId, selectedWorkspace, selectedWorkspaceEndpoint]);
+
+  const motionChatEnabled = motionHostReady && props.surfaceVisible !== false && selectedWorkspace?.workspaceType === "local" &&
+    !selectedWorkspace.hidden && !selectedWorkspace.fileAssistantManaged && selectedWorkspace.projectType !== "game" &&
+    !isSandboxWorkspace(selectedWorkspace) && Boolean(selectedWorkspace.path);
   const surfaceProps = useMemo(() => {
     if (!client || !selectedWorkspaceId || !selectedSessionId || !opencodeBaseUrl || !token || !opencodeClient) {
       return null;
@@ -1359,6 +1462,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     // local server with the local `rem_*` id.
     return {
       workspaceRoot: selectedWorkspaceRoot,
+      prepareMotionChat: motionChatEnabled ? prepareMotionChat : undefined,
       developerMode: false,
       modelLabel,
       onModelClick: () => {
@@ -1366,6 +1470,8 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         modelPicker.setOpen(true);
       },
       modelPickerOpen: modelPicker.compactOpen,
+      modelPickerSyncState: modelPicker.syncState,
+      modelPickerDisabledProviders: disabledProviderIds,
       modelUnavailable: selectedModelUnavailable && !replacement,
       promptSuggestionsProviderReady: !loading && providerListQuery.isSuccess && Boolean(activeModel) &&
         !selectedModelUnavailable && isManagedModelReady(activeModel),
@@ -1378,9 +1484,6 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       ),
       onModelPickerOpenChange: (open: boolean) => {
         modelPicker.setCompactOpen(open);
-        if (open) {
-          void refreshCloudProviderReadiness("model_picker_open");
-        }
       },
       onModelChange: (model: ModelRef) => {
         applyModelSelection(model, selectedSessionId);
@@ -1415,9 +1518,6 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
           onModelPickerOpenChange: (open: boolean) => {
             setModelPickerSessionId(open ? paneSessionId : null);
             modelPicker.setCompactOpen(open);
-            if (open) {
-              void refreshCloudProviderReadiness("model_picker_open");
-            }
           },
           onModelClick: () => {
             setModelPickerSessionId(paneSessionId);
@@ -1561,6 +1661,15 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       onRevertToMessage: async (messageId: string, sessionId: string) => {
         const targetSessionId = sessionId.trim() || selectedSessionId;
         if (!targetSessionId) return false;
+        const syncHistory = !props.embedded && props.surfaceVisible !== false && selectedWorkspace?.workspaceType === "local" &&
+          selectedWorkspaceEndpoint?.workspaceId === selectedWorkspaceId && !isSandboxWorkspace(selectedWorkspace)
+          ? prepareHyperFramesHistorySync(selectedWorkspaceId, targetSessionId, () => {
+              const cache = getReactQueryClient();
+              return hasHyperFramesTurn(cache.getQueryData<UIMessage[]>(transcriptKey(selectedWorkspaceId, targetSessionId))) ||
+                hasHyperFramesTurn(cache.getQueryData<JuggleWorkSessionSnapshot>(snapshotKey(selectedWorkspaceId, targetSessionId))?.messages) ||
+                !!cache.getQueryData<SessionHistoryData>(sessionHistoryKey(selectedWorkspaceId, targetSessionId))?.pages.some(page => hasHyperFramesTurn(page.items));
+            })
+          : undefined;
         try {
           // Abort any running generation first; OpenCode rejects revert on busy sessions.
           await abortSessionSafe(opencodeClient, targetSessionId, selectedWorkspaceRoot || undefined);
@@ -1568,6 +1677,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
           // Stamp the revert cursor into the local caches so the transcript
           // rewinds immediately instead of waiting for a full reload.
           applySessionRevert(selectedWorkspaceId, reverted);
+          void syncHistory?.();
           return true;
         } catch (error) {
           console.warn("[revert] failed", error);
@@ -1581,6 +1691,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         const routeContext = activeRouteContextRef.current;
         try {
           const forked = await forkSession(opencodeClient, targetSessionId, messageId ?? undefined);
+          queueGameBinding(selectedWorkspace, forked.id);
           rememberPendingCreatedSession(selectedWorkspaceId, forked.id);
           setSessionsByWorkspaceId((current) => {
             const next = {
@@ -1622,13 +1733,16 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     loading,
     providerListQuery.isSuccess,
     modelPicker.compactOpen,
-    refreshCloudProviderReadiness,
+    modelPicker.syncState,
+    disabledProviderIds,
     handleOpenSettings,
     hasUsableModel,
     handleApplyEnvironmentChanges,
     hostMarketplace.ensureReady,
     hostMarketplace.snapshot.registry?.installations.length,
     environmentRuntimeKey,
+    motionChatEnabled,
+    prepareMotionChat,
     local,
     listAgents,
     listSlashCommands,
@@ -1659,6 +1773,9 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     selectedManagedModelPreparing,
     cloudProviderSyncReady,
     selectedWorkspace,
+    selectedWorkspaceEndpoint,
+    props.embedded,
+    props.surfaceVisible,
     selectedWorkspaceId,
     selectedWorkspaceRoot,
     sessionProviderAuthStore,
@@ -1668,13 +1785,14 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     token,
   ]);
 
-  const openCreateWorkspace = useCallback((screen: CreateWorkspaceScreen) => {
+  const openCreateWorkspace = useCallback((screen: CreateWorkspaceScreen, input?: MotionHandoff & MotionSource) => {
+    if (screen === "motion" && !motionEnabledRef.current) return;
     // Respect the org-level `allowMultipleWorkspaces` restriction (dev
     // #1505). If the checker returns true, the admin has disabled
     // adding further workspaces; surface a friendly notice instead of
     // opening the modal.
     if (
-      workspaces.length > 0 &&
+      screen !== "motion" && workspaces.length > 0 &&
       checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })
     ) {
       restrictionNotice.show({
@@ -1687,8 +1805,31 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     setCreateWorkspaceRemoteError(null);
     setCreateWorkspaceError(null);
     setCreateWorkspaceInitialScreen(screen);
+    setHandoff(input ?? null);
+    setMotionTemplate(undefined);
+    setMotionReference(undefined);
     setCreateWorkspaceOpen(true);
   }, [checkDesktopRestriction, restrictionNotice, workspaces.length]);
+
+  const motionSource = useMemo(() => {
+    if (!motionEnabled || props.surfaceVisible === false || !selectedSessionId || !selectedWorkspaceId ||
+        selectedWorkspace?.id !== selectedWorkspaceId || selectedWorkspace.workspaceType !== "local" ||
+        selectedWorkspace.projectType || selectedWorkspace.hidden || selectedWorkspace.fileAssistantManaged) return null;
+    const source = { workspaceId: selectedWorkspaceId, sessionId: selectedSessionId };
+    return { ...source, open: (input: MotionHandoff) => openCreateWorkspace("motion", { ...source, ...input }) };
+  }, [motionEnabled, selectedSessionId, selectedWorkspaceId, selectedWorkspace, props.surfaceVisible, openCreateWorkspace]);
+  useEffect(() => {
+    if (!motionEnabled && createWorkspaceInitialScreen === "motion") {
+      setCreateWorkspaceOpen(false);
+      setHandoff(null);
+    }
+  }, [motionEnabled, createWorkspaceInitialScreen]);
+  useEffect(() => {
+    if (handoff && (!createWorkspaceOpen || motionSource?.workspaceId !== handoff.workspaceId || motionSource.sessionId !== handoff.sessionId)) {
+      setCreateWorkspaceOpen(false);
+      setHandoff(null);
+    }
+  }, [createWorkspaceOpen, handoff, motionSource]);
 
   const handleOpenCreateWorkspace = useCallback(
     (screen: CreateWorkspaceScreen = "chooser") => openCreateWorkspace(screen),
@@ -1812,7 +1953,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   );
   useManualSessionPending(selectedCreationKey);
 
-  const handleCreateTaskInWorkspace = useCallback((workspaceId: string, intent?: { groupId?: string; prompt?: string }): Promise<string | null> => {
+  const handleCreateTaskInWorkspace = useCallback((workspaceId: string, intent?: { groupId?: string; prompt?: string; animation?: boolean }): Promise<string | null> => {
     const workspace = workspaces.find((item) => item.id === workspaceId);
     const key = manualSessionCreationKey(endpointForWorkspace(workspace ?? null)?.opencodeBaseUrl ?? baseUrl, workspaceId, endpointForWorkspace(workspace ?? null)?.token);
     return manualSessionCreation.run(key, async () => {
@@ -1848,6 +1989,12 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         await workspaceClient.session.create({ directory: workspace.path?.trim() || undefined }),
       );
       createdSessionId = session.id;
+      queueGameBinding(workspace, session.id);
+      if (intent?.animation) {
+        const key = `hf:editing:${JSON.stringify([workspaceId, session.id])}`;
+        window.sessionStorage.setItem(key, "draft");
+        saveSessionDraft(workspaceId, session.id, { text: hyperFramesToken + " ", mode: "prompt" });
+      }
       if (intent?.prompt !== undefined) saveSessionDraft(workspaceId, session.id, { text: intent.prompt, mode: "prompt" });
       if (intent?.groupId) sessionManagementStore.getState().assignGroup(workspaceId, session.id, intent.groupId);
       if (workspaceId === selectedWorkspaceId) {
@@ -1955,9 +2102,18 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   });
   const openTaskSearch = useCallback(() => setSessionSearchOpen(true), [setSessionSearchOpen]);
   const workspaceShellActions = useMemo(() => ({
+    refreshGames: async () => { await refreshRouteState(); },
+    navigateToGameSession: openSessionForNavigation,
+    selectGameWorkspace: (id: string) => {
+      navigateToWorkspaceSession(id);
+      void activateWorkspaceForNavigation(id);
+    },
+    gameWorkspaces: () => workspacesRef.current.flatMap(w =>
+      w.workspaceType === "local" && !w.hidden && w.projectType === "game" && w.gameProjectId
+        ? [{ id: w.id, project: w.gameProjectId, title: w.displayNameResolved || w.name }] : []),
     openTaskSearch,
     openCreateWorkspace: handleOpenCreateWorkspace,
-  }), [handleOpenCreateWorkspace, openTaskSearch]);
+  }), [handleOpenCreateWorkspace, openTaskSearch, refreshRouteState, openSessionForNavigation, workspacesRef, navigateToWorkspaceSession, activateWorkspaceForNavigation]);
   useRegisterWorkspaceShellActions(workspaceShellActions);
   useReactRenderWatchdog("SessionRoute", {
     selectedSessionId,
@@ -2363,7 +2519,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
   const handleCreateWorkspace = useCallback(async (
     preset: WorkspacePreset,
     folder: string | null,
-    options?: CreateWorkspaceOptions,
+    options?: CreateWorkspaceOptions & Pick<LocalWorkspaceCreateInput, "motionImport" | "motionReference">,
   ) => {
     if (!folder) return;
     const navigationGeneration = ++workspaceNavigationGenerationRef.current;
@@ -2379,6 +2535,10 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         folderPath: folder,
         name: workspaceName,
         preset,
+        motionTemplate: options?.motionTemplate,
+        motionImport: options?.motionImport,
+        motionProjectId: options?.motionProjectId,
+        motionReference: options?.motionReference,
       });
       const list = created.list;
       const targetWorkspaceId = created.workspaceId;
@@ -2387,12 +2547,17 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       // engine-less (it only spawns OpenCode at boot when a workspace already
       // exists), so sessions would hang forever. This boots the engine when
       // it isn't running, same as the old /welcome flow did.
-      if (targetWorkspace && isDesktopRuntime()) {
-        await ensureDesktopLocalJuggleWorkConnection({
+      if (isDesktopRuntime()) {
+        const info = await ensureDesktopLocalJuggleWorkConnection({
           route: "session",
           workspace: targetWorkspace,
           allWorkspaces: list.workspaces,
         }).catch(() => undefined);
+        if (info) void prefetchCreatedWorkspaceProviders(targetWorkspace, {
+          baseUrl: info.baseUrl, token: info.ownerToken?.trim() || info.clientToken,
+        });
+      } else {
+        void prefetchCreatedWorkspaceProviders(targetWorkspace, { baseUrl, token });
       }
       setCreateWorkspaceOpen(false);
       // Mark onboarding complete so the /welcome redirect never fires again.
@@ -2404,11 +2569,12 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
             label: projectLabel,
           });
         }
-        captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
+        if (!options?.motionProjectId) captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
         if (workspaceNavigationGenerationRef.current === navigationGeneration) {
           setLegacySelectedWorkspaceId(targetWorkspaceId);
           writeActiveWorkspaceId(targetWorkspaceId);
-          navigateToWorkspaceSession(targetWorkspaceId, null, { replace: true });
+          const last = targetWorkspace.projectType === 'motion' ? readLastSessionFor(targetWorkspaceId) : null;
+          navigateToWorkspaceSession(targetWorkspaceId, last || null, { replace: true });
         }
       }
     } catch (error) {
@@ -2416,7 +2582,18 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     } finally {
       setCreateWorkspaceBusy(false);
     }
-  }, [client, local, navigateToWorkspaceSession, refreshRouteState]);
+  }, [baseUrl, token, client, local, navigateToWorkspaceSession, refreshRouteState]);
+
+  function createMotionWorkspace(folder: string, options: Pick<LocalWorkspaceCreateInput, "motionReference" | "motionTemplate" | "motionImport">) {
+    if (!motionEnabledRef.current || createWorkspaceBusy) return;
+    if (workspaces.length && checkDesktopRestriction({ restriction: "allowMultipleWorkspaces" })) {
+      setCreateWorkspaceError("组织管理员已限制添加工作区。");
+      return;
+    }
+    void handleCreateWorkspace("starter", folder, options);
+  }
+
+  const pickMotionDirectory = () => pickDirectory({ title: "选择视频工程空目录" }) as Promise<string | null>;
 
   const createWorkspaceControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "workspace.create",
@@ -2486,6 +2663,13 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     }
   }, [client, local, refreshRouteState]);
 
+  const videos = useMemo(() => workspaces.flatMap(w =>
+    w.workspaceType === "local" && !w.hidden && w.path && w.projectType === "motion" && w.motionProjectId
+      ? [{ path: w.path, title: w.displayNameResolved || w.name, projectId: w.motionProjectId }] : []), [workspaces]);
+  const openVideo = ({ path, projectId }: typeof videos[number]) => {
+    if (motionEnabledRef.current) void handleCreateWorkspace("starter", path, { motionProjectId: projectId });
+  };
+
   return (
     <WorkspaceProvider
       client={opencodeClient}
@@ -2520,9 +2704,17 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         }}
       />
     ) : null}
+    <MotionHandoffContext.Provider value={motionSource}>
     <SessionSurfaceVisibilityProvider surfaceVisible={props.surfaceVisible ?? true}>
     <SessionPage
       embedded={props.embedded}
+      animationIntent={animationIntent}
+      onAnimationIntentConsumed={consumeAnimationIntent}
+      animationTarget={animationTarget}
+      onAnimationTargetChange={setAnimationTarget}
+      onReturnToShot={shot => setMotionEditorTarget({ ...shot, shot })}
+      motionEditorTarget={motionEnabled ? motionEditorTarget : null}
+      onMotionEditorTargetConsumed={consumeMotionEditorTarget}
       selectedSessionId={selectedSessionId}
       selectedWorkspaceId={selectedWorkspaceId}
       selectedWorkspaceDisplay={selectedWorkspace ? {
@@ -2594,20 +2786,20 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
         onRefreshProviders: sessionProviderAuthStore.refreshProvidersForConnectionTransition,
         onClose: () => sessionProviderAuthStore.closeProviderAuthModal(),
       } : null}
-      settingsSlot={
+      settingsSlot={(sessionId, close) => (
         <SettingsSurface
           embedded
           initialPath="extensions"
           workspaceId={selectedWorkspaceId}
-          onClose={() => {
-            try {
-              window.dispatchEvent(new CustomEvent("jugglework-close-right-pane"));
-            } catch {
-              // ignore
-            }
+          skillSessionId={props.surfaceVisible === false ? undefined : sessionId}
+          onTrySkill={(skill, prompt) => {
+            prepareSkillDraft(sessionId, skill, prompt);
+            close();
+            requestAnimationFrame(() => requestComposerFocus(sessionId, "control"));
           }}
+          onClose={close}
         />
-      }
+      )}
       terminalOpen={terminalOpen}
       onTerminalOpenChange={setTerminalOpen}
       onSessionTabsChange={(tabs) => {
@@ -2815,7 +3007,53 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       onAccessibleTargetsChange={setPaletteAccessibleTargets}
     />
     </SessionSurfaceVisibilityProvider>
-    <CreateWorkspaceModal
+    </MotionHandoffContext.Provider>
+    {motionEnabled && props.motionHost && createPortal(
+      <MotionWorkshopPage
+        onAnimate={workshopPlugins.allows("hyperframes") && selectedWorkspace?.workspaceType === "local" &&
+          !selectedWorkspace.fileAssistantManaged && !isSandboxWorkspace(selectedWorkspace) &&
+          window.__JUGGLEWORK_ELECTRON__?.hyperframesChatEnabled
+          ? () => {
+              if (!selectedSessionId) {
+                void handleCreateTaskInWorkspace(selectedWorkspace.id, { animation: true });
+                return;
+              }
+              setAnimationIntent({ workspaceId: selectedWorkspace.id, sessionId: selectedSessionId });
+              navigateToWorkspaceSession(selectedWorkspace.id, selectedSessionId);
+            } : undefined}
+        videos={videos} busy={createWorkspaceBusy} error={createWorkspaceError}
+        referenceClient={client && isLoopbackJuggleWorkServerUrl(client.baseUrl) ? client : null}
+        onCreateFromReference={reference => {
+          openCreateWorkspace("motion");
+          setMotionReference(reference);
+        }}
+        onCreate={template => {
+          openCreateWorkspace("motion");
+          setMotionTemplate(template);
+        }}
+        onOpen={openVideo}
+      />, props.motionHost)}
+    {createWorkspaceInitialScreen === "motion" ? motionEnabled && createWorkspaceOpen && (
+      motionReference ? <MotionReferenceCreateDialog
+        busy={createWorkspaceBusy} error={createWorkspaceError}
+        onClose={() => setCreateWorkspaceOpen(false)} onPick={pickMotionDirectory}
+        onCreate={folder => createMotionWorkspace(folder, { motionReference })}
+      /> : <MotionWorkshop
+        handoff={handoff}
+        initialTemplate={motionTemplate}
+        videos={videos}
+        busy={createWorkspaceBusy} error={createWorkspaceError}
+        onClose={() => setCreateWorkspaceOpen(false)}
+        onPick={pickMotionDirectory}
+        onCreate={(folder, motionTemplate) => {
+          if (handoff && (motionSource?.workspaceId !== handoff.workspaceId || motionSource.sessionId !== handoff.sessionId)) return;
+          createMotionWorkspace(folder, { motionTemplate,
+            motionImport: handoff && "jobId" in handoff ? { ...handoff, authorized: true } : undefined,
+          });
+        }}
+        onOpen={openVideo}
+      />
+    ) : <CreateWorkspaceModal
       open={createWorkspaceOpen}
       initialScreen={createWorkspaceInitialScreen}
       onClose={() => {
@@ -2829,7 +3067,7 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
       localError={createWorkspaceError}
       remoteSubmitting={createWorkspaceRemoteBusy}
       remoteError={createWorkspaceRemoteError}
-    />
+    />}
     <CreateRemoteWorkspaceModal
       open={remoteWorkspaceConnectionEditor.workspace !== null}
       onClose={remoteWorkspaceConnectionEditor.close}
@@ -2906,7 +3144,8 @@ function LegacySessionRoute(props: Omit<SessionRouteProps, "productSession">) {
     <ModelPickerModal
       open={modelPicker.open}
       options={modelPicker.options}
-
+      loadState={modelPicker.loadState}
+      preview={modelPicker.preview}
       query={modelPicker.query}
       setQuery={modelPicker.setQuery}
       subtitle={selectedModelUnavailable ? t("model_picker.unavailable_subtitle") : undefined}

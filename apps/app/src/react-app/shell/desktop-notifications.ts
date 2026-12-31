@@ -18,6 +18,7 @@ export type DesktopNotificationEvent =
   | { type: "question.asked"; sessionId: string; question?: string }
   | { type: "video.completed"; sessionId: string; detail?: string }
   | { type: "video.failed"; sessionId: string; detail?: string }
+  | { type: "workflow.result"; permission?: boolean; attention: boolean; href: string }
   | { type: "automation.succeeded"; automationName: string; href: string }
   | { type: "automation.failed"; automationName: string; errorText?: string; href: string }
   | { type: "product-task.reminder"; taskTitle: string; href: string }
@@ -101,6 +102,12 @@ function copyForEvent(event: DesktopNotificationEvent): NotificationCopy {
         title: currentLocale() === "zh" ? "视频生成失败" : "Video generation failed",
         body: event.detail?.trim() || (currentLocale() === "zh" ? "打开会话查看详情。" : "Open the session for details."),
         importance: "important",
+      };
+    case "workflow.result":
+      return {
+        title: currentLocale() === "zh" ? "工作流" : "Workflows",
+        body: event.permission ? (currentLocale() === "zh" ? "工作流正在等待授权，点击查看操作和目标。" : "A workflow needs permission. Review the request.") : currentLocale() === "zh" ? (event.attention ? "有一次运行需要处理。" : "成果已保存。") : (event.attention ? "A run needs your attention." : "Your result is ready."),
+        importance: event.attention ? "important" : "routine",
       };
     case "automation.succeeded":
       return {

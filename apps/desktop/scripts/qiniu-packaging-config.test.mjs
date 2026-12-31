@@ -48,18 +48,42 @@ describe("Qiniu packaged updater configuration", () => {
     assert.ok(prepare.includes("`versions-${resolvedTargetTriple}.json`"));
   });
 
-  it("excludes only the exact upstream Bun executable from default mac signing", () => {
+  it("delegates only the explicitly signed helper and resources to the custom signer", () => {
     assert.equal(config.mac.sign, "scripts/electron-sign-macos.cjs");
-    const ignores = config.mac.signIgnore.map((pattern) => new RegExp(pattern));
-    const ignored = (suffix) => ignores.some((pattern) => pattern.test(`/tmp/JuggleWork.app/Contents/Resources/${suffix}`));
-    assert.equal(ignored("toonFactoryV2/bun"), true);
-    for (const suffix of ["toonFactoryV2", "toonFactoryV2/", "toonFactoryV2/bun-helper", "toonFactoryV2/bun/child", "toonFactoryV2/server/native.node", "sidecars/opencode"]) {
-      assert.equal(ignored(suffix), false, suffix);
-    }
+    assert.deepEqual(config.mac.signIgnore, [
+      "/Contents/Frameworks/HyperFrames[.]app(/|$)",
+      "/Contents/Resources/office-engine/",
+      "/Contents/Resources/mediaTools/(ffmpeg|ffprobe)$",
+    ]);
+    const helper = new RegExp(config.mac.signIgnore[0]);
+    const frameworks = "/tmp/JuggleWork.app/Contents/Frameworks/";
+    assert.match(`${frameworks}HyperFrames.app`, helper);
+    assert.match(`${frameworks}HyperFrames.app/Contents/MacOS/HyperFrames`, helper);
+    assert.doesNotMatch(`${frameworks}HyperFrames.app.backup`, helper);
+    assert.doesNotMatch(`${frameworks}JuggleWork Helper.app`, helper);
+    assert.equal(config.win.signExts, undefined);
+    assert.ok(config.extraResources.some(({ to }) => to === "mediaTools"));
+    assert.ok(config.extraResources.every(({ to }) => !["toonFactoryV2", "juggleGame", "code-review"].includes(to)));
   });
 
-  it("preserves the pinned upstream Windows Bun while signing other executables", () => {
-    assert.deepEqual(config.win.signExts, ["!bun.exe"]);
+  it("ships the Windows runtime window icon in addition to the embedded executable icon", () => {
+    assert.equal(config.win.icon, "resources/icons/icon.ico");
+    assert.deepEqual(config.win.extraResources.find((entry) => entry.to === "icons"), {
+      from: "resources/icons",
+      to: "icons",
+      filter: ["icon.png", "icon.ico"],
+    });
+    const icon = readFileSync(new URL("../resources/icons/icon.png", import.meta.url));
+    assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    const ico = readFileSync(new URL("../resources/icons/icon.ico", import.meta.url));
+    assert.equal(ico.readUInt32LE(0), 0x00010000);
+    const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, index) => {
+      const offset = 6 + 16 * index;
+      assert.equal(ico[offset], ico[offset + 1]);
+      assert.ok(ico.readUInt32LE(offset + 12) + ico.readUInt32LE(offset + 8) <= ico.length);
+      return ico[offset] || 256;
+    });
+    for (const size of [16, 24, 32, 48, 64, 128, 256]) assert.ok(sizes.includes(size));
   });
 
   it("passes an unprefixed certificate name to electron-builder while keeping the full helper identity", () => {
@@ -77,6 +101,8 @@ describe("Qiniu packaged updater configuration", () => {
     assert.equal(config.nsis.script, null);
     assert.equal(config.nsis.guid, "6fbd4568-b529-5610-b7ba-24eb7d10b064");
     assert.equal(config.nsis.include, "build/installer.nsh");
+    assert.equal(config.nsis.buildUniversalInstaller, false);
+    assert.equal(config.artifactBuildCompleted, "scripts/electron-verify-windows-installer.cjs");
   });
 
   it("migrates only the exact legacy 1.2.18 Windows installation", () => {

@@ -4,7 +4,7 @@ import { resolveWorkspaceEndpoint } from "../src/app/lib/workspace-endpoint";
 import { cloudDocToken } from "../src/app/lib/cloud-doc-reference";
 import { draftToParts } from "../src/react-app/domains/session/sync/draft-parts";
 import { appMentionInstruction } from "../src/react-app/domains/session/surface/composer/app-mentions";
-import { buildCapabilityInstruction, fallbackCapabilityPrompt } from "../src/react-app/domains/session/surface/composer/capability-tags";
+import { buildCapabilityInstruction, CAPABILITY_INSTRUCTION_RE, fallbackCapabilityPrompt, parseCapabilityInstruction } from "../src/react-app/domains/session/surface/composer/capability-tags";
 import { officeGroupDisplay, officeGroupText } from "../src/react-app/domains/session/surface/composer/office-selection-draft";
 
 const office: Extract<ComposerPart, { type: "office-selection" }> = {
@@ -18,6 +18,22 @@ const capability: Extract<ComposerPart, { type: "capability" }> = { type: "capab
 const user = (text: string) => ({ type: "text", text, metadata: { composerTextSource: "user" } });
 const expanded = (text: string, source: string) => ({ type: "text", text, metadata: { composerTextSource: source } });
 const draft = (parts: ComposerPart[], text = "unused"): ComposerDraft => ({ mode: "prompt", parts, text, attachments: [] });
+
+test("JuggleGame 只在明确创作时初始化，发送后仍可折叠成插件标签", async () => {
+  const prompt = buildCapabilityInstruction("extension", "JuggleGame");
+  const parts = await draftToParts(draft([{ ...capability, name: "JuggleGame", prompt }]), "/workspace", "session", null);
+  expect(parts).toEqual([expanded(prompt, "capability")]);
+  expect(prompt).toContain("when the user explicitly asks to create or edit a game");
+  expect(prompt).toContain("if you need to choose a template, call jugglegame_search_templates");
+  expect(prompt).toContain("core gameplay");
+  expect(prompt).toContain("templateId:'blank'");
+  expect(prompt).toContain("jugglegame_initialize({brief}) directly to let the host choose automatically");
+  expect(`${prompt} 做一个游戏`.split(CAPABILITY_INSTRUCTION_RE)).toEqual(["", prompt, " 做一个游戏"]);
+  expect(prompt).toContain("never for questions");
+  expect(parseCapabilityInstruction(prompt)).toEqual({ kind: "extension", name: "JuggleGame" });
+  expect(fallbackCapabilityPrompt("extension", "JuggleGame")).toBe(prompt);
+  expect(buildCapabilityInstruction("skill", "JuggleGame")).not.toContain("jugglegame_initialize");
+});
 
 test("普通 parts 的正文、粘贴、能力、app 与特殊引用来源独立，发送文字不变", async () => {
   const input = draft([

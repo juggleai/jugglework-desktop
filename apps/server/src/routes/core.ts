@@ -63,6 +63,7 @@ interface RegisterCoreRoutesOptions {
   resolveDevLogPath: () => string | null;
   createOpenAiRealtimeVoiceSession: (env: EnvService, input: unknown) => Promise<unknown>;
   getVoiceRealtimeStatus: (env: EnvService) => Promise<unknown>;
+  sessionImages?: import("../media-generation/session-images.js").SessionImages;
   mediaGeneration?: MediaGenerationExtensionRuntime;
 }
 
@@ -341,7 +342,7 @@ export function registerCoreRoutes(options: RegisterCoreRoutesOptions): void {
       throw new ApiError(403, "forbidden", "Viewer tokens cannot call extension actions");
     }
     const body = await readJsonBody(ctx.request);
-    return jsonResponse(await callExperimentalExtensionAction(config, env, body, await getConnectSnapshot(config, { ...connectSnapshotBaseOptions, ...connectSnapshotOptionsFromBody(body) }), mediaGeneration));
+    return jsonResponse(await callExperimentalExtensionAction(config, env, body, await getConnectSnapshot(config, { ...connectSnapshotBaseOptions, ...connectSnapshotOptionsFromBody(body) }), mediaGeneration, options.sessionImages));
   });
 
   addRoute(routes, "GET", "/experimental/google-workspace/status", "client", async (ctx) => {

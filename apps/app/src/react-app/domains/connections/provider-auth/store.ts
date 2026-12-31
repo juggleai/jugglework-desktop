@@ -38,6 +38,7 @@ import {
   filterProviderList,
 } from "../../../../app/utils/providers";
 import { getReactQueryClient } from "../../../infra/query-client";
+import { beginPickerPreview, clearPickerPreview, reconcilePickerPreviewGrants } from "../../../infra/model-picker-preview";
 import { cloudGroupCatalogKey, ensureProviderListQuery, removeDeletedProviderFromQueries, restoreRecreatedProvider, writePersistedCloudGroupCatalog } from "../../../infra/provider-list-query";
 import { confirmManagedProviderScope, isManagedProviderAuthorityRejected, managedProviderConfirmationCurrent, managedProviderEpoch, managedProviderHost, notifyManagedProviderCatalogChanged } from "../../../../app/lib/managed-provider-scope";
 import type { JuggleWorkServerStoreSnapshot } from "../jugglework-server-store";
@@ -1126,6 +1127,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
         if (getCloudOrgProvidersKey() !== loadKey) {
           return supportedProviders;
         }
+        reconcilePickerPreviewGrants(supportedProviders);
         mutateState((current) => ({
           ...current,
           cloudOrgProviders: supportedProviders,
@@ -1137,6 +1139,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       })
       .catch((error) => {
         if (getCloudOrgProvidersKey() === loadKey) {
+          clearPickerPreview();
           if (shouldClearCloudOrgProvidersAfterFailure(cloudOrgProvidersContextKey, contextKey)) {
             setStateField("cloudOrgProviders", []);
             cloudOrgProvidersContextKey = contextKey;
@@ -2245,6 +2248,8 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       throw new Error("This cloud provider has not been imported into the workspace.");
     }
 
+    clearPickerPreview();
+
     try {
       await cleanupCloudProviderIndependently({
         mirror: async () => {
@@ -2603,12 +2608,14 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     const catalogKey = cloudGroupCatalogKey();
     const hideManagedCatalog = () => {
       if (epoch !== managedProviderEpoch()) return;
+      clearPickerPreview();
       getReactQueryClient().setQueryData(catalogKey, []);
       writePersistedCloudGroupCatalog(null);
       notifyManagedProviderCatalogChanged();
     };
     const fenceRejectedAuthority = async (revision: string, error: unknown) => {
       if (!managedProviderConfirmationCurrent(epoch) || !isManagedProviderAuthorityRejected(error)) return;
+      clearPickerPreview();
       const { revision: fenced } = await host.fenceManagedProviderAuthority(revision);
       if (fenced) hideManagedCatalog();
     };
@@ -2658,6 +2665,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     if (ownerAction !== "keep") {
       writeWorkspaceCloudStateOwner(target.juggleworkWorkspaceId, currentOwnerId);
     }
+    const publishPreview = beginPickerPreview(host.baseUrl);
     const liveProviders = await refreshCloudOrgProviders({ force: true }).catch(async (error) => {
       assertCurrentAuthority();
       await fenceRejectedAuthority(authorityId, error);
@@ -2665,17 +2673,17 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     });
     assertCurrentAuthority();
     const liveProviderMap = new Map(liveProviders.map((provider) => [provider.id, provider]));
-    // Keep a verified, unchanged workspace available during background reads.
-    // Once Den confirms a change to an existing grant, fence before any
-    // inventory read or write so old imports cannot authorize further calls.
-    if (Object.values(importedProviders).some((imported) => {
+    // Suspend changed or withdrawn providers before any inventory read or write.
+    // Requests using other confirmed providers can continue during reconciliation.
+    const suspendedProviderIds = Object.values(importedProviders).filter((imported) => {
       const live = liveProviderMap.get(imported.cloudProviderId);
       return !live || imported.authorityId !== authorityId ||
         isCloudProviderOutOfSync(live, imported, settings.activeOrgId);
-    })) {
-      await host.setManagedProviderReadiness(workspaceId, authorityId, false);
-      hideManagedCatalog();
+    }).map((imported) => imported.providerId);
+    if (suspendedProviderIds.length > 0) {
+      await host.setManagedProviderReadiness(workspaceId, authorityId, false, suspendedProviderIds);
       assertCurrentAuthority();
+      notifyManagedProviderCatalogChanged();
     }
     // The import baseline only says that we *previously* wrote a cloud
     // provider. It is not proof that its runtime config block still exists:
@@ -2863,6 +2871,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     const enabledGroupIds = liveProviders.map(getCloudManagedProviderId);
     getReactQueryClient().setQueryData(catalogKey, enabledGroupIds);
     writePersistedCloudGroupCatalog(enabledGroupIds);
+    publishPreview(liveProviders, finalInventory);
     notifyManagedProviderCatalogChanged();
     return true;
   }

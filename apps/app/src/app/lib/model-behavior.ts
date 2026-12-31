@@ -58,7 +58,8 @@ const getVariantKeys = (model: ProviderModel) => {
   return Array.from(new Set(keys));
 };
 
-const sortVariantKeys = (keys: string[]) =>
+/** 让工作区与工作流按相同的推理强度顺序展示档位。 */
+export const sortVariantKeys = (keys: string[]) =>
   keys.slice().sort((a, b) => {
     const aIndex = WELL_KNOWN_VARIANT_ORDER.indexOf(a as (typeof WELL_KNOWN_VARIANT_ORDER)[number]);
     const bIndex = WELL_KNOWN_VARIANT_ORDER.indexOf(b as (typeof WELL_KNOWN_VARIANT_ORDER)[number]);

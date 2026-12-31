@@ -1,8 +1,10 @@
 import type { SettingsTab } from "../../app/types";
+import { LEGACY_IDENTIFIERS } from "../../app/legacy-names";
 
 export type WorkspaceAppPath =
   | { view: "cloud-docs"; workspaceId: null; tenantId: string }
-  | { view: "opengame"; workspaceId: string }
+  | { view: "jugglegame"; workspaceId: string }
+  | { view: "jugglemotion"; workspaceId: string }
   | { view: "toon-factory"; workspaceId: string }
   | { view: "session"; workspaceId: string; sessionId: string | null }
   | { view: "settings"; workspaceId: string | null }
@@ -12,6 +14,7 @@ export type WorkspaceAppPath =
   | { view: "reviews"; workspaceId: string; reviewId: string | null }
   | { view: "tasks"; workspaceId: null; taskId: string | null }
   | { view: "automations"; workspaceId: null }
+  | { view: "workflows"; workspaceId: null }
   | { view: "calendar"; workspaceId: null }
   | null;
 
@@ -28,10 +31,15 @@ export function parseWorkspaceAppPath(pathname: string): WorkspaceAppPath {
   if (/^\/meetings\/?$/.test(pathname)) return { view: "meetings", workspaceId: null };
   const docs = pathname.match(/^\/cloud-docs\/([^/]+)\/?$/);
   if (docs) return { view: "cloud-docs", workspaceId: null, tenantId: decodeRoutePart(docs[1]) };
-  const game = pathname.match(/^\/workspace\/([^/]+)\/opengame\/?$/);
+  const motion = pathname.match(/^\/workspace\/([^/]+)\/jugglemotion\/?$/);
+  if (motion) {
+    const workspaceId = decodeRoutePart(motion[1]);
+    return workspaceId ? { view: "jugglemotion", workspaceId } : null;
+  }
+  const game = pathname.match(/^\/workspace\/([^/]+)\/jugglegame\/?$/);
   if (game) {
     const workspaceId = decodeRoutePart(game[1]);
-    return workspaceId ? { view: "opengame", workspaceId } : null;
+    return workspaceId ? { view: "jugglegame", workspaceId } : null;
   }
   const workspaceToonFactory = pathname.match(/^\/workspace\/([^/]+)\/toon-factory\/?$/);
   if (workspaceToonFactory) {
@@ -105,6 +113,10 @@ export function parseWorkspaceAppPath(pathname: string): WorkspaceAppPath {
     return { view: "automations", workspaceId: null };
   }
 
+  if (/^\/workflows(?:\/[\w-]+(?:\/(?:edit|runs(?:\/[\w-]+)?))?)?\/?$/.test(pathname)) {
+    return { view: "workflows", workspaceId: null };
+  }
+
   const tasks = pathname.match(/^\/tasks(?:\/([^/]+))?\/?$/);
   if (tasks) {
     return { view: "tasks", workspaceId: null, taskId: decodeRoutePart(tasks[1]) || null };
@@ -143,9 +155,21 @@ export function workspaceReviewsRoute(workspaceId: string, reviewId?: string | n
     : `/workspace/${workspace}/reviews`;
 }
 
-export function workspaceOpenGameRoute(workspaceId: string) {
-  if (!workspaceId.trim()) throw new Error("workspaceId is required for OpenGame");
-  return `/workspace/${encodeURIComponent(workspaceId.trim())}/opengame`;
+export function workspaceJuggleMotionRoute(workspaceId: string) {
+  if (!workspaceId.trim()) throw new Error("workspaceId is required for JuggleMotion");
+  return `/workspace/${encodeURIComponent(workspaceId.trim())}/jugglemotion`;
+}
+
+export function workspaceJuggleGameRoute(workspaceId: string) {
+  if (!workspaceId.trim()) throw new Error("workspaceId is required for JuggleGame");
+  return `/workspace/${encodeURIComponent(workspaceId.trim())}/jugglegame`;
+}
+
+/** Pre-rename game workshop path, kept so bookmarks and history entries still resolve. */
+export function legacyJuggleGameWorkspaceId(pathname: string): string | null {
+  const match = pathname.match(new RegExp(`^/workspace/([^/]+)/${LEGACY_IDENTIFIERS.routeSegment}/?$`));
+  if (!match) return null;
+  return decodeRoutePart(match[1]) || null;
 }
 
 export function workspaceToonFactoryRoute(workspaceId: string) {

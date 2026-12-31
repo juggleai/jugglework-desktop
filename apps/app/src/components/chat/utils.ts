@@ -141,6 +141,7 @@ export function getMediaBadge(part: Pick<FileUIPart, "filename" | "mediaType">) 
   if (mime === XLSX_MIME) return "XLSX"
 
   const fromExtension = extensionBadge(part.filename)
+  if (mime === "application/x-jugglework-file-reference") return fromExtension
   if (fromExtension === "DOCX" || fromExtension === "PPTX" || fromExtension === "XLSX") return fromExtension
 
   if (mime && mime !== "application/octet-stream") {

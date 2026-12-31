@@ -19,6 +19,8 @@
 
 import {
   sessionPermissionGrantCoversResources,
+  isExternalDirectoryAction,
+  remoteDirectoryGrant,
   type SessionApprovalCeilingVerdict,
   type SessionPermissionAuthorizingPrincipal,
   type SessionPermissionGrantRecord,
@@ -509,7 +511,10 @@ export class SessionPermissionBroker {
       if (this.store.hasPendingDecisionForRequest(workspaceId, request.requestId)) continue;
 
       // Eligibility: Full access, or a covering active grant.
+      // A save hint must never stand in for the actual directory being accessed.
+      const validScope = !isExternalDirectoryAction(request.permissionAction) || remoteDirectoryGrant(permission, false) !== null;
       const coveredByGrant = grants.find((grant) =>
+        validScope &&
         sessionPermissionGrantCoversResources(grant, {
           protocol: request.protocol,
           permissionAction: request.permissionAction,
@@ -641,6 +646,13 @@ export class SessionPermissionBroker {
     const pendingNow = await readPendingPermissions(client, request.targetSessionId);
     const pending = pendingNow.find((item) => item.id === request.requestId);
     if (!pending) return;
+    if (input.grant && isExternalDirectoryAction(request.permissionAction)) {
+      const current = normalizePendingPermissionRequest(pending);
+      if (!current || !remoteDirectoryGrant(pending, false) || current.protocol !== request.protocol ||
+          current.permissionAction !== request.permissionAction ||
+          JSON.stringify(current.requestedResources) !== JSON.stringify(request.requestedResources) ||
+          JSON.stringify(current.reusableScopeResources) !== JSON.stringify(request.reusableScopeResources)) return;
+    }
 
     // Durable audit intent first — fail closed when it cannot be persisted.
     let decisionId: string;

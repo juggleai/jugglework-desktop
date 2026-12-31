@@ -4,8 +4,10 @@ import type { JuggleWorkSessionGroupState } from "@/app/lib/jugglework-server";
 import type { ResolvedWorkspaceEndpoint } from "@/app/lib/workspace-endpoint";
 import {
   applySessionGroupServerState,
+  applySessionPinServerState,
   beginSessionGroupServerSync,
   setSessionGroupSyncHandler,
+  setSessionPinSyncHandler,
   useSessionManagementStore,
   type SessionGroupDefinition,
   type SessionGroupServerState,
@@ -15,6 +17,53 @@ import type { RouteWorkspace } from "./route-workspaces";
 import { startWorkspaceEventPoll } from "./workspace-event-poll";
 
 const MIGRATION_PREFIX = "jugglework.sessionGroups.migrated.v2";
+const PIN_MIGRATION_PREFIX = "jugglework.sessionPins.migrated.v1";
+
+function pinMigrationKey(endpoint: ResolvedWorkspaceEndpoint): string {
+  return `${PIN_MIGRATION_PREFIX}:${endpoint.baseUrl}:${endpoint.workspaceId}`;
+}
+
+function readFlag(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string): void {
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch {
+    // ignore storage failures; the import only adds pins, so a retry is safe.
+  }
+}
+
+/**
+ * Load the workspace's server pins. The first time, push the old global
+ * localStorage pins to the server (it keeps only this workspace's sessions),
+ * then drop the migrated IDs from the local list so the server owns them.
+ */
+async function syncWorkspacePins(
+  workspace: RouteWorkspace,
+  endpoint: ResolvedWorkspaceEndpoint,
+  isCancelled: () => boolean,
+): Promise<void> {
+  const legacy = useSessionManagementStore.getState().pinnedIds;
+  const migrate = legacy.length > 0 && !readFlag(pinMigrationKey(endpoint));
+  const response = migrate
+    ? await endpoint.client.importSessionPins(endpoint.workspaceId, legacy)
+    : await endpoint.client.getSessionPins(endpoint.workspaceId);
+  if (isCancelled()) return;
+  if (migrate) {
+    writeFlag(pinMigrationKey(endpoint));
+    const migrated = new Set(response.pins.map((pin) => pin.sessionId));
+    useSessionManagementStore.setState((state) => ({
+      pinnedIds: state.pinnedIds.filter((id) => !migrated.has(id)),
+    }));
+  }
+  applySessionPinServerState(workspace.id, response.pins);
+}
 
 type UseSessionGroupSyncInput = {
   workspaces: RouteWorkspace[];
@@ -151,7 +200,19 @@ export function useSessionGroupSync(input: UseSessionGroupSyncInput) {
         return response.state;
       },
     });
-    return () => setSessionGroupSyncHandler(null);
+    setSessionPinSyncHandler({
+      setPinned: async (workspaceId, sessionId, pinned) => {
+        const workspace = workspacesRef.current.find((item) => item.id === workspaceId);
+        const endpoint = endpointForWorkspaceRef.current(workspace);
+        if (!endpoint) return null;
+        const response = await endpoint.client.setSessionPinned(endpoint.workspaceId, sessionId, pinned);
+        return response.pins;
+      },
+    });
+    return () => {
+      setSessionGroupSyncHandler(null);
+      setSessionPinSyncHandler(null);
+    };
   }, []);
 
   useEffect(() => {
@@ -183,6 +244,11 @@ export function useSessionGroupSync(input: UseSessionGroupSyncInput) {
 
       writeMigrationComplete(endpoint);
       applySessionGroupServerState(workspace.id, nextState, version);
+      // Pin changes share the session-group event stream, so refresh them here.
+      // A server without pin routes must not break group sync.
+      await syncWorkspacePins(workspace, endpoint, () => cancelled).catch((error) => {
+        console.warn("[session-pins] server read failed", error);
+      });
     };
 
     for (const workspace of workspacesRef.current) {

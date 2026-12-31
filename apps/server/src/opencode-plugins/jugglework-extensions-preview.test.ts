@@ -179,6 +179,7 @@ function startFakeJuggleWorkServer(options: { createSkillAvailable?: boolean; re
       if (url.pathname === "/workspace/ws_2/sessions/ses_origin") return Response.json({ item: sessionOrigin });
       if (url.pathname === "/workspace/ws_2/sessions/ses_child") return Response.json({ item: sessionChild });
 
+      if (url.pathname === "/workspace/ws_1/sessions/ses_alpha/workflow-proposals") return Response.json({ proposalId: "local-card" });
       if (url.pathname === "/workspace/ws_1/sessions/ses_alpha/messages") {
         return Response.json({
           items: [
@@ -395,6 +396,20 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
 
     expect(parsed.result.sessionId).toBe("ses_archive");
     expect(parsed.result.messages.at(-1)?.text).toContain("archive importer");
+  });
+
+  test("会话技能仅用调用方的会话和消息提交工作流候选", async () => {
+    const { requests } = startFakeJuggleWorkServer();
+    const plugin = await JuggleWorkExtensionsPreview();
+    const context = { sessionID: "ses_alpha", messageID: "msg_assistant", workspaceId: "ws_1" };
+    const pathname = "/workspace/ws_1/sessions/ses_alpha/workflow-proposals";
+    const plan = { name: "周报", description: "生成项目周报", template: "weekly" };
+    await plugin.tool.jugglework_workflow_context.execute({}, context);
+    expect(requests.at(-1)).toMatchObject({ pathname, method: "POST", body: { messageId: context.messageID } });
+    const result = await plugin.tool.jugglework_workflow_propose.execute(plan, context);
+    expect(JSON.parse(result)).toEqual({ proposalId: "local-card" });
+    expect(requests.at(-1)).toMatchObject({ pathname, method: "POST", body: { messageId: context.messageID, plan } });
+    expect(() => plugin.tool.jugglework_workflow_propose.execute({ ...plan, activate: true }, context)).toThrow();
   });
 
   test("routes native task and contact queries with only the calling turn as identity", async () => {
@@ -689,6 +704,20 @@ describe("JuggleWorkExtensionsPreview session tools", () => {
 });
 
 describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
+  test("Office chat marker gates the actual tool hook without persisting session permissions", async () => {
+    const plugin = await JuggleWorkExtensionsPreview();
+    const sessionID = "ses_office";
+    await plugin["chat.message"]({ sessionID }, { parts: [
+      { type: "text", text: "Create a spreadsheet" },
+      { type: "text", text: "[jugglework:office-plugin:xlsx]\nUse the selected Office tool", synthetic: true },
+    ] });
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "jugglework_office_create_spreadsheet" })).resolves.toBeUndefined();
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "jugglework_artifact_generate" })).rejects.toThrow("No script fallback");
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "bash" })).rejects.toThrow("No script fallback");
+    await plugin.event({ event: { type: "session.idle", properties: { sessionID } } });
+    await expect(plugin["tool.execute.before"]({ sessionID, tool: "bash" })).resolves.toBeUndefined();
+  });
+
   test("exposes semantic UI tools and direct configured media tools", async () => {
     const plugin = await JuggleWorkExtensionsPreview();
     const tools = Object.keys(plugin.tool).sort();
@@ -697,14 +726,24 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_artifact_generate",
       "jugglework_artifact_register",
       "jugglework_context",
+      "jugglework_design_apply",
       "jugglework_execute",
       "jugglework_image_generate",
       "jugglework_image_models_list",
+      "jugglework_motion_chat_plan",
+      "jugglework_motion_edit_scene",
+      "jugglework_motion_read",
+      "jugglework_motion_undo",
+      "jugglework_office_create_document",
+      "jugglework_office_create_presentation",
+      "jugglework_office_create_spreadsheet",
       "jugglework_query",
       "jugglework_video_generate",
       "jugglework_video_job_cancel",
       "jugglework_video_job_get",
       "jugglework_video_models_list",
+      "jugglework_workflow_context",
+      "jugglework_workflow_propose",
     ]);
 
     const system = await transformedSystem(plugin);
@@ -717,6 +756,75 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
     expect(system).toContain("Use jugglework_context");
     expect(system).toContain("session.search");
     expect(system).toContain("browser.open_url");
+  });
+
+  test("returns an exact Motion reference in a JSON result without contacting the host or source", async () => {
+    const fake = startFakeJuggleWorkServer();
+    const { tool } = await JuggleWorkExtensionsPreview({ directory: "/tmp/archive" });
+    const sources = [
+      { kind: "local", value: "/nonexistent/参考 视频.MP4" },
+      { kind: "local", value: "C:\\Clips\\参考 视频.mp4" },
+      { kind: "https", value: "https://Video.Example/clip%20one.mp4?sig=A%2fb&v=1" },
+      { kind: "https", value: "https://video.example/download?id=23" },
+    ];
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = Object.assign(async () => {
+      fetchCalls++;
+      throw new Error("The Motion plan tool must not use fetch");
+    }, { preconnect: originalFetch.preconnect });
+    try {
+      for (const source of sources) {
+        const result = await tool.jugglework_motion_chat_plan.execute({ source, aspectRatio: "9:16" });
+        expect(JSON.parse(result)).toEqual({ kind: "jugglemotion-chat-plan", source, aspectRatio: "9:16" });
+      }
+      expect(fetchCalls).toBe(0);
+      expect(fake.requests).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("returns ordered Motion scenes and needs no host configuration", async () => {
+    delete process.env.JUGGLEWORK_SERVER_URL;
+    delete process.env.JUGGLEWORK_SERVER_TOKEN;
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const scenes = [{ title: "开场", frames: 60 }, { title: "展示产品", frames: 90 }];
+    expect(JSON.parse(await tool.jugglework_motion_chat_plan.execute({ scenes }))).toEqual({
+      kind: "jugglemotion-chat-plan", scenes,
+    });
+  });
+
+  test("rejects ambiguous, malformed and oversized Motion plans", async () => {
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const execute = tool.jugglework_motion_chat_plan.execute;
+    const source = { kind: "local", value: "/tmp/clip.mp4" };
+    const scene = { title: "Intro", frames: 60 };
+    for (const args of [{}, { aspectRatio: "16:9" }, { source, scenes: [scene] }]) {
+      await expect(execute(args)).rejects.toThrow("Supply exactly one of source or scenes");
+    }
+    for (const args of [
+      { source: { ...source, value: "clip.mp4" } },
+      { source: { ...source, value: "/tmp/clip.mov" } },
+      { source: { ...source, value: "//remote/clip.mp4" } },
+      { source: { ...source, value: "/tmp/clip\0.mp4" } },
+      { source: { ...source, value: `/tmp/${"片".repeat(1400)}.mp4` } },
+      { source: { ...source, extra: true } },
+      { source: { kind: "file", value: "file:///tmp/clip.mp4" } },
+      ...["http://video.example/clip.mp4", "https:/video.example/clip.mp4", "https:///clip.mp4",
+        "https://user:password@video.example/clip.mp4", "https://video.example:0/clip.mp4",
+        "https://video.example/clip.mp4\n"].map(value => ({ source: { kind: "https", value } })),
+      { scenes: [] },
+      { scenes: Array(101).fill(scene) },
+      ...["  ", "a\0b", "字".repeat(97)].map(title => ({ scenes: [{ ...scene, title }] })),
+      ...[0, -1, 1.5, "60", 18001].map(frames => ({ scenes: [{ ...scene, frames }] })),
+      { scenes: [{ ...scene, frames: 18000 }, scene] },
+      { scenes: [{ ...scene, media: "assets/clip.mp4" }] },
+      { scenes: [scene], aspectRatio: "4:3" },
+      { scenes: [scene], kind: "other" },
+    ]) {
+      await expect(execute(args)).rejects.toThrow();
+    }
   });
 
   test("routes direct image generation to the configured local extension", async () => {

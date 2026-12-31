@@ -127,9 +127,10 @@ describe("composer image generation", () => {
     const discovery = readFileSync(new URL("../src/react-app/domains/connections/media-model-queries.ts", import.meta.url), "utf8");
     const sender = readFileSync(new URL("../src/react-app/domains/session/sync/draft-submission.ts", import.meta.url), "utf8");
     expect(discovery).toContain('action: "image_models_list"');
-    expect(discovery).toContain('args: { mode: "text-to-image" }');
+    expect(discovery).not.toContain('args: { mode: "text-to-image" }');
     expect(surface).toContain("buildImageGenerationInstruction(resolved.trim(), activeImageGeneration)");
-    expect(surface).toContain("{ imageGeneration: activeImageGeneration }");
+    expect(surface).toContain("...activeImageGeneration, ...imageRequestIds(");
+    expect(sender).toContain("submitImageDraft(draft,");
     expect(surface).toContain("imageModelsQueryOptions(props.client, mediaQueryScope)");
     expect(sender).toContain("mergeImageGenerationSystemContext(draft,");
     expect(sender).toContain("...(system ? { system } : {})");

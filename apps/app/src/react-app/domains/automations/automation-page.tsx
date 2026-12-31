@@ -49,6 +49,7 @@ import {
   type AutomationRun,
   type AutomationSchedule,
 } from "@jugglework/types/automation";
+import { EventPromptPreview } from "./automation-event-preview";
 import { defaultEventTrigger } from "./event-trigger-editor";
 import { AccountMismatchBadge, useAutomationSubscriptionAccountStatus } from "./automation-account-mismatch";
 import { EventTriggerReadinessBadge, useEventTriggerReadinessBadge } from "./automation-readiness-badge";
@@ -1606,6 +1607,14 @@ function AutomationEditor(props: {
                 </p>
               ) : null}
             </div>
+            {triggerKind === "event" && props.client ? (() => {
+              try {
+                const promptParts = parseAutomationPrompt(prompt).parts;
+                return <EventPromptPreview client={{ previewPrompt: (input) => props.client!.previewGithubEventPrompt(input) }} promptParts={promptParts} />;
+              } catch {
+                return null;
+              }
+            })() : null}
             {triggerKind === "schedule" ? <CompactScheduleEditor value={schedule} onChange={applySchedule} client={props.client} activeRange={startDate && endDate ? { startDate, endDate } : undefined} /> : null}
             <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)} className="flex items-center gap-2 py-1 text-sm text-dls-secondary">
               {t("automation.advanced")} <ChevronDown size={16} className={advanced ? "rotate-180" : ""} />

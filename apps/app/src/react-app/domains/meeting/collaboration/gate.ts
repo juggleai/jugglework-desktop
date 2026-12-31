@@ -1,6 +1,6 @@
-// Whether a new share uses multi-user annotation. Off unless the development
-// flag is set (unpackaged builds only, see apps/desktop/electron/meeting-collab-dev.mjs)
-// AND the server reports enabled:true for schema version 1. Any other outcome
+// Whether a new share uses multi-user annotation. The local gate is on for
+// packaged clients and opt-in for unpackaged clients. The server must also
+// report enabled:true for schema version 1. Any other outcome
 // keeps today's local-only annotation, so a misconfigured server never breaks sharing.
 import type { AnnotationCapabilities } from "./transport";
 

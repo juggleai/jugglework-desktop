@@ -1,10 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import { homedir, platform } from "node:os";
 import { z } from "zod";
+import { designApplyArgs } from "../designs.js";
+import { hasMotionChanges, motionChanges, motionProjectSettings, motionStructure } from "../motion-project.js";
 import { responseLanguageInstruction } from "@jugglework/types/response-language";
+import { sessionPlan } from "../workflows/session-plan.js";
 import { generateArtifactFiles } from "./artifact-generate.js";
+import { createOfficeArtifact, officeCreateSchemas, officeCreateTurnPolicy } from "./office-create.js";
 import { CLOUD_DOCS_INSTRUCTION } from "./cloud-docs-context.js";
 import { NATIVE_ACTIONS_INSTRUCTION } from "./native-actions-context.js";
 import { OFFICE_EDITING_INSTRUCTION, renderOfficeEditingContext } from "./office-editing-context.js";
@@ -1185,6 +1189,116 @@ function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const motionPlanSourceValue = z.string().min(1).max(4096).refine(
+  value => Buffer.byteLength(value, "utf8") <= 4096 && !/[\p{Cc}\p{Cs}]/u.test(value),
+  "Use a reference of at most 4096 UTF-8 bytes without control characters",
+);
+const motionPlanSource = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("local"),
+    value: motionPlanSourceValue.refine(
+      value => /^(?:\/(?![\\/])|[a-z]:[\\/](?![\\/]))/i.test(value) && /\.mp4$/i.test(value),
+      "Use an absolute local MP4 path",
+    ),
+  }),
+  z.strictObject({
+    kind: z.literal("https"),
+    value: motionPlanSourceValue.refine(value => {
+      // Validate syntax only. Keep the original spelling (including signed query strings).
+      const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1];
+      if (!authority || authority.includes("@") || /[\s\\]/u.test(value)) return false;
+      const url = URL.parse(value);
+      return !!url?.hostname && url.port !== "0";
+    }, "Use an absolute HTTPS URL without credentials"),
+  }),
+]);
+
+// Match Motion's export limits so a generated storyboard can be rendered.
+const motionPlanMaxFrames = 18_000;
+const motionChatPlanArgs = z.strictObject({
+  source: motionPlanSource.optional().describe("Exact reference from the current user message: absolute local MP4 path or direct HTTPS video URL. Omit if supplying scenes."),
+  scenes: z.array(z.strictObject({
+    title: z.string().min(1).max(96).refine(title => !!title.trim() && !/[\p{Cc}\p{Cs}]/u.test(title)),
+    frames: z.int().min(1).max(motionPlanMaxFrames),
+  })).min(1).max(100).refine(
+    scenes => scenes.reduce((total, scene) => total + scene.frames, 0) <= motionPlanMaxFrames,
+    "Storyboard must not exceed 18000 total frames",
+  ).optional().describe("Ordered storyboard for a text brief. Use 30 frames per second. Omit if supplying a source."),
+  aspectRatio: motionProjectSettings.shape.aspectRatio,
+}).refine(({ source, scenes }) => (source !== undefined) !== (scenes !== undefined), {
+  message: "Supply exactly one of source or scenes",
+});
+
+const motionReadArgs = z.object({}).strict();
+const motionVersion = z.object({
+  projectId: z.string().min(1),
+  revision: z.number().int().nonnegative(),
+}).strict();
+const motionSceneArgs = motionVersion.extend({
+  sceneId: z.string().min(1),
+  ...motionChanges.shape,
+  images: motionChanges.shape.images.describe("Replace up to 8 image/logo/watermark layers with distinct IDs; [] clears them. Use assets/filename (png/jpeg/jpg), normalized center x/y and opacity (0–1), width as a fraction of canvas width (0.02–1), and aboveText for stacking."),
+  operation: motionStructure.shape.operation.optional(),
+  atFrame: motionStructure.shape.atFrame,
+  title: z.string().trim().min(1).optional(),
+});
+
+function motionTools(factory: OpenCodeContext) {
+  const trimRoot = (path?: string) => path?.replace(sep === "/" ? /\/+$/ : /[\\/]+$/, "");
+  async function call(context: unknown, body?: z.infer<typeof motionVersion> & Record<string, unknown>) {
+    const turn = normalizeOpenCodeContext(context);
+    // Never fall back to a parent, a global worktree, or the only listed workspace.
+    const directory = turn.directory ?? factory.directory;
+    const root = trimRoot(directory);
+    if (!root || !isAbsolute(root) || (factory.directory && trimRoot(factory.directory) !== root)) {
+      throw new Error("Motion requires the current workspace directory");
+    }
+    const matches = (await listJuggleWorkWorkspaces(AbortSignal.timeout(10_000)))
+      .filter(item => trimRoot(item.path) === root);
+    const workspace = matches[0];
+    if (matches.length !== 1 || !workspace || workspace.workspaceType !== "local" || workspace.hidden ||
+        workspace.projectType !== "motion" || !getStringProperty(workspace, "motionProjectId") ||
+        !workspace.id || workspace.id === "." || workspace.id === ".." ||
+        [factory.workspaceId, factory.workspaceID, turn.workspaceId, turn.workspaceID].some(id => id && id !== workspace.id)) {
+      throw new Error("No unique local motion workspace for this session");
+    }
+    if (body && body.projectId !== workspace.motionProjectId) throw new Error("Motion project mismatch");
+    const path = `/workspace/${encodeURIComponent(workspace.id)}/motion`;
+    const project = body ? await postJson(`${path}/edit`, body) : await serverGet(path, AbortSignal.timeout(10_000));
+    return JSON.stringify(project);
+  }
+
+  return {
+    jugglework_motion_read: {
+      description: "Read the current local motion project before editing. Use its project ID, revision and scene IDs. Re-read on conflict. For a new project in a JuggleMotion-enabled chat turn, use jugglework_motion_chat_plan instead.",
+      args: motionReadArgs.shape,
+      async execute(raw: unknown, context: unknown) {
+        motionReadArgs.parse(raw);
+        return call(context);
+      },
+    },
+    jugglework_motion_edit_scene: {
+      description: "Supply the latest revision and sceneId. Use operation alone to insert a 4s scene after this one, duplicate, delete, or split (requires relative atFrame from 1 to frames−1). Otherwise patch title, titleX/titleY (center 0–1, default 0.5), titleFont, titleSize, titleColor, layers (replace up to 7 text layers with distinct IDs), moveTo (final zero-based index), frames, media (png/jpg/jpeg/mp4), animation or transition. Project settings: aspectRatio (16:9 default, 9:16, 1:1), numeric resolution (720 default, 1080), audio (mp3/wav/m4a) and volume (0–1). Use assets/filename for media and audio, null to remove. Returns the updated project.",
+      args: motionSceneArgs.shape,
+      async execute(raw: unknown, context: unknown) {
+        const args = motionSceneArgs.parse(raw);
+        if (args.operation !== undefined || args.atFrame !== undefined) {
+          if (hasMotionChanges(args)) throw new Error("Send structural operations separately from patches");
+          motionStructure.parse({ operation: args.operation, atFrame: args.atFrame });
+        } else if (!hasMotionChanges(args)) throw new Error("Supply at least one motion change");
+        return call(context, args);
+      },
+    },
+    jugglework_motion_undo: {
+      description: "Undo the last edit in the current motion project using its latest revision. Returns the updated project.",
+      args: motionVersion.shape,
+      async execute(raw: unknown, context: unknown) {
+        return call(context, { ...motionVersion.parse(raw), undo: true });
+      },
+    },
+  };
+}
+
 function normalizeDirPath(path: string): string {
   return path.replace(/\/+$/, "");
 }
@@ -1262,10 +1376,11 @@ async function createJuggleWorkSessions(rawArgs: unknown, context: OpenCodeConte
   };
 }
 
-async function postJson(path: string, body: ExtensionActionPayload | Record<string, unknown>): Promise<unknown> {
+async function postJson(path: string, body: ExtensionActionPayload | Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const { url, token } = requireJuggleWorkServer();
   const response = await fetch(url + path, {
     method: "POST",
+    signal,
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -1300,9 +1415,57 @@ function summarizeFileDelivery(response: unknown, include: (key: string) => bool
 
 export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   const factoryContext = normalizeOpenCodeContext(factoryInput);
+  const hyperFramesChat = process.env.JUGGLEWORK_HYPERFRAMES_CHAT === "1";
   const engineMcpStatusClient = readEngineMcpStatusClient(factoryInput);
   const engineMcpStatusDirectory = factoryContext.directory ?? factoryContext.worktree;
+  const officeTurns = officeCreateTurnPolicy();
+  const generationHost = async (context: unknown): Promise<Parameters<typeof generateArtifactFiles>[2]> => {
+    const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
+    if (!caller.sessionID || !caller.messageID) throw new Error("File generation requires a session and tool message");
+    const workspace = await resolveContextWorkspace(caller.workspaceId ?? caller.workspaceID, caller);
+    const base = `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(caller.sessionID)}/file-deliveries/generations`;
+    return {
+      renderWebClone: async (url, signal) => {
+        const response = await postJson(`${base}/web-clone-render`, { messageId: caller.messageID, url }, signal);
+        if (!isRecord(response) || !isRecord(response.evidence) || response.evidence.kind !== "public-rendered-layout") throw new Error("无效的渲染采集结果");
+        return response.evidence;
+      },
+      prepare: async (outputs) => {
+        const response = await postJson(`${base}/prepare`, { messageId: caller.messageID, outputs });
+        if (!isRecord(response) || typeof response.generationId !== "string" || typeof response.outputDirectory !== "string") throw new Error("Invalid generation allocation");
+        return { generationId: response.generationId, outputDirectory: response.outputDirectory };
+      },
+      complete: async (generationId, exitCode) => {
+        const response = await postJson(`${base}/complete`, { generationId, exitCode });
+        return summarizeFileDelivery(response, key => key === generationId || key.startsWith(`${generationId}:`));
+      },
+    };
+  };
+  const officeTool = (kind: keyof typeof officeCreateSchemas) => ({
+    description: `Create one editable local .${kind} artifact from structured data. Requires an explicit creation request. Never edits or overwrites an existing file.`,
+    args: officeCreateSchemas[kind].shape,
+    async execute(args: unknown, context: unknown) {
+      const result = await createOfficeArtifact(kind, args, context as Parameters<typeof generateArtifactFiles>[1], await generationHost(context));
+      return JSON.stringify(result, null, 2);
+    },
+  });
+  const workflowRequest = async (context: unknown, plan?: unknown) => {
+    const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
+    if (!caller.sessionID || !caller.messageID) throw Error("请在项目会话中生成工作流");
+    const project = await resolveContextWorkspace(caller.workspaceId ?? caller.workspaceID, caller);
+    const path = `/workspace/${encodeURIComponent(project.id)}/sessions/${encodeURIComponent(caller.sessionID)}/workflow-proposals`;
+    return JSON.stringify(await postJson(path, { messageId: caller.messageID, plan }));
+  };
   return {
+  "chat.message": async (input: { sessionID: string }, output: { parts: Parameters<typeof officeTurns.observe>[1] }) => {
+    officeTurns.observe(input.sessionID, output.parts);
+  },
+  "tool.execute.before": async (input: { sessionID: string; tool: string }) => {
+    officeTurns.check(input.sessionID, input.tool);
+  },
+  event: async ({ event }: { event: { type: string; properties?: unknown } }) => {
+    if (event.type === "session.idle" && isRecord(event.properties) && typeof event.properties.sessionID === "string") officeTurns.clear(event.properties.sessionID);
+  },
   "experimental.chat.system.transform": async (input: unknown, output: { system: string[] }) => {
     const mergedInput = mergeTransformInputWithFactoryContext(input, factoryContext);
     const hookContext = normalizeOpenCodeContext(input);
@@ -1348,8 +1511,52 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       createInstructionSection("response-language", responseLanguage ? responseLanguageInstruction(responseLanguage) : ""),
     );
     output.system.push(...composeAgentInstructions(sections));
+    if (hyperFramesChat) output.system.push("For a HyperFrames-enabled turn only, use jugglework_hyperframes_render once with your own standalone HTML instead of video model discovery or generation. No other tools or retries. Never quote internal markers or tell users to supply them. If a user requests a HyperFrames edit outside that mode, simply ask them to click Open project on the project card and send their edit with the HyperFrames tag visible. Never claim an edit was made without a saved revision.");
   },
   tool: {
+    ...(hyperFramesChat ? { jugglework_hyperframes_render: {
+      description: "Only for the current HyperFrames-enabled turn. Update the project's single index.html in place for preview. Use inline CSS animation and data-composition-id, data-width, data-height, data-start, data-duration and data-no-timeline. No scripts or external assets. Briefly describe the changes, never report internal revision numbers or IDs. Only the user can confirm MP4 export in the preview panel.",
+      args: { html: z.string().min(1) },
+      async execute(args: unknown, context: unknown) {
+        const { html } = z.strictObject({ html: z.string().min(1) }).parse(args);
+        const { sessionID, messageID, directory, workspaceId, workspaceID } = normalizeOpenCodeContext(context);
+        if (!isRecord(context) || !(context.abort instanceof AbortSignal) || !sessionID || !messageID ||
+            !directory || !isAbsolute(directory) || (factoryContext.directory && factoryContext.directory !== directory)) {
+          throw new Error("HyperFrames requires a local tool context");
+        }
+        const signal = context.abort;
+        signal.throwIfAborted();
+        const matches = (await listJuggleWorkWorkspaces(signal)).filter(item => item.path === directory);
+        const workspace = matches[0];
+        if (matches.length !== 1 || !workspace || workspace.workspaceType !== "local" || workspace.hidden ||
+            [workspaceId, workspaceID, factoryContext.workspaceId, factoryContext.workspaceID].some(id => id && id !== workspace.id)) {
+          throw new Error("HyperFrames workspace mismatch");
+        }
+        // Bun can reject fetch on abort without closing an outstanding POST socket.
+        const nonce = crypto.randomUUID();
+        const path = "/internal/hyperframes/render";
+        const cancel = () => { void postJson(path + "/abort", { nonce }, AbortSignal.timeout(5000)).catch(() => undefined); };
+        signal.throwIfAborted();
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          return JSON.stringify(await postJson(path, { nonce, html, directory, workspaceId: workspace.id,
+            sessionId: sessionID, messageId: messageID, callId: context.callID }, signal));
+        } finally { signal.removeEventListener("abort", cancel); }
+      },
+    } } : {}),
+    jugglework_office_create_document: officeTool("docx"),
+    jugglework_office_create_spreadsheet: officeTool("xlsx"),
+    jugglework_office_create_presentation: officeTool("pptx"),
+    jugglework_workflow_context: {
+      description: "Load workflow templates and current project chat attachment IDs for workflow-creator. No file contents.",
+      args: {},
+      execute: (_args: unknown, context: unknown) => workflowRequest(context),
+    },
+    jugglework_workflow_propose: {
+      description: "Create a local JuggleWork workflow preview card from this conversation. Supply previous to revise. Only the user can save, enable or run it.",
+      args: sessionPlan.shape,
+      execute: (args: unknown, context: unknown) => workflowRequest(context, sessionPlan.parse(args)),
+    },
     jugglework_artifact_generate: {
       description: "artifact.generate_files: execute a program to generate deliverable files with existing bash permission approval. The host supplies JUGGLEWORK_ARTIFACT_DIR as cwd, then automatically collects outputs after a successful exit. Use an executable (python3, node, python.exe, etc.) and literal arguments; use absolute script/input paths. Does not invoke a shell. Do not launch background children.",
       args: {
@@ -1359,21 +1566,7 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
         timeoutMs: z.number().int().min(1000).max(600000).optional(),
       },
       async execute(args: { program: string; args: string[]; outputs?: string[]; timeoutMs?: number }, context: unknown) {
-        const merged = { ...factoryContext, ...normalizeOpenCodeContext(context) };
-        if (!merged.sessionID || !merged.messageID) throw new Error("File generation requires a session and tool message");
-        const workspace = await resolveContextWorkspace(merged.workspaceId ?? merged.workspaceID, merged);
-        const base = `/workspace/${encodeURIComponent(workspace.id)}/sessions/${encodeURIComponent(merged.sessionID)}/file-deliveries/generations`;
-        const result = await generateArtifactFiles(args, context as Parameters<typeof generateArtifactFiles>[1], {
-          prepare: async (outputs) => {
-            const response = await postJson(`${base}/prepare`, { messageId: merged.messageID, outputs });
-            if (!isRecord(response) || typeof response.generationId !== "string" || typeof response.outputDirectory !== "string") throw new Error("Invalid generation allocation");
-            return { generationId: response.generationId, outputDirectory: response.outputDirectory };
-          },
-          complete: async (generationId, exitCode) => {
-            const response = await postJson(`${base}/complete`, { generationId, exitCode });
-            return summarizeFileDelivery(response, (key) => key === generationId || key.startsWith(`${generationId}:`));
-          },
-        });
+        const result = await generateArtifactFiles(args, context as Parameters<typeof generateArtifactFiles>[1], await generationHost(context));
         return JSON.stringify(result, null, 2);
       },
     },
@@ -1407,6 +1600,36 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
         return JSON.stringify(await callLocalExtension("openai-image-generation", "image_generate", args, { ...factoryContext, ...normalizeOpenCodeContext(context) }), null, 2);
       },
     },
+    jugglework_design_apply: {
+      description: "Optional design write for a current [jugglework:design:v1] context. Context alone is NOT a request. Never call for discussion, advice, unrelated or ambiguous requests. Only for a user-requested edit use action=revise and changed fields; for a new design use action=create and supply copy and styling. Call at most once. Use #RRGGBB colors, pixel positions, text-free visualPrompt. For keyword styling send only changed changes.highlights entries: {field: title|subtitle|detail, text: exact substring, color?: #RRGGBB, bold?: boolean}. Supply color or bold or both; bold:false removes bold. Entries merge by field+text, preserving omitted styles and other keywords (max 32 per page). [] clears all highlights. Never ask for internal markers or retry writes.",
+      args: designApplyArgs.shape,
+      async execute(raw: unknown, context: unknown) {
+        const args = designApplyArgs.parse(raw);
+        const caller = normalizeOpenCodeContext(context);
+        const { sessionID, messageID, directory } = caller;
+        if (!isRecord(context) || !sessionID || !messageID || !directory || !isAbsolute(directory) ||
+            (factoryContext.directory && factoryContext.directory !== directory)) throw new Error("Design requires a local tool context");
+        const signal = context.abort instanceof AbortSignal ? context.abort : undefined;
+        const matches = (await listJuggleWorkWorkspaces(signal)).filter(item => item.path === directory);
+        const workspace = matches[0];
+        if (matches.length !== 1 || !workspace || workspace.workspaceType !== "local" || workspace.hidden ||
+            [caller.workspaceId, caller.workspaceID, factoryContext.workspaceId, factoryContext.workspaceID].some(id => id && id !== workspace.id))
+          throw new Error("Design workspace mismatch");
+        return JSON.stringify(await postJson(`/workspace/${encodeURIComponent(workspace.id)}/designs/apply`, {
+          sessionId: sessionID, messageId: messageID, callId: context.callID, ...args,
+        }, signal));
+      },
+    },
+    jugglework_motion_chat_plan: {
+      description: "Only for a JuggleMotion-enabled chat turn requesting a new project. Call once with either the exact local MP4 path or HTTPS video URL supplied in this turn, or ordered storyboard scenes for a text brief. Do not invent or rewrite a reference or use other tools to read, inspect, or download it. Returns a plan for the desktop to validate against the originating turn; does not create, import, or edit a project. Do not substitute assistant text for this tool result or claim the project was created.",
+      args: motionChatPlanArgs.shape,
+      async execute(raw: unknown, _context?: unknown) {
+        // Only the renderer can bind a completed tool part to its own enabled turn and original source.
+        const args = motionChatPlanArgs.parse(raw);
+        return JSON.stringify({ kind: "jugglemotion-chat-plan", ...args });
+      },
+    },
+    ...motionTools(factoryContext),
     jugglework_video_models_list: {
       description: "List locally configured ready video-generation models before Cloud search or generic fallbacks.",
       args: videoModelsListArgsSchema.shape,

@@ -1,6 +1,7 @@
 /// Computer Use: semantic AX and background-safe macOS computer use.
 ///
-/// Four modes:
+/// Modes:
+///   assistant    — window guidance and opt-in confirmed operations
 ///   mcp          — run the MCP server over stdio
 ///   --check      — print permission status as JSON to stdout and exit
 ///   --request-screen-recording — request Screen Recording and print status
@@ -16,6 +17,8 @@ let args = CommandLine.arguments
 let subcommand = args.count >= 2 ? args[1] : ""
 
 switch subcommand {
+case "assistant":
+    await runAssistantProbe()
 case "mcp":
     let server = MCPServer()
     if ProcessInfo.processInfo.environment["JUGGLEWORK_COMPUTER_USE_CURSOR_OVERLAY"] == "0" {

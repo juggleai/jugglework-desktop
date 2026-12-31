@@ -7,6 +7,12 @@ import { AppProviders } from "./providers";
 import { startDeepLinkBridge } from "./startup-deep-links";
 
 export async function createLegacyWindowShell() {
+const trialPet = window.__JUGGLEWORK_ELECTRON__?.pet;
+if (trialPet?.guideTrial) {
+  const { installTrialVoice } = await import("../domains/screen-assistant/trial-voice");
+  installTrialVoice(trialPet);
+}
+
   startDeepLinkBridge();
   await initializeDenBootstrapConfig();
   const platform = createDefaultPlatform();

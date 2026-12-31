@@ -7,7 +7,7 @@ import { afterEach, describe, it } from "node:test";
 
 import { parse } from "yaml";
 
-import { ensureDependencies, resolveTrustedBunBinary, sourceRevision } from "./buildToonFactory.mjs";
+import { ensureDependencies, main, resolveTrustedBunBinary, sourceRevision, verifyWindowsPluginAssets } from "./buildToonFactory.mjs";
 import { buildMediaTools } from "./buildMediaTools.mjs";
 import { MEDIA_SOURCES, mediaInventory, mediaRun, verifyMediaTools, verifyMediaExecutables } from "../electron/mediaTools.mjs";
 import { createToonFactoryVideoEditor } from "../electron/toonFactoryVideoEdit.mjs";
@@ -203,6 +203,39 @@ describe("Toonflow source revision", () => {
   });
 });
 
+describe("Windows plugin payload", () => {
+  it("accepts generated JS but rejects native addons and native bytes renamed as JS", () => {
+    const directory = path.join(fixture(), "assets");
+    const server = path.join(directory, "server");
+    mkdirSync(server, { recursive: true });
+    const entry = path.join(server, "jugglework.js");
+    writeFileSync(entry, 'const value = "\x00";');
+    assert.doesNotThrow(() => verifyWindowsPluginAssets(directory));
+
+    const addon = path.join(server, "binding.node");
+    writeFileSync(addon, "addon");
+    assert.throws(() => verifyWindowsPluginAssets(directory), /Unexpected plugin asset: server\/binding\.node/);
+    rmSync(addon);
+    writeFileSync(entry, Buffer.from([0x4d, 0x5a, 0, 0]));
+    assert.throws(() => verifyWindowsPluginAssets(directory), /Invalid plugin asset content/);
+  });
+
+  it("rejects an output traversal and swapped target Bun before attempting compilation", async () => {
+    const directory = fixture();
+    const arm = path.join(directory, "arm.exe");
+    const x64 = path.join(directory, "x64.exe");
+    await assert.rejects(main(["--windows-plugin", "../escape", arm, x64]), /Usage:/);
+    if (process.platform !== "win32") return;
+    const pe = Buffer.alloc(70);
+    pe.write("MZ");
+    pe.writeUInt32LE(64, 0x3c);
+    pe.write("PE\0\0", 64);
+    pe.writeUInt16LE(0xaa64, 68);
+    writeFileSync(arm, pe);
+    await assert.rejects(main(["--windows-plugin", "swapped-bun", arm, x64]), /Bun binary is win32\/arm64\/pe, expected win32\/x64\/pe/);
+  });
+});
+
 function writeMachO(filePath, cpu = 0x0100000c) {
   const buffer = Buffer.alloc(64);
   buffer.set([0xcf, 0xfa, 0xed, 0xfe]);
@@ -351,8 +384,9 @@ describe("Electron workflow coverage", () => {
     }
   });
 
-  it("runs Toonflow through Electron build and pins Bun in release build jobs", () => {
-    assert.match(electronBuildSource, /buildToonFactory\.mjs/);
+  it("builds only host media tools for Electron and pins Bun in release build jobs", () => {
+    assert.match(electronBuildSource, /buildMediaTools\.mjs/);
+    assert.doesNotMatch(electronBuildSource, /build(?:ToonFactory|JuggleGame)\.mjs/);
     for (const relative of ["release-macos-aarch64.yml", "qiniu-desktop-release.yml"]) {
       const workflow = parse(readFileSync(new URL(`../../../.github/workflows/${relative}`, import.meta.url), "utf8"));
       for (const job of Object.values(workflow.jobs)) {

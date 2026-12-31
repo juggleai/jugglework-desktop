@@ -1,9 +1,10 @@
 import { captureCloudDocTurn } from "@/app/lib/cloud-doc-turn";
 import { create } from "zustand";
 
+import type { SkillHubSkill } from "@/app/lib/desktop-types";
 import type { ComposerAttachment, ComposerDraft } from "../../../../app/types";
 import type { ComposerMentionKind } from "./composer/mention-encoding";
-import type { ComposerCapabilityKind } from "./composer/capability-tags";
+import { buildCapabilityInstruction, composerCapabilityToken, type ComposerCapabilityKind } from "./composer/capability-tags";
 import { officeInstructionToken, type OfficeComposerGroup } from "./composer/office-selection-draft";
 import type { OfficeSelectionReference } from "@jugglework/types/office";
 
@@ -22,11 +23,15 @@ export type ComposerPastePart = {
  */
 export type ComposerCapabilityPart = {
   kind: ComposerCapabilityKind;
+  /** 仅用于展示，草稿和发送始终使用内部名称。 */
+  displayName?: string;
+  icon?: string;
   name: string;
   prompt: string;
 };
 
 export type ComposerSessionState = {
+  imageGeneration?: ComposerDraft["imageGeneration"];
   draft: string;
   attachments: ComposerAttachment[];
   mentions: Record<string, ComposerMentionKind>;
@@ -76,6 +81,7 @@ export type ComposerStateStore = {
   /** 清理引用；主动删除解除选区绑定，模型失效或切换文件保留重选状态。 */
   clearOfficeReferences: (sessionId: string, epoch: number, referenceIds: string[], reason?: "remove" | "invalidate") => boolean;
   consumeOfficeSend: (sessionId: string, instructionId: string) => void;
+  setImageMode: (sessionId: string, value: ComposerDraft["imageGeneration"] | null) => void;
   setDraft: (sessionId: string, draft: string) => void;
   setAttachments: (sessionId: string, attachments: ComposerAttachment[]) => void;
   setMentions: (sessionId: string, mentions: Record<string, ComposerMentionKind>) => void;
@@ -145,6 +151,7 @@ function composerStateFromDraft(draft: ComposerDraft): ComposerSessionState {
     }
   }
   return {
+    ...(draft.imageGeneration ? { imageGeneration: draft.imageGeneration } : {}),
     draft: draft.text,
     attachments: draft.attachments,
     mentions,
@@ -256,6 +263,9 @@ export const useComposerStateStore = create<ComposerStateStore>((set, get) => ({
     if (current.officeSend !== instructionId) return state;
     return { sessions: { ...state.sessions, [sessionId]: { ...current, officeSend: null } } };
   }),
+  setImageMode: (sessionId, value) => set((state) => ({
+    sessions: { ...state.sessions, [sessionId]: { ...getWritableSession(state, sessionId), imageGeneration: value ?? undefined } },
+  })),
   setDraft: (sessionId, draft) => set((state) => {
     const current = getWritableSession(state, sessionId);
     if (current.draft === draft) return state;
@@ -360,6 +370,29 @@ export const useComposerStateStore = create<ComposerStateStore>((set, get) => ({
   }),
 }));
 
+/**
+ * 在来源会话的草稿末尾插入技能标签和同行示例，保留附件、已有文本和其他能力。
+ * @param sessionId 来源会话
+ * @param skill 已安装的市场技能
+ * @param prompt 用户选择的提示词
+ */
+export function prepareSkillDraft(sessionId: string, skill: Pick<SkillHubSkill, "slug" | "displayName" | "catalog">, prompt: string) {
+  const state = useComposerStateStore.getState();
+  const name = skill.slug;
+  const token = composerCapabilityToken("skill", name);
+  const capabilities = getComposerCapabilities(state, sessionId).filter((item) => item.kind !== "skill" || item.name !== name);
+  state.setCapabilities(sessionId, [...capabilities, {
+    kind: "skill", name, displayName: skill.displayName, icon: skill.catalog?.icon,
+    prompt: buildCapabilityInstruction("skill", name),
+  }]);
+  const draft = getComposerDraft(state, sessionId);
+  const sample = prompt.trim();
+  const addition = token + " " + sample;
+  if (draft.endsWith(addition)) return;
+  const prefix = draft.replace(token + " ", "").replace(token, "");
+  state.setDraft(sessionId, prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + addition);
+}
+
 export function getComposerDraft(state: ComposerStateStore, sessionId: string): string {
   return state.sessions[sessionId]?.draft ?? "";
 }
@@ -404,4 +437,9 @@ export function releasableOfficeReferences(state: ComposerStateStore, sessionId:
 /** 读取所属聊天的选区组，不从字符串中的 ID 重建执行引用。 */
 export function getComposerOfficeGroups(state: ComposerStateStore, sessionId: string): OfficeComposerGroup[] {
   return state.sessions[sessionId]?.officeGroups ?? EMPTY_OFFICE_GROUPS;
+}
+
+/** 将生成工作流技能放进原会话输入栏，由用户确认后发送。 */
+export function prepareWorkflowDraft(sessionId: string) {
+  prepareSkillDraft(sessionId, { slug: "workflow-creator", displayName: "生成工作流" }, "");
 }

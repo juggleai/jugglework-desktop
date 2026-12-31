@@ -20,21 +20,21 @@ The system SHALL create a persistent goal only when the user explicitly selects 
 - **THEN** the system runs it as an ordinary session task
 - **AND** no persistent goal is created automatically
 
-### Requirement: Goal entry is a plus-menu peer of Plan mode
+### Requirement: Persistent execution is available from model controls
 
-The composer plus menu SHALL list `目标` (Goal) at the same level as `计划模式` (Plan mode). Selecting Goal SHALL switch the composer to goal mode, shown as a closable Goal chip with a goal-specific placeholder, as Plan mode shows its own chip, and SHALL NOT select or change the session agent. In goal mode the next message the user sends SHALL create the goal from that text. When the session already has an unfinished goal, selecting Goal SHALL open the goal editor instead. Goal runs SHALL use the session's ordinary execution agent. Selecting Plan mode SHALL keep its existing behavior and SHALL NOT create a goal.
+The standard session composer SHALL expose eligible persistent execution through the infinity button in the model popover and retain the `/goal` and `/persistent` commands. The plus menu SHALL keep Plan mode without duplicating the persistent execution entry.
 
-#### Scenario: User opens the plus menu
+#### Scenario: User enables persistent execution
 
-- **WHEN** the user opens the composer plus menu in a local workspace session
-- **THEN** Goal and Plan mode appear as sibling entries
+- **WHEN** the user selects the infinity button in an eligible session
+- **THEN** the composer shows the closable persistent mode controls and goal-specific placeholder
+- **AND** submitting the next objective creates a goal using the ordinary execution agent
 
-#### Scenario: Plan mode is active when the user creates a goal
+#### Scenario: User switches models
 
-- **WHEN** Plan mode is selected and the user chooses Goal from the plus menu
-- **THEN** Plan mode is turned off and goal mode is shown in its place
-- **AND** goal runs use the ordinary execution agent rather than the Plan agent
-- **AND** the composer no longer shows the Plan mode badge
+- **WHEN** the selected model changes
+- **THEN** the reasoning slider reflects the selected model's available levels
+- **AND** the slider is hidden when fewer than two levels are available
 
 ### Requirement: First release supports local workspaces only
 
@@ -42,7 +42,7 @@ The first release SHALL offer goal creation and continuation only for local work
 
 #### Scenario: Remote workspace session
 
-- **WHEN** the user opens the plus menu in a remote, cloud, or sandbox workspace session
+- **WHEN** the user opens model controls in a remote, cloud, or sandbox workspace session
 - **THEN** the Goal entry is not shown
 
 #### Scenario: Goal API receives a non-local workspace

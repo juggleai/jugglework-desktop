@@ -7,6 +7,11 @@ actor ComputerUseRuntime {
     private var lastSnapshot: AppSnapshot?
     private var strictMode = true
     private var activationSession: BackgroundActivationSession?
+    private var activeLease: ComputerUseLease?
+    func acquireLease() -> ComputerUseLease? { activeLease ?? ComputerUseLease() }
+    func retainIfActivated(_ lease: ComputerUseLease) {
+        activeLease = activationSession == nil ? nil : lease
+    }
     private var activationKey: String?
     private var activatedWindowKey: String?
     private var activationPreviousPID: pid_t?
@@ -271,6 +276,7 @@ actor ComputerUseRuntime {
     private func resetBackgroundActivation() {
         activationSession?.stop()
         activationSession = nil
+        activeLease = nil
         activationKey = nil
         activatedWindowKey = nil
         activationPreviousPID = nil

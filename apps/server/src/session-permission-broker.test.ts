@@ -346,6 +346,21 @@ describe("session permission broker", () => {
     assert.equal(h.engine.replies.length, 1);
   });
 
+  test("a matching directory save hint cannot authorize a different pending path", async () => {
+    const h = harness = await createHarness();
+    const grant = h.store.insertPendingGrant({
+      workspaceId: h.workspace.id, rootSessionId: "ses_root", protocol: "legacy",
+      permissionAction: "external_directory", resources: ["/outside/*"],
+      authorizingPrincipal: { id: hashToken(h.config.token), scope: "collaborator" },
+      sourceRequestId: "source", sourceTargetSessionId: "ses_root", exclusionRequestIds: [], now: NOW,
+    });
+    h.store.transitionGrant(grant.id, "active", NOW + 1);
+    h.engine.permissions = ["/outside/*", "/other/*", "/outside/../other/*"].map((path, i) =>
+      legacyPending({ id: `req_${i}`, permission: "external_directory", patterns: [path], always: ["/outside/*"] }));
+    await h.runCycle();
+    assert.deepEqual(h.engine.replies.map(reply => reply.requestID), ["req_0"]);
+  });
+
   test("downgrade to request approval stops future auto-approval and clears grants", async () => {
     const h = harness = await createHarness();
     await activateFullAccess(h);

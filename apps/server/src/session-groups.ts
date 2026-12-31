@@ -14,7 +14,9 @@ export type SessionGroupState = {
   assignments: Record<string, string>;
 };
 
-export type SessionGroupEventAction = "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported";
+// "pinned"/"unpinned" share this stream so clients polling for group changes
+// also notice session pin changes (see session-pins.ts).
+export type SessionGroupEventAction = "created" | "updated" | "deleted" | "assigned" | "reordered" | "imported" | "pinned" | "unpinned";
 
 export type SessionGroupEvent = {
   id: string;

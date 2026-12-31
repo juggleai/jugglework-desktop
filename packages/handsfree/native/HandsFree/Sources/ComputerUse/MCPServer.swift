@@ -166,6 +166,16 @@ actor MCPServer {
     }
 
     private func executeTool(name: String, args: [String: Any]) async -> [[String: Any]] {
+        if ["list_apps","check_permissions","display_info"].contains(name) {
+            return await runTool(name: name, args: args)
+        }
+        guard let lease = await runtime.acquireLease() else { return jsonResult(["ok": false, "error": "computer_use_busy"]) }
+        let result = await runTool(name: name, args: args)
+        await runtime.retainIfActivated(lease)
+        return result
+    }
+
+    private func runTool(name: String, args: [String: Any]) async -> [[String: Any]] {
         do {
             switch name {
             case "snapshot", "get_app_state":

@@ -1,0 +1,11 @@
+{
+  "id": "release-demo",
+  "revision": 1,
+  "fps": 30,
+  "scenes": [
+    { "id": "intro", "title": "JuggleWork 新版发布", "frames": 90 },
+    { "id": "search", "title": "快速找到工作资料", "frames": 180 },
+    { "id": "team", "title": "与团队一起创作", "frames": 210 },
+    { "id": "outro", "title": "立即体验", "frames": 120 }
+  ]
+}

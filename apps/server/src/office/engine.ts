@@ -33,7 +33,7 @@ interface NativeService {
   getPort(): string;
   getPreviewUrl(path: string): Promise<string>;
   getEditorStatusByFilePath(path: string): Promise<NativeResult>;
-  saveEditor(id: string): Promise<NativeResult>;
+  saveEditor(id: string, options?: { filePath: string }): Promise<NativeResult>;
   closeEditor(id: string, options?: { force?: boolean }): Promise<NativeResult>;
   dispose(): Promise<void>;
 }
@@ -267,6 +267,13 @@ export class OfficeEngine {
     if (!result.filePath) throw new Error("Office 保存结果缺少文件路径");
     if (/\.xlsx$/i.test(result.filePath))
       await finalizeXlsxExport(result.filePath);
+  }
+  /** 仅供宿主另存并关闭使用；目标由宿主新建，不对内容工具开放。 */
+  async exportCopy(id: string, destination: string): Promise<void> {
+    const result = await this.native!.saveEditor(id, { filePath: destination });
+    if (!result.success || result.filePath !== destination)
+      throw new Error("未能确认文档副本");
+    if (/\.xlsx$/i.test(destination)) await finalizeXlsxExport(destination);
   }
   /** 释放模型；force 只用于用户明确放弃修改或已完成保存后的关闭。 */
   async close(id: string, discard = false): Promise<void> {
