@@ -147,13 +147,13 @@ async function readEvidence<T>(signal: AbortSignal, read: () => Promise<T>): Pro
  * message. Walk server order, not timestamps/IDs. A turn can contain multiple
  * users upstream; do not claim an outcome unless it contains just our exact
  * delivered input and both boundaries are known (the first turn starts at EOF). */
-function readTurn(history: Pick<History, "list">, sessionId: string, messageId: string, matchesText: (text: string) => boolean, signal: AbortSignal) {
+function readTurn(history: Pick<History, "list">, sessionId: string, messageId: string, matchesText: (text: string) => boolean, signal: AbortSignal, currentOnly = false) {
   return readEvidence(signal, async () => {
     let cursor: string | undefined, terminal: Terminal | undefined;
     let inputs = 0, delivered = false;
     const seen = new Set<string>(), cursors = new Set<string>();
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
-    const result = () => delivered ? (inputs === 1 && terminal ? terminal : "delivered") : undefined;
+    const result = () => currentOnly && (terminal || inputs !== 1) ? undefined : delivered ? (inputs === 1 && terminal ? terminal : "delivered") : undefined;
     for (let i = 0; i < 8; i++) {
       const limit = 50;
       const page = await history.list(sessionId, cursor ? { cursor, limit } : { order: "desc", limit }, deadline);
@@ -185,7 +185,7 @@ function readTurn(history: Pick<History, "list">, sessionId: string, messageId: 
       cursors.add(next);
       cursor = next;
     }
-    return delivered ? "delivered" : undefined;
+    return !currentOnly && delivered ? "delivered" : undefined;
   });
 }
 
@@ -197,7 +197,7 @@ export function createV2MainWindowRunAdmission(options: {
   workspaceId: string;
   candidate: Pick<VerifiedOpencodeV2Candidate, "binding" | "verify">;
   authorizeRoot(sessionId: string, access: "read" | "write", signal: AbortSignal): Promise<void>;
-  transport: Transport;
+  transport: Transport & Partial<Pick<ReturnType<typeof createOpencodeV2SessionTransport>, "interrupt">>;
   history: Pick<History, "list">;
   readOnly?: () => boolean;
   initializeJournal?: boolean;
@@ -262,43 +262,80 @@ export function createV2MainWindowRunAdmission(options: {
     }, persist);
   }
 
+  // This worker owns the only writable lease for this engine. While the engine's
+  // session-wide interrupt is in flight no later run can be admitted. A lost
+  // interrupt receipt quarantines that session for the rest of this lease.
+  const writing = new Set<string>();
+  const uncertain = new Set<string>();
+  async function exclusive<T>(id: string, task: () => Promise<T>) {
+    if (writing.has(id) || uncertain.has(id)) throw new ApiError(409, "session_busy", "Session write in progress or unresolved");
+    writing.add(id);
+    try { return await task(); } finally { writing.delete(id); }
+  }
+
+  async function start(sessionId: string, body: unknown, signal: AbortSignal) {
+    if (readOnly()) throw new ApiError(403, "read_only", "Server is read-only");
+    const { id, text } = parseStart(body);
+    const key = { sessionId, requestId: id }, fingerprint = mainWindowFingerprint(text);
+    await check(sessionId, "write", signal);
+    return withJournal(async journal => {
+      if (!journal.read(key)) {
+        const active = journal.readActive(sessionId);
+        if (active) {
+          // A snapshot-only client need not poll the run endpoint. Only the
+          // exact persisted turn outcome can release the journal fence.
+          const terminal = await readRunTurn(active, signal);
+          if (!isTerminal(terminal)) throw new ApiError(409, "session_busy", "Previous candidate turn has no confirmed outcome");
+          await check(sessionId, "write", signal);
+          journal.finish(active, terminal);
+        }
+        if (await readEvidence(signal, async () =>
+          (await transport.status(sessionId, signal)).type !== "idle" || (await transport.inbox(sessionId, signal)).length !== 0))
+          throw new ApiError(409, "session_busy", "Candidate session has active or pending work");
+      }
+      await check(sessionId, "write", signal);
+      const { fresh, run } = journal.reserve(key, fingerprint);
+      if (!fresh) {
+        const prior = await reconcile(journal, run, signal);
+        if (prior.state === "unconfirmed") throw unconfirmed(run.runId);
+        return prior;
+      }
+      try {
+        const receipt = await transport.prompt(sessionId, { id: run.messageId, ...immediate(text) }, signal);
+        if (!matchesReceipt(receipt, sessionId, run.messageId, text)) throw unconfirmed(run.runId);
+      } catch { throw unconfirmed(run.runId); }
+      await check(sessionId, "write", signal);
+      // If this autocommit fails, the reservation still blocks replay.
+      return result(journal.acknowledge(run));
+    });
+  }
+
   return {
-    async start(sessionId: string, body: unknown, signal: AbortSignal) {
-      if (readOnly()) throw new ApiError(403, "read_only", "Server is read-only");
-      const { id, text } = parseStart(body);
-      const key = { sessionId, requestId: id }, fingerprint = mainWindowFingerprint(text);
+    start: (id: string, body: unknown, signal: AbortSignal) => exclusive(id, () => start(id, body, signal)),
+    stop: (sessionId: string, runId: string, signal: AbortSignal) => exclusive(sessionId, async () => {
+      if (readOnly() || !transport.interrupt) throw new ApiError(403, "read_only", "Stop unavailable");
+      const interrupt = transport.interrupt.bind(transport);
       await check(sessionId, "write", signal);
       return withJournal(async journal => {
-        if (!journal.read(key)) {
-          const active = journal.readActive(sessionId);
-          if (active) {
-            // A snapshot-only client need not poll the run endpoint. Only the
-            // exact persisted turn outcome can release the journal fence.
-            const terminal = await readRunTurn(active, signal);
-            if (!isTerminal(terminal)) throw new ApiError(409, "session_busy", "Previous candidate turn has no confirmed outcome");
-            await check(sessionId, "write", signal);
-            journal.finish(active, terminal);
-          }
-          if (await readEvidence(signal, async () =>
-            (await transport.status(sessionId, signal)).type !== "idle" || (await transport.inbox(sessionId, signal)).length !== 0))
-            throw new ApiError(409, "session_busy", "Candidate session has active or pending work");
-        }
+        const active = journal.readActive(sessionId);
+        const stale = () => new ApiError(409, "run_not_active", "Cannot verify exclusive active turn");
+        if (!active?.admitted || active.runId !== runId || active.terminal) throw stale();
+        if ((await transport.inbox(sessionId, signal)).length || (await transport.status(sessionId, signal)).type !== "busy") throw stale();
+        // Require a complete current turn with one matching input and no newer idle.
+        if (await readTurn(history, sessionId, active.messageId, text => matchesRunText(active, text), signal, true) !== "delivered") throw stale();
         await check(sessionId, "write", signal);
-        const { fresh, run } = journal.reserve(key, fingerprint);
-        if (!fresh) {
-          const prior = await reconcile(journal, run, signal);
-          if (prior.state === "unconfirmed") throw unconfirmed(run.runId);
-          return prior;
+        if (journal.readActive(sessionId)?.runId !== runId) throw stale();
+        let interrupted;
+        try { interrupted = await interrupt(sessionId, AbortSignal.timeout(8_000)); }
+        catch {
+          uncertain.add(sessionId);
+          throw new ApiError(409, "stop_unconfirmed", "Stop outcome unavailable");
         }
-        try {
-          const receipt = await transport.prompt(sessionId, { id: run.messageId, ...immediate(text) }, signal);
-          if (!matchesReceipt(receipt, sessionId, run.messageId, text)) throw unconfirmed(run.runId);
-        } catch { throw unconfirmed(run.runId); }
-        await check(sessionId, "write", signal);
-        // If this autocommit fails, the reservation still blocks replay.
-        return result(journal.acknowledge(run));
+        if (!interrupted) throw stale();
+        // Only engine history can establish a terminal outcome.
+        return { runId, requested: true };
       });
-    },
+    }),
     async observe(sessionId: string, id: string, signal: AbortSignal) {
       if (!requestId.safeParse(id).success) throw new ApiError(400, "invalid_payload", "Invalid candidate request ID");
       return observeRun(sessionId, signal, journal => journal.read({ sessionId, requestId: id }));

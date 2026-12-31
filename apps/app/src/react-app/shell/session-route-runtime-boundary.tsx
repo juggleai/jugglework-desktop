@@ -8,6 +8,9 @@ type Connection = ReturnType<typeof connectMainWindowSessionIpc>;
 export type ProductSessionRouteScope = {
   workspaceId: string;
   sessionId: string;
+  cloudAction?: Connection["cloudAction"];
+  olderMessages?: Connection["olderMessages"];
+  stopSessionRun?: Connection["stopSessionRun"];
   onSendDraft: ReturnType<typeof createSessionDraftSender>;
 };
 
@@ -97,6 +100,6 @@ export function BoundProductSessionRoute({ connection, sessionId, renderSession 
 
   return <>
     <ReactSessionRuntime workspaceId={binding.workspaceId} sessionId={sessionId} productSync={binding} />
-    {scope && renderSession({ sessionId: scope.sessionId, workspaceId: scope.workspaceId, onSendDraft: scope.onSendDraft })}
+    {scope && renderSession({ sessionId: scope.sessionId, workspaceId: scope.workspaceId, onSendDraft: scope.onSendDraft, stopSessionRun: connection.stopSessionRun, olderMessages: connection.olderMessages, cloudAction: connection.cloudAction })}
   </>;
 }

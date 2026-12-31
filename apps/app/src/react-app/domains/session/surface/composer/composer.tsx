@@ -455,7 +455,7 @@ function pluginSlashCommandName(file: CloudImportedPluginFile) {
 export function ReactSessionComposer(props: ComposerProps) {
   useLocale();
   const builtInExtensionsDisabled = useDesktopRestriction("allowBuiltInExtensions");
-  const desktopPlugins = useDesktopPluginAvailability();
+  const desktopPlugins = useDesktopPluginAvailability(!props.restrictedHost);
   const hyperFramesInstalled = desktopPlugins.allows("hyperframes");
   let fileInput: HTMLInputElement | undefined;
   const [agents, setAgents] = useState<Agent[]>([]);

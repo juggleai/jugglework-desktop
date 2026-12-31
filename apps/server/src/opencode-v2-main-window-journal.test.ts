@@ -196,3 +196,64 @@ test("concurrent adapters observe the reservation before POST; revocation during
   finally { ledger.close(); }
   expect(sends).toBe(1);
 }));
+
+test("stop fences later writes, rejects stale or ambiguous turns and waits for terminal history", () => fixture(async path => {
+  const binding = bindingForTest();
+  const ledger = await openV2MainWindowRunJournal({ path, workspaceId, binding });
+  const run = ledger.acknowledge(ledger.reserve(key("one"), mainWindowFingerprint(text)).run);
+  ledger.close();
+  const user = { id: run.messageId, type: "user", text, time: { created: 1 } } as const;
+  const rows: V2HistoryMessage[] = [user];
+  const called = Promise.withResolvers<void>(), release = Promise.withResolvers<boolean>();
+  let count = 0;
+  const service = createV2MainWindowRunAdmission({ path, workspaceId, candidate: { binding, async verify() {} },
+    async authorizeRoot() {}, transport: {
+      async status() { return { type: "busy" }; }, async inbox() { return []; },
+      async prompt() { throw Error("unexpected send"); },
+      async interrupt(id) { expect(id).toBe(sessionId); count++; called.resolve(); return release.promise; },
+    },
+    history: { async list(_session, query) {
+      return query?.cursor ? { data: [], cursor: {} } : { cursor: { next: "end" }, data: rows };
+    } },
+  });
+  const stop = () => service.stop(sessionId, run.runId, ready());
+  await expect(service.stop(sessionId, randomUUID(), ready())).rejects.toMatchObject({ code: "run_not_active" });
+  rows.unshift({ ...user, id: "msg_foreign" });
+  await expect(stop()).rejects.toMatchObject({ code: "run_not_active" });
+  rows.shift();
+  const pending = stop();
+  await called.promise;
+  await expect(service.start(sessionId, request("two"), ready())).rejects.toMatchObject({ code: "session_busy" });
+  await expect(stop()).rejects.toMatchObject({ code: "session_busy" });
+  release.resolve(true);
+  expect(await pending).toEqual({ requested: true, runId: run.runId });
+  expect((await service.observeByRunId(sessionId, run.runId, ready())).state).toBe("delivered");
+  rows.unshift({ id: "msg_done", type: "idle", outcome: "interrupted", time: { created: 2 } });
+  await expect(stop()).rejects.toMatchObject({ code: "run_not_active" });
+  expect((await service.observeByRunId(sessionId, run.runId, ready())).state).toBe("aborted");
+  expect(count).toBe(1);
+}));
+
+test("a lost interrupt receipt cannot be retried against a later input on this lease", () => fixture(async path => {
+  const binding = bindingForTest();
+  const ledger = await openV2MainWindowRunJournal({ path, workspaceId, binding });
+  const run = ledger.acknowledge(ledger.reserve(key("one"), mainWindowFingerprint(text)).run);
+  ledger.close();
+  let attempts = 0;
+  const service = createV2MainWindowRunAdmission({ path, workspaceId, candidate: { binding, async verify() {} },
+    async authorizeRoot() {}, transport: {
+      async status() { return { type: "busy" }; }, async inbox() { return []; },
+      async prompt() { throw Error("unexpected send"); },
+      async interrupt() { attempts++; throw Error("lost response"); },
+    },
+    history: { async list(_session, query) {
+      return query?.cursor ? { data: [], cursor: {} } : { cursor: { next: "end" }, data: [
+        { id: run.messageId, type: "user", text, time: { created: 1 } },
+      ] };
+    } },
+  });
+  await expect(service.stop(sessionId, run.runId, ready())).rejects.toMatchObject({code:"stop_unconfirmed"});
+  await expect(service.stop(sessionId, run.runId, ready())).rejects.toMatchObject({code:"session_busy"});
+  await expect(service.start(sessionId,request("two"),ready())).rejects.toMatchObject({code:"session_busy"});
+  expect(attempts).toBe(1);
+}));

@@ -30,7 +30,8 @@ async function requirePrivateState(path: string, uid: number, reopen: boolean) {
   const listing = execFileSync("/bin/ls", ["-dle", ...ancestors], {
     encoding: "utf8", env: { LC_ALL: "C" }, timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
   });
-  if (/^\s+\d+: /m.test(listing)) throw new Error();
+  // macOS protects the home directory against deletion with a deny-only ACL.
+  if (listing.split("\n").some(line => /^\s+\d+: /.test(line) && !/ deny delete$/.test(line))) throw new Error();
   const entries = await readdir(path);
   if (!reopen) {
     if (entries.length !== 0) throw new Error();
@@ -53,8 +54,8 @@ async function run() {
   try {
     const uid = process.getuid?.();
     const [hostStateDir, bin, portArg, mode, ...extra] = process.argv.slice(2);
-    const reopen = mode === "--reopen";
-    const cloud = mode === "--test-cloud";
+    const reopen = mode === "--reopen" || mode === "--reopen-cloud";
+    const cloud = mode === "--test-cloud" || mode === "--reopen-cloud";
     if (process.platform !== "darwin" || process.arch !== "arm64" || !uid || extra.length || (mode !== undefined && !reopen && !cloud) || !hostStateDir || !bin || !portArg ||
         !canonicalShape(hostStateDir) || !canonicalShape(bin) || !/^[1-9][0-9]{0,4}$/.test(portArg) || Number(portArg) > 65535 ||
         !isPipe(0) || !isPipe(1) || (cloud && !isPipe(3))) throw new Error();
@@ -115,7 +116,9 @@ async function run() {
       // The server verifies the binary pin and confines the engine to the
       // fixed loopback fixture model, with no caller-supplied provider config.
       const server = await startServer(config, { verifiedWorkspace: {
-        workspaceId, hostStateDir, bin, ...(reopen
+        workspaceId, hostStateDir, bin, ...(relayToken && reopen
+          ? { action: "reopen", resumeCloud: true, testCloudRelay: { port: Number(portArg), token: relayToken } }
+          : reopen
           ? { action: "reopen", reopenMainWindowRuns: { loopbackFixturePort: Number(portArg) } }
           : relayToken ? { action: "provision", testCloudRelay: { port: Number(portArg), token: relayToken } }
           : { action: "provision", mainWindowRuns: { localModelPort: Number(portArg) } }),

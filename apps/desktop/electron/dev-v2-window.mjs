@@ -2,11 +2,11 @@ import { createDevV2Cloud } from "./dev-v2-cloud.mjs";
 import { registerV2MainWindowSessionIpc } from "./v2-main-window-session-ipc.mjs";
 import { v2TestCloudApiBaseUrl as api } from "../scripts/v2-test-cloud-connection.mjs";
 
-export function bindDevV2Window({ profile, webContents, ipcMain, rendererUrl, cloud = createDevV2Cloud({ profile }) }) {
+export function bindDevV2Window({ profile, webContents, ipcMain, rendererUrl, confirm, cloud = createDevV2Cloud({ profile, confirm }) }) {
   const lifetime = new AbortController();
   let generation = 0, exchangeGeneration = 0, active, selection, closed;
   const runtime = { workspaceId: "v2-main-window", version: "2.5.0", signal: lifetime.signal };
-  for (const name of ["listSessions", "createSession", "getSessionSnapshot", "getSessionReadCapabilities", "getSessionRun", "startSessionRun", "getSessionMessages"]) {
+  for (const name of ["listSessions", "createSession", "getSessionSnapshot", "getSessionReadCapabilities", "getSessionRun", "startSessionRun", "stopSessionRun", "getSessionMessages"]) {
     runtime[name] = async (...args) => {
       const lease = active;
       if (!lease || lease.signal.aborted) throw new Error("V2 session is not active");
@@ -15,6 +15,10 @@ export function bindDevV2Window({ profile, webContents, ipcMain, rendererUrl, cl
       return result;
     };
   }
+  runtime.cloudAction = async (...args) => {
+    if (!active || active.signal.aborted) throw new Error("V2 session is not active");
+    return cloud.action(...args);
+  };
   async function activate(target) {
     const key = JSON.stringify([target?.organizationId, target?.providerRowId, target?.modelId]);
     if (active && !active.signal.aborted && key === selection) return;

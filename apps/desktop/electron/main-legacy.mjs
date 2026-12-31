@@ -4075,7 +4075,13 @@ async function createMainWindow() {
   if (devV2Profile) {
     await devV2Window?.close();
     const { bindDevV2Window } = await import("./dev-v2-window.mjs");
-    devV2Window = bindDevV2Window({ profile: devV2Profile, ipcMain, webContents: mainWindow.webContents,
+    const owner = mainWindow;
+    devV2Window = bindDevV2Window({ confirm: async detail => {
+      if (owner.isDestroyed() || owner !== mainWindow) return false;
+      const result = await dialog.showMessageBox(owner, { type: "question", message: "允许本次操作？",
+        detail, buttons: ["取消", "允许一次"], defaultId: 0, cancelId: 0 });
+      return result.response === 1 && !owner.isDestroyed() && owner === mainWindow;
+    }, profile: devV2Profile, ipcMain, webContents: mainWindow.webContents,
       rendererUrl: process.env.JUGGLEWORK_ELECTRON_START_URL });
   }
   hyperframesCanary?.attach(mainWindow);

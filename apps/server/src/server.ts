@@ -5819,14 +5819,15 @@ async function startVerifiedWorkspaceHttp(config: ServerConfig, options: Verifie
         const snapshot = /^(ses_[a-zA-Z0-9_-]{1,252})\/snapshot$/.exec(id);
         const prompt = workspace.prompt && request.method === "POST" && /^(ses_[a-zA-Z0-9_-]{1,252})\/prompt$/.exec(id);
         const runStart = runs && request.method === "POST" && /^(ses_[a-zA-Z0-9_-]{1,252})\/runs\/start$/.exec(id);
+        const runStop = runs && request.method === "POST" && /^(ses_[a-zA-Z0-9_-]{1,252})\/runs\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/stop$/.exec(id);
         const runRead = runs && request.method === "GET" && /^(ses_[a-zA-Z0-9_-]{1,252})\/runs\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(id);
         const desktop = isolatedRead && request.method === "GET" && (snapshot || ["/status", "/whoami", capability].includes(url.pathname));
-        if (!list && !messages && !desktop && !create && !prompt && !runStart && !runRead && !(request.method === "GET" && /^ses_[a-zA-Z0-9_-]{1,252}$/.test(id)))
+        if (!list && !messages && !desktop && !create && !prompt && !runStart && !runStop && !runRead && !(request.method === "GET" && /^ses_[a-zA-Z0-9_-]{1,252}$/.test(id)))
           throw new ApiError(404, "not_found", "Not found");
         // Reload the token store on main-window reads so revocation also
         // applies to saved cursors and to the same transcript via snapshot.
         const actor = await requireClient(request, config, mainWindowRead && request.method === "GET" ? new TokenService(config) : tokens);
-        requireClientScope({ actor }, create || prompt || runStart ? "collaborator" : "viewer");
+        requireClientScope({ actor }, create || prompt || runStart || runStop ? "collaborator" : "viewer");
         if (!list && !messages && url.search !== (snapshot ? "?limit=100" : "")) throw new ApiError(400, "invalid_query", "Unexpected query");
         if (list && mainWindowRead) {
           const query = url.searchParams;
@@ -5851,6 +5852,12 @@ async function startVerifiedWorkspaceHttp(config: ServerConfig, options: Verifie
             isolatedStatus();
             response = jsonResponse({ item });
           }
+        } else if (runStop && runs) {
+          ensureWritable(config);
+          const body = await readJsonBody(request);
+          if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length)
+            throw new ApiError(400, "invalid_payload", "Expected an empty stop command");
+          response = jsonResponse(await runs.stop(runStop[1]!, runStop[2]!, request.signal), 202);
         } else if (runStart && runs) {
           ensureWritable(config);
           const sessionId = runStart[1]!;

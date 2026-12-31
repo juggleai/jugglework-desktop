@@ -313,7 +313,7 @@ export type JuggleWorkSessionMessagesResponse = {
 };
 
 // Validate ownership before data can enter a shared transcript/query cache.
-function assertSessionMessagesScope(messages: JuggleWorkSessionMessage[] | undefined, sessionId: string) {
+export function assertSessionMessagesScope(messages: JuggleWorkSessionMessage[] | undefined, sessionId: string) {
   if (!Array.isArray(messages) || messages.some(message => message?.info?.sessionID !== sessionId ||
     typeof message.info.id !== "string" || !Array.isArray(message.parts) ||
     message.parts.some(part => part?.sessionID !== sessionId || part.messageID !== message.info.id))) {
@@ -321,7 +321,7 @@ function assertSessionMessagesScope(messages: JuggleWorkSessionMessage[] | undef
   }
 }
 
-function assertSessionMessagePage(page: JuggleWorkSessionMessagePage) {
+export function assertSessionMessagePage(page: JuggleWorkSessionMessagePage) {
   if (page?.hasOlder === false && page.olderCursor === null) return;
   if (page?.hasOlder === true && typeof page.olderCursor === "string" && page.olderCursor.length > 0) return;
   throw new Error("Invalid session history page");

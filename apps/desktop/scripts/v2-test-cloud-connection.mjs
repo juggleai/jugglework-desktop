@@ -92,5 +92,12 @@ export async function resolveV2TestCloudConnection(options) {
     throw new Error("Invalid v2 test Cloud connect response.");
   }
 
+  if (options.requireImage) {
+    const metadata = provider.models.find(model => model.id === modelId)?.config;
+    const billing = metadata?.managedMediaBilling;
+    if (metadata?.imageGeneration?.textToImage !== true ||
+        (billing?.required === true && (billing.version !== 1 || billing.supported !== true)))
+      throw new Error("Image generation unavailable");
+  }
   return { baseUrl: authorizedGatewayBaseUrl, apiKey: provider.apiKey, modelId };
 }

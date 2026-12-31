@@ -12,7 +12,7 @@ function messagesArgs(args) {
   const [id, limit, before] = args;
   if (typeof id !== "string" || !/^ses_[A-Za-z0-9_-]{1,252}$/.test(id) ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-      (args.length === 3 && (typeof before !== "string" || !before.length || before.length > 2048))) return null;
+      (args.length === 3 && (typeof before !== "string" || !before.length || before.length > 4096))) return null;
   return [id, { limit, before }];
 }
 
@@ -56,7 +56,9 @@ export function registerV2MainWindowSessionIpc({ ipcMain, webContents, rendererU
       if (!authorized(event)) throw denied();
       return;
     }
-    const parsed = operation === "getSessionMessages" ? messagesArgs(args) :
+    const parsed = operation === "cloudAction" && args.length === 3 && args.every(arg => typeof arg === "string")
+      ? args : operation === "stopSessionRun" && args.length === 2 && args.every(arg => typeof arg === "string")
+      ? args : operation === "getSessionMessages" ? messagesArgs(args) :
       arity.has(operation) && args.length === arity.get(operation) && [...args].every(arg => typeof arg === "string") ? args : null;
     if (!parsed || typeof runtime[operation] !== "function") throw denied();
     let result;

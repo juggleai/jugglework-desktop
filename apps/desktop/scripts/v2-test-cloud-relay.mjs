@@ -1,3 +1,4 @@
+import guidance from "../../server/src/opencode-plugins/v2.5.0/jugglework-capabilities-knowledge.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -8,12 +9,19 @@ const maxOutputTokens = 1024;
 const badRequest = () => new Error("Invalid v2 test Cloud model request");
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
-function textMessages(body) {
+// Apply the passive hook in the authorized host. It cannot register engine tools.
+const system = [];
+await guidance.setup({ session: { async hook(name, callback) {
+  if (name !== "context") throw badRequest();
+  callback({ system });
+} } });
+
+export function cloudMessages(body) {
   if (!object(body) || body.model !== "text" || body.stream !== true || !Array.isArray(body.messages) ||
       !body.messages.length || body.messages.length > 1000 ||
       (body.tools !== undefined && (!Array.isArray(body.tools) || body.tools.length !== 0)) ||
       (body.tool_choice !== undefined && body.tool_choice !== "none")) throw badRequest();
-  return body.messages.map(message => {
+  const messages = body.messages.map(message => {
     if (!object(message) || !["system", "developer", "user", "assistant"].includes(message.role) ||
         Object.keys(message).some(key => key !== "role" && key !== "content")) throw badRequest();
     const content = typeof message.content === "string" ? message.content :
@@ -21,8 +29,20 @@ function textMessages(body) {
         object(part) && part.type === "text" && typeof part.text === "string" && Object.keys(part).length === 2)
         ? message.content.map(part => part.text).join("") : null;
     if (typeof content !== "string") throw badRequest();
+    if (message.role === "user") {
+      const marker = "\n[jw-image-v1]";
+      const index = content.lastIndexOf(marker);
+      if (index >= 0) {
+        const file = JSON.parse(content.slice(index + marker.length));
+        if (!object(file) || typeof file.name !== "string" || typeof file.image !== "string" ||
+            file.image.length > 165000 || !/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(file.image)) throw badRequest();
+        return { role: "user", content: [{ type: "text", text: content.slice(0, index) },
+          { type: "image_url", image_url: { url: file.image } }] };
+      }
+    }
     return { role: message.role, content };
   });
+  return [...system.map(part => ({role:"system",content:part.text})), ...messages];
 }
 
 async function readBody(request) {
@@ -73,7 +93,7 @@ export async function startV2TestCloudRelay({ connection, fetchImpl = globalThis
     deadline.addEventListener("abort", onAbort, { once: true });
     void (async () => {
       let messages;
-      try { messages = textMessages(await readBody(request)); }
+      try { messages = cloudMessages(await readBody(request)); }
       catch { if (!response.destroyed) reply(400, "relay_invalid_request"); return; }
       deadline.throwIfAborted();
       const upstream = await fetchImpl(endpoint, {

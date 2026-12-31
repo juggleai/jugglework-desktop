@@ -36,3 +36,11 @@
   - Built and unpacked an offline unsigned macOS arm64 candidate CLI archive. Packaged CLI and engine run; real loopback engine authentication, version/PID and shutdown passed. Full workspace `status` remains unavailable and returns nonzero rather than falling back to legacy.
   - The isolated macOS arm64 data rollback drill and offline PIN-checked candidate sidecar acquisition passed. Other target archives (including x64 baseline variants where used), final Desktop/CLI/container assets and packaged rollback remain unqualified.
 - [ ] 3.2 Switch the pinned default and verify the packaged end-to-end acceptance matrix.
+
+## 4. Development window follow-up (2026-12-31)
+
+- [x] Integrate local dev baseline 9ab3015ad, keep v1 default and separate the pinned engine preparation and test commands.
+- [x] Add per-account and model Cloud slots, fresh authorization on reopen, transcript paging and fenced stop for a verified single active turn. Cover denied, stale, concurrent and ambiguous requests with local tests.
+- [x] Add bounded text and inline image inputs, passive product guidance, workspace-filtered MCP tool selection and model argument proposals, and host-confirmed image generation.
+- [ ] Run the pinned worker restart suite and real Electron staging login. Verify gateway access, active transcript updates, interruption and next-turn safety, restart continuity and account changes.
+- [ ] Validate live multimodal, MCP and media responses. Qualify native calendar, meeting and IM proposals in multi-turn sessions, delegated agents and remaining plugins before claiming parity.

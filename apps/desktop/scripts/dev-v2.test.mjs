@@ -7,7 +7,7 @@ import { resolveCandidate, windowLaunch } from './dev-v2.mjs';
 
 test('root dev starts the full desktop; the isolated v2 launcher is opt-in', async () => {
   const { scripts } = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'));
-  assert.equal(scripts.dev, 'JUGGLEWORK_DEV_MODE=1 JUGGLEWORK_VIDEO_GENERATION_ENABLED=${JUGGLEWORK_VIDEO_GENERATION_ENABLED:-1} JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT=${JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT:-9823} pnpm --filter @jugglework/desktop dev');
+  assert.equal(scripts.dev, 'JUGGLEWORK_DEV_MODE=1 JUGGLEWORK_VIDEO_GENERATION_ENABLED=${JUGGLEWORK_VIDEO_GENERATION_ENABLED:-1} JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT=${JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT:-0} pnpm --filter @jugglework/desktop dev');
   assert.equal(scripts['dev:v1'], 'pnpm run dev');
   assert.equal(scripts['dev:v2:isolated'], 'node apps/desktop/scripts/dev-v2.mjs');
 });

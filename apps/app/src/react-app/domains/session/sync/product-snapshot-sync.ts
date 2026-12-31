@@ -16,7 +16,7 @@ export type ProductSnapshotSelection = {
     Partial<Pick<JuggleWorkServerClient, "getVerifiedSessionRun">>;
   /** Aborted when the host revokes or replaces this exact workspace binding. */
   hostSignal: AbortSignal;
-  /** Test-only timing override. */
+  /** Per-host polling cadence. */
   snapshotPolling?: { activeMs: number; idleMs: number; retryMs: number };
 };
 

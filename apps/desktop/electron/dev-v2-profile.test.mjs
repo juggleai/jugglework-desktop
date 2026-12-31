@@ -71,7 +71,7 @@ test("synthetic launcher rejects both pin mismatches and an unready host; isolat
     assert.equal(globalThis.loaded,undefined);
     cdp = false;
     await startDevV2();
-    assert.deepEqual(globalThis.loaded,{root,bun:dir+'/bun',bin:dir+'/opencode'});
+    assert.deepEqual(globalThis.loaded,{root,bun:dir+'/bun',bin:dir+'/opencode',stateRoot:(await import('node:os')).userInfo().homedir+'/.jugglework-dev-v2'});
     assert.ok(Object.isFrozen(globalThis.loaded));
     for(const key of ['home','sessionData','logs','userData','documents','temp']) assert.equal(paths[key],root+'/'+key);
     assert.throws(()=>fixture.app.commandLine.appendSwitch('remote-debugging-port','9223'),/CDP forbidden/);

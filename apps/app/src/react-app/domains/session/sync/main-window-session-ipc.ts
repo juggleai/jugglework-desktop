@@ -22,8 +22,9 @@ export function connectMainWindowSessionIpc(bridge: MainWindowSessionIpc) {
     }
   }
 
+  const ipc = bindProductSessionIpc({ hostSignal: controller.signal, invoke: (operation, args) => bridge.invoke(operation, args) });
   return {
-    ...bindProductSessionIpc({ hostSignal: controller.signal, invoke: (operation, args) => bridge.invoke(operation, args) }),
+    ...ipc, cloudAction: bridge.activate ? ipc.cloudAction : undefined,
     dispose() {
       controller.abort();
       const release = unsubscribe;

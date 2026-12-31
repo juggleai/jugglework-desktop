@@ -11,7 +11,7 @@ import type { MainWindowSessionIpc } from "../../app/src/app/lib/main-window-bri
 const bin = process.env.JUGGLEWORK_TEST_V2_MANAGED_BIN;
 test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("ordinary preload: fresh account → approved model → real v2 session → scope fence and logout", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "dev-v2-window-"));
-  const profile = { root, bun: await realpath(process.execPath), bin: bin! };
+  const profile = { root, stateRoot: join(root, "state"), bun: await realpath(process.execPath), bin: bin! };
   const target = { organizationId: "org_dev", providerRowId: "lpr_dev", modelId: "test-model" };
   const api = "https://t-work.jugglework.cn/jwork/api";
   const gateway = `${api}/gateway/v1/${target.providerRowId}`;
@@ -49,7 +49,7 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
         invoke: (name: string, ...args: unknown[]) => handlers.get(name)(event, ...args) }) });
     const grant = () => host.observe(event, exchange, "POST")!;
     const response = { status: 200, redirected: false, url: exchange };
-    const body = new TextEncoder().encode(JSON.stringify({ token: `jws_${"v".repeat(43)}` }));
+    const body = new TextEncoder().encode(JSON.stringify({ user: { id: "user_one" }, token: `jws_${"v".repeat(43)}` }));
     const late = grant();
     await bridge.signOut!();
     late(response, body);
@@ -60,7 +60,16 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
     await bridge.activate!(target);
     const created = await bridge.invoke("createSession", ["Test task"]);
     const sessionId = (created.body as { item: { id: string } }).item.id;
-    for (let i = 1; i <= 2; i++) {
+    for (let i = 1; i <= 3; i++) {
+      if (i === 3) {
+        await bridge.signOut!();
+        grant()(response, new TextEncoder().encode(JSON.stringify({user: {id:"user_one"}, token: `jws_${"k".repeat(43)}`})));
+        await bridge.activate!(target);
+        const recovered = JSON.stringify((await bridge.invoke("getSessionSnapshot", [sessionId])).body);
+        expect(recovered).toContain("answer-1");
+        expect(recovered).toContain("answer-2");
+        expect(modelCalls).toBe(2);
+      }
       const start = await bridge.invoke("startSessionRun", [sessionId, crypto.randomUUID(), `question-${i}`]);
       expect(start.status).toBe(202);
       const limit = Date.now() + 8_000;
@@ -72,7 +81,7 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
       } while (Date.now() < limit);
       expect(transcript).toContain(`answer-${i}`);
     }
-    expect([orgChecks, modelCalls]).toEqual([3, 2]);
+    expect([orgChecks, modelCalls]).toEqual([5, 3]);
     let revoked = 0;
     bridge.onRevoked(() => revoked++);
     await bridge.fence!();
@@ -83,4 +92,4 @@ test.skipIf(!bin || process.platform !== "darwin" || process.arch !== "arm64")("
   } finally {
     try { await host.close(); } finally { await rm(root, { recursive: true, force: true }); }
   }
-}, 60_000);
+}, 120_000);

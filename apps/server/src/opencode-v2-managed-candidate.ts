@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, lstatSync, type Stats } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import {
   canResumeOpencodeV2DatabaseBinding, initializeOpencodeV2DatabaseAnchor, readActiveOpencodeV2DatabaseAnchor,
@@ -31,12 +31,11 @@ type Options = Readonly<{
   testCloudRelay?: never;
   observeTestCloudWorkspaceId?: never;
 }> | Readonly<{
-  action: "provision";
   testCloudRelay: TestCloudRelay;
   localModelPort?: never;
   mainWindowRunFixture?: never;
   observeTestCloudWorkspaceId?: never;
-}> | Readonly<{
+} & ({ action: "provision" } | { action: "reopen"; resumeCloudWorkspaceId: string })> | Readonly<{
   action: "reopen";
   /** Internal: the verified workspace has already required a read-only registry. */
   observeTestCloudWorkspaceId: string;
@@ -91,7 +90,7 @@ const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 
 function requireNoAcl(path: string): void {
   // Darwin ACLs can grant access even when the POSIX mode looks private.
   const listing = execFileSync("/bin/ls", ["-dle", path], { encoding: "utf8", env: { LC_ALL: "C" } });
-  if (/^\s+\d+: /m.test(listing)) throw new Error("Managed candidate paths must not have extended ACLs");
+  if (listing.split("\n").some(line => /^\s+\d+: /.test(line) && !/ deny delete$/.test(line))) throw new Error("Managed candidate paths must not have extended ACLs");
 }
 
 async function requireDirectory(path: string, privateDir = true): Promise<void> {
@@ -200,10 +199,13 @@ export async function startVerifiedOpencodeV2Candidate(options: Options): Promis
   const wantsRelay = "testCloudRelay" in options;
   const wantsCloudRead = "observeTestCloudWorkspaceId" in options;
   const testCloudRelay = wantsRelay && parseTestCloudRelay(Object.getOwnPropertyDescriptor(options, "testCloudRelay")?.value);
-  const observeCloudId: unknown = wantsCloudRead && Object.getOwnPropertyDescriptor(options, "observeTestCloudWorkspaceId")?.value;
+  const resumeId = Object.getOwnPropertyDescriptor(options, "resumeCloudWorkspaceId")?.value;
+  const resume = wantsRelay && action === "reopen" && resumeId === "v2-main-window" && /^cloud-[a-f0-9]{64}$/.test(basename(hostStateDir));
+  if ("resumeCloudWorkspaceId" in options && !resume) throw new Error("Invalid Cloud workspace");
+  const observeCloudId: unknown = resume ? resumeId : wantsCloudRead && Object.getOwnPropertyDescriptor(options, "observeTestCloudWorkspaceId")?.value;
   if ((wantsRelay || wantsCloudRead) && ("localModelPort" in options || "mainWindowRunFixture" in options
-    || Reflect.ownKeys(options).some(key => !["action", "hostStateDir", "bin", "testCloudRelay", "observeTestCloudWorkspaceId"].some(allowed => key === allowed))
-    || (wantsRelay && (action !== "provision" || !testCloudRelay || wantsCloudRead))
+    || Reflect.ownKeys(options).some(key => !["action", "hostStateDir", "bin", "testCloudRelay", "observeTestCloudWorkspaceId", "resumeCloudWorkspaceId"].some(allowed => key === allowed))
+    || (wantsRelay && ((action !== "provision" && !resume) || !testCloudRelay || wantsCloudRead))
     || (wantsCloudRead && (action !== "reopen" || typeof observeCloudId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(observeCloudId))))) {
     throw new Error("Verified candidate workspace binding denied for Cloud test mode");
   }
@@ -285,11 +287,15 @@ export async function startVerifiedOpencodeV2Candidate(options: Options): Promis
         db.transaction(() => {
           db.exec("CREATE TABLE main.verified_test_cloud_slot (slot INTEGER PRIMARY KEY CHECK(slot=1)) STRICT");
           db.query("INSERT INTO main.verified_test_cloud_slot VALUES (1)").run();
+          if (/^cloud-[a-f0-9]{64}$/.test(basename(hostStateDir))) {
+            db.exec("CREATE TABLE main.cloud_continuity (slot INTEGER PRIMARY KEY CHECK(slot=1), directory TEXT, dev INTEGER, ino INTEGER, anchor_dev INTEGER, anchor_ino INTEGER) STRICT");
+            db.query("INSERT INTO main.cloud_continuity VALUES (1,?,?,?,?,?)").run(hostStateDir, file.dev, file.ino, anchorFile.dev, anchorFile.ino);
+          }
         }).immediate();
       });
     } else if (action === "reopen") {
       const testCloudSlot = withDb(host, true, hasTestCloudSlot);
-      if (testCloudSlot !== wantsCloudRead) {
+      if (testCloudSlot !== (wantsCloudRead || resume)) {
         retainLock = false;
         throw new Error("Verified candidate workspace binding denied for Cloud test reopen");
       }
@@ -302,7 +308,12 @@ export async function startVerifiedOpencodeV2Candidate(options: Options): Promis
             JOIN main.verified_workspace workspace USING (slot)
             JOIN main.verified_main_window_runs runs USING (slot)
             WHERE slot=1 AND workspace.scope=? AND runs.scope=?`).get(scope, scope));
-        if (!eligible || hasBootWork(candidate)) {
+        const continuous = !resume || withDb(host, true, db => hasTable(db, "cloud_continuity") &&
+          !!db.query(`SELECT 1 FROM main.cloud_continuity WHERE slot=1 AND directory=? AND dev=? AND ino=? AND anchor_dev=? AND anchor_ino=?`)
+            .get(hostStateDir, file.dev, file.ino, anchorFile.dev, anchorFile.ino) &&
+          !!db.query(`SELECT 1 FROM main.session_run_generation WHERE singleton=1 AND value BETWEEN
+            COALESCE((SELECT max(generation) FROM main.opencode_v2_main_window_runs),0) AND 9007199254740991`).get());
+        if (!eligible || !continuous || hasBootWork(candidate)) {
           retainLock = false;
           throw new Error("Verified candidate workspace binding denied for Cloud test observation (scope or pending work)");
         }

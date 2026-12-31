@@ -1,5 +1,6 @@
+import { createV2Actions } from "./dev-v2-actions.mjs";
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, realpath } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   isV2TestCloudSessionToken, validateV2TestCloudConnectionTarget, v2TestCloudApiBaseUrl as api,
@@ -28,16 +29,16 @@ async function checkOrg(fetchImpl, token, organizationId, parent) {
 // Main only. Observe the actual, non-redirected __fetch response, never IPC
 // arguments. Main must discard superseded login requests before observation.
 /**
- * @param {{profile: {bun: string, bin: string, root: string}, fetchImpl?: typeof fetch,
+ * @param {{profile: {bun: string, bin: string, root: string, stateRoot?: string}, confirm?: (detail: string) => Promise<boolean>, fetchImpl?: typeof fetch,
  *   startRuntime?: (options: Parameters<typeof startV2TestCloudRuntime>[0]) =>
  *     Promise<{signal?: AbortSignal, close(): void | Promise<void>}>}} options
  */
-export function createDevV2Cloud({ profile, fetchImpl = globalThis.fetch, startRuntime = startV2TestCloudRuntime }) {
+export function createDevV2Cloud({ profile, confirm, fetchImpl = globalThis.fetch, startRuntime = startV2TestCloudRuntime }) {
   const { bun, bin, root } = profile ?? {};
   const seen = new Set();
   const starting = new Set();
   let closed = false;
-  let token;
+  let token, userId;
   let current;
   let cleanup = Promise.resolve();
 
@@ -52,16 +53,20 @@ export function createDevV2Cloud({ profile, fetchImpl = globalThis.fetch, startR
   }
 
   function revoke() {
-    token = undefined;
+    token = userId = undefined;
     return current ? stop(current) : cleanup;
   }
 
   /** @param {{url?: string, method?: string, status?: number, body?: unknown}} [exchange] */
   function observeExchange({ url, method, status, body } = {}) {
     if (closed || url !== exchangeUrl || method !== "POST" || status !== 200) return false;
-    let next;
-    try { if (typeof body === "string") next = JSON.parse(body)?.token; } catch { /* fail closed */ }
-    if (!isV2TestCloudSessionToken(next)) {
+    let next, account;
+    try {
+      const data = typeof body === "string" && JSON.parse(body);
+      next = data?.token;
+      account = data?.user?.id;
+    } catch { /* fail closed */ }
+    if (!isV2TestCloudSessionToken(next) || (profile.stateRoot && (typeof account !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(account)))) {
       void revoke();
       return false;
     }
@@ -69,6 +74,7 @@ export function createDevV2Cloud({ profile, fetchImpl = globalThis.fetch, startR
     if (seen.has(fingerprint)) return false;
     seen.add(fingerprint);
     void revoke();
+    userId = account;
     token = next;
     return true;
   }
@@ -111,16 +117,35 @@ export function createDevV2Cloud({ profile, fetchImpl = globalThis.fetch, startR
 
       await checkOrg(fetchImpl, token, organizationId, signal);
       signal.throwIfAborted();
-      const parent = await realpath(root);
+      await cleanup;
       signal.throwIfAborted();
-      const hostStateDir = await mkdtemp(join(parent, "dev-v2-cloud-"));
-      await chmod(hostStateDir, 0o700);
+      let hostStateDir, action = "provision";
+      if (profile.stateRoot) {
+        // Only host-observed identity and a newly authorized target may select a slot.
+        const digest = createHash("sha256").update(JSON.stringify([api, userId, organizationId, providerRowId, modelId])).digest("hex");
+        hostStateDir = join(profile.stateRoot, "cloud-" + digest);
+        for (const directory of [profile.stateRoot, hostStateDir]) {
+          try { await mkdir(directory, { mode: 0o700 }); }
+          catch (error) { if (error.code !== "EEXIST") throw error; }
+          const stat = await lstat(directory);
+          if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o7777) !== 0o700 ||
+              await realpath(directory) !== directory) throw denied();
+        }
+        if ((await readdir(hostStateDir)).length) action = "reopen";
+      } else {
+        hostStateDir = await mkdtemp(join(await realpath(root), "dev-v2-cloud-"));
+        await chmod(hostStateDir, 0o700);
+      }
       signal.throwIfAborted();
       // Register before invoking the starter, including synchronous aborts.
       // Only close joins starts: stop must never wait on its own activation.
       const startup = Promise.resolve().then(async () => {
         signal.throwIfAborted();
-        lease.runtime = await startRuntime({ cloud: { ...target, token }, bun, bin, hostStateDir, signal, fetchImpl: guardedFetch });
+        const credential = token;
+        lease.actions = createV2Actions({ token: credential, organizationId, signal, confirm, fetchImpl, target,
+          workspaceKey: "ws_" + createHash("sha256").update("v2-main-window\0" + hostStateDir).digest("hex").slice(0, 32),
+          authorize: () => checkOrg(fetchImpl, credential, organizationId, signal) });
+        lease.runtime = await startRuntime({ action, cloud: { ...target, token }, bun, bin, hostStateDir, signal, fetchImpl: guardedFetch });
         signal.throwIfAborted();
         lease.runtime.signal?.throwIfAborted();
         lease.runtime.signal?.addEventListener("abort", () => { void stop(lease); }, { once: true });
@@ -145,5 +170,15 @@ export function createDevV2Cloud({ profile, fetchImpl = globalThis.fetch, startR
     await cleanup;
   }
 
-  return Object.freeze({ observeExchange, activate, revoke, close, fence: () => current ? stop(current) : cleanup });
+  async function action(sessionId, operation, payload) {
+    const lease = current;
+    if (!lease?.runtime || lease.controller.signal.aborted || typeof payload !== "string" || payload.length > 16000) throw denied();
+    const snapshot = await lease.runtime.getSessionSnapshot(sessionId);
+    if (snapshot.status !== 200 || snapshot.body?.item?.session?.id !== sessionId || current !== lease) throw denied();
+    const body = await lease.actions(operation, JSON.parse(payload));
+    if (current !== lease || lease.controller.signal.aborted) throw denied();
+    return { status: 200, body };
+  }
+
+  return Object.freeze({ action, observeExchange, activate, revoke, close, fence: () => current ? stop(current) : cleanup });
 }

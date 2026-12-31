@@ -167,3 +167,18 @@ test("host revocation discards a late start result and caller cancellation disca
   await expect(binding.productClient.getSessionReadCapabilities(workspaceId, new AbortController().signal)).rejects.toBe(controller.signal.reason);
   expect(calls).toEqual([["getSessionRun", [sessionId, runId]], ["startSessionRun", [sessionId, requestId, text]]]);
 });
+
+test("older history and stop reject foreign or stale responses on the bound session", async () => {
+  const controller = new AbortController();
+  let body: unknown = { items: [], page: { hasOlder: false, olderCursor: null } };
+  const ipc = bindProductSessionIpc({ hostSignal: controller.signal, invoke: async () => ok(body) });
+  expect(await ipc.olderMessages(sessionId, "cursor")).toEqual(body);
+  body = { items: [{ info: { id: "msg_1", sessionID: secondSessionId }, parts: [] }], page: { hasOlder: false, olderCursor: null } };
+  await expect(ipc.olderMessages(sessionId, "cursor")).rejects.toThrow("scope");
+  body = { requested: true, runId: requestId };
+  await expect(ipc.stopSessionRun(sessionId, runId)).rejects.toThrow("receipt");
+  body = { requested: true, runId };
+  await ipc.stopSessionRun(sessionId, runId);
+  controller.abort();
+  await expect(ipc.stopSessionRun(sessionId, runId)).rejects.toThrow();
+});

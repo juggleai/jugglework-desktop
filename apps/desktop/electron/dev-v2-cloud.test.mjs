@@ -181,3 +181,47 @@ test("concurrent close waits for late startup and asynchronous disposal exactly 
   await Promise.all([...closing, rejected]);
   assert.equal(f.closes, 1);
 });
+
+test("persistent state requires authenticated account identity and scopes writable reopen to account, organization, provider and model", async t => {
+  const f = await fixture(t);
+  f.profile.stateRoot = join(f.profile.root, "state");
+  const login = (char, id) => f.host.observeExchange({ ...exchange(char),
+    body: JSON.stringify({ token: session(char), user: { id } }) });
+  assert.equal(f.host.observeExchange(exchange()), false);
+  assert.equal(login("a", "user1"), true);
+  await f.host.activate(target);
+  const first = f.starts[0];
+  assert.equal(first.action, "provision");
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(first.hostStateDir, "home"));
+  await f.host.revoke();
+  assert.equal(login("b", "user1"), true);
+  await f.host.activate(target);
+  assert.equal(f.starts[1].action, "reopen");
+  assert.equal(f.starts[1].hostStateDir, first.hostStateDir);
+  await f.host.fence();
+  await f.host.activate({ ...target, modelId: "second" });
+  assert.notEqual(f.starts[2].hostStateDir, first.hostStateDir);
+  await f.host.revoke();
+  assert.equal(login("c", "user2"), true);
+  await f.host.activate(target);
+  assert.notEqual(f.starts[3].hostStateDir, first.hostStateDir);
+});
+
+test("a revoked or mismatched snapshot cannot authorize a Cloud tool request", async t => {
+  const f = await fixture(t);
+  f.host.observeExchange(exchange());
+  await f.host.activate(target);
+  f.runtime.getSessionSnapshot = async () => ({status:200,body:{item:{session:{id:"ses_other"}}}});
+  await assert.rejects(f.host.action("ses_one", "connections", "{}"));
+  const pending = gate();
+  f.runtime.getSessionSnapshot = async () => {
+    await pending.promise;
+    return {status:200,body:{item:{session:{id:"ses_one"}}}};
+  };
+  const late = f.host.action("ses_one", "connections", "{}");
+  await f.host.revoke();
+  pending.open();
+  await assert.rejects(late);
+  assert.deepEqual(f.calls.map(call => call.url), [orgs]);
+});

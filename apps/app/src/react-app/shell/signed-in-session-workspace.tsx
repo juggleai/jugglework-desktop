@@ -88,6 +88,7 @@ function ModelActivation({ bridge, target, epoch, organizationId, connection }: 
   if (phase === "ready") return <ProductSessionWorkspace connection={connection} target={target} />;
   return <div className="flex flex-col items-start gap-4 p-10">
     <h1>V2 · {organizationId}</h1>
+    <p className="text-sm text-dls-secondary">会话保存在本机，按账号、组织、服务商和模型隔离。重新登录后选择相同模型即可查看。</p>
     {phase === "failed" && <p role="alert">无法加载模型或激活工作区，请确认组织和模型权限。</p>}
     {choices ? choices.length ? <>
       <select aria-label="选择组织模型" value={index} disabled={phase === "busy"} onChange={event => setIndex(event.target.value)}>

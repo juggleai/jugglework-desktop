@@ -26,14 +26,13 @@ export type VerifiedWorkspaceOptions = Readonly<{
   testCloudRelay?: never;
   observeTestCloudRuns?: never;
 }> | Readonly<{
-  action: "provision";
   /** Host-only. The caller owns a live 127.0.0.1 relay with a fresh 64-hex bearer. */
   testCloudRelay: TestCloudRelay;
   observeTestCloudRuns?: never;
   localModelPort?: never;
   mainWindowRuns?: never;
   reopenMainWindowRuns?: never;
-}> | Readonly<{
+} & ({ action: "provision" } | { action: "reopen"; resumeCloud: true })> | Readonly<{
   action: "reopen";
   /** Requires registry.readOnly=true; no relay or outbound model access. */
   observeTestCloudRuns: true;
@@ -62,11 +61,13 @@ export async function openVerifiedOpencodeV2Workspace(options: VerifiedWorkspace
   const wantsRelay = "testCloudRelay" in options;
   const observeCloud = "observeTestCloudRuns" in options;
   const testCloudRelay = wantsRelay && parseTestCloudRelay(Object.getOwnPropertyDescriptor(options, "testCloudRelay")?.value);
+  const resumeCloud = action === "reopen" && wantsRelay && Object.getOwnPropertyDescriptor(options, "resumeCloud")?.value === true;
+  if ("resumeCloud" in options && !resumeCloud) throw denied();
   const cloudMode = wantsRelay || observeCloud;
   const runs = mainWindowRuns !== undefined || reopenRuns || cloudMode;
   const reopenPort: unknown = reopenRuns && reopenMainWindowRuns && Object.getOwnPropertyDescriptor(reopenMainWindowRuns, "loopbackFixturePort")?.value;
   if (cloudMode && ("localModelPort" in options || "mainWindowRuns" in options || "reopenMainWindowRuns" in options
-    || (wantsRelay && (action !== "provision" || !testCloudRelay || observeCloud || registry.readOnly !== false))
+    || (wantsRelay && ((action !== "provision" && !resumeCloud) || !testCloudRelay || observeCloud || registry.readOnly !== false))
     || (observeCloud && (action !== "reopen" || registry.readOnly !== true
       || Object.getOwnPropertyDescriptor(options, "observeTestCloudRuns")?.value !== true)))) throw denied();
   if (fixture && (runs || action !== "provision" || !validPort(localModelPort))) throw denied();
@@ -80,9 +81,9 @@ export async function openVerifiedOpencodeV2Workspace(options: VerifiedWorkspace
     || typeof reopenPort !== "number" || !validPort(reopenPort))) throw denied();
   if ((action !== "provision" && action !== "reopen") || !/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId) || !canonicalShape(hostStateDir)
     || Reflect.ownKeys(options).some(key => !["action", "workspaceId", "hostStateDir", "bin", "localModelPort", "mainWindowRuns", "reopenMainWindowRuns",
-      "testCloudRelay", "observeTestCloudRuns"].some(allowed => key === allowed))) throw denied();
+      "resumeCloud", "testCloudRelay", "observeTestCloudRuns"].some(allowed => key === allowed))) throw denied();
   const directory = verifiedOpencodeV2WorkspacePath(hostStateDir);
-  const readOnlyRuns = runs && action === "reopen" && !reopenRuns;
+  const readOnlyRuns = runs && action === "reopen" && !reopenRuns && !resumeCloud;
 
   function checkRegistration(id: string, write: boolean) {
     const entries = registry.workspaces.filter(workspace => workspace.id === workspaceId);
@@ -105,10 +106,12 @@ export async function openVerifiedOpencodeV2Workspace(options: VerifiedWorkspace
     return info;
   }
 
-  const write = action === "provision" || reopenRuns;
+  const write = action === "provision" || reopenRuns || resumeCloud;
   checkRegistration(workspaceId, write);
   const port = typeof reopenPort === "number" ? reopenPort : mainWindowRuns?.localModelPort;
-  const engine = await startVerifiedOpencodeV2Candidate(testCloudRelay ? { action: "provision", hostStateDir, bin, testCloudRelay }
+  const engine = await startVerifiedOpencodeV2Candidate(testCloudRelay && resumeCloud
+    ? { action: "reopen", hostStateDir, bin, testCloudRelay, resumeCloudWorkspaceId: workspaceId }
+    : testCloudRelay ? { action: "provision", hostStateDir, bin, testCloudRelay }
     : observeCloud ? { action: "reopen", hostStateDir, bin, observeTestCloudWorkspaceId: workspaceId }
     : { action, hostStateDir, bin, localModelPort, ...(port === undefined ? {} : { mainWindowRunFixture: { workspaceId, port } }) });
   const lifetime = new AbortController();
@@ -289,6 +292,7 @@ export async function openVerifiedOpencodeV2Workspace(options: VerifiedWorkspace
       ...(runs ? { mainWindowRead: mainWindowReader() } : {}),
       ...(runAdmission ? { runs: Object.freeze({
         start: (sessionId: string, body: unknown, signal: AbortSignal) => runAdmission.start(sessionId, body, scopedSignal(signal)),
+        stop: (sessionId: string, runId: string, signal: AbortSignal) => runAdmission.stop(sessionId, runId, scopedSignal(signal)),
         observe: (sessionId: string, runId: string, signal: AbortSignal) =>
           runAdmission.observeByRunId(sessionId, runId, scopedSignal(signal), false),
       }) } : {}),

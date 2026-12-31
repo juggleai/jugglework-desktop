@@ -1,3 +1,4 @@
+import { userInfo } from "node:os";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,17 +23,32 @@ const paths = {
   OPENCODE_CONFIG_DIR: "opencode", OPENCODE_CONFIG: "opencode/opencode.json",
 };
 
-function checkMode() {
+function checkMode(inElectron = false) {
   const env = process.env;
   if (process.platform !== "darwin" || process.arch !== "arm64" || env.JUGGLEWORK_DEV_OPENCODE_V2 !== "1" ||
       env.JUGGLEWORK_ISOLATED_SESSION_READ_HANDOFF !== undefined || env.JUGGLEWORK_ISOLATED_SESSION_INPUT_HANDOFF !== undefined ||
       env.JUGGLEWORK_V2_MAIN_WINDOW_PROFILE !== undefined) throw new Error("Expected exclusive macOS arm64 v2 development mode");
-  return realpathSync.native(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { env: {}, encoding: "utf8" }).trim());
+  try {
+    return realpathSync.native(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { env: {}, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch {
+    // Sandboxed macOS may deny confstr without TMPDIR. The Electron child
+    // inherits a new TMPDIR beneath its profile, not the parent's directory.
+    const path = realpathSync.native(inElectron ? dirname(process.cwd()) : env.TMPDIR ?? "");
+    const stat = lstatSync(path);
+    if (!/^\/private\/var\/folders\/[a-z0-9_-]{2}\/[a-z0-9_-]+\/T$/.test(path) || !stat.isDirectory() ||
+        stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) throw new Error("Missing private Darwin temporary directory");
+    return path;
+  }
 }
 
 function pinned(file, digest) {
   if (!isAbsolute(file)) throw new Error("Expected absolute executable path");
-  const resolved = realpathSync.native(file);
+  let resolved;
+  try { resolved = realpathSync.native(file); }
+  catch (error) {
+    if (error.code !== "ENOENT" || basename(file) !== "opencode") throw error;
+    throw new Error("OpenCode v2.5.0 missing. Run pnpm prepare:dev:v2 or set JUGGLEWORK_DEV_V2_BINARY to the official macOS arm64 executable.");
+  }
   if (!lstatSync(resolved).isFile()) throw new Error("Expected regular executable");
   accessSync(resolved, constants.X_OK);
   if (sha256File(resolved) !== digest) throw new Error(`SHA-256 mismatch: ${basename(file)}`);
@@ -85,7 +101,7 @@ export function prepareDevV2() {
 }
 
 export async function startDevV2() {
-  const temp = checkMode();
+  const temp = checkMode(true);
   const root = process.cwd();
   if (active || dirname(root) !== temp || !/^jw-dev-v2-[a-zA-Z0-9]{6}$/.test(basename(root)) || realpathSync.native(root) !== root) {
     throw new Error("Missing private launcher root");
@@ -119,6 +135,6 @@ export async function startDevV2() {
     if (name.startsWith("remote-debugging-")) throw new Error("CDP forbidden in v2 development");
     return append(name, ...args);
   };
-  active = Object.freeze({ bun, bin, root });
+  active = Object.freeze({ bun, bin, root, stateRoot: join(userInfo().homedir, ".jugglework-dev-v2") });
   await import("./main-legacy.mjs");
 }

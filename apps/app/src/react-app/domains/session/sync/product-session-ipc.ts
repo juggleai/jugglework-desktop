@@ -1,4 +1,5 @@
 import {
+  assertSessionMessagePage, assertSessionMessagesScope, type JuggleWorkSessionMessagesResponse,
   isVerifiedSessionRunId,
   JuggleWorkServerError,
   validateSessionSnapshot,
@@ -16,6 +17,9 @@ type ProductSessionIpcArgs = {
   createSession: [title: string];
   getSessionReadCapabilities: [];
   getSessionSnapshot: [sessionId: string];
+  getSessionMessages: [sessionId: string, limit: number, before: string];
+  cloudAction: [sessionId: string, operation: string, payload: string];
+  stopSessionRun: [sessionId: string, runId: string];
   getSessionRun: [sessionId: string, runId: string];
   startSessionRun: [sessionId: string, requestId: string, text: string];
 };
@@ -77,6 +81,7 @@ export function bindProductSessionIpc({ invoke, hostSignal }: { invoke: ProductS
   const binding = {
     workspaceId,
     transport: "product-snapshot",
+    snapshotPolling: { activeMs: 500, idleMs: 3000, retryMs: 1000 },
     hostSignal,
     productClient: {
       baseUrl: unusedPollerOrigin,
@@ -109,6 +114,26 @@ export function bindProductSessionIpc({ invoke, hostSignal }: { invoke: ProductS
   };
   return {
     binding, productSubmission,
+    cloudAction(sessionId: string, operation: string, payload: object) {
+      return call("cloudAction", [sessionId, operation, JSON.stringify(payload)], undefined, body => body);
+    },
+    olderMessages(sessionId: string, before: string) {
+      if (!isProductSessionId(sessionId) || !before || before.length > 4096) throw new Error("Invalid history target");
+      return call("getSessionMessages", [sessionId, 100, before], undefined, body => {
+        const response = body as JuggleWorkSessionMessagesResponse;
+        assertSessionMessagesScope(response?.items, sessionId);
+        assertSessionMessagePage(response.page);
+        if (response.items.length > 100 || response.page.olderCursor === before) throw new Error("Invalid history page");
+        return response;
+      });
+    },
+    stopSessionRun(sessionId: string, runId: string) {
+      if (!isProductSessionId(sessionId) || !isVerifiedSessionRunId(runId)) throw new Error("Invalid stop target");
+      return call("stopSessionRun", [sessionId, runId], undefined, body => {
+        const result = body as {requested?: unknown; runId?: unknown} | null;
+        if (result?.requested !== true || result.runId !== runId) throw new Error("Invalid stop receipt");
+      });
+    },
     listSessions(signal?: AbortSignal) {
       return call("listSessions", [], signal, (body) => {
         const items = (body as { items?: unknown } | null)?.items;

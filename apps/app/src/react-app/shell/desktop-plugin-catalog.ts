@@ -95,8 +95,8 @@ export function useDesktopPluginCatalog(bridge: ReturnType<typeof readDesktopPlu
   return { ...snapshot, refresh: store?.refresh };
 }
 
-export function useDesktopPluginAvailability() {
-  const bridge = readDesktopPluginBridge();
+export function useDesktopPluginAvailability(enabled = true) {
+  const bridge = enabled ? readDesktopPluginBridge() : undefined;
   const development = bridge?.desktopPluginDevelopment === true;
   const { catalog, status, refresh } = useDesktopPluginCatalog(bridge);
   const restricted = useDesktopRestriction("allowBuiltInExtensions");

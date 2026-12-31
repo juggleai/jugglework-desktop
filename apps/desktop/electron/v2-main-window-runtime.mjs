@@ -65,9 +65,9 @@ export function startV2MainWindowFixtureRuntime(options) {
   return startRuntime(options);
 }
 
-export function startV2MainWindowTestCloudRuntime({ relay, bun, bin, hostStateDir, signal }) {
+export function startV2MainWindowTestCloudRuntime({ action = "provision", relay, bun, bin, hostStateDir, signal }) {
   if (typeof relay?.token !== "string" || !/^[a-f0-9]{64}$/.test(relay.token)) throw new Error("Invalid private test Cloud relay token");
-  return startRuntime({ bun, bin, hostStateDir, localModelPort: relay.port, signal }, relay.token);
+  return startRuntime({ action, bun, bin, hostStateDir, localModelPort: relay.port, signal }, relay.token);
 }
 
 async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, action = "provision" }, relayToken) {
@@ -77,7 +77,7 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
   }
   signal?.throwIfAborted();
   const child = spawn(bun, ["--no-env-file", "--config=/dev/null", "--no-install", worker, hostStateDir, bin, String(localModelPort),
-    ...(relayToken ? ["--test-cloud"] : action === "reopen" ? ["--reopen"] : [])], {
+    ...(relayToken ? [action === "reopen" ? "--reopen-cloud" : "--test-cloud"] : action === "reopen" ? ["--reopen"] : [])], {
     cwd: hostStateDir, stdio: relayToken ? ["pipe", "pipe", "ignore", "pipe"] : ["pipe", "pipe", "ignore"],
     env: { PATH: "/usr/bin:/bin", HOME: hostStateDir, TMPDIR: hostStateDir, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
   });
@@ -157,7 +157,7 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
        */
       getSessionMessages(sessionId, { limit = 100, before, signal: requestSignal } = {}) {
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-            (before !== undefined && (typeof before !== "string" || !before.length || before.length > 2048))) throw new Error("Invalid v2 message page");
+            (before !== undefined && (typeof before !== "string" || !before.length || before.length > 4096))) throw new Error("Invalid v2 message page");
         const query = new URLSearchParams({ limit: String(limit) });
         if (before !== undefined) query.set("before", before);
         return call(`${pathFor(sessionId)}/messages?${query}`, undefined, requestSignal);
@@ -167,6 +167,10 @@ async function startRuntime({ bun, bin, hostStateDir, localModelPort, signal, ac
             !text.trim() || Buffer.byteLength(text) > 200_000) throw new Error("Invalid v2 text request");
         return call(`${pathFor(sessionId)}/runs/start`, { origin: "local-renderer", startCommandCorrelationId: requestId,
           whenBusy: "reject", prompt: { parts: [{ type: "text", text }] } }, requestSignal);
+      },
+      stopSessionRun(sessionId, runId, requestSignal) {
+        if (typeof runId !== "string" || !runPattern.test(runId)) throw new Error("Invalid v2 run ID");
+        return call(`${pathFor(sessionId)}/runs/${runId}/stop`, {}, requestSignal);
       },
       getSessionRun(sessionId, runId, requestSignal) {
         if (typeof runId !== "string" || !runPattern.test(runId)) throw new Error("Invalid v2 run ID");

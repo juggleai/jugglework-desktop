@@ -82,7 +82,7 @@ export function VerifyHyperFramesParent({ client, workspaceId, sessionId, assist
           if (foundAssistant && user.role === "user") setVerified(key)
           return
         }
-        if (!page.hasOlder || !page.olderCursor || seen.has(page.olderCursor)) return
+        if (!page?.hasOlder || !page.olderCursor || seen.has(page.olderCursor)) return
         before = page.olderCursor
         seen.add(before)
       }
