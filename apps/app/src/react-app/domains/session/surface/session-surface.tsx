@@ -2820,6 +2820,11 @@ export function SessionSurface(props: SessionSurfaceProps) {
   }), []);
   useControlAction(props.isControlTarget ? sessionScrollTopControlAction : null);
 
+  const jumpToLatest = useCallback((behavior: ScrollBehavior = "smooth") => {
+    historyScroll.cancelPendingRestore();
+    sessionScroll.jumpToLatest(behavior);
+  }, [historyScroll.cancelPendingRestore, sessionScroll.jumpToLatest]);
+
   const sessionScrollBottomControlAction = useMemo<JuggleWorkControlAction>(() => ({
     id: "session.scroll_bottom",
     label: "Go to the bottom of the session",
@@ -2827,10 +2832,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
     effects: { data: "none", ui: "focus", external: false },
     sideEffect: "none",
     execute: () => {
-      sessionScroll.jumpToLatest("smooth");
+      jumpToLatest("smooth");
       return { ok: true, position: "bottom" };
     },
-  }), [sessionScroll.jumpToLatest]);
+  }), [jumpToLatest]);
   useControlAction(props.isControlTarget ? sessionScrollBottomControlAction : null);
 
   const sessionLatestMessageControlAction = useMemo<JuggleWorkControlAction>(() => ({
@@ -2917,7 +2922,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         <TranscriptViewport
           ref={scrollRef}
           onWheel={(event) => {
-            sessionScroll.markScrollGesture(event.target);
+            sessionScroll.markScrollGesture(event.target, event.deltaY);
             historyScroll.handleWheel(event.deltaY);
           }}
           onTouchStart={(event) => {
@@ -3060,7 +3065,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         <SessionScrollOverlay
           sessionId={props.sessionId}
           isStreaming={chatStreaming}
-          onJumpToLatest={sessionScroll.jumpToLatest}
+          onJumpToLatest={jumpToLatest}
           onJumpToStartOfMessage={sessionScroll.jumpToStartOfMessage}
         />
         <SessionQuickNavigation

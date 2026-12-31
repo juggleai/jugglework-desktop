@@ -40,6 +40,93 @@ test("a new prompt follows the tail without a resize, unless browsing history", 
   useSessionScrollStore.getState().setStickyBottom(sessionId, null);
 });
 
+test.each(["jump", "scroll"])("%s to the latest message resumes streaming until the next upward scroll", async (action) => {
+  const sessionId = `${action}-stream`;
+  const originals = new Map(["window", "Element", "ResizeObserver"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const));
+  let resize!: () => void;
+  let frame = 0;
+  const frames = new Map<number, () => void>();
+  const flush = () => {
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback();
+    }
+  };
+  const viewport = {
+    style: {}, clientHeight: 400, scrollHeight: 1000, top: 0,
+    get scrollTop() { return this.top; },
+    set scrollTop(value: number) { this.top = Math.min(value, this.scrollHeight - this.clientHeight); },
+    scrollTo({ behavior }: ScrollToOptions) { expect(behavior).toBe("smooth"); },
+    querySelectorAll: () => [],
+  };
+  const containerRef = { current: viewport as unknown as HTMLDivElement };
+  const contentRef = { current: { get offsetHeight() { return viewport.scrollHeight; } } as HTMLDivElement };
+  let controller!: ReturnType<typeof useSessionScrollController>;
+  function Probe() {
+    controller = useSessionScrollController({ selectedSessionId: sessionId, renderedMessages: null, latestUserMessageId: undefined, containerRef, contentRef });
+    return null;
+  }
+  function scroll(top: number) {
+    viewport.scrollTop = top;
+    controller.handleScroll({ currentTarget: containerRef.current } as React.UIEvent<HTMLDivElement>);
+  }
+  let view: TestRenderer.ReactTestRenderer | undefined;
+  try {
+    Object.assign(globalThis, {
+      window: {
+        requestAnimationFrame(callback: () => void) { frames.set(++frame, callback); return frame; },
+        cancelAnimationFrame(id: number) { frames.delete(id); },
+      },
+      Element: class {},
+      ResizeObserver: class {
+        constructor(callback: () => void) { resize = callback; }
+        observe() {}
+        disconnect() {}
+      },
+    });
+    await act(async () => { view = TestRenderer.create(<Probe />); });
+    flush(); flush(); flush();
+    controller.markScrollGesture();
+    scroll(100);
+    expect(viewport.style).toMatchObject({ overflowAnchor: "auto" });
+    if (action === "jump") {
+      controller.jumpToLatest();
+      scroll(220); // The smooth jump hasn't reached its original target yet.
+    } else {
+      controller.markScrollGesture();
+      scroll(540);
+      expect(viewport.style).toMatchObject({ overflowAnchor: "auto" });
+      scroll(600);
+      expect(viewport.style).toMatchObject({ overflowAnchor: "none" });
+      controller.markScrollGesture(null, 8); // The last wheel tick doesn't move the viewport.
+    }
+    viewport.scrollHeight += 80;
+    resize();
+    expect(viewport.scrollTop).toBe(680);
+    flush(); flush(); flush();
+    viewport.scrollHeight += 50;
+    resize();
+    expect(viewport.scrollTop).toBe(730);
+    viewport.clientHeight -= 30;
+    resize();
+    expect(viewport.scrollTop).toBe(760);
+    controller.markScrollGesture();
+    scroll(500);
+    viewport.scrollHeight += 40;
+    resize();
+    flush();
+    expect(viewport.scrollTop).toBe(500);
+    expect(viewport.style).toMatchObject({ overflowAnchor: "auto" });
+  } finally {
+    await act(async () => view?.unmount());
+    useSessionScrollStore.getState().setStickyBottom(sessionId, null);
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
 describe("session history threshold gate", () => {
   test("does not drain an underfilled viewport without a threshold entry", () => {
     const result = advanceHistoryThresholdGate({
@@ -110,7 +197,7 @@ describe("session history prepend anchor", () => {
     })).toBe(650);
   });
 
-  test("does not restore a pending anchor after the user scrolls during the request", async () => {
+  test.each(["scroll", "jump"])("does not restore a pending anchor after a %s during the request", async (action) => {
     let resolveLoad!: (loaded: boolean) => void;
     const load = new Promise<boolean>((resolve) => { resolveLoad = resolve; });
     let controller!: ReturnType<typeof useSessionHistoryScrollController>;
@@ -139,7 +226,7 @@ describe("session history prepend anchor", () => {
     let view!: TestRenderer.ReactTestRenderer;
     await act(async () => { view = TestRenderer.create(<Probe loadedPageCount={0} />); });
     act(() => { void controller.requestOlder(); });
-    act(() => controller.markUserScrollIntent());
+    act(() => action === "jump" ? controller.cancelPendingRestore() : controller.markUserScrollIntent());
     container.scrollTop = 240;
     container.scrollHeight = 1_400;
     await act(async () => {

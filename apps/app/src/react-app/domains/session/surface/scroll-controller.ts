@@ -85,7 +85,6 @@ export function useSessionScrollController(
   const programmaticScrollRef = useRef(false);
   const programmaticScrollResetRafARef = useRef<number | undefined>(undefined);
   const programmaticScrollResetRafBRef = useRef<number | undefined>(undefined);
-  const observedContentHeightRef = useRef(0);
   const lastGestureAtRef = useRef(0);
   const previousSessionIdRef = useRef<string | null>(null);
 
@@ -101,7 +100,7 @@ export function useSessionScrollController(
   }, [options.containerRef, selectedSessionId]);
 
   const markScrollGesture = useCallback(
-    (target?: EventTarget | null) => {
+    (target?: EventTarget | null, wheelDeltaY?: number) => {
       const container = options.containerRef.current;
       if (!container) return;
 
@@ -109,6 +108,9 @@ export function useSessionScrollController(
       const nested = el?.closest("[data-scrollable]");
       if (nested && nested !== container) return;
 
+      // Trackpad momentum can keep sending wheel events after reaching the
+      // bottom, without a corresponding scroll event to end the gesture.
+      if (wheelDeltaY !== undefined && wheelDeltaY >= 0 && isExactlyAtBottom(container)) return;
       lastGestureAtRef.current = Date.now();
     },
     [options.containerRef],
@@ -178,6 +180,8 @@ export function useSessionScrollController(
     (container: HTMLDivElement) => {
       const nextTopClippedMessageId = latestMessageTopClippedId(container);
       if (isExactlyAtBottom(container)) {
+        // Let the very next streamed resize follow, even within the gesture window.
+        lastGestureAtRef.current = 0;
         setStickyBottom(selectedSessionId, nextTopClippedMessageId);
       } else {
         setManualScroll(selectedSessionId, container.scrollTop, nextTopClippedMessageId);
@@ -233,6 +237,9 @@ export function useSessionScrollController(
 
   const jumpToLatest = useCallback(
     (behavior: ScrollBehavior = "smooth") => {
+      // A smooth jump emits intermediate scroll events. Don't classify those
+      // as manual browsing because of the wheel gesture before the click.
+      lastGestureAtRef.current = 0;
       scrollToBottom(behavior);
     },
     [scrollToBottom],
@@ -293,17 +300,15 @@ export function useSessionScrollController(
 
   useEffect(() => {
     const content = options.contentRef.current;
-    if (!content) return;
+    const container = options.containerRef.current;
+    if (!content || !container) return;
 
-    observedContentHeightRef.current = content.offsetHeight;
+    // Both streamed content and viewport changes can move the bottom edge.
+    let previousBottom = container.scrollHeight - container.clientHeight;
     const observer = new ResizeObserver(() => {
-      const nextContent = options.contentRef.current;
-      if (!nextContent) return;
-
-      const nextHeight = nextContent.offsetHeight;
-      const previousContentHeight = observedContentHeightRef.current;
-      const grew = nextHeight > previousContentHeight + 1;
-      observedContentHeightRef.current = nextHeight;
+      const bottom = container.scrollHeight - container.clientHeight;
+      const grew = bottom > previousBottom;
+      previousBottom = bottom;
 
       // Only re-anchor to the bottom when we're already in sticky bottom mode
       // AND the user isn't actively scrolling. If they've touched the wheel,
@@ -319,15 +324,16 @@ export function useSessionScrollController(
     });
 
     observer.observe(content);
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [hasScrollGesture, options.contentRef, refreshTopClippedMessage, scrollToBottom, selectedSessionId]);
+  }, [hasScrollGesture, options.containerRef, options.contentRef, refreshTopClippedMessage, scrollToBottom, selectedSessionId]);
 
   useEffect(() => {
     if (selectedSessionId === previousSessionIdRef.current) return;
     previousSessionIdRef.current = selectedSessionId;
     if (!selectedSessionId) return;
 
-    observedContentHeightRef.current = 0;
+    lastGestureAtRef.current = 0;
     lastKnownScrollTopRef.current = 0;
     queueMicrotask(() => {
       const container = options.containerRef.current;
@@ -340,10 +346,7 @@ export function useSessionScrollController(
         lastKnownScrollTopRef.current = container.scrollTop;
         window.requestAnimationFrame(() => {
           const next = options.containerRef.current;
-          if (!next) {
-            programmaticScrollRef.current = false;
-            return;
-          }
+          if (!next || next !== container || isStickyBottom(selectedSessionId)) return;
           next.scrollTop = Math.min(savedState.scrollTop, Math.max(0, next.scrollHeight - next.clientHeight));
           lastKnownScrollTopRef.current = next.scrollTop;
           saveScrollPosition(next);

@@ -166,6 +166,11 @@ export function useSessionHistoryScrollController(input: {
     if (requestRef.current) pendingAnchorRef.current = null;
   }, []);
 
+  const cancelPendingRestore = useCallback(() => {
+    pendingAnchorRef.current = null;
+    userIntentAtRef.current = 0;
+  }, []);
+
   /**
    * 已经在顶部区域时，向上滚动不再产生 scroll 事件（或内容不足一屏无法滚动），
    * 阈值门控无法触发。这里把“在顶部继续向上操作”本身视为一次明确的加载手势。
@@ -235,6 +240,7 @@ export function useSessionHistoryScrollController(input: {
 
   return {
     handleScroll,
+    cancelPendingRestore,
     markUserScrollIntent,
     handleWheel,
     handleKey,
