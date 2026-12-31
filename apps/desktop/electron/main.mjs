@@ -33,7 +33,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import net from "node:net";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import {
   cp,
   mkdir,
@@ -1104,6 +1104,12 @@ function invalidateWindowsPolicy(){
 let mainWindow = null;
 let windowsBroker;
 let windowsPane;
+const desktopUseFlag=()=>path.join(app.getPath('userData'),'windows-computer-use.enabled');
+let desktopUseEnabled=process.platform==='win32'&&existsSync(desktopUseFlag());
+function desktopUseStatus(){
+  const blocked=windowsPolicyBlocked||process.env.JW_CUA_DISABLED==='1';
+  return {enabled:desktopUseEnabled,blocked,available:desktopUseEnabled&&!blocked&&!pluginMutation};
+}
 if(process.platform==='win32')ipcMain.on('jugglework:cua-pane-lost',(event,id)=>{
   if(!id||id!==windowsPane||event.sender!==mainWindow?.webContents||event.senderFrame!==event.sender.mainFrame)return;
   windowsPane=undefined;
@@ -1125,7 +1131,7 @@ async function getWindowsBroker(event) {
   if (windowsBroker) return windowsBroker;
   const { createWindowsBroker } = await import("./windows-computer-use.mjs");
   const { createWindowsTrust } = await import("./windows-trust.mjs");
-  const { chatRuntime } = await import("./windows-chat-runtime.mjs");
+  const { chatRuntime,localChatScope } = await import("./windows-chat-runtime.mjs");
   const { windowsAccess } = await import('./windows-use-policy.mjs');
   const { createControlBar } = await import("./windows-control-bar.mjs");
   // Navigation, window teardown or a concurrent connection can occur during import.
@@ -1133,7 +1139,7 @@ async function getWindowsBroker(event) {
   if (!windowsBroker) {
     const owner = event.sender;
     const root = app.isPackaged ? path.join(process.resourcesPath,'handsfree') : path.resolve(__dirname,'../../../packages/handsfree');
-    const access=()=>windowsAccess({principal:windowsPrincipal,
+    const access=()=>windowsAccess({principal:windowsPrincipal,desktopEnabled:desktopUseEnabled,
       blocked:windowsPolicyBlocked||pluginMutation,
       ownerValid:!owner.isDestroyed()&&owner===mainWindow?.webContents&&isTrustedCodeReviewAppUrl(owner.getURL())});
     const broker = createWindowsBroker(root,async()=>{
@@ -1142,11 +1148,21 @@ async function getWindowsBroker(event) {
       return state.workspaces.find(w=>w.id===state.activeId && w.workspaceType==='local')?.id;
     },app.isPackaged ? path.join(root,'node.exe') : 'node',Date.now,require("electron").globalShortcut,undefined,{
       paneActive:id=>!!id&&windowsPane===id,
+      desktopScope:async request=>{
+        const state=await workspaceStore.readWorkspaceState();
+        if(['chat-policy','chat-revoke'].includes(request.action)){
+          const selected=state.workspaces.find(w=>w.id===state.activeId);
+          return selected?.workspaceType==='local'&&!selected.hidden&&selected.path?.trim()?selected.id:'@desktop';
+        }
+        return localChatScope(state,request);
+      },
       connection:async(id,sessionId)=>{
         const state=await workspaceStore.readWorkspaceState();
-        const ws=state.workspaces.find(w=>w.id===id&&id===state.activeId&&w.workspaceType==='local');
-        if(!ws||pluginMutation||!access().available)throw Error('CHAT_RUNTIME_UNAVAILABLE');
-        return chatRuntime({engine:await runtimeManager.engineInfo(),directory:ws.path,sessionId,command:broker.command(windowsPipe)});
+        if(!windowsPane||!access().available||localChatScope(state,{workspaceId:id,sessionId})!==id)throw Error('CHAT_RUNTIME_UNAVAILABLE');
+        const pane=windowsPane;
+        if(id==='@desktop')return JSON.stringify([owner.id,pane,sessionId,state.activeId]);
+        const ws=state.workspaces.find(w=>w.id===id);
+        return JSON.stringify([pane,await chatRuntime({engine:await runtimeManager.engineInfo(),directory:ws.path,sessionId})]);
       },
       access,context:()=>({...access(),
         principal:windowsPrincipal,persistence:process.env.JW_CUA_REMEMBER==='1'&&windowsPersistent&&require('electron').safeStorage.isEncryptionAvailable()}),
@@ -1166,7 +1182,8 @@ async function getWindowsBroker(event) {
         broker.revoke();
       }
     };
-    const pending=broker.start(windowsPipe,clearBroker);
+    // Chat dispatches directly to the native host. Only diagnostics need a pipe.
+    const pending=process.env.JW_CUA_LEGACY==='1'?broker.start(windowsPipe,clearBroker):Promise.resolve(broker);
     windowsBroker=pending;
     powerMonitor.on('lock-screen',broker.revoke);
     powerMonitor.on('suspend',broker.revoke);
@@ -3419,8 +3436,23 @@ const desktopCommandHandlers = {
       });
   },
   "windowsComputerUse": async (event, request) => {
+    assertWindowsControlOwner(event);
+    if(request?.action==='desktop-status')return desktopUseStatus();
+    if(request?.action==='desktop-toggle'){
+      if(!mainWindow.isFocused()||typeof request.enabled!=='boolean'||(request.enabled&&desktopUseStatus().blocked))throw Error('CHAT_DENIED');
+      if(request.enabled){
+        if(!desktopUseEnabled)writeFileSync(desktopUseFlag(),'1',{flag:'wx',mode:0o600});
+        desktopUseEnabled=true;
+      }else{
+        desktopUseEnabled=false;windowsPane=undefined;
+        void windowsBroker?.then(b=>b.revoke('POLICY_DISABLED'),()=>{});
+        if(existsSync(desktopUseFlag()))unlinkSync(desktopUseFlag());
+      }
+      return desktopUseStatus();
+    }
+    if(request?.action==='chat-available'&&!desktopUseStatus().available)return {available:false};
+    if(request?.action==='status'&&process.env.JW_CUA_LEGACY!=='1')return {paired:false,disabled:true};
     if(request?.action==='chat-open'){
-      assertWindowsControlOwner(event);
       if(!mainWindow.isFocused()||typeof request.pane!=='string'||request.pane.length!==36)throw Error('CHAT_PANE_REQUIRED');
       windowsPane=request.pane;
     }
@@ -3430,7 +3462,7 @@ const desktopCommandHandlers = {
     return broker.settings(request);
   },
   "getComputerUseMcpCommand": async (event, ...args) => {
-      if(process.platform==='win32') return (await getWindowsBroker(event)).command(windowsPipe);
+      if(process.platform==='win32') return process.env.JW_CUA_LEGACY==='1'?(await getWindowsBroker(event)).command(windowsPipe):null;
       return getComputerUseMcpCommand();
   },
   "checkComputerUsePermissions": async (event, ...args) => {

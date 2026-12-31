@@ -245,6 +245,7 @@ export function JuggleGameConversation(props: {
               attachmentsEnabled={true} attachmentsDisabledReason={null}
               listCommands={commands} recentFiles={[]} searchFiles={searchFiles}
               isRemoteWorkspace={false} isSandboxWorkspace={false}
+              computerUseKind="project"
               providerConnectedCount={getConnectedProviderItems(providers.data).length}
               onOpenSettingsSection={section => navigate(section === "providers" ? "/settings/ai" : section === "mcps" ? "/settings/extensions/mcp" : section === "skills" ? "/settings/extensions/skills" : section === "plugins" ? "/settings/extensions/plugins" : "/settings/preferences")}
             />

@@ -6,6 +6,13 @@ Define the Windows preview of the built-in Computer Use extension, not a general
 
 ## Requirements
 
+### Requirement: Windows local desktop chat
+The desktop switch SHALL be independent of a project and MCP configuration. Enabling the switch SHALL NOT grant window access. A visible local chat without a project SHALL bind its tasks to the trusted desktop window, current pane, per-mount chat identity, principal and target. Local project sessions additionally require a matching engine session and directory. Remote, sandbox and unattended contexts SHALL be denied.
+
+#### Scenario: User leaves an ordinary chat
+- **WHEN** the pane is replaced or the desktop capability is switched off
+- **THEN** cancel outstanding requests and refuse old approvals even on return to the same chat.
+
 ### Requirement: Windows broker policy enforcement
 The Windows broker SHALL use the shared desktop built-in extension policy, including its cache and default behavior, without a separate Cloud polling loop or credential transfer. Explicitly signed-out local sessions require per-task approval. Persistent approval requires an account and organization. Legacy pairing SHALL require a separate opt-in. Disabling the capability SHALL invalidate active approvals, paused plans and control maps without replay.
 

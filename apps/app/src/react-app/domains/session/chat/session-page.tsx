@@ -21,6 +21,7 @@ import { clipFrames } from "../panel/animation-clip";
 import { HyperFramesEpoch, projectPreview, type StudioValue } from "../panel/hyperframes-project";
 import { useDesktopPluginAvailability } from "@/react-app/shell/desktop-plugin-catalog";
 import { useSessionSurfaceVisible } from "../session-surface-visibility";
+import { DesktopChatComputerUse } from "./windows-computer-use";
 import { SessionReadiness, SessionWorkspaceLabel } from "./session-heading";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { isSessionArchived } from "../sidebar/utils";
@@ -223,6 +224,7 @@ export type SessionPageSurfaceProps = Omit<
 
 export type SessionPageProps = {
   embedded?: boolean;
+  computerUseKind: SessionSurfaceProps["computerUseKind"];
   animationIntent?: { workspaceId: string; sessionId: string } | null;
   onAnimationIntentConsumed?: () => void;
   animationTarget?: (MotionComposition & { shot?: ShotTarget }) | null;
@@ -2122,6 +2124,7 @@ export function SessionPage(props: SessionPageProps) {
                         workspaceId={props.runtimeWorkspaceId!}
                         sessionId={props.selectedSessionId!}
                         isControlTarget={focusedWorkbenchPane === "primary"}
+                        computerUseKind={props.computerUseKind}
                         hyperFramesModeAvailable={hyperFramesReady?.canCreate && hyperFramesScope?.sessionId === props.selectedSessionId}
                          hyperFramesEditRequest={generationSession === props.selectedSessionId && editRequest?.scope === generationScopeKey ? editRequest?.serial : undefined}
                          prepareHyperFrames={generationSession === props.selectedSessionId ? prepareHyperFrames : undefined}
@@ -2156,6 +2159,7 @@ export function SessionPage(props: SessionPageProps) {
                           workspaceId={props.runtimeWorkspaceId!}
                           sessionId={splitSessionId!}
                           isControlTarget={focusedWorkbenchPane === "secondary"}
+                          computerUseKind={props.computerUseKind}
                           hyperFramesModeAvailable={hyperFramesReady?.canCreate && hyperFramesScope?.sessionId === splitSessionId}
                            hyperFramesEditRequest={generationSession === splitSessionId && editRequest?.scope === generationScopeKey ? editRequest?.serial : undefined}
                            prepareHyperFrames={generationSession === splitSessionId ? prepareHyperFrames : undefined}
@@ -2172,7 +2176,7 @@ export function SessionPage(props: SessionPageProps) {
               ) : null}
 
               {!showDelayedSessionLoadingState && !canRenderReactSurface && !showStartupSkeleton ? (
-                <div className={`mx-auto max-w-[800px] px-6 ${showWorkspaceSetupEmptyState ? "pt-20" : "pt-10"}`}>
+                <div className={`mx-auto h-full max-w-[800px] overflow-y-auto px-6 ${showWorkspaceSetupEmptyState ? "pt-20" : "pt-10"}`}>
                   {props.notFoundMessage ? (
                     <div className="px-6 py-16 text-center">
                       <div className="mx-auto max-w-md rounded-2xl border border-dls-border bg-dls-card px-5 py-6 shadow-[var(--dls-card-shadow)]">
@@ -2182,6 +2186,9 @@ export function SessionPage(props: SessionPageProps) {
                     </div>
                   ) : showWorkspaceSetupEmptyState ? (
                     <div className="space-y-6 px-6 text-center">
+                      {!props.embedded && isLocalWorkspace && (!props.selectedWorkspaceId || props.computerUseKind === "desktop") && (
+                        <DesktopChatComputerUse key={props.selectedWorkspaceId} />
+                      )}
                       <div className="mx-auto flex size-16 items-center justify-center rounded-3xl border border-dls-border bg-dls-hover">
                         <Zap className="text-dls-secondary" />
                       </div>
@@ -2253,6 +2260,7 @@ export function SessionPage(props: SessionPageProps) {
                   ) : (
                     <div className="flex flex-1 items-center justify-center px-6 py-16">
                       <div className="w-full max-w-md space-y-6">
+                        {props.computerUseKind === 'desktop' && <DesktopChatComputerUse key={props.selectedWorkspaceId} />}
                         <div className="space-y-1 text-center">
                           <h2 className="text-lg font-semibold text-dls-text">
                             {providerCount === 0

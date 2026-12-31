@@ -2,6 +2,8 @@
 import { expect, test } from "bun:test";
 import TestRenderer, { act } from "react-test-renderer";
 import { WindowsComputerUseConfig } from "../src/react-app/domains/settings/windows-computer-use-config";
+import { isJuggleWorkExtensionEnabled } from "../src/react-app/domains/settings/extension-state";
+import { JUGGLEWORK_EXTENSION_CATALOG } from "../src/app/constants";
 
 type Request = { action: string; app?: string };
 const policy = { available: true, persistence: true, grants: [
@@ -10,14 +12,15 @@ const policy = { available: true, persistence: true, grants: [
 ] };
 
 async function withPolicy(reply: (request: Request) => unknown,
-  check: (view: TestRenderer.ReactTestRenderer, requests: Request[]) => Promise<void>) {
+  check: (view: TestRenderer.ReactTestRenderer, requests: Request[]) => Promise<void>, desktopStatus?: object) {
   const originals = ["window", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const requests: Request[] = [];
   const desktop = {
     meta: { platform: "windows" },
     async invokeDesktop(name: string, request: Request) {
       if (name !== "windowsComputerUse") throw new Error(name);
-      if (request.action === "status") return { paired: false };
+      if (request.action === "status") return { paired: false, disabled: true };
+      if (request.action === "desktop-status") return desktopStatus;
       requests.push(request);
       return reply(request);
     },
@@ -37,10 +40,39 @@ async function withPolicy(reply: (request: Request) => unknown,
   }
 }
 
+test("无工作区时仅可信点击可切换桌面插件，目录同步响应状态", async () => {
+  const entry = JUGGLEWORK_EXTENSION_CATALOG.find(e => e.id === "computer-use")!;
+  await withPolicy(request => {
+    if (request.action === "desktop-toggle") return { ...request, blocked: false, available: true };
+    throw new Error("LOCAL_WORKSPACE_REQUIRED");
+  }, async (view, requests) => {
+    const button = () => view.root.findByType("button");
+    const toggles = () => requests.filter(r => r.action === "desktop-toggle");
+    expect(JSON.stringify(view.toJSON())).not.toMatch(/MCP|配对|项目|工作区/);
+    await act(async () => button().props.onClick({ isTrusted: false }));
+    expect(toggles()).toHaveLength(0);
+    for (const enabled of [true, false]) {
+      expect(button().props["data-cua-action"]).toBe(JSON.stringify(["desktop-toggle", enabled]));
+      await act(async () => button().props.onClick({ isTrusted: true }));
+      expect(toggles().at(-1)).toEqual({ action: "desktop-toggle", enabled });
+      expect(isJuggleWorkExtensionEnabled(entry)).toBe(enabled);
+    }
+  }, { enabled: false, available: false, blocked: false });
+});
+
+test("策略阻止时禁止切换", async () => {
+  await withPolicy(() => ({available: false}), async (view, requests) => {
+    const button = view.root.findByType("button");
+    expect(button.props.disabled).toBe(true);
+    await act(async () => button.props.onClick({ isTrusted: true }));
+    expect(requests.some(r => r.action === "desktop-toggle")).toBe(false);
+  }, { enabled: false, available: false, blocked: true });
+});
+
 test('未选择工作区时不误报加密存储损坏', async () => {
   await withPolicy(()=>{throw new Error('LOCAL_WORKSPACE_REQUIRED');},async view=>{
     const text=JSON.stringify(view.toJSON());
-    expect(text).toContain('请先打开一个本地项目文件夹');
+    expect(text).not.toMatch(/项目文件夹|MCP|配对/);
     expect(text).not.toContain('检查账户和本机加密存储');
   });
 });

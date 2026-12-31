@@ -18,7 +18,8 @@ test('Computer Use keeps one title and isolates Mac permissions, copy and fallba
       if(platform==='windows') {
         expect(entry.description).toContain('Windows');
         expect(entry.command).toBeUndefined();
-        expect(m.enablement?.map(c=>c.type)).toEqual(['mcp-connected']);
+        expect(m.enablement?.map(c=>c.type)).toEqual(['toggle-enabled']);
+        expect(JSON.stringify(m.setup)).not.toMatch(/MCP|pair/i);
         expect(JSON.stringify(m.setup)).not.toContain('macOS');
       } else {
         expect(entry.description).toStartWith('Mac only:');

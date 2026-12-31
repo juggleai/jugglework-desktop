@@ -5,6 +5,7 @@ import { evaluateEnablement, type EnablementContext } from "../../../app/enablem
 import type { EnablementResult } from "../../../app/extensions";
 import type { DenExternalMcpConnection, DenOrgMarketplaceResolved, DenOrgPlugin } from "../../../app/lib/den";
 import type { McpServerEntry, SkillCard } from "../../../app/types";
+import { isWindowsComputerUse } from "./windows-computer-use-state";
 import {
   connectionNeedsReconnect,
   isOrgMcpConnectionReady,
@@ -369,7 +370,7 @@ export function buildExtensionItems(input: ExtensionItemBuildInput) {
     cloudPluginItems: [...cloudPluginItems, ...importedPluginItems],
     orgMcpConnectionItems: visibleOrgMcpConnectionItems,
     installedMcpEntries: [
-      ...builtInItems.flatMap((item) => item.active && item.builtInEntry ? [item.builtInEntry] : []),
+      ...builtInItems.flatMap((item) => item.active && item.builtInEntry && !isWindowsComputerUse(item.builtInEntry) ? [item.builtInEntry] : []),
       ...standaloneMcpEntries,
     ],
     // The MCP quick-connect surface ("Available apps · One-click connect")
@@ -378,7 +379,7 @@ export function buildExtensionItems(input: ExtensionItemBuildInput) {
     // undiscoverable. Built-ins must remain visible before their MCP and macOS
     // permissions are configured; their detail panel is the setup surface.
     quickConnectEntries: [
-      ...builtInItems.flatMap((item) => item.builtInEntry ? [item.builtInEntry] : []),
+      ...builtInItems.flatMap((item) => item.builtInEntry && !isWindowsComputerUse(item.builtInEntry) ? [item.builtInEntry] : []),
       ...standaloneMcpEntries,
       ...input.quickConnect.filter((entry) => {
         if (isBuiltInJuggleWorkExtension(entry)) return false;

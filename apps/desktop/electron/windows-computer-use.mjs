@@ -33,7 +33,7 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
   async function chatConnection(...args){
     const owner=instance;
     // In-memory native fixtures have no relay. A listening broker always requires one.
-    if(!owner && (listening || !execute))throw new Failure('MCP_DISCONNECTED');
+    if(!owner && (listening || !execute)&&!chatOptions.desktopScope)throw new Failure('MCP_DISCONNECTED');
     const key=await chatOptions.connection(...args);
     if(owner!==instance || !key || typeof key!=='string')throw new Failure('SESSION_CHANGED');
     return JSON.stringify([key,owner?.id]);
@@ -46,7 +46,7 @@ export function createWindowsBroker(root, localWorkspace, runtime='node', now=Da
       throw new Failure('POLICY_DISABLED');
     }
   }
-  const chat=chatOptions&&createWindowsChat({...chatOptions,native:dispatch,workspace:current,now,connection:chatConnection,
+  const chat=chatOptions&&createWindowsChat({...chatOptions,native:dispatch,workspace:chatOptions.desktopScope??current,now,connection:chatConnection,
     busy:()=>!!(lease||running||paused||visual),interrupt:()=>running?.kill(),
     arm:stop=>{armed=shortcuts?.register(stopKey,stop)===true;return armed;},
     disarm:()=>{if(armed)shortcuts.unregister(stopKey);armed=false;}});

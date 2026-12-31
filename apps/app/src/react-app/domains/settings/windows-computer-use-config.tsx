@@ -1,8 +1,9 @@
 /** @jsxImportSource react */
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n";
+import { ComputerUseHeaderContext, toggleDesktop, useWindowsComputerUseStatus } from "./windows-computer-use-state";
 
 import type {
   WindowsComputerUseControl as Control,
@@ -92,7 +93,6 @@ async function requestPolicy(request: PolicyRequest) {
   return result;
 }
 
-const workspaceHint = '请先打开一个本地项目文件夹，再回到这里连接本地 MCP。';
 function LocalGrants({ idle }: { idle: boolean }) {
   const [policy, setPolicy] = useState<ChatPolicy | null>(null);
   const [revoking, setRevoking] = useState(false);
@@ -128,7 +128,7 @@ function LocalGrants({ idle }: { idle: boolean }) {
     }
   }
 
-  if (missingWorkspace) return <p role="status">{workspaceHint}</p>;
+  if (missingWorkspace) return null;
   if (!policy) return failed ? <p role="alert">无法读取本机授权，请检查账户和本机加密存储后刷新。</p> : null;
   const apps = new Map<string, string[]>();
   for (const { app, capability } of policy.grants) {
@@ -157,7 +157,44 @@ type Props = {
   onRefresh?: () => void | Promise<void>;
 };
 
-export function WindowsComputerUseConfig({ connected, connecting, onConnect, onRefresh }: Props) {
+export function WindowsComputerUseConfig(props: Props) {
+  const [legacy, setLegacy] = useState<boolean>();
+  useEffect(() => {
+    let cancelled = false;
+    // Only the diagnostic broker returns a live snapshot; normal hosts disable it.
+    void invoke({ action: "status" }).then(state => {
+      if (!cancelled) setLegacy(!state.disabled && Boolean(state.disabled === false || state.paired || state.code || state.audit));
+    }).catch(() => { if (!cancelled) setLegacy(false); });
+    return () => { cancelled = true; };
+  }, []);
+  if (legacy === undefined) return null;
+  return legacy ? <LegacyDiagnostics {...props} /> : <DesktopConfig />;
+}
+
+function DesktopConfig() {
+  const inHeader = useContext(ComputerUseHeaderContext);
+  const { status, busy, failed } = useWindowsComputerUseStatus(true);
+  const enabled = status?.enabled === true;
+  return <Card variant="outline" size="sm">
+    <CardHeader>
+      <CardTitle>Computer Use · Windows</CardTitle>
+      <CardDescription>启用后可在聊天中请求操作本机应用。按 Ctrl+Alt+F12 急停。</CardDescription>
+    </CardHeader>
+    <CardContent className="space-y-3 text-sm">
+      {!inHeader && status && <button type="button" className="rounded-md border px-3 py-2 disabled:opacity-50"
+        disabled={busy || status.blocked} aria-pressed={enabled}
+        data-cua-action={JSON.stringify(["desktop-toggle", !enabled])}
+        onClick={event => {
+          if (event.isTrusted) void toggleDesktop(!enabled);
+        }}>{enabled ? "关闭 Computer Use" : "启用 Computer Use"}</button>}
+      {status?.blocked ? <p role="status">当前策略限制了 Computer Use。</p> : enabled && !status?.available ? <p role="status">已启用，当前暂不可用。</p> : null}
+      {failed && <p role="alert">无法确认 Computer Use 状态，请重新打开插件设置。</p>}
+      <LocalGrants key={String(enabled)} idle />
+    </CardContent>
+  </Card>;
+}
+
+function LegacyDiagnostics({ connected, connecting, onConnect, onRefresh }: Props) {
   const [state, setState] = useState<Snapshot | null>();
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);

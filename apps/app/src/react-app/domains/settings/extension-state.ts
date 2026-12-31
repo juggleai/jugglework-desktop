@@ -1,5 +1,6 @@
 import { getMcpServerName, type McpDirectoryInfo } from "../../../app/constants";
 import { LEGACY_IDENTIFIERS } from "../../../app/legacy-names";
+import { desktopEnabled, isWindowsComputerUse } from "./windows-computer-use-state";
 
 const EXTENSION_DISABLED_KEY_PREFIX = "jugglework.extension.disabled.";
 const EXTENSION_ENABLED_KEY_PREFIX = "jugglework.extension.enabled.";
@@ -30,6 +31,7 @@ function readExtensionFlag(prefix: string, id: string): string | null {
 }
 
 export function isJuggleWorkExtensionEnabled(entry: McpDirectoryInfo): boolean {
+  if (isWindowsComputerUse(entry)) return desktopEnabled();
   if (typeof window === "undefined") return Boolean(entry.defaultEnabled);
   const id = getExtensionId(entry);
   if (!entry.defaultEnabled) return readExtensionFlag(EXTENSION_ENABLED_KEY_PREFIX, id) === "1";
@@ -37,6 +39,7 @@ export function isJuggleWorkExtensionEnabled(entry: McpDirectoryInfo): boolean {
 }
 
 export function setJuggleWorkExtensionEnabled(entry: McpDirectoryInfo, enabled: boolean) {
+  if (isWindowsComputerUse(entry)) return;
   if (typeof window === "undefined") return;
   const id = getExtensionId(entry);
   if (entry.defaultEnabled) {
@@ -61,6 +64,7 @@ export function setJuggleWorkExtensionEnabled(entry: McpDirectoryInfo, enabled: 
 
 /** Whether the catalog can directly enable or disable this built-in plugin. */
 export function canSetJuggleWorkExtensionEnabled(entry: McpDirectoryInfo): boolean {
+  if (isWindowsComputerUse(entry)) return false;
   const manifest = entry.extensionManifest;
   return Boolean(manifest && manifest.source.origin === "builtin" && manifest.source.trusted);
 }
@@ -78,6 +82,7 @@ export async function setJuggleWorkExtensionEnabledWithLifecycle(
     removeMcp: (name: string) => void | Promise<unknown>;
   },
 ) {
+  if (isWindowsComputerUse(entry)) return;
   const mcpResource = entry.extensionManifest?.resources.find((resource) => resource.type === "mcp");
   const toggleControlled = entry.extensionManifest?.enablement?.some((condition) => condition.type === "toggle-enabled") === true;
   if (toggleControlled || !mcpResource) {

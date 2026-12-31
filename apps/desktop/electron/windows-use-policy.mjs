@@ -10,11 +10,11 @@ export function desktopScope(input){
     persistent:account&&valid(parts[1])};
 }
 
-export function windowsAccess({principal,blocked,ownerValid,env=process.env}){
+export function windowsAccess({principal,blocked,ownerValid,desktopEnabled,env=process.env}){
   const disabled=(env.JW_CUA_DISABLED_ACTIONS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
   const enabled=!!principal&&ownerValid===true&&blocked===false&&
     env.JW_CUA_DISABLED!=='1'&&disabled.every(k=>['format','calc','zoom','input','select','screenshot'].includes(k));
-  return {enabled,disabled,available:enabled&&env.JW_CUA_CHAT==='1',legacy:enabled&&env.JW_CUA_LEGACY==='1'};
+  return {enabled,disabled,available:enabled&&(desktopEnabled??(env.JW_CUA_CHAT==='1')),legacy:enabled&&desktopEnabled!==false&&env.JW_CUA_LEGACY==='1'};
 }
 
 // Legacy grants can cover multiple operations. Deny the entire affected target

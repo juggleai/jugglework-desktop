@@ -177,7 +177,7 @@ import { ArtifactActionsProvider } from "../artifacts/artifact-actions-provider"
 import { FileDeliveriesProvider } from "../artifacts/file-deliveries-provider";
 import { PresentationDeliveryCoordinator } from "../presentation/presentation-delivery-coordinator";
 import { officePluginInstruction, stripOfficePluginTokens, type OfficePluginKind } from "./composer/office-plugin";
-import { WindowsComputerUse } from "../chat/windows-computer-use";
+import { SessionComputerUse } from "../chat/windows-computer-use";
 import { createMotionChatTurnId, motionChatInstruction, motionChatSources, type MotionChatSource } from "@/app/lib/motion-chat-plan";
 import type { ThreadStatus } from "@/lib/messages";
 import {
@@ -245,6 +245,7 @@ export type SessionSurfaceProps = {
   workspaceRoot: string;
   sessionId: string;
   isControlTarget: boolean;
+  computerUseKind?: "desktop" | "project" | null;
   opencodeBaseUrl: string;
   juggleworkToken: string;
   developerMode: boolean;
@@ -691,13 +692,6 @@ export function SessionSurface(props: SessionSurfaceProps) {
     () => createClient(props.opencodeBaseUrl, undefined, { token: props.juggleworkToken, mode: "jugglework" }),
     [props.opencodeBaseUrl, props.juggleworkToken],
   );
-
-  const computerUseConnected = useCallback(async () => {
-    const { items } = await props.client.listMcp(props.workspaceId);
-    if (!items?.some(({ name, config }) => name === "computer-use" && config?.type === "local" && config.enabled !== false)) return false;
-    const statuses = unwrap(await opencodeClient.mcp.status({ directory: props.workspaceRoot.trim() })) as McpStatusMap;
-    return statuses["computer-use"]?.status === "connected";
-  }, [props.client, props.workspaceId, props.workspaceRoot, opencodeClient]);
 
   const snapshotQueryKey = useMemo(
     () => reactSnapshotKey(props.workspaceId, props.sessionId),
@@ -3089,8 +3083,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
       </TranscriptRoot>
 
       <div ref={composerShellRef} className={`shrink-0 px-0 ${fileHost ? "pb-0" : "pb-2"}`}>
-        {officePluginsAvailable && props.isControlTarget && props.visible !== false && (
-          <WindowsComputerUse workspaceId={props.workspaceId} sessionId={props.sessionId} connected={computerUseConnected} />
+        {!fileHost && (
+          <SessionComputerUse kind={props.computerUseKind ?? null} focused={props.isControlTarget} visible={props.visible}
+            isRemoteWorkspace={props.isRemoteWorkspace} isSandboxWorkspace={props.isSandboxWorkspace}
+            workspaceId={props.workspaceId} sessionId={props.sessionId} />
         )}
         {(props.providerConnectedCount ?? 0) === 0 ? (
           <button

@@ -211,15 +211,15 @@ export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifes
     schemaVersion: 1,
     id: "computer-use",
     name: "Computer Use",
-    get description() { return windowsComputerUse() ? "Windows · Read-only access to one selected window. Screenshots are optional." : "Mac only: control Mac apps through semantic accessibility refs, screenshots, background-safe clicks, keyboard input, and strict mode."; },
+    get description() { return windowsComputerUse() ? "Windows · 在聊天中授权操作本机应用。" : "Mac only: control Mac apps through semantic accessibility refs, screenshots, background-safe clicks, keyboard input, and strict mode."; },
     preview: true,
     source: { format: "jugglework-builtin", origin: "builtin", trusted: true },
     icon: { src: "/jugglework-logo.png" },
     composer: { prompt: "Use Computer Use to " },
     setup: {
-      get instructions() { return windowsComputerUse() ? "Windows: connect the local MCP, verify the cua_pair code and authorize one window read." : "Computer Use is Mac only. It runs as a local MCP server backed by the macOS accessibility runtime. Grant Accessibility and Screen Recording permissions when macOS asks, then connect the MCP server in this workspace."; },
-      primaryCta: "Connect Computer Use MCP",
-      get secondaryCta() { return windowsComputerUse() ? "Verify pairing code" : "Check macOS permissions"; },
+      get instructions() { return windowsComputerUse() ? "在插件设置中启用或关闭 Computer Use。" : "Computer Use is Mac only. It runs as a local MCP server backed by the macOS accessibility runtime. Grant Accessibility and Screen Recording permissions when macOS asks, then connect the MCP server in this workspace."; },
+      get primaryCta() { return windowsComputerUse() ? "启用 Computer Use" : "Connect Computer Use MCP"; },
+      get secondaryCta() { return windowsComputerUse() ? undefined : "Check macOS permissions"; },
       testActionRef: "jugglework.computerUse.healthCheck",
     },
     resources: [
@@ -247,16 +247,12 @@ export const BUILT_IN_JUGGLEWORK_EXTENSION_MANIFESTS: JuggleWorkExtensionManifes
       { type: "composer-prompt", prompt: "Use Computer Use to ", location: "composer" },
     ],
     get enablement(): EnablementCondition[] {
-      const conditions: EnablementCondition[] = [
+      if (windowsComputerUse()) return [{ type: "toggle-enabled", ref: "computer-use", label: "Enabled" }];
+      return [
         { type: "mcp-connected", ref: "computer-use", label: "MCP server connected" },
+        { type: "permission-granted", ref: "accessibility", label: "Accessibility permission" },
+        { type: "permission-granted", ref: "screenRecording", label: "Screen Recording permission" },
       ];
-      if (!windowsComputerUse()) {
-        conditions.push(
-          { type: "permission-granted", ref: "accessibility", label: "Accessibility permission" },
-          { type: "permission-granted", ref: "screenRecording", label: "Screen Recording permission" },
-        );
-      }
-      return conditions;
     },
     lifecycle: { reload: ["mcp"], detection: ["mcp:computer-use"] },
     platform: ["darwin", "windows"],

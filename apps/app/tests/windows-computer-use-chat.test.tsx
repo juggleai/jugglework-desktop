@@ -36,22 +36,21 @@ async function mount(replies: Record<string, unknown>, platform = "windows", ena
     } },
   });
   Object.defineProperty(globalThis, "window", { value: host, configurable: true });
-  const connected = async () => enabled;
   const tree = (sessionId = "chat", visible = true) => <SessionSurfaceVisibilityProvider surfaceVisible={visible}>
-    <WindowsComputerUse workspaceId="local" sessionId={sessionId} connected={connected} />
+    <WindowsComputerUse workspaceId="local" sessionId={sessionId} />
   </SessionSurfaceVisibilityProvider>;
   await act(async () => { view = TestRenderer.create(tree()); });
   return { requests, update: (id: string, visible = true) => act(async () => view.update(tree(id, visible))),
-    disable: () => act(async () => { enabled = false; host.dispatchEvent(new Event("jugglework:extension-state-changed")); }) };
+    disable: () => act(async () => { host.dispatchEvent(new CustomEvent("jugglework:computer-use-changed",{detail:false})); }) };
 }
 
 test("非 Windows 不探测", async () => {
   expect((await mount({}, "darwin")).requests).toEqual([]);
   expect(view.toJSON()).toBeNull();
 });
-test("未连接不探测", async () => {
-  expect((await mount({}, "windows", false)).requests).toEqual([]);
-  expect(view.toJSON()).toBeNull();
+test("无需手动连接 MCP，桌面授权入口由主进程决定", async () => {
+  expect((await mount({}, "windows", false)).requests).toEqual([{...scope,action:'chat-available'}]);
+  expect(button('Computer Use')).toBeDefined();
 });
 test("不可用时隐藏", async () => {
   const { requests } = await mount({ "chat-available": { available: false } });

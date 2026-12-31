@@ -2,7 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWindowsBroker} from '../electron/windows-computer-use.mjs';
 import {installChatGesture} from '../electron/windows-chat-gesture.mjs';
-import {chatRuntime} from '../electron/windows-chat-runtime.mjs';
+import {chatRuntime,localChatScope} from '../electron/windows-chat-runtime.mjs';
+import {randomUUID} from 'node:crypto';
+
+test('无项目桌面卡独立运行；远程、沙箱、文件助手及伪造上下文拒绝',async()=>{
+  const request={workspaceId:'@desktop',sessionId:`local:${randomUUID()}`};
+  const state={activeId:null,workspaces:[]};
+  assert.equal(localChatScope(state,request),'@desktop');
+  assert.equal(localChatScope(state,{...request,sessionId:'ses_other'}),null);
+  for(const flags of [{workspaceType:'remote'},{sandboxRunId:'run'},{fileAssistantManaged:true},{automationManaged:true}]){
+    const restricted={activeId:'x',workspaces:[{id:'x',workspaceType:'local',hidden:true,...flags}]};
+    assert.equal(localChatScope(restricted,request),null);
+  }
+  const broker=createWindowsBroker('.',async()=>{throw Error('no workspace');},'node',Date.now,null,async cmd=>
+    cmd==='windows'?[{app:'Notepad',title:'无标题'}]:{ok:true,identity:'a'.repeat(64),documentKey:'b'.repeat(64),app:'Notepad'},
+    {desktopScope:r=>localChatScope(state,r),connection:async()=>request.sessionId,context:()=>({available:true,principal:'local'})});
+  const card=await broker.settings({...request,action:'chat-open',text:'记事本开启加粗'});
+  assert.equal(card.phase,'pending');assert.equal(card.windows[0].canRemember,false);
+  await assert.rejects(broker.settings({...request,sessionId:`local:${randomUUID()}`,action:'chat-approve',requestId:card.requestId,windowId:card.windows[0].id}));
+  broker.cancelChat();assert.equal((await broker.settings({...request,action:'chat-status',requestId:card.requestId})).phase,'stopped');
+});
+test('全局开关需要可信点击，不能复用或反转点击意图',async()=>{
+  let click;const guard=installChatGesture({document:{hasFocus:()=>true},addEventListener:(_,fn)=>click=fn,setTimeout});
+  const toggle=enabled=>guard({action:'desktop-toggle',enabled},()=>true);
+  const gesture=()=>click({isTrusted:true,eventPhase:1,target:{closest:()=>({isConnected:true,dataset:{cuaAction:'["desktop-toggle",true]'}})}});
+  await assert.rejects(toggle(true));gesture();await assert.rejects(toggle(false));gesture();assert.ok(await toggle(true));await assert.rejects(toggle(true));
+});
 
 test('独立预加载层要求真实、同聊天、同任务的一次点击，记住目标的回执只能消费一次',async()=>{
   let click;

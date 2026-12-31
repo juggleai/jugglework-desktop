@@ -29,6 +29,13 @@ export function installChatGesture(win,focus){
   },true);
   return async (request,send)=>{
     const {action,workspaceId,sessionId,text,requestId,windowId,remember,saved}=request??{};
+    if(action==='desktop-toggle'){
+      const grant=click;click=undefined;
+      if(!grant?.event.eventPhase||!grant.button.isConnected||!win.document.hasFocus()||
+        typeof request.enabled!=='boolean'||grant.value!==JSON.stringify([action,request.enabled]))throw Error('CHAT_GESTURE_REQUIRED');
+      if(!request.enabled)clear();
+      return send();
+    }
     if(!['chat-open','chat-approve','chat-resume'].includes(action))return send(binding?.id);
     const scope=JSON.stringify([workspaceId,sessionId]);
     if(focus&&action!=='chat-open'&&(!binding||binding.node!==current()||binding.scope!==scope))throw Error('CHAT_PANE_CHANGED');

@@ -989,6 +989,30 @@ describe("Standalone plugin inline details", () => {
     expect(text()).toContain("detail-page");
   });
 
+  test("Windows Computer Use detail uses the native desktop toggle in the header", async () => {
+    const invokeDesktop = mock(async (_name: string, request: {enabled?: boolean}) => ({enabled:request.enabled ?? false,available:true,blocked:false}));
+    Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: { meta: { platform: "windows" }, invokeDesktop } });
+    const entry = JUGGLEWORK_EXTENSION_CATALOG.find(candidate => candidate.id === "computer-use")!;
+    await render({
+      builtInEntries: [entry],
+      configSlotForBuiltIn: () => <div>native-settings</div>,
+      setBuiltInEnabled: mock(() => {}),
+      detailRequest: { id: "builtin:computer-use", nonce: 1 },
+    });
+    const detail = renderer!.root.findByType(ExtensionDetailModal);
+    expect(detail.props.onConnect).toBeUndefined();
+    expect(detail.props.onUninstall).toBeUndefined();
+    expect(detail.props.configSlot.props.children.props.children).toBe("native-settings");
+    expect(detail.props.setupInstructions).not.toMatch(/MCP|pair|配对/);
+    expect(detail.props.resourceLabels).toEqual([]);
+    expect(detail.props.contributionLabels).toEqual([]);
+    const header = () => renderer!.root.findAllByType("button").filter(button => button.props["data-cua-action"]);
+    expect(header()).toHaveLength(1);
+    expect(header()[0].children).toContain(t("marketplace.enable_plugin"));
+    await act(async()=>header()[0].props.onClick({isTrusted:true}));
+    expect(header()[0].children).toContain(t("marketplace.disable_plugin"));
+  });
+
   test("Computer Use detail blocks Enable until MCP and permissions are ready", async () => {
     const setEnabled = mock(() => {});
     const computerUse = JUGGLEWORK_EXTENSION_CATALOG.find((entry) => entry.id === "computer-use")!;

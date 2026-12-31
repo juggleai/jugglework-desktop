@@ -85,6 +85,7 @@ import { buildModelGroupRows } from "@/react-app/domains/settings/model-group-ro
 import "@/react-app/domains/settings/ollama-config";
 import { useOllamaInstallation } from "@/react-app/domains/settings/pages/use-ollama-installation";
 import "@/react-app/domains/settings/computer-use-config";
+import { useWindowsComputerUseStatus } from "@/react-app/domains/settings/windows-computer-use-state";
 import "@/react-app/domains/settings/browser-extension-config";
 import "@/react-app/domains/settings/jugglework-voice-config";
 import "@/react-app/domains/settings/google-workspace-config";
@@ -2404,6 +2405,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   )?.config.url ?? null;
 
   // Build enablement context from all available runtime state.
+  const { status: desktopUse } = useWindowsComputerUseStatus(desktopHostPlatform() === "windows" && !isRemoteWorkspace);
   const enablementContext = useMemo<EnablementContext>(() => {
     const mcpConfigured = new Set(connectionsSnapshot.mcpServers.map((s) => s.name));
     const connectedProviders = new Set(providerConnectedIds);
@@ -2426,12 +2428,13 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       permissions: computerUsePermissions ?? undefined,
       // Toggle state reader for extensions with defaultEnabled / explicit toggle.
       isToggleEnabled: (ref: string) => {
+        if (ref === "computer-use" && desktopHostPlatform() === "windows") return !!desktopUse?.enabled && !desktopUse.blocked;
         const catalog = connectionsStore.quickConnect;
         const match = catalog.find((e: { id?: string; serverName?: string }) => (e.id ?? e.serverName) === ref);
         return match ? isJuggleWorkExtensionEnabled(match) : false;
       },
     };
-  }, [computerUsePermissions, connectionsSnapshot, extensionStateVersion, providerConnectedIds, userEnvKeys]);
+  }, [computerUsePermissions, connectionsSnapshot, desktopUse, extensionStateVersion, providerConnectedIds, userEnvKeys]);
   const builtInExtensionsDisabled = checkDesktopRestriction({ restriction: "allowBuiltInExtensions" });
   const restartExtensionLocalServer = useCallback(async () => {
     if (!isDesktopRuntime()) return false;

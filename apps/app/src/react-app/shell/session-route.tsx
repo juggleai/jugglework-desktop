@@ -116,6 +116,7 @@ import {
 } from "@/react-app/kernel/session-model-store";
 import { usePlatform } from "@/react-app/kernel/platform";
 import { SessionPage, type OpenSessionTab } from "@/react-app/domains/session/chat/session-page";
+import { computerUseChatKind } from "@/react-app/domains/session/chat/windows-computer-use";
 import { promptSuggestionsStore } from "@/react-app/domains/session/surface/prompt-suggestions-store";
 import {
   isDesktopModelBlocked,
@@ -2696,6 +2697,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     <SessionSurfaceVisibilityProvider surfaceVisible={props.surfaceVisible ?? true}>
     <SessionPage
       embedded={props.embedded}
+      computerUseKind={computerUseChatKind(selectedWorkspace, props.embedded)}
       animationIntent={animationIntent}
       onAnimationIntentConsumed={consumeAnimationIntent}
       animationTarget={animationTarget}

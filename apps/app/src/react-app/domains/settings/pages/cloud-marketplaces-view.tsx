@@ -71,6 +71,7 @@ import {
 } from "@/react-app/domains/settings/settings-list";
 import { MarketplacePackageDetailModal } from "@/react-app/domains/settings/pages/marketplace-package-detail-modal";
 import { CatalogDetailPage } from "@/react-app/domains/settings/pages/catalog-detail-page";
+import { ComputerUseHeaderContext, isWindowsComputerUse, toggleDesktop, useWindowsComputerUseStatus } from "../windows-computer-use-state";
 import {
   canSetJuggleWorkExtensionEnabled,
   isJuggleWorkExtensionEnabled,
@@ -755,7 +756,7 @@ export function CloudMarketplacesView({
        const active = item?.active ?? (catalogEnabled && setupReady);
        const id = entry.id ?? entry.serverName;
        const voiceEnabled = enablement?.results.find(({ condition }) => condition.type === "toggle-enabled")?.met ?? catalogEnabled;
-       const configurationStatus = id === "jugglework-voice"
+       const configurationStatus = isWindowsComputerUse(entry) ? active ? "enabled" : "pending_enable" : id === "jugglework-voice"
          ? !voiceEnabled ? "pending_enable" : !setupReady ? "pending_setup" : "enabled"
          : id === "google-workspace" ? runtimeReady ? "connected" : "pending_connection" : undefined;
       const unmetRequirements = nonToggleConditions.flatMap((condition) => {
@@ -1523,7 +1524,9 @@ export function CloudMarketplacesView({
         />
       ) : null;
 
-   const detailActions = inlineDetails && detailRow?.source === "desktop-package" ? (
+   const detailActions = inlineDetails && detailRow?.source === "built-in" && isWindowsComputerUse(detailRow.entry) ? (
+     <ComputerUseHeaderButton disabled={builtInExtensionsDisabled} />
+   ) : inlineDetails && detailRow?.source === "desktop-package" ? (
      <DesktopPackageActions row={detailRow} packages={desktopPackages} />
    ) : inlineDetails && detailRow?.source === "built-in" && setBuiltInEnabled && canSetJuggleWorkExtensionEnabled(detailRow.entry) ? (
     <Button
@@ -1697,6 +1700,26 @@ function deliveryCompositionSummary(delivery: PluginDeliveryComposition | null) 
   });
 }
 
+function ComputerUseCardMenu({ disabled }: { disabled?: boolean }) {
+  const { status, busy } = useWindowsComputerUseStatus(true);
+  const enabled = status?.enabled === true;
+  return <PluginCardAction installed builtIn busy={busy} enabled={enabled}
+    disabled={disabled || !status || status.blocked}
+    desktopToggle
+    onToggle={() => void toggleDesktop(!enabled)} />;
+}
+
+function ComputerUseHeaderButton({ disabled }: { disabled?: boolean }) {
+  const { status, busy } = useWindowsComputerUseStatus(true);
+  const enabled = status?.enabled === true;
+  return <Button type="button" variant={enabled ? "destructive" : "default"} size="sm"
+    aria-pressed={enabled} disabled={disabled || busy || !status || status.blocked}
+    data-cua-action={JSON.stringify(["desktop-toggle", !enabled])}
+    onClick={event => { if (event.isTrusted) void toggleDesktop(!enabled); }}>
+    {t(enabled ? "marketplace.disable_plugin" : "marketplace.enable_plugin")}
+  </Button>;
+}
+
 export function requestBuiltInEnabled(
   row: BuiltInMarketplaceRow,
   enabled: boolean,
@@ -1776,7 +1799,8 @@ function MarketplaceCard(props: {
           onClick={() => onOpenDetail(row)}
         />
         {ollama?.error ? <p role="alert" className="px-3 pb-2 text-xs text-destructive">{t("ollama.install_failed")}</p> : null}
-        {row.configurationStatus || (ollama && row.status === "installed") ? null : <PluginCardAction
+        {isWindowsComputerUse(row.entry) ? <ComputerUseCardMenu disabled={props.builtInDisabled} />
+          : row.configurationStatus || (ollama && row.status === "installed") ? null : <PluginCardAction
            installed={row.status === "installed"}
            busy={ollama ? ollama.busy : actionBusy}
            onInstall={ollama?.install ? () => void ollama.install?.() : undefined}
@@ -1901,6 +1925,7 @@ function PluginCardAction(props: {
    installLabel?: string;
   onUninstall?: () => void;
   onToggle?: () => void;
+  desktopToggle?: boolean;
 }) {
   const stop = (event: React.SyntheticEvent) => event.stopPropagation();
   const buttonClass = "flex size-8 items-center justify-center rounded-lg border border-dls-border bg-dls-surface/95 p-0 text-dls-secondary shadow-sm transition-colors hover:bg-dls-hover hover:text-dls-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
@@ -1936,7 +1961,12 @@ function PluginCardAction(props: {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-40">
           {props.builtIn ? (
-            <DropdownMenuItem disabled={props.disabled || !props.onToggle} onClick={props.onToggle}>
+            <DropdownMenuItem disabled={props.disabled || !props.onToggle}
+              {...(props.desktopToggle ? {
+                render: <button type="button" className="w-full text-left" data-cua-action={JSON.stringify(['desktop-toggle', !props.enabled])} />,
+                nativeButton: true,
+              } : {})}
+              onClick={event => { if (!props.desktopToggle || event.isTrusted) props.onToggle?.(); }}>
               <Power className="size-4" />
               {t(props.enabled ? "marketplace.disable_plugin" : "marketplace.enable_plugin")}
             </DropdownMenuItem>
@@ -1997,9 +2027,11 @@ function BuiltInMarketplaceDetailModal(props: {
       preview={entry.preview}
       disabledReason={disabled ? "Disabled by organization" : null}
       setupInstructions={entry.extensionManifest?.setup?.instructions}
-      resourceLabels={entry.extensionManifest?.resources.map((resource) => resource.label ?? resource.id) ?? []}
-      contributionLabels={entry.extensionManifest?.contributions?.map((contribution) => contribution.label ?? contribution.ref ?? contribution.type) ?? []}
-      configSlot={configSlot}
+      resourceLabels={isWindowsComputerUse(entry) ? [] : entry.extensionManifest?.resources.map((resource) => resource.label ?? resource.id) ?? []}
+      contributionLabels={isWindowsComputerUse(entry) ? [] : entry.extensionManifest?.contributions?.map((contribution) => contribution.label ?? contribution.ref ?? contribution.type) ?? []}
+       configSlot={isWindowsComputerUse(entry) && props.presentation === "page"
+         ? disabled ? null : <ComputerUseHeaderContext.Provider value={true}>{configSlot}</ComputerUseHeaderContext.Provider>
+         : disabled && isWindowsComputerUse(entry) ? null : configSlot}
       showEnablementCard={false}
       connectLabel="Enable"
       connectingLabel="Enabling..."

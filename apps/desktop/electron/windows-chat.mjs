@@ -55,7 +55,7 @@ export function createWindowsChat({native,workspace,context,bar,trust,arm,disarm
     j.phase='running';heartbeat(j);
     const check=async()=>{
       live(j,version);
-      ensure(j.workspaceId===await workspace());
+      ensure(j.workspaceId===await workspace(j));
       const ctx=context();
       ensure(ctx.available&&ctx.principal===j.principal&&enabled(ctx,j.intent));
       if(j.savedRun)ensure(ctx.persistence&&trust.allowed(j.scope,j.intent.app,w.identity,j.intent.capability));
@@ -136,7 +136,9 @@ export function createWindowsChat({native,workspace,context,bar,trust,arm,disarm
     const ctx=context();
     const managing=['chat-policy','chat-revoke'].includes(r.action);
     if(!ctx.available&&!(managing&&ctx.principal&&trust)){stop();return {available:false};}
-    const id=await workspace();ensure(id);
+    const id=await workspace(r);
+    if(!id&&r.action==='chat-available')return {available:false};
+    ensure(id);
     const fresh=context();
     ensure(fresh.available===ctx.available&&fresh.principal===ctx.principal&&fresh.persistence===ctx.persistence);
     const scope=JSON.stringify([ctx.principal,id]);
@@ -172,7 +174,7 @@ export function createWindowsChat({native,workspace,context,bar,trust,arm,disarm
           j.windows.push({item,id:randomUUID(),identity:info.identity,documentKey,canRemember:persistence&&info.persistent===true&&intent.app!=='Calculator'});
         }
         await verifyConnection(j);
-        ensure(id===await workspace()&&j===job&&j.phase==='finding'&&j.expires>now()&&!busy()&&context().available&&context().principal===ctx.principal);
+        ensure(id===await workspace(j)&&j===job&&j.phase==='finding'&&j.expires>now()&&!busy()&&context().available&&context().principal===ctx.principal);
         ensure(paneActive(j.pane));j.phase='pending';heartbeat(j);
         const w=j.windows[0];
         // A second trusted-UI round trip confirms the card is still mounted
@@ -182,7 +184,7 @@ export function createWindowsChat({native,workspace,context,bar,trust,arm,disarm
       }catch{finish(j,'failed','未找到唯一可信的受支持应用，请检查窗口');return snapshot(j);}
     }
     const j=job;
-    ensure(j&&j.requestId===r.requestId&&j.scope===scope&&j.sessionId===r.sessionId);
+    ensure(j&&j.requestId===r.requestId&&j.scope===scope&&j.sessionId===r.sessionId&&j.workspaceId===r.workspaceId);
     if(j.pane!==r.pane||!paneActive(j.pane)){stop(j);throw Error('CHAT_PANE_CHANGED');}
     if(j.expires<=now()||!enabled(fresh,j.intent))stop(j);
     switch(r.action){
