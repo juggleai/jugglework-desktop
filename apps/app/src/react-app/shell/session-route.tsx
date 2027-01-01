@@ -1419,6 +1419,13 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   const motionChatEnabled = motionHostReady && props.surfaceVisible !== false && selectedWorkspace?.workspaceType === "local" &&
     !selectedWorkspace.hidden && !selectedWorkspace.fileAssistantManaged && selectedWorkspace.projectType !== "game" &&
     !isSandboxWorkspace(selectedWorkspace) && Boolean(selectedWorkspace.path);
+  const queueContextKey = `${denAuth.status}:${readDenSettings().activeOrgId ?? ""}:${denAuth.user?.id ?? ""}`;
+  // A claimed follow-up belongs to its session, not to whichever pane is focused
+  // during uploads. Keep checking the live workspace, account and model gates.
+  const queueScope = useRef({ selectedWorkspaceId, selectedWorkspaceEndpoint, queueContextKey, canAcceptTask,
+    resolveModelForSession, isModelUnavailable, isManagedModelReady });
+  queueScope.current = { selectedWorkspaceId, selectedWorkspaceEndpoint, queueContextKey, canAcceptTask,
+    resolveModelForSession, isModelUnavailable, isManagedModelReady };
   const surfaceProps = useMemo(() => {
     if (!client || !selectedWorkspaceId || !selectedSessionId || !opencodeBaseUrl || !token || !opencodeClient) {
       return null;
@@ -1451,6 +1458,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
     // local server with the local `rem_*` id.
     return {
       workspaceRoot: selectedWorkspaceRoot,
+      queueContext: { contextKey: queueContextKey, routeWorkspaceId: selectedWorkspaceId },
       prepareMotionChat: motionChatEnabled ? prepareMotionChat : undefined,
       developerMode: false,
       modelLabel,
@@ -1540,11 +1548,24 @@ export function SessionRoute(props: SessionRouteProps = {}) {
         canSubmit: () => canAcceptTask,
         cloudSubmit: submitWithCloudMcpReadiness,
         prepare: async () => ({ model: activeModel, variant: modelVariantValue ?? null }),
-        captureContext: (targetSessionId) => {
+        captureContext: (targetSessionId, submission, background) => {
           const routeContext = activeRouteContextRef.current;
+          const reportFailure = background?.reportFailure ?? reportCloudMcpSubmissionFailure;
+          const isCurrent = () => {
+            if (!submission.claimId || submission.delivery === "steer") return activeRouteContextRef.current === routeContext;
+            const current = queueScope.current;
+            if (!current.canAcceptTask || current.selectedWorkspaceId !== selectedWorkspaceId || current.queueContextKey !== queueContextKey ||
+                current.selectedWorkspaceEndpoint?.opencodeBaseUrl !== opencodeBaseUrl ||
+                current.selectedWorkspaceEndpoint.token !== selectedWorkspaceEndpoint?.token ||
+                current.selectedWorkspaceEndpoint.hostToken !== selectedWorkspaceEndpoint?.hostToken) return false;
+            const { model, variant } = current.resolveModelForSession(targetSessionId);
+            const original = resolveModelForSession(targetSessionId);
+            return model?.providerID === original.model?.providerID && model?.modelID === original.model?.modelID &&
+              variant === original.variant && !current.isModelUnavailable(model) && current.isManagedModelReady(model);
+          };
           const validateGenerationDraftBeforeSend = (draft: ComposerDraft) => {
             if (!draft.imageGeneration && !draft.videoGeneration) return true;
-            if (activeRouteContextRef.current !== routeContext) return false;
+            if (!isCurrent()) return false;
             const mediaScope = mediaModelQueryScope({
               endpoint: selectedWorkspaceEndpoint?.client.baseUrl ?? "",
               workspaceId: selectedWorkspaceEndpoint?.workspaceId ?? "",
@@ -1553,7 +1574,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
             return generationDraftAvailableInCache(getReactQueryClient(), mediaScope, draft);
           };
           return {
-            isCurrent: () => activeRouteContextRef.current === routeContext,
+            isCurrent,
             validateGeneration: validateGenerationDraftBeforeSend,
             prepare: async () => {
               const targetChoice = resolveModelForSession(targetSessionId);
@@ -1567,11 +1588,11 @@ export function SessionRoute(props: SessionRouteProps = {}) {
               // TIPS: 页面从后台或休眠恢复时，Connect maintenance 会重建可能失效的
               // first-party transport。这里只等待已经在运行的恢复任务，不为普通消息额外探活。
               const resumeMaintenance = await waitForSessionMcpResumeMaintenance();
-              if (activeRouteContextRef.current !== routeContext) {
+              if (!isCurrent()) {
                 return { outcome: "cancelled", reason: "context_changed" };
               }
               if (resumeMaintenance.outcome === "timed_out") {
-                return reportCloudMcpSubmissionFailure({
+                return reportFailure({
                   code: "cloud_mcp_resume_maintenance_timeout",
                   stage: "engine_delivery",
                   retryable: true,
@@ -1580,7 +1601,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
                 });
               }
               if (resumeMaintenance.outcome === "failed") {
-                return reportCloudMcpSubmissionFailure({
+                return reportFailure({
                   code: "cloud_mcp_resume_maintenance_failed",
                   stage: "engine_delivery",
                   retryable: true,
@@ -1596,7 +1617,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
                     throw hostSnapshot.error ?? new Error("Host Marketplace plugins are not active.");
                   }
                 } catch (error) {
-                  return reportCloudMcpSubmissionFailure({
+                  return reportFailure({
                     code: "host_marketplace_scope_unavailable",
                     stage: "engine_delivery",
                     retryable: true,
@@ -1713,6 +1734,7 @@ export function SessionRoute(props: SessionRouteProps = {}) {
   }, [
     activeModel,
     canAcceptTask,
+    queueContextKey,
     applyModelSelection,
     applyModelVariantSelection,
     client,
@@ -2666,7 +2688,12 @@ export function SessionRoute(props: SessionRouteProps = {}) {
       selectedWorkspaceRoot={selectedWorkspaceRoot}
     >
     <DesktopPetHost coordinatorIds={coordinatorSessionIdsByWorkspace} workspaces={workspaces} endpointForWorkspace={endpointForWorkspace}
-      contextKey={`${denAuth.status}:${readDenSettings().activeOrgId ?? ""}:${denAuth.user?.id ?? ""}`}
+      contextKey={queueContextKey} canSendQueued={(workspaceId, sessionId) => {
+        if (workspaceId === selectedWorkspaceId) return Boolean(surfaceProps && canAcceptTask &&
+          !surfaceProps.resolveSessionModelProps(sessionId).taskSubmissionDisabled);
+        return !loading && !errorsByWorkspaceId[workspaceId] && workspaceActivationErrorId !== workspaceId &&
+          !routeError?.startsWith(`[workspace_activation:${workspaceId}]`) && hostMarketplace.readiness !== "activating";
+      }}
       defaultModel={local.prefs.defaultModel} defaultVariant={local.prefs.modelVariant ?? null}
       selectedWorkspaceId={selectedWorkspaceId} selectedSend={surfaceProps?.onSendDraft ?? null}
       reloadBusy={reloadCoordinator.reloadBusy} cloudSignedIn={denAuth.isSignedIn} cloudAuthStatus={denAuth.status}

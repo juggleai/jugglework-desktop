@@ -17,7 +17,7 @@ import { isDesktopModelBlocked } from "@/app/cloud/desktop-app-restrictions";
 import { useCheckDesktopRestriction, useDesktopAllowedModels, useDesktopRestriction } from "../cloud/desktop-config-provider";
 import { useHostMarketplacePlugins } from "../settings/state/host-marketplace-plugins-provider";
 import { useSessionMcpMaintenance } from "../connections/use-session-mcp-maintenance";
-import type { CloudMcpSubmissionResult } from "../connections/cloud-mcp-submit-readiness";
+import type { createSessionDraftSender } from "../session/sync/session-draft-sender";
 import { managedProviderEpoch } from "@/app/lib/managed-provider-scope";
 import { getModelBehaviorSummary } from "@/app/lib/model-behavior";
 import { type RouteWorkspace, workspaceLabel } from "@/react-app/shell/route-workspaces";
@@ -33,7 +33,10 @@ import { useComposerStateStore } from "../session/surface/composer-state-store";
 import { submitPetFollowUp } from "./pet-submission";
 import { clearQueuedSessionDrafts } from "../session/surface/queued-draft-cleanup";
 import { isSessionSubmissionPreparing } from "../session/sync/submission-guard";
+import { ownsQueueHead, pollBackgroundQueue } from "../session/sync/background-queue";
+import { isSessionSurfaceMounted } from "../session/surface/queued-draft-policy";
 import { submitSessionDraft } from "../session/sync/draft-submission";
+import { imageJobsKey } from "../session/sync/image-submission";
 import { useCloudMcpSubmitReadiness } from "../connections/use-cloud-mcp-submit-readiness";
 import { generationDraftAvailableInCache, imageModelsQueryOptions, videoModelsQueryOptions, mediaModelQueryScope } from "../connections/media-model-queries";
 import type { DenAuthStatus } from "../cloud/den-auth-provider";
@@ -52,11 +55,12 @@ import { listAssignedConnectCapabilities, mergeConnectLocalMcpServers, EMPTY_CON
 import { applyWorkspaceMcpInventoryPolicy, selectComposerInstalledMcpEntries, composerMcpStatus } from "../connections/workspace-mcp-inventory";
 import { resolveWorkspaceMcpKey } from "../connections/workspace-mcp-key";
 
-type Send = (draft: ComposerDraft, id: string) => Promise<CloudMcpSubmissionResult>;
+type Send = ReturnType<typeof createSessionDraftSender>;
 type Props = {
   workspaces: RouteWorkspace[]; endpointForWorkspace: (workspace: RouteWorkspace) => ResolvedWorkspaceEndpoint | null;
   contextKey: string; defaultModel: ModelRef | null; defaultVariant: string | null;
   coordinatorIds: Record<string, string[]>;
+  canSendQueued: (workspaceId: string, sessionId: string) => boolean;
   selectedWorkspaceId: string; selectedSend: Send | null; reloadBusy: boolean; cloudSignedIn: boolean; cloudAuthStatus: DenAuthStatus;
   onOpen: (workspaceId: string, sessionId: string) => void;
   onOpenApp: () => void;
@@ -168,23 +172,25 @@ export function DesktopPetHost(props: Props) {
       await dictation.current.start();
     }
   }), [bridge]);
-  if (!bridge) return null;
+  // The workspace senders also own queued chat turns when there is no pet bridge.
   return <>{props.workspaces.map((workspace) => <PetWorkspace key={`${props.contextKey}:${workspace.id}`} workspace={workspace} endpoint={props.endpointForWorkspace(workspace)} enabled={visible} latest={latest} entries={entries} changed={changed} />)}</>;
 }
 
 type WorkerProps = { workspace: RouteWorkspace; endpoint: ResolvedWorkspaceEndpoint | null; enabled: boolean; latest: React.RefObject<Props>; entries: React.RefObject<Map<string, Entry>>; changed: () => void };
 type ObservedDescendants = Map<string, Map<string, string>>;
-/** 每个项目复用原有会话同步和队列；仅有宠物展示或尚未发送的宠物队列时保留。 */
+/** 仅为可见宠物或有可处理队首的工作区保留后台发送器。 */
 function PetWorkspace(props: WorkerProps) {
-  const queued = useComposerStateStore((state) => Object.values(state.queuedDrafts).some((queue) => queue.some((item) => item.petWorkspaceId === props.workspace.id)));
-  const [sending, setSending] = useState(false);
+  const queued = useComposerStateStore((state) => Object.values(state.queuedDrafts).some(([head]) =>
+    props.endpoint && ownsQueueHead(head, props.workspace.id, props.endpoint, props.latest.current.contextKey)));
+  // Keep the worker alive while its last item is out of the FIFO for submission.
+  const sending = useRef(false);
   const observedTasks = useRef(new Set<string>());
   const observedDescendants = useRef<ObservedDescendants>(new Map());
-  return props.enabled || queued || sending ? <PetWorkspaceRuntime {...props} observedTasks={observedTasks.current} observedDescendants={observedDescendants.current} onSending={setSending} /> : null;
+  return props.enabled || queued || sending.current ? <PetWorkspaceRuntime {...props} observedTasks={observedTasks.current} observedDescendants={observedDescendants.current} sending={sending} /> : null;
 }
 
 /** 只在展示或消费原会话队列期间挂载实际同步和连接维护。 */
-function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, changed, onSending, observedTasks, observedDescendants }: WorkerProps & { onSending: (value: boolean) => void; observedTasks: Set<string>; observedDescendants: ObservedDescendants }) {
+function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, changed, sending, observedTasks, observedDescendants }: WorkerProps & { sending: React.RefObject<boolean>; observedTasks: Set<string>; observedDescendants: ObservedDescendants }) {
   const enabledRef = useRef(enabled); enabledRef.current = enabled;
   useEffect(() => { if (enabled) void entries.current.get(workspace.id)?.refresh(); }, [enabled]);
   const background = latest.current.selectedWorkspaceId !== workspace.id;
@@ -197,7 +203,7 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
   const cloudReadiness = useCloudMcpSubmitReadiness({ cloudAuthStatus: latest.current.cloudAuthStatus, client: endpoint?.client ?? null, workspaceId: endpoint?.workspaceId ?? null });
   const options = useRef({ maintenance, marketplace, checkRestriction, allowedModels, cloudReadiness, builtInExtensionsDisabled }); options.current = { maintenance, marketplace, checkRestriction, allowedModels, cloudReadiness, builtInExtensionsDisabled };
   const coordinatorKey = (latest.current.coordinatorIds[workspace.id] ?? []).join("\0");
-  useEffect(() => { entries.current.get(workspace.id)?.reconcileActive(latest.current.coordinatorIds[workspace.id] ?? []); }, [coordinatorKey]);
+  useEffect(() => { if (enabled) entries.current.get(workspace.id)?.reconcileActive(latest.current.coordinatorIds[workspace.id] ?? []); }, [coordinatorKey, enabled]);
   useEffect(() => {
     if (!endpoint || !client) return;
     let disposed = false, discovering: Promise<void> | null = null;
@@ -263,7 +269,7 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
         throw error;
       }
     };
-    const targetValid = async (target: PetTarget) => {
+    const targetValid = async (target: Pick<PetTarget, "sessionId">) => {
       const { item } = await endpoint.client.getSession(endpoint.workspaceId, target.sessionId);
       if (item.parentID || item.time.archived) throw new Error("该任务已归档或不是主任务，请重新选择");
       sessions.set(item.id, item); return item;
@@ -348,11 +354,11 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
       for (const id of keep) observe(id);
       for (const [id, release] of observers) if (!keep.has(id) && !entry.syncing) { release(); observers.delete(id); }
       for (const id of presentationCache.keys()) if (!keep.has(id)) presentationCache.delete(id);
-      changed(); void drain();
+      changed();
     };
     const projectSoon = () => { if (!projectTimer && !disposed) projectTimer = setTimeout(project, 150); };
     const syncInput = { workspaceId: endpoint.workspaceId, baseUrl: endpoint.opencodeBaseUrl, juggleworkToken: endpoint.token, interactionClient: endpoint.client,
-      onSessionCreated: (session: Session) => { sessions.set(session.id, session); void discover(); },
+      onSessionCreated: (session: Session) => { sessions.set(session.id, session); if (enabledRef.current) void discover(); },
       onSessionUpdated: ({ sessionId, info }: { sessionId: string; info: Record<string, unknown> }) => { const previous = sessions.get(sessionId); if (previous) sessions.set(sessionId, { ...previous, ...info } as JuggleWorkSessionListItem); projectSoon(); },
       onSessionDeleted: (id: string) => { sessions.delete(id); observedTasks.delete(id); observedDescendants.delete(id); completedPresentations.delete(id); observers.get(id)?.(); observers.delete(id); projectSoon(); } };
     const releaseWorkspace = ensureWorkspaceSessionSync(syncInput);
@@ -481,24 +487,28 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
       });
       return [...servers, ...cloudSkills];
     };
-    const sendNow = async (target: PetTarget, draft: ComposerDraft) => {
+    const sendNow = async (target: Pick<PetTarget, "sessionId">, draft: ComposerDraft, claimId?: string) => {
       if (latest.current.reloadBusy) throw new Error("引擎正在恢复，请稍后发送");
       if (disposed) throw new Error("任务上下文已变化，请重新发送");
       const before = useSessionActivityStore.getState().recordsByWorkspaceId[endpoint.workspaceId]?.[target.sessionId]?.runGeneration ?? 0;
+      const submission = claimId ? { delivery: "start" as const, claimId } : undefined;
       if (latest.current.selectedWorkspaceId === workspace.id && latest.current.selectedSend) {
-        const result = await latest.current.selectedSend(draft, target.sessionId);
-        if (result.outcome !== "sent") throw new Error(result.outcome === "blocked" ? result.issue.message : "目标上下文已变化，请重新发送");
+        // Reuse the target model and permission checks without painting readiness on the focused chat.
+        const result = await latest.current.selectedSend(draft, target.sessionId, submission, claimId ? options.current.cloudReadiness : undefined);
+        if (result.outcome === "blocked" || result.outcome === "cancelled") throw new Error(result.outcome === "blocked" ? result.issue.message : "目标上下文已变化，请重新发送");
       } else {
         const scopeEpoch = managedProviderEpoch();
         const mediaScope = mediaModelQueryScope({ endpoint: endpoint.client.baseUrl, workspaceId: endpoint.workspaceId, workspaceRoot: workspace.path });
         const result = await submitSessionDraft({
           draft, sessionId: target.sessionId, workspaceId: workspace.id, workspaceRoot: workspace.path,
-          client, host: endpoint.client, endpoint, workspaceType: workspace.workspaceType,
-          isCurrent: () => !disposed && !latest.current.reloadBusy,
+          client, host: endpoint.client, endpoint, workspaceType: workspace.workspaceType, submission,
+          isCurrent: () => !disposed && !latest.current.reloadBusy && (!claimId || (
+            useComposerStateStore.getState().queueClaims[target.sessionId] === claimId && latest.current.canSendQueued(workspace.id, target.sessionId))),
           cloudSubmit: (input) => options.current.cloudReadiness.submit(input),
           validateGeneration: () => generationDraftAvailableInCache(query, mediaScope, draft),
           prepare: async () => {
-          await targetValid(target);
+          // Queued targets have already been checked against a fresh, workspace-scoped snapshot.
+          if (!claimId) await targetValid(target);
           if (disposed) throw new Error("任务上下文已变化，请重新发送");
           const choice = resolveSessionModelChoice({ choices: readSessionChoices(workspace.id), sessionId: target.sessionId, defaultModel: latest.current.defaultModel, defaultVariant: latest.current.defaultVariant });
           const providers = unwrap(await client.provider.list());
@@ -518,12 +528,19 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
            return { model: choice.model, variant };
           },
         });
-        if (result.outcome !== "sent") throw new Error(result.outcome === "blocked" ? result.issue.message : "目标上下文或模型已变化，请重新发送");
+        if (result.outcome === "blocked" || result.outcome === "cancelled") throw new Error(result.outcome === "blocked" ? result.issue.message : "目标上下文或模型已变化，请重新发送");
       }
       const activity = useSessionActivityStore.getState();
       observedTasks.add(target.sessionId);
-      if (shouldSynthesizeBusyAfterAcceptance({ runGenerationBeforeSend: before, activityAfterSend: activity.recordsByWorkspaceId[endpoint.workspaceId]?.[target.sessionId] })) activity.setRunStatus(endpoint.workspaceId, target.sessionId, { type: "busy" });
-      useComposerStateStore.getState().appendHistory(target.sessionId, draft.parts.some((part) => part.type === "office-selection") ? draft.resolvedText ?? draft.text : draft.text); observe(target.sessionId); projectSoon();
+      if (draft.imageGeneration?.sessionImageJobs) {
+        void query.invalidateQueries({ queryKey: imageJobsKey(endpoint.client.baseUrl, endpoint.workspaceId, target.sessionId) });
+      } else if (shouldSynthesizeBusyAfterAcceptance({ runGenerationBeforeSend: before, activityAfterSend: activity.recordsByWorkspaceId[endpoint.workspaceId]?.[target.sessionId] })) activity.setRunStatus(endpoint.workspaceId, target.sessionId, { type: "busy" });
+      useComposerStateStore.getState().appendHistory(target.sessionId, draft.parts.some((part) => part.type === "office-selection") ? draft.resolvedText ?? draft.text : draft.text);
+      if (!disposed && enabledRef.current) { observe(target.sessionId); projectSoon(); }
+      if (claimId) {
+        void query.invalidateQueries({ queryKey: ["session-active-runs", endpoint.workspaceId], exact: true });
+        void query.invalidateQueries({ queryKey: snapshotKey(endpoint.workspaceId, target.sessionId), exact: true });
+      }
     };
     entry.send = async (target, text, continuation = false, capabilities = []) => {
       if (!text.trim() && !capabilities.length) throw new Error("请输入内容");
@@ -574,40 +591,53 @@ function PetWorkspaceRuntime({ workspace, endpoint, enabled, latest, entries, ch
       if (partial) throw new Error("部分任务停止失败，请再次点击停止重试剩余任务");
       return {};
     };
+    let queueTimer: ReturnType<typeof setTimeout> | undefined;
     let draining = false;
+    const hasQueue = () => Object.values(useComposerStateStore.getState().queuedDrafts).some(([head]) =>
+      ownsQueueHead(head, workspace.id, endpoint, latest.current.contextKey));
     const drain = async () => {
-      if (draining || disposed || !authoritative || latest.current.reloadBusy) return;
-      const state = useComposerStateStore.getState();
-      for (const [id, queue] of Object.entries(state.queuedDrafts)) {
-        const first = queue[0];
-        if (!first || !sessions.has(id) || first.petBlockedReason || preparing.has(id) || stopping.has(id)) continue;
-        if (first.petWorkspaceId !== workspace.id) {
-          if (first.petWorkspaceId || !queue.some((item) => item.petWorkspaceId === workspace.id)) continue;
-          if (document.querySelector(`[data-session-surface-id="${CSS.escape(id)}"]`)) continue;
-        }
-        if (isSessionSubmissionPreparing(endpoint.workspaceId, id) || [...descendants(id)].some((member) => activeIds.has(member) || presentation(member).active)) continue;
-        // TIPS: 同一FIFO只有一个消费者领取宠物项；普通会话界面跳过该标记，
-        // 宿主在前台/后台都负责它，避免根idle但后代运行时遗失自动发送时机。
-        const claimed = state.removeQueuedDraft(id, first.id); if (!claimed) continue;
-        draining = true; onSending(true);
-        try {
-          const session = sessions.get(id); if (!session || session.parentID || session.time.archived) throw new Error("任务不可用");
-          await sendNow(targetFor(workspace, session), claimed.draft);
-          for (const attachment of claimed.draft.attachments) if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : "跟进发送失败，请在原任务编辑后重试";
-          if (!disposed) state.restoreQueuedDraft(id, { ...claimed, petBlockedReason: reason });
-        } finally { draining = false; onSending(false); projectSoon(); }
-        break;
+      queueTimer = undefined;
+      if (disposed || draining || !hasQueue()) return;
+      draining = true;
+      try { await checkQueue(); } finally {
+        draining = false;
+        if (!disposed && sending.current) { sending.current = false; changed(); }
+        if (!disposed && hasQueue()) queueTimer = setTimeout(drain, 750);
       }
+    };
+    const checkQueue = async () => {
+      const hasPetHead = Object.values(useComposerStateStore.getState().queuedDrafts).some(([head]) =>
+        head?.petWorkspaceId === workspace.id && !head.petBlockedReason);
+      // 隐藏宠物时不再轮询全部项目；只有宠物队首需要补齐子任务关系。
+      if (hasPetHead && !enabledRef.current && !authoritative) await discover();
+      await pollBackgroundQueue({
+        endpoint,
+        eligible: (id, head) => {
+          if (disposed || latest.current.reloadBusy || preparing.has(id) || stopping.has(id) ||
+              !ownsQueueHead(head, workspace.id, endpoint, latest.current.contextKey)) return false;
+          if (!head.petWorkspaceId && isSessionSurfaceMounted(id)) return false;
+          if (head.petWorkspaceId && (!authoritative || !sessions.has(id) || [...descendants(id)].some(member =>
+            (enabledRef.current && activeIds.has(member)) || presentation(member).active || presentation(member).waiting))) return false;
+          return latest.current.canSendQueued(workspace.id, id);
+        },
+        active: (id, head, runs) => Boolean(head.petWorkspaceId && [...descendants(id)].some(member => runs.has(member))),
+        send: async (id, head) => {
+          sending.current = true;
+          await sendNow({ sessionId: id }, head.draft, head.id);
+        },
+      });
     };
     entries.current.set(workspace.id, entry); changed();
     const releaseActivity = useSessionActivityStore.subscribe(projectSoon);
     const releaseQueries = query.getQueryCache().subscribe((event) => { const key = event.query.queryKey; if (key[1] === endpoint.workspaceId) { if (event.type === "removed" && typeof key[2] === "string") presentationCache.delete(key[2]); projectSoon(); } });
-    const releaseQueue = useComposerStateStore.subscribe(projectSoon);
+    const releaseQueue = useComposerStateStore.subscribe((state, previous) => {
+      if (state.queuedDrafts === previous.queuedDrafts) return;
+      projectSoon();
+      if (!draining && !queueTimer && hasQueue()) queueTimer = setTimeout(drain, 0);
+    });
     const poll = async () => { timer = undefined; if (!enabledRef.current) return; await entry.refresh(); };
-    void poll();
-    return () => { disposed = true; clearTimeout(timer); clearTimeout(projectTimer); releaseActivity(); releaseQueries(); releaseQueue(); releaseTracked?.(); releaseWorkspace(); observers.forEach((release) => release()); entries.current.delete(workspace.id); changed(); };
+    void poll(); void drain();
+    return () => { disposed = true; sending.current = false; clearTimeout(timer); clearTimeout(queueTimer); clearTimeout(projectTimer); releaseActivity(); releaseQueries(); releaseQueue(); releaseTracked?.(); releaseWorkspace(); observers.forEach((release) => release()); entries.current.delete(workspace.id); changed(); };
   }, [endpoint?.opencodeBaseUrl, endpoint?.token, endpoint?.hostToken, client, workspace.id]);
   return null;
 }

@@ -6,6 +6,7 @@ import type { JuggleWorkSessionSnapshot } from "../src/app/lib/jugglework-server
 import type { ComposerDraft, McpStatusMap } from "../src/app/types";
 import { getReactQueryClient } from "../src/react-app/infra/query-client";
 import { useSessionActivityStore } from "../src/react-app/domains/session/status/session-activity-store";
+import { useComposerStateStore } from "../src/react-app/domains/session/surface/composer-state-store";
 import { liveActivityLabel } from "../src/lib/live-activity";
 
 // TIPS: 保留真实QueryObserver、任务投影和同步写入；仅替换网络入口及不参与本次回归的服务准备。
@@ -191,6 +192,7 @@ test("pet publishes current descendant command instead of root delegation and pr
 
 afterEach(async () => {
   await act(async () => { renderer?.unmount(); renderer = undefined; });
+  useComposerStateStore.setState({ queuedDrafts: {}, queueClaims: {} });
   query.clear();
   for (const id of ["root", "child"]) useSessionActivityStore.getState().removeSession(workspaceId, id);
   Object.assign(globalThis, savedGlobals);
@@ -219,14 +221,14 @@ function snapshot(id: string, completed: boolean, updated = 2): JuggleWorkSessio
   } as JuggleWorkSessionSnapshot;
 }
 
-async function mountHost(client: object, propsOverride: Partial<React.ComponentProps<typeof DesktopPetHost>> = {}, initialInteraction?: PetSnapshot["interaction"]) {
+async function mountHost(client: object, propsOverride: Partial<React.ComponentProps<typeof DesktopPetHost>> = {}, initialInteraction?: PetSnapshot["interaction"], withoutPet = false) {
   let published: Omit<PetSnapshot, "visible"> | undefined;
   let action: (action: PetAction) => Promise<PetActionResult | void>;
   const initial: PetSnapshot = { interaction: initialInteraction, visible: true, ready: true, syncing: false, partial: false, tasks: [], locale: "zh", theme: "light", editing: false, voicePhase: "idle" };
   const bridge = { getState: async () => initial, onState: () => () => {}, publish: (value: typeof published) => { published = value; }, onAction: (callback: typeof action) => { action = callback; return () => {}; } };
   Object.assign(globalThis, {
-    window: Object.assign(new EventTarget(), { __JUGGLEWORK_ELECTRON__: { pet: bridge }, localStorage: { getItem: () => null } }),
-    document: Object.assign(new EventTarget(), { documentElement: { classList: { contains: () => false }, dataset: {} }, hasFocus: () => false, querySelector: () => null }),
+    window: Object.assign(new EventTarget(), { __JUGGLEWORK_ELECTRON__: { pet: withoutPet ? undefined : bridge }, localStorage: { getItem: () => null } }),
+    document: Object.assign(new EventTarget(), { documentElement: { classList: { contains: () => false }, dataset: {} }, hasFocus: () => false, querySelector: () => null, querySelectorAll: () => [] }),
     MutationObserver: class { observe() {} disconnect() {} },
   });
   const workspace = { id: workspaceId, path: "/isolated", name: "test", workspaceType: "local" };
@@ -241,6 +243,39 @@ async function mountHost(client: object, propsOverride: Partial<React.ComponentP
   });
   return { state: () => published, refresh: () => action!({ type: "sessions" }), dispatch: (value: PetAction) => action!(value) };
 }
+
+test("切到 B 且无宠物桥接时，A 仍按每次确认空闲的顺序发送，切回也不能重复领取", async () => {
+  const store = useComposerStateStore.getState();
+  const origin = { routeWorkspaceId: workspaceId, workspaceId, endpoint: "http://127.0.0.1:1", contextKey: "test" };
+  const enqueue = (text: string) => store.appendQueuedDraft("root", { text, mode: "prompt", parts: [], attachments: [] }, origin);
+  const one = enqueue("one"), two = enqueue("two");
+  let busy = true, probes = 0;
+  const sent: string[] = [];
+  await mountHost({
+    listActiveSessionRuns: async () => { probes++; return { items: busy ? [{ sessionId: "root", status: "waiting" }] : [{ sessionId: "B" }] }; },
+    getSessionSnapshot: async () => ({ item: snapshot("root", true) }),
+  }, {
+    canSendQueued: () => true,
+    selectedSend: async (draft, id, submission) => {
+      sent.push(`${id}:${draft.text}:${submission?.claimId}:${store.claimQueue(id, "other-panel")}`);
+      busy = true;
+      return { outcome: "sent", bypassed: true };
+    },
+  }, undefined, true);
+  await act(async () => { await pause(100); });
+  expect(probes).toBeGreaterThan(0);
+  expect(sent).toEqual([]);
+  busy = false;
+  await waitFor(() => sent.length === 1);
+  const before = probes;
+  await waitFor(() => probes > before);
+  expect(sent).toEqual([`root:one:${one.id}:false`]);
+  busy = false;
+  await waitFor(() => sent.length === 2);
+  expect(sent[1]).toBe(`root:two:${two.id}:false`);
+  expect(useComposerStateStore.getState().queuedDrafts.root).toBeUndefined();
+  expect(useComposerStateStore.getState().queueClaims.root).toBeUndefined();
+});
 
 test("late pet snapshots and cached replay preserve newer live todo updates", async () => {
   let resolveSnapshot!: (value: { item: JuggleWorkSessionSnapshot }) => void;

@@ -46,6 +46,8 @@ export type QueuedComposerDraft = {
   id: string;
   draft: ComposerDraft;
   enqueuedAt: number;
+  /** Only the originating desktop workspace may drain an unmounted chat. */
+  origin?: { routeWorkspaceId: string; workspaceId: string; endpoint: string; contextKey: string };
   /** Failed automatic submissions require explicit retry/edit; never spin on an ambiguous send. */
   blockedReason?: string;
   /** 宠物入口加入的普通文本；仍保存在原会话FIFO中。 */
@@ -88,7 +90,7 @@ export type ComposerStateStore = {
   setPasteParts: (sessionId: string, pasteParts: ComposerPastePart[]) => void;
   setCapabilities: (sessionId: string, capabilities: ComposerCapabilityPart[]) => void;
   appendHistory: (sessionId: string, text: string) => void;
-  appendQueuedDraft: (sessionId: string, draft: ComposerDraft) => QueuedComposerDraft;
+  appendQueuedDraft: (sessionId: string, draft: ComposerDraft, origin?: QueuedComposerDraft["origin"]) => QueuedComposerDraft;
   /** 标记后台可接管的宠物普通文本队列项。 */
   markPetQueuedDraft: (sessionId: string, id: string, workspaceId: string) => void;
   removeQueuedDraft: (sessionId: string, id: string) => QueuedComposerDraft | null;
@@ -301,10 +303,10 @@ export const useComposerStateStore = create<ComposerStateStore>((set, get) => ({
     const next = [...current, trimmed].slice(-HISTORY_LIMIT);
     return { history: { ...state.history, [sessionId]: next } };
   }),
-  appendQueuedDraft: (sessionId, draft) => {
-    const item = { id: queuedDraftId(), draft: { ...draft, cloudDocTurn: structuredClone(draft.cloudDocTurn ?? captureCloudDocTurn(sessionId, draft.text)) }, enqueuedAt: Date.now() };
+  appendQueuedDraft: (sessionId, draft, origin) => {
+    const item = { id: queuedDraftId(), origin, draft: { ...draft, cloudDocTurn: structuredClone(draft.cloudDocTurn ?? captureCloudDocTurn(sessionId, draft.text)) }, enqueuedAt: Date.now() };
     set((state) => {
-    const current = state.queuedDrafts[sessionId] ?? EMPTY_QUEUED_DRAFTS;
+      const current = state.queuedDrafts[sessionId] ?? EMPTY_QUEUED_DRAFTS;
       return { queuedDrafts: { ...state.queuedDrafts, [sessionId]: [...current, item] } };
     });
     return item;

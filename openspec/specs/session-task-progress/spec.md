@@ -147,6 +147,21 @@ The system SHALL present each follow-up queued during an active task as a compac
 - **WHEN** more than one follow-up is waiting
 - **THEN** each follow-up has its own compact row in queue order
 
+### Requirement: Queued follow-ups continue after switching sessions
+The desktop app SHALL drain ordinary follow-ups in FIFO order while the originating chat is unmounted, without requiring the desktop pet. Each submission MUST use the original session and workspace endpoint, respect account and model permissions, and share the same exclusive claim as the foreground composer.
+
+#### Scenario: The user switches from session A to session B
+- **WHEN** A has queued follow-ups and the user opens B
+- **THEN** the background worker waits until the coordinator reports no active run for A and a fresh snapshot confirms A is idle
+- **AND** it submits only A's queue head to A without changing B's composer state
+- **AND** it requires fresh idle confirmation before submitting the next follow-up
+
+#### Scenario: The session cannot safely resume
+- **WHEN** the original context no longer matches, the run state is unknown, or approval is pending
+- **THEN** the worker leaves the queue untouched
+- **WHEN** submission fails or its acknowledgement is uncertain
+- **THEN** the item remains at the head without automatic retry unless the user has cleared the queue
+
 ### Requirement: Queued follow-ups can steer the active task
 The system SHALL let the user promote a specific queued follow-up into the active task without waiting for the automatic FIFO drain. Promotion MUST be mutually exclusive with automatic queue draining and MUST preserve the queued draft when the immediate submission is not accepted.
 

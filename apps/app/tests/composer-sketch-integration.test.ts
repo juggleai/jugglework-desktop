@@ -94,7 +94,7 @@ describe("composer sketch integration", () => {
     expect(source).toContain("void props.onQueue()");
     expect(source).toContain("props.onRemoveAttachment(attachment.id)");
     expect(sessionSurface).toContain("const nextDraft = buildDraft(text, attachments)");
-    expect(sessionSurface).toContain("appendQueuedDraft(props.sessionId, nextDraft)");
+    expect(sessionSurface).toContain("appendQueuedDraft(props.sessionId, nextDraft,");
     expect(sessionSurface).toContain('sendDraft(claimed.draft, { delivery: "steer", admissionId: claimed.id, claimId: claimed.id })');
     expect(sessionSurface).toContain("claimed.draft.attachments.forEach(revokeAttachmentPreview)");
   });

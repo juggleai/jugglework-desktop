@@ -121,7 +121,7 @@ import { useFullAccessPermissionPromptGate } from "./full-access-permission-prom
 import { QuestionPanel } from "@/react-app/domains/session/modals/question-modal";
 import { useSessionInteractions } from "@/react-app/domains/session/sync/use-session-interactions";
 import { QueuedMessagesPanel } from "@/react-app/domains/session/modals/queued-messages-panel";
-import { canSteerQueuedDraft, shouldDrainQueuedTask } from "./queued-draft-policy";
+import { canSteerQueuedDraft, isSessionSurfaceMounted, shouldDrainQueuedTask } from "./queued-draft-policy";
 import { deriveOpenTargets, type OpenTarget } from "@/react-app/domains/session/artifacts/open-target";
 import { usePanelTabStore } from "@/react-app/domains/session/panel/panel-tab-store";
 import {
@@ -237,6 +237,7 @@ function createMarkdownPrimitiveEvalMessages(sessionId: string) {
 }
 
 export type SessionSurfaceProps = {
+  queueContext?: { contextKey: string; routeWorkspaceId: string };
   hostKind?: "main" | "file";
   visible?: boolean;
   client: JuggleWorkServerClient;
@@ -310,13 +311,6 @@ export type SessionSurfaceProps = {
   onApplyEnvironmentChanges?: () => Promise<ApplyEnvironmentChangesResult>;
   quickNavigationLeftOffset?: number;
 };
-
-function isSessionSurfaceMounted(sessionId: string) {
-  for (const surface of document.querySelectorAll(SESSION_SURFACE_SELECTOR)) {
-    if (surface.getAttribute("data-session-surface-id") === sessionId) return true;
-  }
-  return false;
-}
 
 function firstMountedSessionSurfaceId() {
   return document.querySelector(SESSION_SURFACE_SELECTOR)?.getAttribute("data-session-surface-id") ?? null;
@@ -638,7 +632,12 @@ export function SessionSurface(props: SessionSurfaceProps) {
   // id. That keeps a queued message in session A from being drained into
   // session B when the route swaps the same surface component to another
   // session.
-  const queuedDrafts = useComposerStateStore((state) => getComposerQueuedDrafts(state, props.sessionId));
+  const queue = useComposerStateStore((state) => getComposerQueuedDrafts(state, props.sessionId));
+  const queuedDrafts = useMemo(() => queue.filter(({ origin, petWorkspaceId }) => origin
+    ? origin.contextKey === props.queueContext?.contextKey && origin.routeWorkspaceId === props.queueContext.routeWorkspaceId &&
+      origin.workspaceId === props.workspaceId && origin.endpoint === props.opencodeBaseUrl
+    : !petWorkspaceId || !props.queueContext || petWorkspaceId === props.queueContext.routeWorkspaceId),
+  [queue, props.queueContext, props.workspaceId, props.opencodeBaseUrl]);
   const appendQueuedDraft = useComposerStateStore((state) => state.appendQueuedDraft);
   const removeQueuedDraftFromStore = useComposerStateStore((state) => state.removeQueuedDraft);
   const restoreQueuedDraft = useComposerStateStore((state) => state.restoreQueuedDraft);
@@ -1873,7 +1872,9 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const selection = officeSubmissionFromDraft(nextDraft);
       finishOfficeSubmission = useComposerStateStore.getState().holdOfficeSubmission(props.sessionId, selection.officeSelectionRefs ?? []);
       if (selection.officeSelectionRefs?.length) await props.client.validateOfficeSelections(props.workspaceId, props.sessionId, selection.officeSelectionRefs);
-      appendQueuedDraft(props.sessionId, nextDraft);
+      appendQueuedDraft(props.sessionId, nextDraft, props.queueContext ? {
+        ...props.queueContext, workspaceId: props.workspaceId, endpoint: props.opencodeBaseUrl,
+      } : undefined);
       queueWaitsForIdleRef.current = true;
       const current = useComposerStateStore.getState();
       const instructions = nextDraft.parts.filter((part) => part.type === "office-selection").map((part) => part.instruction);
@@ -1884,7 +1885,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const referenceIds = finishOfficeSubmission();
       if (referenceIds.length) void props.client.releaseOfficeSelections(props.workspaceId, props.sessionId, referenceIds).catch(() => {});
     }
-  }, [goalMode, goalsAvailable, imageIssue, fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, videoGeneration]);
+  }, [goalMode, goalsAvailable, imageIssue, fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, props.queueContext, props.opencodeBaseUrl, videoGeneration]);
 
   useEffect(() => {
     if (!officeSend || props.taskSubmissionDisabled || sending) return;
@@ -2054,6 +2055,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const target = queuedDrafts[0];
     if (!target || target.blockedReason || target.petWorkspaceId || target.petBlockedReason || isSessionSubmissionPreparing(props.workspaceId, props.sessionId)) return;
     const queueStore = useComposerStateStore.getState();
+    if (queueStore.queuedDrafts[props.sessionId]?.[0] !== target) return;
     if (!queueStore.claimQueue(props.sessionId, target.id)) return;
     drainingQueueRef.current = true;
     queueWaitsForIdleRef.current = false;

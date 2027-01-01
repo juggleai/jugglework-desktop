@@ -2,6 +2,13 @@ import type { ComposerDraft } from "@/app/types";
 
 export type ComposerSubmitAction = "send" | "queue";
 
+export function isSessionSurfaceMounted(sessionId: string) {
+  for (const surface of document.querySelectorAll("[data-session-surface-id]")) {
+    if (surface.getAttribute("data-session-surface-id") === sessionId) return true;
+  }
+  return false;
+}
+
 export function resolveComposerSubmitAction(busy: boolean): ComposerSubmitAction {
   return busy ? "queue" : "send";
 }
