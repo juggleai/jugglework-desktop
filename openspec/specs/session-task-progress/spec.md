@@ -101,6 +101,12 @@ The system SHALL present context compaction as task activity without exposing th
 - **AND** output after compaction remains in the same task output as output before compaction
 - **AND** real user messages remain task-output boundaries
 
+#### Scenario: Automatic continuation preserves elapsed time
+- **WHEN** one or more empty continuation markers appear during a running task, including at the end of the transcript
+- **THEN** a single elapsed timer continues from the original user prompt without freezing or restarting
+- **AND** completion or a manual stop after the markers determines the final duration of that task
+- **AND** the next real user prompt starts a separate timer
+
 #### Scenario: A user message carries both visible content and the continuation marker
 - **WHEN** a message contains a synthetic continuation marker together with other visible UI parts
 - **THEN** the visible parts are preserved and the message keeps its normal lifecycle

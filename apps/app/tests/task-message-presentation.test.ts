@@ -8,6 +8,7 @@ import {
   getAssistantRenderGroups,
   getMessagesText,
   getTaskTiming,
+  loadingTaskUserMessageIndex,
   groupMessages,
   isTaskStoppedMessage,
   isMessageGroup,
@@ -84,6 +85,37 @@ describe("task message presentation", () => {
       endedAt: completedAt,
       running: false,
     })
+  })
+
+  test("keeps the original clock across repeated auto-continue markers without a second timer", () => {
+    const start = 1_700_000_000_000
+    const messages = [
+      message("prompt", "user", start, [{ type: "text", text: "Run" }]),
+      message("work", "assistant", start + 10_000, [{ type: "text", text: "Working" }]),
+      message("continue", "user", start + 11_000, []),
+    ]
+    expect(getTaskTiming(messages, 0, true, start + 40_000)).toEqual({ startedAt: start, endedAt: start + 40_000, running: true })
+    expect(loadingTaskUserMessageIndex(messages)).toBe(-1)
+    messages.push(message("continue-again", "user", start + 42_000, []),
+      message("more", "assistant", start + 44_000, [{ type: "text", text: "More" }]))
+    expect(getTaskTiming(messages, 0, true, start + 50_000)).toEqual({ startedAt: start, endedAt: start + 50_000, running: true })
+    expect(loadingTaskUserMessageIndex([messages[0]!, messages[2]!])).toBe(0)
+  })
+
+  test("counts completion and stop after auto-continue but not the next real user turn", () => {
+    const start = 1_700_000_000_000
+    const final = message("final", "assistant", start + 20_000, [], start + 30_000)
+    const messages = [
+      message("prompt", "user", start, [{ type: "text", text: "Run" }]),
+      message("continue", "user", start + 10_000, []),
+      final,
+      message("next", "user", start + 40_000, [{ type: "text", text: "Next" }]),
+    ]
+    expect(getTaskTiming(messages, 0, true, start + 50_000)).toEqual({ startedAt: start, endedAt: start + 30_000, running: false })
+    expect(getTaskTiming(messages, 3, true, start + 50_000)).toEqual({ startedAt: start + 40_000, endedAt: start + 50_000, running: true })
+    final.metadata = { opencode: { created: start + 20_000, completed: start + 30_000, stopped: true } }
+    expect(wasTaskStopped(messages, 0)).toBe(true)
+    expect(wasTaskStopped(messages, 3)).toBe(false)
   })
 
   test("identifies a manually stopped task from assistant timing metadata", () => {

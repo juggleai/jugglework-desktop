@@ -189,12 +189,28 @@ export function isTaskStoppedMessage(message: UIMessage): boolean {
   return Boolean(opencode && typeof opencode === "object" && "stopped" in opencode && opencode.stopped === true)
 }
 
+// Match groupMessages: neither auto-continue markers nor assistant process
+// events temporarily labelled as user messages start a new task.
+function isTaskPrompt(message: UIMessage): boolean {
+  return message.role === "user" && !isTransparentUserMessage(message) && !asAssistantPresentationMessage(message)
+}
+
+export function taskPromptIndex(messages: UIMessage[], before = messages.length): number {
+  for (let i = before - 1; i >= 0; i--) {
+    if (isTaskPrompt(messages[i]!)) return i
+  }
+  return -1
+}
+
+function nextTaskIndex(messages: UIMessage[], userMessageIndex: number): number {
+  for (let i = userMessageIndex + 1; i < messages.length; i++) {
+    if (isTaskPrompt(messages[i]!)) return i
+  }
+  return messages.length
+}
+
 export function wasTaskStopped(messages: UIMessage[], userMessageIndex: number): boolean {
-  let nextUserIndex = messages.findIndex(
-    (message, index) => index > userMessageIndex && message.role === "user",
-  )
-  if (nextUserIndex === -1) nextUserIndex = messages.length
-  return messages.slice(userMessageIndex + 1, nextUserIndex).some(isTaskStoppedMessage)
+  return messages.slice(userMessageIndex + 1, nextTaskIndex(messages, userMessageIndex)).some(isTaskStoppedMessage)
 }
 
 function normalizeTimestamp(timestamp: number): number {
@@ -218,10 +234,10 @@ export interface TaskTiming {
 }
 
 export function loadingTaskUserMessageIndex(messages: UIMessage[]): number {
-  const userMessageIndex = messages.findLastIndex((message) => message.role === "user")
+  const userMessageIndex = taskPromptIndex(messages)
   if (userMessageIndex < 0 || getMessageCreated(messages[userMessageIndex]!) === null) return -1
   const hasVisibleAssistantTask = messages.slice(userMessageIndex + 1).some((message) =>
-    message.role === "assistant" && (message.parts.length > 0 || isTaskStoppedMessage(message)),
+    asAssistantPresentationMessage(message) !== null && (message.parts.length > 0 || isTaskStoppedMessage(message)),
   )
   return hasVisibleAssistantTask ? -1 : userMessageIndex
 }
@@ -234,13 +250,10 @@ export function getTaskTiming(
 ): TaskTiming | null {
   const userMessage = messages[userMessageIndex]
   const created = userMessage ? getMessageCreated(userMessage) : null
-  if (!userMessage || userMessage.role !== "user" || created === null) return null
+  if (!userMessage || !isTaskPrompt(userMessage) || created === null) return null
 
   const startedAt = normalizeTimestamp(created)
-  let nextUserIndex = messages.findIndex(
-    (message, index) => index > userMessageIndex && message.role === "user",
-  )
-  if (nextUserIndex === -1) nextUserIndex = messages.length
+  const nextUserIndex = nextTaskIndex(messages, userMessageIndex)
 
   const running = isStreaming && nextUserIndex === messages.length
   if (running) {
@@ -249,6 +262,7 @@ export function getTaskTiming(
 
   const taskMessages = messages.slice(userMessageIndex + 1, nextUserIndex)
   const observedTimes = taskMessages.flatMap((message) => {
+    if (isTransparentUserMessage(message)) return []
     const errorParent = getSessionErrorParentId(message)
     if (errorParent && errorParent !== userMessage.id) return []
     const completed = getMessageCompleted(message)

@@ -140,7 +140,7 @@ import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo
 import { officePluginDisplayKind, splitMessagePluginText } from "@/react-app/domains/session/sync/office-plugin-display"
 import { currentLocale, t } from "@/i18n"
 import { HistoryMessageEditor } from "@/react-app/domains/session/surface/history-message-editor"
-import { groupMessages, isMessageGroup, getLastTextPart, getAssistantRenderGroups, getFileTitle, getMediaBadge, getMessageCreated, formatMessageTimestamp, formatTaskDuration, getTaskTiming, splitAssistantTaskMessages, mergeAssistantProcessItems, type UIMessageWithIndex, getMessagesText, getSafeFileDownloadUrl, isTaskStoppedMessage, wasTaskStopped, loadingTaskUserMessageIndex } from "./utils"
+import { groupMessages, isMessageGroup, getLastTextPart, getAssistantRenderGroups, getFileTitle, getMediaBadge, getMessageCreated, formatMessageTimestamp, formatTaskDuration, getTaskTiming, splitAssistantTaskMessages, mergeAssistantProcessItems, type UIMessageWithIndex, getMessagesText, getSafeFileDownloadUrl, isTaskStoppedMessage, wasTaskStopped, loadingTaskUserMessageIndex, taskPromptIndex } from "./utils"
 import {
   getSessionCompactionFromMessage,
   type SessionCompactionPresentation,
@@ -1224,6 +1224,7 @@ function GeneratedVideoResultList({
 }
 
 interface AssistantMessageGroupProps {
+  isLastGroup: boolean
   items: UIMessageWithIndex[]
   messages: UIMessage[]
   isStreaming: boolean
@@ -1235,6 +1236,7 @@ function MessageGroup({
   items,
   messages,
   isStreaming,
+  isLastGroup,
 }: AssistantMessageGroupProps) {
   const { historyActionsEnabled, onRevertToUserMessage, onForkAtMessage, client, workspaceId, sessionId, cloudDocsBusy } = useMessageList()
   const artifactActions = useArtifactActions()
@@ -1243,12 +1245,11 @@ function MessageGroup({
   // client-side messages (e.g. session errors) don't exist on the server and
   // silently corrupt fork/revert boundaries.
   const lastRealItem = items.findLast((item) => !isSessionErrorMessage(item.message))
-  const isLiveGroup = isStreaming && lastItem !== undefined && lastItem.index === messages.length - 1
+  // The raw transcript can end in a hidden auto-continue marker.
+  const isLiveGroup = isStreaming && isLastGroup
   const [processOpen, setProcessOpen] = React.useState(() => isLiveGroup)
   const turnMessages = React.useMemo(() => items.map((item) => item.message), [items])
-  let userMessageIndex = items[0]?.index ?? -1
-  while (userMessageIndex > 0 && messages[userMessageIndex - 1]?.role !== "user") userMessageIndex -= 1
-  userMessageIndex = messages[userMessageIndex - 1]?.role === "user" ? userMessageIndex - 1 : -1
+  const userMessageIndex = taskPromptIndex(messages, items[0]?.index ?? 0)
   const turnId = messages[userMessageIndex]?.id
   const design = useDesignChat()
   const result = React.useMemo(() => designResult(turnMessages,turnId),[turnMessages,turnId])
@@ -1502,6 +1503,7 @@ export function MessageList({ messages, status, activityStatus = "idle", retryAc
           return (
             <MessageGroup
               key={item.messages[0]?.message.id ?? "empty-assistant-group"}
+              isLastGroup={item === items.at(-1)}
               items={item.messages}
               messages={messages}
               isStreaming={isStreaming}
