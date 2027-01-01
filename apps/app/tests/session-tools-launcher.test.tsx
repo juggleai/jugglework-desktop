@@ -63,6 +63,7 @@ describe("session tools launcher", () => {
     expect(html.match(/ disabled=""/g)).toHaveLength(2);
     expect(html).not.toContain(`>${t("jugglemotion.editor")}</span>`);
     expect(html).not.toContain(`>${t("jugglegame.try_template")}</span>`);
+    expect(html).not.toContain(`>${t("navigation.juggle3d")}</span>`);
   });
 
   test("submits only a valid URL and routes each shortcut to its own handler", async () => {
@@ -81,6 +82,7 @@ describe("session tools launcher", () => {
           onExtensions={() => opens.push("extensions")}
           onMotion={() => opens.push("motion")}
           onGame={() => opens.push("game")}
+          workshops={[{ id: "juggle3d", label: t("navigation.juggle3d"), open: () => opens.push("three-d") }]}
         />);
       });
       const root = view!.root;
@@ -99,7 +101,7 @@ describe("session tools launcher", () => {
       for (const button of root.findAllByType("button").filter(item => item.props.type === "button")) {
         await act(async () => button.props.onClick({ defaultPrevented: false }));
       }
-      expect(opens).toEqual(["https://example.com/docs", "file:///project/index.html", "files", "terminal", "extensions", "motion", "game"]);
+      expect(opens).toEqual(["https://example.com/docs", "file:///project/index.html", "files", "terminal", "extensions", "motion", "game", "three-d"]);
     } finally {
       await act(async () => view?.unmount());
       env.IS_REACT_ACT_ENVIRONMENT = previous;

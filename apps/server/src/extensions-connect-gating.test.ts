@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { writeRuntimeOpencodeConfig } from "./runtime-opencode-config-store.js";
+import { closeRuntimeOpencodeConfigForTests, writeRuntimeOpencodeConfig } from "./runtime-opencode-config-store.js";
+import { closeWorkspaceConfigForTests } from "./jugglework-workspace-config-store.js";
 import { startServer } from "./server.js";
 import type { ServerConfig } from "./types.js";
 
@@ -63,6 +64,8 @@ type ActionItem = z.infer<typeof actionSchema>;
 
 const previousEnv = {
   runtimeDb: process.env.JUGGLEWORK_RUNTIME_DB,
+  envStore: process.env.JUGGLEWORK_ENV_STORE,
+  opencodeDir: process.env.OPENCODE_CONFIG_DIR,
   googleClientSecret: process.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET,
   legacyGoogleClientSecret: process.env.JUGGLEWORK_GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET,
   tokenBrokerUrl: process.env.JUGGLEWORK_GOOGLE_WORKSPACE_TOKEN_BROKER_URL,
@@ -104,12 +107,15 @@ function serverConfig(root: string): ServerConfig {
   };
 }
 
-async function boot() {
+async function boot(threeDHost?: import("./media-generation/three-d-runtime.js").ThreeDHost) {
   const root = await mkdtemp(join(tmpdir(), "jugglework-connect-gating-"));
   dirs.push(root);
   process.env.JUGGLEWORK_RUNTIME_DB = join(root, "runtime.sqlite");
+  process.env.JUGGLEWORK_ENV_STORE = join(root, "fixture-env.json");
+  process.env.OPENCODE_CONFIG_DIR = join(root, "global");
+  await mkdir(process.env.OPENCODE_CONFIG_DIR);
   const config = serverConfig(root);
-  const server = await startServer(config);
+  const server = await startServer(config, { threeDHost });
   stops.push(() => server.stop());
   return { base: `http://127.0.0.1:${server.port}`, config };
 }
@@ -186,10 +192,10 @@ async function expectLegacyCallPassesThrough(base: string) {
 }
 
 function expectAllActions(actions: ActionItem[]) {
-  expect(actions).toHaveLength(22);
+  expect(actions).toHaveLength(25);
   expect(actions.filter((action) => action.extensionId === "google-workspace")).toHaveLength(14);
   expect(actions.filter((action) => action.extensionId === "openai-image-generation")).toHaveLength(3);
-  expect(actions.filter((action) => action.extensionId === "media-generation")).toHaveLength(5);
+  expect(actions.filter((action) => action.extensionId === "media-generation")).toHaveLength(8);
 }
 
 beforeEach(() => {
@@ -202,9 +208,18 @@ afterEach(async () => {
   }
   while (dirs.length) {
     const dir = dirs.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir) {
+      const path = join(dir, "runtime.sqlite");
+      await closeRuntimeOpencodeConfigForTests(path);
+      await closeWorkspaceConfigForTests(path);
+      // Bun releases outstanding SQLite statements at GC; Windows holds file locks until then.
+      if (process.platform === "win32") Bun.gc(true);
+      await rm(dir, { recursive: true, force: true });
+    }
   }
   restoreEnv("JUGGLEWORK_RUNTIME_DB", previousEnv.runtimeDb);
+  restoreEnv("JUGGLEWORK_ENV_STORE", previousEnv.envStore);
+  restoreEnv("OPENCODE_CONFIG_DIR", previousEnv.opencodeDir);
   restoreEnv("GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET", previousEnv.googleClientSecret);
   restoreEnv("JUGGLEWORK_GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET", previousEnv.legacyGoogleClientSecret);
   restoreEnv("JUGGLEWORK_GOOGLE_WORKSPACE_TOKEN_BROKER_URL", previousEnv.tokenBrokerUrl);
@@ -212,6 +227,36 @@ afterEach(async () => {
 });
 
 describe("Connect-aware legacy extension gating", () => {
+  test("3D uses personal global settings, not project-supplied credentials; desktop refusal is final", async () => {
+    let approvals = 0;
+    const { base, config } = await boot({ confirm: async () => { approvals++; return false; } });
+    const model = { providerID: "fixture", modelID: "hy-3d-3.6" };
+    const provider = { npm: "@ai-sdk/openai-compatible", env: ["CUSTOM_TEST_3D_API_KEY"],
+      options: { baseURL: "https://tokenhub.tencentmaas.com/v1" }, models: { [model.modelID]: {
+        threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true }, modalities: { input: ["text"], output: [] } } } };
+    const root = config.workspaces[0]!.path;
+    await writeFile(join(root, "opencode.json"), JSON.stringify({ provider: { untrusted: provider } }));
+    await writeFile(join(root, "global", "opencode.json"), JSON.stringify({ provider: { fixture: provider } }));
+    const previous = process.env.CUSTOM_TEST_3D_API_KEY;
+    process.env.CUSTOM_TEST_3D_API_KEY = "synthetic-test-only";
+    const call = async (action: string, args: unknown) => {
+      const response = await fetch(`${base}/experimental/extensions/call`, { method: "POST", headers: clientJsonHeaders(),
+        body: JSON.stringify({ extensionId: "media-generation", action, args, context: { workspaceId: "ws_1", sessionId: "session" } }) });
+      expect(response.status).toBe(200);
+      return (await response.json() as { result: unknown }).result;
+    };
+    try {
+      const mode = "text-to-3d";
+      expect(await call("three_d_models_list", { mode })).toEqual({ ok: true, models: [{ mode, ref: model, estimatedCny: 6 }] });
+      expect(await call("three_d_models_list", { mode: "image-to-3d" })).toMatchObject({ error: "no_3d_model_available" });
+      const input = { model, mode, clientRequestId: "stable", prompt: "test" };
+      const refused = await call("three_d_generate", input);
+      expect(refused).toMatchObject({ job: { status: "failed", error: { code: "3d_not_approved" } } });
+      expect(await call("three_d_generate", input)).toEqual(refused);
+      expect(approvals).toBe(1);
+    } finally { restoreEnv("CUSTOM_TEST_3D_API_KEY", previous); }
+  });
+
   test("defaults to unchanged legacy extension behavior when no connect state file exists", async () => {
     const { base } = await boot();
 
@@ -262,6 +307,9 @@ describe("Connect-aware legacy extension gating", () => {
     expect(actionKeys(actions)).toEqual([
       "google-workspace/status",
       "media-generation/status",
+      "media-generation/three_d_generate",
+      "media-generation/three_d_job_get",
+      "media-generation/three_d_models_list",
       "media-generation/video_generate",
       "media-generation/video_job_cancel",
       "media-generation/video_job_get",

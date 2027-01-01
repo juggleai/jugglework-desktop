@@ -1,0 +1,199 @@
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { t } from "@/i18n";
+import { toast } from "@/components/ui/sonner";
+import { usePanelTabStore, type PanelTab } from "../session/panel/panel-tab-store";
+import { GLOBAL_VOICE_SIDE_PANEL_KEY, useUiStateStore } from "../../shell/ui-state-store";
+import { useWorkshops, WorkshopBoundary, type Project, type Workshop } from "./runtime";
+import { awaitWorkshopTurn, workshopTurn, type ReadSnapshot } from "./chat-turn";
+
+type Action = { id: string; label: string; description: string; launch(): void; manage?: () => void };
+const Context = createContext<Action[]>([]);
+export const useWorkshopActions = () => useContext(Context);
+export type WorkshopEditTurn = { messageID: string; instruction: string; accepted(read: ReadSnapshot): Promise<void> };
+type Chat = {
+  id: string; label: string; exit(): void; instruction?: string; accepted(description: string): void;
+  editing: boolean; pending: boolean; cancel(): void; feedback?: string;
+  prepare?(text: string): WorkshopEditTurn;
+  prepareImage?(caption: string, image: Blob): { accepted(): boolean };
+};
+const ChatContext = createContext<Chat | null>(null);
+export const useWorkshopChat = () => useContext(ChatContext);
+const projectKey = (workspace: string, card?: Project) => card && JSON.stringify([workspace, card.id]);
+const tabLabel = (item: Workshop, card?: Project) => card ? `${item.label} · ${card.title}` : item.label;
+
+export function openWorkshopTab(item: Workshop, workspace: string, session: string, card?: Project, launcher?: string) {
+  const store = usePanelTabStore.getState();
+  const tab = { type: "workshop" as const, workshopId: item.id, id: `workshop:${JSON.stringify([item.id, workspace, session])}`,
+    label: tabLabel(item, card), projectKey: projectKey(workspace, card) };
+  if (launcher && store.sessions[session]?.tabs.some(t => t.id === launcher && t.type === "launcher")) {
+    store.replaceLauncher(session, launcher, tab);
+  } else store.openTab(session, tab);
+  const ui = useUiStateStore.getState();
+  ui.setSidePanelState(GLOBAL_VOICE_SIDE_PANEL_KEY, null);
+  ui.setSidePanelState(session, "panel");
+}
+
+export type PanelWorkshop = Workshop & { scope?: string; current?: Project };
+export function workshopForTab(items: PanelWorkshop[], tab?: PanelTab | null) {
+  return tab?.type === "workshop" ? items.find(w => w.id === tab.workshopId && tab.projectKey === w.scope) : undefined;
+}
+
+// Each provider owns its persistence and session bindings. Keep one stable
+// subscription across a variable number of installed providers, never hooks in a loop.
+export function useSessionWorkshops(workspace?: string | null, session?: string | null) {
+  const { items, loading, sample } = useWorkshops(Boolean(workspace && session));
+  const source = useMemo(() => {
+    let snapshots: (string | null | undefined)[] = [];
+    return {
+      read() {
+        const next = items.map(({ api }) => workspace && api.ProjectPicker ? api.snapshot?.(workspace) : null);
+        if (next.length !== snapshots.length || next.some((value, i) => value !== snapshots[i])) snapshots = next;
+        return snapshots;
+      },
+      subscribe(notify: () => void) {
+        const off = items.map(({ api }) => api.subscribe?.(notify));
+        return () => off.forEach(fn => fn?.());
+      },
+    };
+  }, [items, workspace]);
+  const values = useSyncExternalStore(source.subscribe, source.read, source.read);
+  const libraries = useMemo(() => items.map((item, index) => ({ item, library: item.api.projects?.(values[index]) })), [items, values]);
+  useEffect(() => {
+    if (!workspace) return;
+    const labels = new Map<string, string>();
+    for (const { item, library } of libraries) for (const card of library?.projects ?? []) {
+      labels.set(`${item.id}:${projectKey(workspace, card)}`, tabLabel(item, card));
+    }
+    if (!labels.size) return;
+    const { sessions } = usePanelTabStore.getState();
+    const updates: typeof sessions = {};
+    for (const [id, panel] of Object.entries(sessions)) {
+      const tabs = panel.tabs.map(tab => {
+        const label = tab.type === "workshop" && labels.get(`${tab.workshopId}:${tab.projectKey}`);
+        return label && tab.label !== label ? { ...tab, label } : tab;
+      });
+      if (tabs.some((tab, i) => tab !== panel.tabs[i])) updates[id] = { ...panel, tabs };
+    }
+    if (Object.keys(updates).length) usePanelTabStore.setState({ sessions: { ...sessions, ...updates } });
+  }, [workspace, libraries]);
+  const panels = useMemo((): PanelWorkshop[] => !workspace || !session ? [] : libraries.flatMap(({ item, library }) => {
+    const current = library?.projects.find(p => p.id === library.sessions[session]);
+    if (item.api.ProjectPicker && !current) return [];
+    return [{ ...item, current, scope: projectKey(workspace, current) }];
+  }), [libraries, workspace, session]);
+  const tools = useCallback((launcher?: string) => panels.map(item => ({ id: item.id, label: item.label,
+    open: () => openWorkshopTab(item, workspace!, session!, item.current, launcher) })), [panels, workspace, session]);
+  return { items, panels, tools, sample, loading };
+}
+
+export function SessionWorkshops({ workspace, session, enabled, children }: {
+  workspace: string; session: string; enabled: boolean; children: ReactNode;
+}) {
+  const [dialog, setDialog] = useState<string>();
+  const { items } = useWorkshops(enabled && !!workspace && !!session);
+  // Selection is local UI state, not an executable token in pasted text or history.
+  const [choice, choose] = useState<{ workspace: string; session: string; item: Workshop; card?: Project }>();
+  const [pending, setPending] = useState(false);
+  const [feedback, report] = useState<string>();
+  const active = useRef<AbortController | null>(null);
+  const imageEpoch = useRef(0);
+  const cancel = useCallback(() => { imageEpoch.current++; active.current?.abort(); active.current = null; setPending(false); }, []);
+  const current = choice?.workspace === workspace && choice.session === session ? choice : undefined;
+  const available = current && items.find(item => item.api === current.item.api && item.id === current.item.id && item.version === current.item.version);
+  const live = useRef<typeof choice>(undefined);
+  const api = available?.api;
+  useLayoutEffect(() => {
+    if (choice && !current) choose(undefined);
+    live.current = api ? current : undefined;
+    setPending(false);
+    return () => { imageEpoch.current++; live.current = undefined; active.current?.abort(); active.current = null; };
+  }, [choice, current, api]);
+  function exit() { cancel(); live.current = undefined; choose(undefined); report(undefined); }
+  function boundCard(item: Workshop) {
+    const library = item.api.projects?.(item.api.snapshot?.(workspace));
+    return library?.projects.find(p => p.id === library.sessions[session]);
+  }
+  function enter(item: Workshop, card?: Project) {
+    exit();
+    if (card) openWorkshopTab(item, workspace, session, card);
+    if (!card || item.api.chatProject?.prepare) choose({ workspace, session, item, card });
+  }
+  const chat: Chat | null = current ? {
+    id: current.item.id, label: tabLabel(current.item, current.card), exit,
+    editing: !!current.card, pending, cancel, feedback,
+    instruction: available?.api.chatProject?.instruction,
+    prepareImage: available && api?.chatProject?.image ? (caption, image) => {
+      const deliver = available.api.chatProject!.image!;
+      const id = current.card?.id ?? (!api.chatProject?.prepare ? boundCard(available)?.id : undefined);
+      const valid = () => live.current === current && !active.current && boundCard(available)?.id === id;
+      if (!valid()) throw Error("stale_project");
+      const epoch = ++imageEpoch.current;
+      return { accepted() {
+        if (epoch !== imageEpoch.current || !valid()) return false;
+        imageEpoch.current++;
+        const card = deliver(workspace, session, id, caption, image);
+        enter(available, card);
+        return true;
+      } };
+    } : undefined,
+    prepare: current.card ? (text) => {
+      const card = current.card!;
+      const valid = () => live.current === current && !!available && boundCard(available)?.id === card.id;
+      if (!available || !api?.chatProject?.prepare || active.current || !valid()) throw Error("stale_project");
+      const edit = api.chatProject.prepare(workspace, session, card.id, text);
+      const request = workshopTurn(edit.instruction);
+      let consumed = false;
+      return { ...request, async accepted(read) {
+        if (consumed || active.current || !valid()) return;
+        consumed = true;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
+        active.current = controller;
+        setPending(true);
+        report(undefined);
+        try {
+          const result = await awaitWorkshopTurn(read, session, request, signal);
+          if (!valid()) throw Error("stale_project");
+          if (result.kind === "discussion") { report(t("composer.workshop_unchanged")); return; }
+          signal.throwIfAborted();
+          const message = await edit.apply(result.value, signal);
+          signal.throwIfAborted();
+          const next = boundCard(available);
+          if (!next || live.current !== current) return;
+          if (next.id !== card.id || next.title !== card.title) enter(available, next);
+          report(message);
+        } catch {
+          if (!controller.signal.aborted) report(t("composer.workshop_edit_failed"));
+        } finally {
+          if (active.current === controller) { active.current = null; setPending(false); }
+        }
+      } };
+    } : undefined,
+    accepted(description) {
+      if (current.card || live.current !== current || !available?.api.chatProject || !description.trim()) return;
+      exit();
+      try {
+        const card = available.api.chatProject.create(workspace, session, description.trim());
+        enter(available, card);
+      } catch { toast.error(t("composer.workshop_create_failed")); }
+    },
+  } : null;
+  const scope = (item: Workshop) => JSON.stringify([item.id, item.version, workspace, session]);
+  const selected = items.find(item => dialog === scope(item));
+  const Picker = selected?.api.ProjectPicker;
+  useEffect(() => { if (!selected) setDialog(undefined); }, [selected]);
+  const actions = items.map((item): Action => {
+    const manage = () => { exit(); setDialog(scope(item)); };
+    const base = { id: item.id, label: item.label, description: item.description };
+    if (item.api.chatProject) return { ...base, manage, launch: () => enter(item, item.api.chatProject?.prepare ? boundCard(item) : undefined) };
+    // Older signed packages expose only a picker. Never emulate their storage in the host.
+    if (item.id === "juggle3d" && item.api.ProjectPicker) return { ...base, manage,
+      description: t("composer.workshop_update"), launch: () => toast.info(t("composer.workshop_update")) };
+    return { ...base, launch: item.api.ProjectPicker ? manage : () => openWorkshopTab(item, workspace, session) };
+  });
+  return <Context.Provider value={actions}>
+    <ChatContext.Provider value={chat}>{children}</ChatContext.Provider>
+    {selected && Picker && <WorkshopBoundary workshop={selected} key={dialog}><Picker workspace={workspace} session={session}
+      open={card => enter(selected, card)} close={() => setDialog(undefined)} /></WorkshopBoundary>}
+  </Context.Provider>;
+}

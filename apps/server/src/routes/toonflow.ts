@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { z } from "zod";
-import { parseMediaGenerationCapabilities, VIDEO_RESOLUTION_PRESETS, type ImageGenerationMode } from "@jugglework/types/media-generation";
+import { isChatSelectableProviderModel, parseMediaGenerationCapabilities, VIDEO_RESOLUTION_PRESETS, type ImageGenerationMode } from "@jugglework/types/media-generation";
 import { ApiError } from "../errors.js";
 import { readEffectiveWorkspaceOpencodeConfig } from "../effective-workspace-opencode-config.js";
 import type { EnvService } from "../env-file.js";
@@ -289,6 +289,7 @@ export function registerToonflowRoutes(options: {
         if (!described) continue;
         const { baseURL, protocol, upstreamModelId, headers } = described;
         const video = parseMediaGenerationCapabilities(model.mediaGeneration);
+        if (!video && !isChatSelectableProviderModel(described.model)) continue;
         if (video && !readyVideoModels.has(`${providerId}\0${modelId}`)) continue;
         const envKeys = Array.isArray(providerConfig.env) ? providerConfig.env.filter((key: unknown): key is string => typeof key === "string") : [];
         const key = await credentials.resolve({ workspaceId, providerID: providerId, modelID: modelId, declaredEnvKeys: envKeys, providerConfig });

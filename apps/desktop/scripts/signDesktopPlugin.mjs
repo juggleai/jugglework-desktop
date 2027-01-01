@@ -5,18 +5,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 import { assertHyperframesDeclaration, hyperframesId } from "./buildHyperframesPlugin.mjs";
-import { hyperFramesRuntimeId, verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
+import { hyperFramesRuntimeId, isOfficialDesktopPluginId, unpackWorkshopArchive, verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { assertVideoWorkshopDeclaration, videoWorkshopDeclarationFile, videoWorkshopPluginId } from "../electron/videoWorkshopPlugin.mjs";
 
 const releasePublicKey = new URL("../electron/desktop-plugin-release-public.pem", import.meta.url);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 import { juggleDesignPluginId, juggleDesignVersion } from "../electron/juggleDesignDeclaration.mjs";
-const ids = new Set(["code-review", "toon-factory", "jugglegame", "web-clone", videoWorkshopPluginId, hyperFramesRuntimeId, hyperframesId, juggleDesignPluginId]);
+import { assertWorkshopFiles, isWorkshopId, isWorkshopVersion, workshopMaxArchive } from "../electron/juggle3DDeclaration.mjs";
 
 async function main() {
-  const { values: args } = parseArgs({ options: Object.fromEntries(
-    ["id", "version", "target", "archive", "out"].map(name => [name, { type: "string" }])), strict: true });
-  if (!ids.has(args.id) || !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(args.version ?? "") ||
+  const { values: args } = parseArgs({ options: {
+    id: { type: "string" }, version: { type: "string" }, target: { type: "string" }, archive: { type: "string" },
+    out: { type: "string" }, grant: { type: "string", multiple: true },
+  }, strict: true });
+  if (!isOfficialDesktopPluginId(args.id) || !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(args.version ?? "") ||
       !/^(universal|(darwin|win32|linux)-(arm64|x64))$/.test(args.target ?? "") || !args.archive || !args.out ||
       [args.version, args.target].some(value => value !== value.trim())) {
     throw new Error("Required: --id --version --target --archive --out (new directory)");
@@ -25,6 +27,7 @@ async function main() {
   if (args.id === hyperFramesRuntimeId && args.target === "universal") throw new Error("HyperFrames requires a platform-specific target");
   if (args.id === hyperframesId && args.target !== "universal") throw new Error("hyperframes requires a universal target");
   if (args.id === juggleDesignPluginId && (args.target !== "universal" || args.version !== juggleDesignVersion)) throw new Error("Invalid JuggleDesign release coordinates");
+  if (isWorkshopId(args.id) && (args.target !== "universal" || !isWorkshopVersion(args.version))) throw new Error("Invalid workshop release coordinates");
   const keyFile = process.env.JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE;
   if (!keyFile || !path.isAbsolute(keyFile)) throw new Error("Set JUGGLEWORK_PLUGIN_SIGNING_KEY_FILE to an absolute private-key path outside the checkout");
   const resolvedKey = await realpath(keyFile);
@@ -40,11 +43,12 @@ async function main() {
   if (key.asymmetricKeyType !== "ed25519" || !createPublicKey(key).equals(trustedPublicKey)) throw new Error("Signing key does not match the embedded release public key");
 
   const stat = await lstat(args.archive);
-  if (!stat.isFile() || stat.size < 1 || stat.size > 128 * 1024 * 1024) throw new Error("Invalid release ZIP size");
+  const limit = isWorkshopId(args.id) ? workshopMaxArchive : 128 * 1024 * 1024;
+  if (!stat.isFile() || stat.size < 1 || stat.size > limit) throw new Error("Invalid release ZIP size");
   const archive = await readFile(args.archive);
   if (archive.length !== stat.size) throw new Error("Release ZIP size changed during read");
   const expected = { publisher: "jugglework", id: args.id, version: args.version, target: args.target };
-  const { manifestBytes, signature } = createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey });
+  const { manifestBytes, signature } = createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey, grants: args.grant });
 
   await mkdir(args.out, { mode: 0o700 });
   try {
@@ -58,8 +62,11 @@ async function main() {
   console.log(`Signed and verified ${args.id} ${args.version} (${args.target}): ${args.out}`);
 }
 
-// The CLI pins the production trust key; fixtures can supply their own in-memory pair.
-export function createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey }) {
+function unpackRelease(archive, id) {
+  if (isWorkshopId(id)) {
+    const files = unpackWorkshopArchive(archive, id);
+    return { files, total: [...files.values()].reduce((n, bytes) => n + bytes.length, 0) };
+  }
   let total = 0;
   const names = new Set();
   const unpacked = unzipSync(archive, { filter(entry) {
@@ -70,14 +77,37 @@ export function createSignedDesktopPluginRelease({ archive, expected, key, trust
     names.add(entry.name);
     return true;
   } });
-  const files = [...names].sort().map(name => {
+  const files = new Map();
+  for (const name of names) {
     if (!Object.hasOwn(unpacked, name)) throw new Error("Invalid release ZIP file entry");
-    return { path: name, bytes: unpacked[name].length, sha256: digest(unpacked[name]) };
+    files.set(name, unpacked[name]);
+  }
+  return { files, total };
+}
+
+// The CLI pins the production trust key; fixtures can supply their own in-memory pair.
+export function createSignedDesktopPluginRelease({ archive, expected, key, trustedPublicKey, grants = [] }) {
+  if (!isOfficialDesktopPluginId(expected.id) || expected.publisher !== "jugglework") throw new Error("DESKTOP_PLUGIN_INVALID_DECLARATION");
+  const { files: unpacked, total } = unpackRelease(archive, expected.id);
+  const files = [...unpacked.keys()].sort().map(path => {
+    const bytes = unpacked.get(path);
+    return { path, bytes: bytes.length, sha256: digest(bytes) };
   });
-  const manifest = { schemaVersion: 1, ...expected, bytes: archive.length,
+  // Approval must be supplied independently, never copied out of the ZIP or catalog.
+  if (!Array.isArray(grants) || (grants.length && !isWorkshopId(expected.id)) || Object.hasOwn(expected, "workshopGrants")) {
+    throw new Error("WORKSHOP_INVALID_DECLARATION");
+  }
+  const manifest = { schemaVersion: 1, ...expected, ...(grants.length ? { workshopGrants: [...grants].sort() } : {}), bytes: archive.length,
     sha256: digest(archive), unpackedBytes: total, files };
-  if (expected.id === videoWorkshopPluginId) assertVideoWorkshopDeclaration(manifest, unpacked[videoWorkshopDeclarationFile]);
-  if (expected.id === hyperframesId) assertHyperframesDeclaration(manifest, unpacked["capability.json"]);
+  if (expected.id === videoWorkshopPluginId) assertVideoWorkshopDeclaration(manifest, unpacked.get(videoWorkshopDeclarationFile));
+  if (expected.id === hyperframesId) assertHyperframesDeclaration(manifest, unpacked.get("capability.json"));
+  if (isWorkshopId(expected.id)) {
+    assertWorkshopFiles(manifest, unpacked);
+    if (key.asymmetricKeyType !== "ed25519" || !createPublicKey(key).equals(
+      trustedPublicKey?.type === "public" ? trustedPublicKey : createPublicKey(trustedPublicKey))) {
+      throw new Error("Workshop signing key does not match the trusted release key");
+    }
+  }
   const manifestBytes = Buffer.from(JSON.stringify(manifest) + "\n");
   const signature = sign(null, manifestBytes, key);
   verifyDesktopPluginPackage({ manifestBytes, signature, archive, trustedPublicKey, expected });

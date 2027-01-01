@@ -5,11 +5,11 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { app, WebContentsView, clipboard, session, shell, protocol } from "electron";
+import { app, WebContentsView, clipboard, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { createLocalPreview, isPreviewUrl, previewScheme } from "./local-browser-preview.mjs";
 
-protocol.registerSchemesAsPrivileged([{ scheme: previewScheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+export const browserPreviewScheme = { scheme: previewScheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BROWSER_SESSION_PARTITION = "persist:jugglework-browser";

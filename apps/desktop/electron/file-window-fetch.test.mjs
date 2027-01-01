@@ -10,6 +10,22 @@ const entry = () => ({ workspaceId: "ws", sessionId: "ses", tabs: [
 const url = (route) => `${access.baseUrl}/workspace/ws/${route}`;
 const post = (body) => ({ method: "POST", body: JSON.stringify(body) });
 
+test("3D preview is restricted to a single registered GLB; no workspace list access", () => {
+  const context = entry();
+  const tab = { path: "models/robot.GLB" };
+  context.tabs.push(tab);
+  const base = "workshops/workshop-models/2.0.1/media/model3d";
+  const path = `${base}/preview?path=models%2Frobot.GLB`;
+  const request = authorizeFileWindowFetch(context, access, url(path));
+  assert.equal(request.tab, tab);
+  assert.equal(request.maxResponseBytes, FILE_WINDOW_RESPONSE_LIMITS_V1.raw);
+  for (const route of ["three-d/preview?path=models%2Frobot.GLB", `${base}/assets`, `${base}/preview?path=notes.md`,
+      `${base}/preview?path=other.glb`, `${path}&path=other.glb`, path.replace("model3d", "other"), path.replace("2.0.1", "bogus")]) {
+    assert.throws(() => authorizeFileWindowFetch(context, access, url(route)));
+  }
+  assert.throws(() => authorizeFileWindowFetch(context, access, url(path), post({})));
+});
+
 test("registered paths and Office operations retain binary and JSON compatibility", async () => {
   const context = entry();
   for (const route of ["files/raw?path=notes.md", "files/stat?path=notes.md", "office/capabilities", "office/od_A"]) {

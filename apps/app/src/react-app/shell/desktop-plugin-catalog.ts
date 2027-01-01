@@ -1,9 +1,27 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { DesktopPluginCatalog } from "@/app/lib/desktop";
 import { useDesktopRestriction } from "../domains/cloud/desktop-config-provider";
+import { canUseLocalSample } from "./workshop-access";
 
 export const VIDEO_WORKSHOP_PLUGIN_ID = "jugglemotion";
+
+type CatalogEntry = DesktopPluginCatalog["entries"][number];
+
+export function isWorkshopId(id: string) {
+  return id === "juggle3d" || /^workshop-[a-z][a-z0-9-]{0,47}$/.test(id);
+}
+
+// Never let an invalid workshop fall through to the less restrictive preview package rules.
+function isSupportedCatalogEntry(entry: CatalogEntry) {
+  if (entry.workshop === true) return isWorkshopId(entry.id);
+  if (entry.id === "juggle3d") return entry.workshop === undefined; // Older catalogs predate the flag.
+  return !entry.id.startsWith("workshop-");
+}
+
+export function isVersionedWorkshop(id: string) {
+  return id === "juggledesign" || isWorkshopId(id);
+}
 
 const pluginIds = {
   reviews: "code-review",
@@ -12,11 +30,18 @@ const pluginIds = {
   jugglemotion: VIDEO_WORKSHOP_PLUGIN_ID,
 } as const;
 
-export function isVerifiedVideoWorkshop(entry: DesktopPluginCatalog["entries"][number]) {
+export function isVerifiedVideoWorkshop(entry: CatalogEntry) {
   return entry.id === VIDEO_WORKSHOP_PLUGIN_ID && entry.verifiedInstalled === true;
 }
 
-export function isInstalledDesktopPlugin(entry: DesktopPluginCatalog["entries"][number]) {
+export function isWorkshopVersion(version: string | null): version is string {
+  return typeof version === "string" && /^2\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/.test(version);
+}
+
+export function isInstalledDesktopPlugin(entry: CatalogEntry) {
+  if (!isSupportedCatalogEntry(entry)) return false;
+  // Catalog releases can advance independently of the verified local ABI 1 runtime.
+  if (isWorkshopId(entry.id)) return entry.verifiedInstalled === true && isWorkshopVersion(entry.installedVersion);
   if (entry.id === "juggledesign") return entry.verifiedInstalled === true && !!entry.version && entry.installedVersion === entry.version;
   if (entry.id === "hyperframes") return entry.verifiedInstalled === true && Boolean(entry.installedVersion);
   return entry.id === VIDEO_WORKSHOP_PLUGIN_ID ? isVerifiedVideoWorkshop(entry) : Boolean(entry.installedVersion);
@@ -54,7 +79,7 @@ function createCatalogStore(bridge: CatalogBridge) {
   function refresh() {
     // A post-mutation refresh supersedes any read that started before the mutation.
     const request = Promise.resolve().then(() => bridge.desktopPluginCatalog()).then(catalog => {
-      if (pending === request) publish({ catalog, status: "ready" });
+      if (pending === request) publish({ catalog: { ...catalog, entries: catalog.entries.filter(isSupportedCatalogEntry) }, status: "ready" });
     }, () => {
       if (pending === request) publish({ ...snapshot, status: "failed" });
     }).finally(() => {
@@ -100,13 +125,23 @@ export function useDesktopPluginAvailability() {
   const development = bridge?.desktopPluginDevelopment === true;
   const { catalog, status, refresh } = useDesktopPluginCatalog(bridge);
   const restricted = useDesktopRestriction("allowBuiltInExtensions");
+  const workshops = useMemo(() => {
+    if (status !== "ready" || restricted || !catalog) return [];
+    return catalog.entries.flatMap(entry =>
+      isWorkshopId(entry.id) && entry.enabled === true && entry.installedVersion && isInstalledDesktopPlugin(entry)
+        ? [{ id: entry.id, name: entry.name, version: entry.installedVersion,
+            ...(entry.capabilities?.length ? { capabilities: entry.capabilities } : {}) }] : []);
+  }, [catalog, restricted, status]);
   return {
     development,
+    workshops,
+    localWorkshopSample: canUseLocalSample(import.meta.env?.DEV === true, development, workshops.length > 0,
+      typeof window === "undefined" ? undefined : window.location),
     reviewVersion: status === "ready" ? catalog?.entries.find(entry => entry.id === pluginIds.reviews)?.installedVersion : undefined,
     pending: refresh !== undefined && status === "initial",
-    allows: (view: DesktopPluginView | "web-clone" | "hyperframes" | "juggledesign") => (
-      status === "ready" && (view === "juggledesign"
-        ? !restricted && catalog?.entries.some(entry =>
+    allows: (view: string) => (
+      status === "ready" && (isWorkshopId(view) ? workshops.some(workshop => workshop.id === view)
+        : view === "juggledesign" ? !restricted && catalog?.entries.some(entry =>
           entry.id === view && isInstalledDesktopPlugin(entry) && entry.enabled !== false) === true
         : view === "jugglemotion"
         ? !restricted && catalog?.entries.some(isVerifiedVideoWorkshop) === true
@@ -114,7 +149,7 @@ export function useDesktopPluginAvailability() {
           (isVerifiedVideoWorkshop(entry) && entry.includesHyperFrames === true) ||
           (entry.id === "hyperframes" && isInstalledDesktopPlugin(entry))) === true
         : view === "web-clone" ? !restricted && catalog?.entries.some(entry => entry.id === view && isInstalledDesktopPlugin(entry)) === true
-        : catalog?.configured === true && catalog.entries.some(entry =>
+        : isDesktopPluginView(view) && catalog?.configured === true && catalog.entries.some(entry =>
           entry.id === pluginIds[view] && Boolean(entry.installedVersion)))
     ),
   };

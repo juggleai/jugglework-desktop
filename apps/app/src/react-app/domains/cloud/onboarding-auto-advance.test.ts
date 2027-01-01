@@ -117,6 +117,12 @@ describe("autoAdvanceDefaultModel", () => {
 });
 
 describe("buildDefaultModelSelection", () => {
+  test("skips 3D models for both manual and automatic defaults", () => {
+    const mesh = { ...model("mesh"), config: { threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true } } };
+    expect(buildDefaultModelSelection(provider("lpr_a", [mesh]))).toBe(null);
+    expect(autoAdvanceDefaultModel([provider("lpr_a", [mesh, model("chat")])])?.modelId).toBe("chat");
+  });
+
   test("matches what the provider card's button sets", () => {
     expect(buildDefaultModelSelection(
       provider("lpr_a", [model("claude-opus-5", "Claude Opus 5")]),

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
+import { ArrowRight, Blocks, Film, Folders, Gamepad2, Globe, Settings2, Terminal } from "lucide-react";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
 import { HyperFramesIcon } from "@/components/icons/hyperframes-icon";
 import { Button } from "@/components/ui/button";
@@ -36,11 +36,12 @@ type Props = {
   onMotion?: () => void;
   onDesignPreview?: () => void;
   onGame?: () => void;
+  workshops?: { id: string; label: string; open(): void }[];
   onHyperFrames?: () => void;
   hyperFramesLabel?: string;
 };
 
-export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame, onHyperFrames, hyperFramesLabel,onDesignPreview }: Props) {
+export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, onExtensions, onMotion, onGame, workshops, onHyperFrames, hyperFramesLabel,onDesignPreview }: Props) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -59,6 +60,7 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
     { label: t("extensions.title"), icon: Settings2, open: onExtensions },
     ...(onMotion ? [{ label: t("jugglemotion.editor"), icon: Film, open: onMotion }] : []),
     ...(onGame ? [{ label: t("jugglegame.try_template"), icon: Gamepad2, open: onGame }] : []),
+    ...(workshops ?? []).map(item => ({ ...item, icon: Blocks })),
     ...(onHyperFrames ? [{ label: hyperFramesLabel ?? t("session.hyperframes_preview"), icon: HyperFramesIcon, open: onHyperFrames }] : []),
   ];
   return (
@@ -78,8 +80,8 @@ export function ToolsLauncher({ onOpenUrl, allowLocalHtml, onFiles, onTerminal, 
         </form>}
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-muted-foreground">{t("session.tools_open")}</h2>
-          <div className={`grid gap-2 ${onDesignPreview ? "grid-cols-[repeat(auto-fit,minmax(96px,1fr))]" : "grid-cols-[repeat(auto-fit,minmax(76px,1fr))]"}`}>
-            {tools.map(({ label, icon: Icon, open }) => <Button key={label} type="button" title={label} variant="ghost" disabled={!open} onClick={open}
+          <div className={`grid gap-2 ${onDesignPreview || workshops?.length ? "grid-cols-[repeat(auto-fit,minmax(96px,1fr))]" : "grid-cols-[repeat(auto-fit,minmax(76px,1fr))]"}`}>
+            {tools.map(({ label, icon: Icon, open }, i) => <Button key={`${i}:${label}`} type="button" title={label} variant="ghost" disabled={!open} onClick={open}
               className="h-auto min-w-0 flex-col items-start gap-2 rounded-2xl bg-muted/70 px-3 py-3 text-left hover:bg-muted">
               <Icon className="size-4" aria-hidden /><span className="max-w-full truncate">{label}</span>
             </Button>)}

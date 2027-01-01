@@ -1,4 +1,5 @@
 import { mainProcessFetchBody } from "./main-fetch.mjs";
+import { isWorkshopId, isWorkshopVersion } from "./juggle3DDeclaration.mjs";
 import { authorizeConversationModel, authorizeConversationRequest, conversationDenied, ownedInteraction, ownedRun, projectConversationResponse } from "./file-window-conversation.mjs";
 
 export const FILE_WINDOW_RESPONSE_LIMITS_V1 = Object.freeze({
@@ -64,7 +65,15 @@ export function authorizeFileWindowFetch(entry, access, input, init = {}) {
   let bindsDocument = false;
   let maxResponseBytes = FILE_WINDOW_RESPONSE_LIMITS_V1.json;
   let conversation;
-  if (method === "GET" && ["raw", "stat", "content"].some((name) => url.pathname === `${prefix}/files/${name}`)) {
+  const preview = url.pathname.startsWith(`${prefix}/workshops/`) &&
+    /^\/workshops\/([^/]+)\/([^/]+)\/media\/([a-z][a-z0-9-]{0,63})\/preview$/.exec(url.pathname.slice(prefix.length));
+  if (method === "GET" && preview && isWorkshopId(preview[1]) && isWorkshopVersion(preview[2])) {
+    if ([...query.keys()].length !== 1 || !query.has("path")) throw denied();
+    tab = registeredPath(entry, query.get("path"));
+    // A new native decoder needs an explicit format policy. Never proxy other service methods.
+    if (preview[3] !== "model3d" || !/\.glb$/i.test(tab.path)) throw denied();
+    maxResponseBytes = FILE_WINDOW_RESPONSE_LIMITS_V1.raw;
+  } else if (method === "GET" && ["raw", "stat", "content"].some((name) => url.pathname === `${prefix}/files/${name}`)) {
     if ([...query.keys()].length !== 1 || !query.has("path")) throw denied();
     tab = registeredPath(entry, query.get("path"));
     if (url.pathname === `${prefix}/files/raw`) maxResponseBytes = FILE_WINDOW_RESPONSE_LIMITS_V1.raw;

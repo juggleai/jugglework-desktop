@@ -23,14 +23,14 @@ test("菜单键盘激活与点击共用互斥检查，编辑器快捷键和按�
   expect(source).toContain("onSubmit={handleSubmit}");
   expect(source).toContain("onClick={handleSubmit}");
   expect(source).toContain("if (entry) activatePlusEntry(entry)");
-  expect(source).toContain("if (blockedByDesign(entry)) return");
-  expect(source).toMatch(/const disabled = .*blockedByDesign\(entry\)/);
+  expect(source).toContain("if (modeBlocked(entry)) return");
+  expect(source).toMatch(/const disabled = .*modeBlocked\(entry\)/);
 });
 
 // Run the actual submit callback without mounting Lexical or loading the desktop shell.
 const body = source.slice(source.indexOf("const canSend ="), source.indexOf("\n  }, [", source.indexOf("const handleSubmit =")));
 const submit = new Function("props", "design", "draftRef", "toast", "replaceComposerCapabilityTokens", "encodeComposerMentionValue", `
-  const description = props.draft.trim(), designConflict = props.conflict;
+  const description = props.draft.trim(), designConflict = props.conflict, workshopChat = null;
   const pendingHyperFrames = {}, pendingMotionSelection = {}, pendingOffice = {};
   const tagged=false, hyperFramesSelected=false, activeOffice=null, activeMotionSelection=null, resolveComposerSubmitAction=()=>"send";
   const useCallback = fn => fn;

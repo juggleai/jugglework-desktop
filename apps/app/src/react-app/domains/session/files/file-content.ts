@@ -39,7 +39,9 @@ const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bm
 const VIDEO_EXTENSIONS = [".mp4", ".m4v", ".mov", ".webm", ".ogv", ".avi", ".mkv"];
 const MARKDOWN_EXTENSIONS = [".md", ".markdown", ".mdx"];
 const HTML_EXTENSIONS = [".html", ".htm"];
+export const PLUGIN_PREVIEW_EXTENSIONS = new Set(["glb"]);
 const BINARY_EXTENSIONS = [
+  ...Array.from(PLUGIN_PREVIEW_EXTENSIONS, ext => `.${ext}`),
   ".zip", ".gz", ".tar", ".tgz", ".bz2", ".xz", ".7z", ".rar",
   ".mp3", ".wav", ".flac", ".ogg",
   ".woff", ".woff2", ".ttf", ".otf", ".eot",

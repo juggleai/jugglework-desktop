@@ -37,6 +37,8 @@ export type EmbeddedServerOptions = CliArgs & {
   /** In-process host only: verified bundled paths, or null to forbid the development fallback. */
   referenceMediaTools?: ReferenceMediaTools | null;
   videoWorkshopAvailable?: () => Promise<boolean>;
+  threeDHost?: import("./media-generation/three-d-runtime.js").ThreeDHost;
+  workshopAllowed?: import("./routes/workshop-media.js").WorkshopAllowed;
   hyperFramesRenderer?: HyperFramesRenderer;
   renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   /** Historical local-host token hashes used for a bounded upgrade migration. */
@@ -193,6 +195,8 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
     logger: options.logger, officeResourceDirectory: options.officeResourceDirectory, fileAssistantRoot: options.fileAssistantRoot,
     referenceMediaTools: options.referenceMediaTools,
     videoWorkshopAvailable: options.videoWorkshopAvailable,
+    threeDHost: options.threeDHost,
+    workshopAllowed: options.workshopAllowed,
     hyperFramesRenderer,
     renderWebClone: options.renderWebClone,
   }));

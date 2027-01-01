@@ -13,6 +13,9 @@ toolsets:
 files:
   - electron/**/*
   - "!electron/**/*.test.mjs"
+  - "!electron/test-support/**"
+  - "!node_modules/three/**"
+  - "!node_modules/.pnpm/three@*/**"
   - "!electron/screen-assistant/probe-fixture.mjs"
   - dist/runtime/**/*
   - dist/preload/**/*

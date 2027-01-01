@@ -11,6 +11,7 @@ const juggleworkWorkspaceConfigs = sqliteTable("jugglework_workspace_configs", {
 });
 
 type JuggleWorkWorkspaceConfigDb = {
+  close: () => void;
   get: (workspaceId: string) => { configJson: string } | undefined;
   upsert: (value: { workspaceId: string; configJson: string; updatedAt: number }) => void;
 };
@@ -30,6 +31,7 @@ async function openDb(path: string): Promise<JuggleWorkWorkspaceConfigDb> {
     sqlite.run("CREATE TABLE IF NOT EXISTS jugglework_workspace_configs (workspace_id TEXT PRIMARY KEY NOT NULL, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL)");
     const db = runtimeDb.db;
     return {
+      close: runtimeDb.close,
       get: (workspaceId) => db
         .select()
         .from(juggleworkWorkspaceConfigs)
@@ -52,6 +54,7 @@ async function openDb(path: string): Promise<JuggleWorkWorkspaceConfigDb> {
   const get = sqlite.prepare("SELECT config_json AS configJson FROM jugglework_workspace_configs WHERE workspace_id = ?");
   const upsert = sqlite.prepare("INSERT INTO jugglework_workspace_configs (workspace_id, config_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at");
   return {
+    close: runtimeDb.close,
     get: (workspaceId) => {
       const row = get.get(workspaceId);
       if (!isRecord(row) || typeof row.configJson !== "string") return undefined;
@@ -64,6 +67,12 @@ async function openDb(path: string): Promise<JuggleWorkWorkspaceConfigDb> {
 }
 
 const dbByPath = new Map<string, Promise<JuggleWorkWorkspaceConfigDb>>();
+/** Only after the isolated server has stopped; Windows forbids deleting open SQLite files. */
+export async function closeWorkspaceConfigForTests(path: string) {
+  const cached = dbByPath.get(path);
+  dbByPath.delete(path);
+  (await cached)?.close();
+}
 const writesByWorkspace = new Map<string, Promise<void>>();
 
 async function workspaceConfigDb(config: ServerConfig): Promise<JuggleWorkWorkspaceConfigDb> {

@@ -90,7 +90,7 @@ export function screenFromRoute(route: string): JuggleWorkScreen {
 
 function panelTab(tab: PanelTabStore["sessions"][string]["tabs"][number]): JuggleWorkPanelTab | null {
   // Local canary tabs are not part of the shared control contract.
-  if (tab.type === "hyperframes" || tab.type === "design") return null;
+  if (tab.type === "hyperframes" || tab.type === "design" || tab.type === "workshop") return null;
   if (tab.type === "browser") {
     return {
       id: tab.id,

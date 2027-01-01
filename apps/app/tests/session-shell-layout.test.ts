@@ -458,6 +458,16 @@ describe("desktop session shell layout", () => {
     expect(sessionPage).toContain('if (browserPanelExpanded) setExpandedBrowserSession(undefined)');
   });
 
+  test("keeps the 3D editor mounted when expanding the session tools panel", () => {
+    const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
+    expect(panel).toContain('activeTab?.type === "workshop"');
+    expect(sessionPage).toContain("workshopForTab(workshops.panels, activePanelTab)");
+    expect(sessionPage.slice(sessionPage.indexOf("const browserPanelExpanded"), sessionPage.indexOf("const selectedSessionBusy"))).toContain("|| !!workshopOpen");
+    expect(sessionPage).toContain("ref={mountWorkshopHost}");
+    expect(sessionPage).toMatch(/workshopOpen && workshopHost && sidePanelSessionId && createPortal\(\s*<SessionWorkshopPanel/);
+    expect(sessionPage).not.toMatch(/juggle3d|three-d|threeD/i);
+  });
+
   test("offers working fullscreen controls for terminal and extension tabs", () => {
     const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
     const trailing = panel.slice(panel.indexOf("</PanelTabList>"), panel.indexOf("onClick={onToggleFullscreen}"));

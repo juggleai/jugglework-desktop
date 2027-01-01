@@ -7,7 +7,7 @@ import type { DesktopPluginCatalog } from "@/app/lib/desktop";
 import type { JuggleWorkHostMarketplaceInstallation } from "@/app/lib/jugglework-server";
 import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
-import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
+import { catalogPluginLogo } from "../pages/desktop-plugin-packages-section";
 import { officePluginKinds } from "../../session/surface/composer/office-plugin";
 import { OfficePluginIcon } from "../../session/surface/composer/plugin-tag-icon";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
@@ -29,6 +29,14 @@ export type CustomizationInstalledItem = {
   iconSlug?: string;
   url?: string;
 };
+
+const desktopPluginNames = {
+  juggle3d: "navigation.juggle3d",
+  juggledesign: "navigation.juggledesign",
+  jugglemotion: "navigation.jugglemotion",
+  hyperframes: "navigation.jugglemotion",
+  "web-clone": "web_clone.title",
+} as const;
 
 export function globalCustomizationInstalledItems(input: {
   plugins: DenOrgPlugin[];
@@ -82,9 +90,10 @@ export function globalCustomizationInstalledItems(input: {
     ...(input.desktopPluginEntries ?? []).filter(isInstalledDesktopPlugin)
       .filter(entry => entry.id !== "hyperframes" || !input.desktopPluginEntries?.some(item => item.id === "jugglemotion" && isInstalledDesktopPlugin(item)))
       .map((entry) => ({
-      id: desktopPluginDetailId(entry.id), name: entry.id === "juggledesign" ? t("navigation.juggledesign")
-        : entry.id === "hyperframes" || entry.id === "jugglemotion" ? t("navigation.jugglemotion") : entry.id === "web-clone" ? t("web_clone.title") : entry.name, section: "plugins" as const, source: "public" as const,
-    })),
+        id: desktopPluginDetailId(entry.id),
+        name: Object.hasOwn(desktopPluginNames, entry.id) ? t(desktopPluginNames[entry.id as keyof typeof desktopPluginNames]) : entry.name,
+        section: "plugins" as const, source: "public" as const,
+      })),
     ...input.skills.filter((skill) => !skill.ownerPluginId).map((skill) => ({
       id: `global-skill:${skill.path || skill.name}`,
       name: skill.name,
@@ -114,7 +123,7 @@ function InstalledItemIcon({ item }: { item: CustomizationInstalledItem }) {
   }
   if (item.section === "skills") return <SkillAvatar name={item.name} sizeClass="size-4" className="rounded" />;
   if (item.section === "plugins" && item.source === "public" && /^(builtin|desktop-package):/.test(item.id)) {
-    const logo = desktopPluginLogo(item.id.slice(item.id.indexOf(":") + 1), "size-4 text-current");
+    const logo = catalogPluginLogo(item.id.slice(item.id.indexOf(":") + 1), "size-4 text-current");
     if (logo) return logo;
   }
   const iconUrl = resolveExtensionIconUrl({ iconSrc: item.iconSrc, iconSlug: item.iconSlug, serviceUrl: item.url });

@@ -4,6 +4,7 @@ import {
   type DenOrgSummary,
 } from "@/app/lib/den";
 import { resolveModelDisplayName, resolveProviderDisplayName } from "@/app/utils";
+import { isChatSelectableProviderModel } from "@jugglework/types/media-generation";
 
 /**
  * Onboarding screens that present a single option are not a choice, they are a
@@ -18,15 +19,13 @@ export type DefaultModelSelection = {
 };
 
 /**
- * What "Use as default" on a provider card resolves to. The first model is the
- * provider's own ordering from Den, and is what the button has always picked —
- * shared so the auto-advance path cannot drift from the click path.
+ * Use the first chat model in Den order for both the card and auto-advance.
  */
 export function buildDefaultModelSelection(
   provider: DenOrgLlmProvider,
 ): DefaultModelSelection | null {
   const providerId = provider.id.trim();
-  const firstModel = provider.models[0] ?? null;
+  const firstModel = provider.models.find((model) => isChatSelectableProviderModel(model.config));
   if (!providerId || !firstModel) return null;
   return {
     providerId,

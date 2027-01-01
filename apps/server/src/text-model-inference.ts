@@ -93,7 +93,7 @@ export function describeConfiguredTextModel(effective: Record<string, unknown>, 
 /** 只排除无法产出文本的模型。思考能力不构成拦截：请求照常发出，
  * 思考耗尽额度或输出不合格时，normalizeSuggestion 会丢弃结果，用户看不到建议。 */
 export function textModelIneligibility(model: Record<string, any>) {
-  if (model.imageGeneration !== undefined || model.mediaGeneration !== undefined ||
+  if (model.imageGeneration !== undefined || model.mediaGeneration !== undefined || model.threeDGeneration !== undefined ||
     record(record(model.capabilities).output).text === false ||
     (Array.isArray(record(model.modalities).output) && !model.modalities.output.includes("text"))) return "model_non_text";
   if (typeof record(model.limit).output === "number" && model.limit.output < 512) return "model_output_limit";

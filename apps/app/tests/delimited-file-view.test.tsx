@@ -7,6 +7,7 @@ import { DelimitedFileView } from "../src/react-app/domains/session/files/delimi
 import { OfficeEditor } from "../src/react-app/domains/session/office/office-editor";
 import { FileViewer } from "../src/react-app/domains/session/files/file-viewer";
 import { loadWorkspaceFile, resolvePresentation } from "../src/react-app/domains/session/files/file-content";
+import { WorkshopPreview } from "../src/react-app/domains/workshops/runtime";
 import { useFilesPanelStore } from "../src/react-app/domains/session/files/files-panel-store";
 import {
   parseDelimitedSpreadsheet,
@@ -114,6 +115,22 @@ test("TSV 打开即可编辑单元格，修改进入统一草稿，保存前可�
     query.clear();
     Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", previous);
   }
+});
+
+test("GLB 文件独立预览，不走文本编辑器或普通下载链路", () => {
+  const path = "models/模型.GLB";
+  const element = FileViewer({ client: {} as never, workspaceId: "ws", sessionId: "ses", path, name: path, draft: undefined });
+  expect(element.type).toBe(WorkshopPreview);
+  expect(element.props.path).toBe(path);
+  expect(resolvePresentation(path, new TextEncoder().encode("broken").buffer)).toBe("binary");
+});
+
+test("new workshops can register a custom extension without changing the viewer", () => {
+  const workshop = { id: "workshop-notes", api: { Preview: () => null, extensions: ["jwnote"] } } as never;
+  const path = "notes/sample.JWNOTE";
+  const element = FileViewer({ client: {} as never, workspaceId: "ws", sessionId: "ses", path, name: path, draft: undefined, workshops: [workshop] });
+  expect(element.type).toBe(WorkshopPreview);
+  expect(element.props.workshop).toBe(workshop);
 });
 
 test("Word、CSV、Excel 与 PPT 使用同一个原生 Office 容器，不进入轻量单元格编辑器", () => {

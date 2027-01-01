@@ -7,6 +7,7 @@ import { TERMINAL_VIDEO_JOB_STATUSES, type VideoAdapterBinding, type VideoArtifa
 import type { ImageGenerationMode, VideoGenerationMode, VideoModelRef } from "@jugglework/types/media-generation";
 import type { ImageArtifact } from "../extensions/openai-image-generation.js";
 import { ApiError } from "../errors.js";
+import { ThreeDJobs } from "./three-d-jobs.js";
 
 type JobRow = {
   id: string; workspace_id: string; session_id: string | null; client_request_id: string;
@@ -35,7 +36,10 @@ const ALLOWED_TRANSITIONS: Record<VideoJobStatus, ReadonlySet<VideoJobStatus>> =
 };
 
 export class MediaGenerationRepository {
-  private constructor(private readonly database: AutomationSqlite) {}
+  readonly threeD: ThreeDJobs;
+  private constructor(private readonly database: AutomationSqlite) {
+    this.threeD = new ThreeDJobs(database);
+  }
   static async open(config: ServerConfig) {
     const database = automationSqliteAdapter(await openRuntimeSqliteDatabase(runtimeDbPath(config)));
     migrateMediaGenerationDatabase(database);

@@ -6,6 +6,8 @@ import {
   legacyCloudGatewayMirrorEnvName,
   type CloudGatewayMirrorReference,
 } from "@jugglework/types/provider-credentials";
+import { parseThreeDGenerationCapabilities } from "@jugglework/types/media-generation";
+export { isChatSelectableProviderModel } from "@jugglework/types/media-generation";
 
 export type CloudProviderModel = {
   id: string;
@@ -110,7 +112,7 @@ export const getProviderModelIds = (provider: Pick<CloudProvider, "models">) =>
     return id ? [id] : [];
   }).sort();
 
-export const CLOUD_PROVIDER_METADATA_VERSION = 11;
+export const CLOUD_PROVIDER_METADATA_VERSION = 12;
 
 export const buildCloudImportedProvider = (
   provider: CloudProvider,
@@ -276,7 +278,7 @@ export function unappliedCloudProviderReloadKey(input: {
 const CLOUD_PROVIDER_MODEL_FIELDS = [
   "family", "release_date", "attachment", "reasoning", "temperature", "tool_call",
   "interleaved", "structured_output", "open_weights", "cost", "limit", "modalities",
-  "imageGeneration", "mediaGeneration", "status", "options", "headers", "provider", "variants",
+  "imageGeneration", "mediaGeneration", "threeDGeneration", "status", "options", "headers", "provider", "variants",
 ] as const;
 
 export const buildCloudProviderConfig = (
@@ -295,6 +297,15 @@ export const buildCloudProviderConfig = (
     for (const key of CLOUD_PROVIDER_MODEL_FIELDS) {
       const value = raw[key] !== undefined ? raw[key] : catalogModel?.[key];
       if (value !== undefined) next[key] = value;
+    }
+    // OpenCode drops adapter metadata and defaults missing output to text.
+    const threeD = parseThreeDGenerationCapabilities(next.threeDGeneration);
+    if (threeD) {
+      next.threeDGeneration = threeD;
+      next.modalities = {
+        input: [...(threeD.textTo3D ? ["text"] : []), ...(threeD.imageTo3D ? ["image"] : [])],
+        output: [],
+      };
     }
     // Only managed provider identity from the connection response installs this
     // requirement. Never backfill affirmative billing support from the catalog

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { unwrap, type createClient } from "@/app/lib/opencode";
 
 type OpencodeClient = ReturnType<typeof createClient>;
+export type DirectoryReader = { file: Pick<OpencodeClient["file"], "list"> };
 
 /** 单层目录最多渲染的条目数，超出部分截断并提示 */
 export const MAX_TREE_ENTRIES_PER_DIR = 500;
@@ -79,7 +80,7 @@ function normalizeEntryPath(path: string, parentPath: string, name: string): str
  * @param path 目标目录的工作区相对路径，根目录传空串
  */
 export async function listWorkspaceDir(
-  client: OpencodeClient,
+  client: DirectoryReader,
   directory: string,
   path: string,
 ): Promise<WorkspaceTreeListing> {
@@ -113,7 +114,7 @@ function treeQueryKey(workspaceRoot: string, path: string) {
  * @param enabled 是否发起请求（目录折叠时为 false）
  */
 export function useWorkspaceDir(
-  client: OpencodeClient | null,
+  client: DirectoryReader | null,
   workspaceRoot: string,
   path: string,
   enabled: boolean,

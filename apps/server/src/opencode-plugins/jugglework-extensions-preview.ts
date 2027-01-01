@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, sep } from "node:path";
 import { homedir, platform } from "node:os";
 import { z } from "zod";
@@ -86,6 +86,37 @@ const videoJobArgsSchema = z.object({
   jobId: z.string().trim().min(1).describe("Video job id returned by jugglework_video_generate."),
 });
 
+const threeDMode = z.enum(["text-to-3d", "image-to-3d"]);
+const threeDModelsListArgsSchema = z.strictObject({ mode: threeDMode });
+const threeDGenerateArgsSchema = z.strictObject({
+  mode: threeDMode,
+  model: z.strictObject({ providerID: z.string().trim().min(1), modelID: z.string().trim().min(1) })
+    .describe("Exact ref returned by jugglework_3d_models_list for this mode."),
+  prompt: z.string().trim().min(1).max(1024).optional().describe("Required for text-to-3d only."),
+  sourceImagePath: z.string().min(1).refine(path => {
+    const parts = path.split(/[\\/]/);
+    return path === path.trim() && !/[:\p{Cc}]/u.test(path) && parts.at(-1) !== "." &&
+      parts.every(part => part.trim() && part.trim() !== "..");
+  }, "Use a workspace-relative image path without traversal").optional()
+    .describe("Required for image-to-3d only. Exact workspace-relative path to the original image."),
+  clientRequestId: z.string().trim().min(1).optional().describe("Omit when the calling message ID is available; otherwise supply a stable request ID."),
+}).refine(({ mode, prompt, sourceImagePath }) => mode === "text-to-3d"
+  ? prompt !== undefined && sourceImagePath === undefined
+  : sourceImagePath !== undefined && prompt === undefined, {
+  message: "text-to-3d requires only prompt; image-to-3d requires only sourceImagePath. Never drop a source image.",
+});
+const threeDJobArgsSchema = z.strictObject({ jobId: z.string().trim().min(1) });
+
+function threeDRequestId(context: OpenCodeContext, fallback?: string) {
+  // A repeated tool call can have a new call ID and model-supplied arguments, but must not bill the same message twice.
+  if (context.messageID) {
+    const key = JSON.stringify([context.sessionID, context.messageID]);
+    return `3d-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+  }
+  if (fallback) return fallback;
+  throw new Error("3D generation requires a calling message ID or a stable clientRequestId");
+}
+
 async function callLocalExtension(
   extensionId: string,
   action: string,
@@ -97,11 +128,11 @@ async function callLocalExtension(
     action,
     args,
     context: contextPayload(context),
-  });
+  }, context.abort);
 }
 
 const TERMINAL_VIDEO_JOB_STATUSES = new Set(["completed", "failed", "cancelled", "submission_unknown"]);
-const VIDEO_JOB_WAIT_TIMEOUT_MS = 20 * 60 * 1000;
+const MEDIA_JOB_WAIT_TIMEOUT_MS = 20 * 60 * 1000;
 
 function objectRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -119,12 +150,12 @@ function videoJobFromExtensionResponse(value: unknown): Record<string, unknown> 
 function waitForDelay(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new DOMException("Video generation wait was cancelled.", "AbortError"));
+      reject(new DOMException("Media generation wait was cancelled.", "AbortError"));
       return;
     }
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new DOMException("Video generation wait was cancelled.", "AbortError"));
+      reject(new DOMException("Media generation wait was cancelled.", "AbortError"));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -142,7 +173,7 @@ async function waitForVideoJob(
   let response = initialResponse;
   let job = videoJobFromExtensionResponse(response);
   if (!job || TERMINAL_VIDEO_JOB_STATUSES.has(String(job.status))) return response;
-  const deadline = Date.now() + VIDEO_JOB_WAIT_TIMEOUT_MS;
+  const deadline = Date.now() + MEDIA_JOB_WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {
     response = await callLocalExtension("media-generation", "video_job_get", { jobId: String(job.id) }, context);
     job = videoJobFromExtensionResponse(response);
@@ -150,6 +181,41 @@ async function waitForVideoJob(
     await waitForDelay(pollIntervalMs, context.abort);
   }
   throw new Error("video_generation_wait_timeout");
+}
+
+const ACTIVE_3D_JOB_STATUSES = new Set(["submitting", "queued", "running", "downloading"]);
+
+function threeDJobFromResponse(response: unknown) {
+  const envelope = objectRecord(response);
+  const result = objectRecord(envelope?.result) ?? envelope;
+  if (envelope?.ok === false || result?.ok === false) return null;
+  const job = objectRecord(result?.job);
+  const id = optionalStringProperty(job, "id");
+  const status = optionalStringProperty(job, "status");
+  return id && status ? { id, status } : null;
+}
+
+async function waitForThreeDJob(submitted: unknown, context: OpenCodeContext) {
+  let job = threeDJobFromResponse(submitted);
+  if (!job || !ACTIVE_3D_JOB_STATUSES.has(job.status)) return submitted;
+  const jobId = job.id;
+  const timeout = AbortSignal.timeout(MEDIA_JOB_WAIT_TIMEOUT_MS);
+  const abort = context.abort ? AbortSignal.any([context.abort, timeout]) : timeout;
+  try {
+    while (true) {
+      abort.throwIfAborted();
+      const response = await callLocalExtension("media-generation", "three_d_job_get", { jobId }, { ...context, abort });
+      const next = threeDJobFromResponse(response);
+      if (next && next.id !== jobId) throw new Error("3D job ID mismatch");
+      if (!next || !ACTIVE_3D_JOB_STATUSES.has(next.status)) return response;
+      job = next;
+      await waitForDelay(5_000, abort);
+    }
+  } catch (error) {
+    if (!timeout.aborted || context.abort?.aborted) throw error;
+    // The job may still finish. Expose only the last confirmed identity and state.
+    return { ok: true, job };
+  }
 }
 
 const juggleworkAffordanceRequestSchema = z.object({
@@ -1189,6 +1255,20 @@ function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const workshopPlanArgs = z.strictObject({
+  turn: z.uuidv4().describe("Copy the exact UUID v4 from this turn's [jugglework:workshop:v1] instructions."),
+  command: z.string().min(1).max(8192, { abort: true }).refine(value => {
+    let command: unknown;
+    try {
+      command = JSON.parse(value);
+    } catch {
+      return false;
+    }
+    return isRecord(command) && typeof command.op === "string" && /^[a-z][a-zA-Z0-9_-]{0,31}$/.test(command.op);
+  }, "Expected a JSON object with an op matching /^[a-z][a-zA-Z0-9_-]{0,31}$/")
+    .describe("One JSON object serialized as a string, following the command schema in this turn's context."),
+});
+
 const motionPlanSourceValue = z.string().min(1).max(4096).refine(
   value => Buffer.byteLength(value, "utf8") <= 4096 && !/[\p{Cc}\p{Cs}]/u.test(value),
   "Use a reference of at most 4096 UTF-8 bytes without control characters",
@@ -1419,6 +1499,8 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   const engineMcpStatusClient = readEngineMcpStatusClient(factoryInput);
   const engineMcpStatusDirectory = factoryContext.directory ?? factoryContext.worktree;
   const officeTurns = officeCreateTurnPolicy();
+  // Restrict only this turn. Never replace the session's persistent tool permissions.
+  const workshopTurns = new Map<string, "create" | "edit" | "used">();
   const generationHost = async (context: unknown): Promise<Parameters<typeof generateArtifactFiles>[2]> => {
     const caller = { ...factoryContext, ...normalizeOpenCodeContext(context) };
     if (!caller.sessionID || !caller.messageID) throw new Error("File generation requires a session and tool message");
@@ -1459,12 +1541,27 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
   return {
   "chat.message": async (input: { sessionID: string }, output: { parts: Parameters<typeof officeTurns.observe>[1] }) => {
     officeTurns.observe(input.sessionID, output.parts);
+    if (!output.parts.some(part => !part.synthetic && !part.ignored)) return;
+    workshopTurns.delete(input.sessionID);
+    for (const part of output.parts) {
+      if (part.type !== "text" || !part.synthetic || part.ignored) continue;
+      if (part.text?.startsWith("[jugglework:workshop:create:v1]\n")) workshopTurns.set(input.sessionID, "create");
+      if (part.text?.startsWith("[jugglework:workshop:v1]\nturn=")) workshopTurns.set(input.sessionID, "edit");
+    }
   },
   "tool.execute.before": async (input: { sessionID: string; tool: string }) => {
     officeTurns.check(input.sessionID, input.tool);
+    const mode = workshopTurns.get(input.sessionID);
+    if (mode || input.tool === "jugglework_workshop_plan") {
+      if (mode !== "edit" || input.tool !== "jugglework_workshop_plan") throw Error("Workshop turn does not allow this tool");
+      workshopTurns.set(input.sessionID, "used");
+    }
   },
   event: async ({ event }: { event: { type: string; properties?: unknown } }) => {
-    if (event.type === "session.idle" && isRecord(event.properties) && typeof event.properties.sessionID === "string") officeTurns.clear(event.properties.sessionID);
+    if (event.type === "session.idle" && isRecord(event.properties) && typeof event.properties.sessionID === "string") {
+      officeTurns.clear(event.properties.sessionID);
+      workshopTurns.delete(event.properties.sessionID);
+    }
   },
   "experimental.chat.system.transform": async (input: unknown, output: { system: string[] }) => {
     const mergedInput = mergeTransformInputWithFactoryContext(input, factoryContext);
@@ -1499,6 +1596,7 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
     // remote skills, session, and browser guidance never overlap by accident.
     const sections = combineInstructionSections(
       createInstructionSection("routing", extensionDiscovery.instruction),
+      createInstructionSection("3d-generation", "Only for an explicit 3D generation request, first call jugglework_3d_models_list for the requested mode. Use a listed ref or stop if unavailable. For a source image use image-to-3d with its exact workspace path; ask if unclear and never substitute text-to-3d. Explain charges and, for image input, that the original image will be sent to Tencent Cloud. Wait for informed user confirmation before calling jugglework_3d_generate exactly once. Never retry automatically, including after failure or submission_unknown. On timeout report only the last status and job ID; use jugglework_3d_job_get for later status checks."),
       createInstructionSection("agent-surface", JUGGLEWORK_AGENT_SURFACE_INSTRUCTION),
       createInstructionSection("task-execution", JUGGLEWORK_TASK_EXECUTION_INSTRUCTION),
       createInstructionSection("office-editing", `${OFFICE_EDITING_INSTRUCTION}\n${renderOfficeEditingContext(officeContext)}`),
@@ -1620,6 +1718,14 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
         }, signal));
       },
     },
+    jugglework_workshop_plan: {
+      description: "Only for an explicit user request with [jugglework:workshop:v1] in the current turn. Never call without that context, for discussion, or for ambiguous requests. Follow the command schema in that context. Call at most once per turn, use no other tools and never claim success. Returns a plan only; the host independently validates it for the originating session and turn.",
+      args: workshopPlanArgs.shape,
+      async execute(raw: unknown, _context?: unknown) {
+        const { turn, command } = workshopPlanArgs.parse(raw);
+        return JSON.stringify({ turn, command });
+      },
+    },
     jugglework_motion_chat_plan: {
       description: "Only for a JuggleMotion-enabled chat turn requesting a new project. Call once with either the exact local MP4 path or HTTPS video URL supplied in this turn, or ordered storyboard scenes for a text brief. Do not invent or rewrite a reference or use other tools to read, inspect, or download it. Returns a plan for the desktop to validate against the originating turn; does not create, import, or edit a project. Do not substitute assistant text for this tool result or claim the project was created.",
       args: motionChatPlanArgs.shape,
@@ -1630,6 +1736,34 @@ export const JuggleWorkExtensionsPreview = async (factoryInput?: unknown) => {
       },
     },
     ...motionTools(factoryContext),
+    jugglework_3d_models_list: {
+      description: "Only for explicit 3D requests. List configured models for the exact mode before generation. Use a returned model ref, never a guessed model or a different mode.",
+      args: threeDModelsListArgsSchema.shape,
+      async execute(rawArgs: unknown, context: OpenCodeContext) {
+        const args = threeDModelsListArgsSchema.parse(rawArgs);
+        return JSON.stringify(await callLocalExtension("media-generation", "three_d_models_list", args, { ...factoryContext, ...normalizeOpenCodeContext(context) }), null, 2);
+      },
+    },
+    jugglework_3d_generate: {
+      description: "Only on explicit request after jugglework_3d_models_list and user confirmation of charges and, for image-to-3d, sending the original image to Tencent Cloud. Never ignore a source image. Submit exactly once and wait. Never retry automatically or bypass with shell or provider HTTP. On timeout report only status and job ID.",
+      args: threeDGenerateArgsSchema.shape,
+      async execute(rawArgs: unknown, context: OpenCodeContext) {
+        const parsed = threeDGenerateArgsSchema.parse(rawArgs);
+        const caller = { ...factoryContext, ...normalizeOpenCodeContext(context), abort: context.abort };
+        caller.abort?.throwIfAborted();
+        const args = { ...parsed, clientRequestId: threeDRequestId(caller, parsed.clientRequestId) };
+        const submitted = await callLocalExtension("media-generation", "three_d_generate", args, caller);
+        return JSON.stringify(await waitForThreeDJob(submitted, caller), null, 2);
+      },
+    },
+    jugglework_3d_job_get: {
+      description: "Check an existing 3D job by ID once, including after a wait timeout. Never resubmit the generation request.",
+      args: threeDJobArgsSchema.shape,
+      async execute(rawArgs: unknown, context: OpenCodeContext) {
+        const args = threeDJobArgsSchema.parse(rawArgs);
+        return JSON.stringify(await callLocalExtension("media-generation", "three_d_job_get", args, { ...factoryContext, ...normalizeOpenCodeContext(context) }), null, 2);
+      },
+    },
     jugglework_video_models_list: {
       description: "List locally configured ready video-generation models before Cloud search or generic fallbacks.",
       args: videoModelsListArgsSchema.shape,

@@ -27,6 +27,20 @@ const provider = (id: string, modelIds: string[]) => ({
 });
 
 describe("connected provider model defaults", () => {
+  test("excludes 3D models and their metadata-free projections from the picker and defaults", () => {
+    const mixed = provider("mixed", ["mesh", "raw", "engine", "chat"]);
+    Object.assign(mixed.models.mesh, { threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true } });
+    Object.assign(mixed.models.raw, { modalities: { input: ["image"], output: [] } });
+    Object.assign(mixed.models.engine, { capabilities: { output: { text: false, image: false, video: false } } });
+    const value = { all: [mixed], connected: [mixed.id], default: { mixed: "mesh" } };
+    expect(getChatSelectableModelEntries(mixed.models).map(([id]) => id)).toEqual(["chat"]);
+    for (const modelID of ["mesh", "raw", "engine"]) {
+      expect(resolveConnectedProviderModel(value, { providerID: mixed.id, modelID })).toEqual({ providerID: mixed.id, modelID: "chat" });
+    }
+    delete mixed.models.chat;
+    expect(resolveConnectedProviderModel(value, null)).toBeNull();
+  });
+
   test("keeps video-only generation models out of the chat picker", () => {
     expect(isChatSelectableProviderModel({
       modalities: { input: ["text"], output: ["video"] },

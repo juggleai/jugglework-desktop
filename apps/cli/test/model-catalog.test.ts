@@ -12,6 +12,7 @@ const inventory: RuntimeProviderList = {
     { id: "openai", name: "OpenAI", models: {
       "gpt-5": { name: "GPT-5", variants: { low: {}, high: {} }, capabilities: { output: { text: true } } },
       image: { name: "Image", capabilities: { output: { image: true } } },
+      mesh: { name: "Mesh", capabilities: { output: { text: false, image: false, video: false } } },
     } },
   ],
 };

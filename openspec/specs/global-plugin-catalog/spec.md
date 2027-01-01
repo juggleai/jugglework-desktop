@@ -17,6 +17,85 @@ The desktop catalog SHALL distinguish bundled Office tools from the optional sig
 - **WHEN** a user installs JuggleDesign in development or packaged desktop builds
 - **THEN** the desktop downloads and verifies the signed universal declaration before exposing the local design editor, ignoring legacy development activation records
 
+### Requirement: Discover signed workshops without per-workshop host changes
+
+The official catalog SHALL accept universal `jugglework` packages with IDs matching `^workshop-[a-z][a-z0-9-]{0,47}$` and canonical `2.x.y` versions (ABI 1). Each package SHALL contain exactly `workshop.json`, `studio.mjs` and `parser.mjs`. The legacy `juggle3d` identity keeps its original signed declaration filename and capability contract. No workshop SHALL be installed or enabled by a remote flag.
+
+#### Scenario: Add another workshop
+- **WHEN** an approved publisher adds a compatible signed package and catalog configuration
+- **THEN** the same desktop binary can discover, install, enable, update, disable and remove the package without adding a plugin-specific branch
+- **AND** eligible local sessions compose the verified module's menu, optional project picker, panel, asset actions and file preview contributions
+- **AND** the plugin SHALL NOT receive the full service client, raw tokens or additional native privileges via the extension API
+
+#### Scenario: Concurrent workshops
+- **WHEN** two installed workshops share the same release number
+- **THEN** their module tickets, workers, styles, tabs and version selection are keyed by workshop identity
+- **AND** replacing or removing one does not replace the other's active renderer
+- **AND** catalog data cannot grant a capability, substitute another plugin's proof or authorize a paid operation
+
+### Requirement: Create workshop projects from an accepted chat turn
+
+An eligible signed workshop with a project picker MAY expose `chatProject`. Its primary composer entry SHALL select a removable tag without opening a dialog or changing the draft. A separate management entry SHALL keep existing projects accessible.
+
+#### Scenario: Send a project description
+- **WHEN** the idle local session accepts the tagged text turn and the same selection, session, workspace and enabled plugin instance remain valid
+- **THEN** the plugin creates and binds one project and the host opens its tab without starting media generation
+- **AND** a cancelled or rejected send, a removed tag, or text pasted without a selection creates no project
+
+#### Scenario: Continue editing a bound project
+- **WHEN** a signed workshop supplies `chatProject.prepare` and a project is created or selected
+- **THEN** the composer keeps the project tag until exit and reuses the session binding rather than creating a project for each follow-up
+- **AND** the host accepts at most one matching tool plan from a successfully finished, admitted turn; unrelated chat, stale replies and replayed history cannot edit the project
+- **AND** model changes are validated against the captured live editor, share manual undo and autosave, and never invoke media generation; deletion and export require confirmation
+
+#### Scenario: Hand off a local reference image
+- **WHEN** an eligible workshop declares `chatProject.image` and the user pastes, drops or selects one static JPEG, PNG or WebP with an optional caption
+- **THEN** the host validates the original bytes (at most 6 MiB, each dimension 128–5000 pixels) and sends only a text receipt and caption through chat, with no tools, image bytes or attachment path
+- **AND** only after admission, with the selection, plugin, project binding, attachment and session still valid, the plugin receives the immutable image once, reuses or creates a project and opens a preview without requesting generation
+- **AND** plugins without image support retain their previous behavior
+
+#### Scenario: Approve a reference image submission
+- **WHEN** the user reviews the image, model and estimated price and requests generation
+- **THEN** only the authorized workshop media route accepts `sourceImage` instead of a prompt or path, validates the static image again and binds idempotency to its digest without persisting the bytes
+- **AND** provider submission requires native approval and renewed authorization; a declined, failed or stale result cannot replace the open model and a new path is saved only after a successful preview
+
+### Requirement: Authorize shared services without workshop-specific endpoints
+
+New packages SHALL receive no native grants by default. The reviewed grants in the signed release SHALL reproduce the canonical package declaration. Catalog fields SHALL NOT authorize services. Existing signed legacy inventories retain only their pinned compatibility mapping.
+
+#### Scenario: Media access and revocation
+- **WHEN** a workshop calls a registered media service
+- **THEN** the host verifies the exact enabled installation, policy, workspace and registered capability, including for previews and asset lists
+- **AND** a paid submission requires native approval and a fresh authorization check before dispatch
+- **AND** ordinary chat generation remains independent of workshop installation
+
+#### Scenario: Transfer a typed asset batch
+- **WHEN** a workshop granted `game:assets` selects a local game and submits a batch for the inspected revision
+- **THEN** the host rechecks the target, installation, policy, revision, data formats and budgets before writing into a fresh directory under the verified workshop ID
+- **AND** the host accepts neither executable input nor caller-selected paths, and does not prescribe a particular workshop's camera or output combination
+
+### Requirement: Install Juggle3D on demand
+
+Juggle3D SHALL be optional and uninstalled by default in both development and packaged desktop builds. Listing the catalog SHALL NOT install or update it. The desktop SHALL NOT ship the editor, Three.js, local model parser, sample or a fallback workshop chunk. The host retains the entry points, shared UI, authorization, cost confirmation and trusted file services.
+
+#### Scenario: Explicit installation
+- **WHEN** the user installs Juggle3D from the plugin marketplace
+- **THEN** the desktop verifies the official universal 2.x package (ABI 1: `juggle3d.json`, `studio.mjs`, `parser.mjs`) before exposing the workshop in eligible local sessions, subject to enablement and organization policy
+- **AND** only the trusted main frame may request short-lived single-use module URLs, with the installed version and signed bytes checked at load time
+- **AND** an old declaration-only installation does not activate the workshop
+- **AND** the development sample requires the same verified installation
+
+#### Scenario: Independent update
+- **WHEN** the catalog offers a newer compatible version
+- **THEN** the installed version remains usable until the user explicitly updates it
+- **AND** a verified replacement preserves the enabled preference and project identities without requiring a desktop update
+- **AND** a downgrade, invalid signature, incompatible inventory or failed preparation leaves the previous installation intact
+
+#### Scenario: Disable or uninstall
+- **WHEN** Juggle3D is disabled or uninstalled
+- **THEN** its session and panel entry points disappear without deleting local projects, models or drafts
+- **AND** pending module requests are revoked and reinstalling restores access to saved data
+
 ### Requirement: Plugin components are not duplicated as top-level catalog items
 
 The standalone Skills catalog and its Installed shortcuts SHALL exclude skills owned by a plugin package. Ownership SHALL be determined by server-provided exact-path provenance from the active host registry or workspace plugin ledger, never by display name. Plugin-owned skills remain available to the runtime and visible inside their plugin detail. Standalone same-name skills with different paths remain visible.

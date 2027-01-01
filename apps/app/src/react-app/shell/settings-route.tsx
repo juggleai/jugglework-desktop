@@ -241,7 +241,7 @@ import { useCommandPaletteShortcut } from "./use-shell-shortcuts";
 import { readActiveWorkspaceId, readLastSessionFor, writeActiveWorkspaceId } from "./session-memory";
 import { settingsReturnRoute, workspaceAppsRoute, workspaceChatRoute, workspaceReviewsRoute, workspaceSessionRoute, workspaceSettingsRoute } from "./workspace-routes";
 import { getReactQueryClient } from "@/react-app/infra/query-client";
-import { refreshProviderListQueries } from "@/react-app/infra/provider-list-query";
+import { isChatSelectableProviderModel, refreshProviderListQueries } from "@/react-app/infra/provider-list-query";
 import { invalidateMediaModelQueries, runProviderMutationWithMediaRefresh, withProviderMediaModelRefresh } from "@/react-app/domains/connections/media-model-queries";
 import {
   createWorkspaceServerClientResolver,
@@ -1195,11 +1195,15 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     // 设置面（无 active）同样保持禁用。
     enabled: props.active === true,
   });
+  // An existing default may have been edited into a generation-only model.
+  const defaultProvider = providers.find((item) => item.id === local.prefs.defaultModel?.providerID);
+  const defaultEntry = local.prefs.defaultModel ? defaultProvider?.models?.[local.prefs.defaultModel.modelID] : undefined;
+  const chatDefault = isChatSelectableProviderModel(defaultEntry) ? local.prefs.defaultModel : null;
   const currentCloudMcpModel = useMemo<JuggleWorkCloudMcpProviderModelContext | null>(() => {
-    const provider = local.prefs.defaultModel?.providerID.trim() ?? "";
-    const model = local.prefs.defaultModel?.modelID.trim() ?? "";
+    const provider = chatDefault?.providerID.trim() ?? "";
+    const model = chatDefault?.modelID.trim() ?? "";
     return provider && model ? { provider, model } : null;
-  }, [local.prefs.defaultModel]);
+  }, [chatDefault]);
   const refreshCloudMcpHealth = useCallback(async () => {
     const client = selectedWorkspaceEndpoint?.client ?? juggleworkClient;
     const workspaceId = runtimeWorkspaceId?.trim() ?? "";
@@ -2317,19 +2321,9 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     !isRemoteWorkspace || juggleworkServerSnapshot.juggleworkServerCanWritePlugins;
   const pluginsAccessHint =
     isRemoteWorkspace && !canWriteWorkspacePlugins ? t("app.plugins_hint_readonly") : null;
-  const defaultModelLabel = local.prefs.defaultModel
-    ? (() => {
-        const provider = providers.find((item) => item.id === local.prefs.defaultModel?.providerID);
-        const model = provider?.models?.[local.prefs.defaultModel.modelID];
-        const providerLabel = provider?.name ?? resolveProviderDisplayName(local.prefs.defaultModel.providerID);
-        const modelLabel = model?.name ?? resolveModelDisplayName(local.prefs.defaultModel.modelID);
-        return `${providerLabel} - ${modelLabel}`;
-      })()
+  const defaultModelLabel = chatDefault
+    ? `${defaultProvider?.name ?? resolveProviderDisplayName(chatDefault.providerID)} - ${defaultEntry?.name ?? resolveModelDisplayName(chatDefault.modelID)}`
     : t("session.default_model");
-  const defaultModelRef = local.prefs.defaultModel
-    ? `${local.prefs.defaultModel.providerID}/${local.prefs.defaultModel.modelID}`
-    : t("settings.default_label");
-  const defaultModelVariantLabel = local.prefs.modelVariant ?? t("settings.default_label");
   const providerConnectedIdSet = new Set(providerConnectedIds);
   const disabledProviderIdSet = new Set(
     disabledProviders.map((id) => id.trim().toLowerCase()).filter(Boolean),
@@ -3783,7 +3777,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         setQuery={modelPicker.setQuery}
         target="default"
         current={
-          local.prefs.defaultModel ?? { providerID: "", modelID: "" }
+          chatDefault ?? { providerID: "", modelID: "" }
         }
         onSelect={(next: ModelRef) => {
           local.setPrefs((prev) => ({

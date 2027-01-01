@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { z } from "zod";
 
 import { JuggleWorkExtensionsPreview } from "./jugglework-extensions-preview.js";
@@ -723,6 +723,9 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
     const tools = Object.keys(plugin.tool).sort();
 
     expect(tools).toEqual([
+      "jugglework_3d_generate",
+      "jugglework_3d_job_get",
+      "jugglework_3d_models_list",
       "jugglework_artifact_generate",
       "jugglework_artifact_register",
       "jugglework_context",
@@ -744,8 +747,12 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
       "jugglework_video_models_list",
       "jugglework_workflow_context",
       "jugglework_workflow_propose",
+      "jugglework_workshop_plan",
     ]);
+  });
 
+  test("provides semantic UI and configured media guidance", async () => {
+    const plugin = await JuggleWorkExtensionsPreview();
     const system = await transformedSystem(plugin);
     expect(system).not.toContain("## Default Skill: skill-creator");
     expect(system).not.toContain("<jugglework_default_skill");
@@ -756,6 +763,72 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
     expect(system).toContain("Use jugglework_context");
     expect(system).toContain("session.search");
     expect(system).toContain("browser.open_url");
+    expect(system).toContain("first call jugglework_3d_models_list");
+    expect(system).toContain("original image will be sent to Tencent Cloud");
+    expect(system).toContain("informed user confirmation before calling jugglework_3d_generate exactly once");
+    expect(system).toContain("Never retry automatically");
+  });
+
+  describe("jugglework_workshop_plan", () => {
+    test("workshop turns cannot fall back to generation, scripts or other tools", async () => {
+      const plugin = await JuggleWorkExtensionsPreview();
+      const sessionID = "ses_workshop";
+      const check = (tool: string) => plugin["tool.execute.before"]({ sessionID, tool });
+      const select = (text: string, synthetic = true) => plugin["chat.message"]({ sessionID }, { parts: [
+        { type: "text", text: "Rotate" }, { type: "text", text, synthetic },
+      ] });
+      const plan = "jugglework_workshop_plan";
+      const marker = "[jugglework:workshop:v1]\nturn=123";
+      await select(marker, false);
+      await expect(check(plan)).rejects.toThrow("Workshop turn");
+      await select("[jugglework:workshop:create:v1]\ncreate");
+      for (const tool of [plan, "bash", "jugglework_3d_generate"]) await expect(check(tool)).rejects.toThrow("Workshop turn");
+      await select(marker);
+      for (const tool of ["task", "write", "jugglework_3d_generate"]) await expect(check(tool)).rejects.toThrow("Workshop turn");
+      await expect(check(plan)).resolves.toBeUndefined();
+      await expect(check(plan)).rejects.toThrow("Workshop turn");
+      await plugin.event({ event: { type: "session.idle", properties: { sessionID } } });
+      await expect(check("bash")).resolves.toBeUndefined();
+    });
+    const turn = "A1234567-89ab-4cde-8f01-23456789abcd";
+
+    test("preserves the turn and serialized command exactly without contacting the host", async () => {
+      const { tool } = await JuggleWorkExtensionsPreview();
+      const plan = tool.jugglework_workshop_plan;
+      expect(Object.keys(plan.args).sort()).toEqual(["command", "turn"]);
+      expect(plan.description).toContain("[jugglework:workshop:v1]");
+      const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected workshop request"));
+      try {
+        const command = ' \n{ "op": "editItem_2-x", "data": ["示例", "\\u0041", 1.00] }\t';
+        expect(await plan.execute({ command, turn })).toBe(JSON.stringify({ turn, command }));
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        fetch.mockRestore();
+      }
+    });
+
+    test("requires exactly two strings and a UUID v4 with a valid variant", async () => {
+      const { tool } = await JuggleWorkExtensionsPreview();
+      const command = '{"op":"a"}';
+      for (const args of [
+        { turn }, { command }, { turn, command, extra: true }, { turn, command: { op: "a" } },
+        { turn: 42, command }, { turn: ` ${turn}`, command }, { turn: "not-a-uuid", command },
+        { turn: turn.replace("-4cde", "-5cde"), command }, { turn: turn.replace("-8f01", "-7f01"), command },
+      ]) await expect(tool.jugglework_workshop_plan.execute(args)).rejects.toThrow();
+    });
+
+    test("checks command and op boundaries and rejects malformed or non-object JSON", async () => {
+      const { tool } = await JuggleWorkExtensionsPreview();
+      const execute = tool.jugglework_workshop_plan.execute;
+      const max = JSON.stringify({ op: "a".repeat(32) }).padEnd(8192);
+      for (const command of ['{"op":"a"}', max]) {
+        expect(await execute({ turn, command })).toBe(JSON.stringify({ turn, command }));
+      }
+      for (const command of [
+        "", " ", "{", "null", "false", "1", '"string"', '[{"op":"a"}]', "{}", `${max} `,
+        ...[null, 1, ["a"], "", "A", "1a", "_a", "a.b", "a ", "a\n", "a".repeat(33)].map(op => JSON.stringify({ op })),
+      ]) await expect(execute({ turn, command })).rejects.toThrow();
+    });
   });
 
   test("returns an exact Motion reference in a JSON result without contacting the host or source", async () => {
@@ -880,5 +953,127 @@ describe("JuggleWorkExtensionsPreview semantic tool surface", () => {
 
     await plugin.tool.jugglework_video_job_cancel.execute({ jobId: "video-job-1" }, { directory: "/tmp/archive" });
     expect(fake.requests.at(-1)).toMatchObject({ body: { extensionId: "media-generation", action: "video_job_cancel", args: { jobId: "video-job-1" } } });
+  });
+});
+
+describe("JuggleWorkExtensionsPreview 3D tools", () => {
+  const model = { providerID: "test-provider", modelID: "test-model" };
+  const context = { sessionID: "ses_1", messageID: "msg_1" };
+  const text = { mode: "text-to-3d", model, prompt: "猫" };
+  const image = { mode: "image-to-3d", model, sourceImagePath: "参考图/猫 1.png" };
+  const job = { id: "job-1", status: "completed", artifact: { path: "artifacts/cat.glb", mimeType: "model/gltf-binary", bytes: 512 } };
+
+  function mockExtension(...responses: unknown[]) {
+    process.env.JUGGLEWORK_SERVER_URL = "http://localhost";
+    process.env.JUGGLEWORK_SERVER_TOKEN = "test-token";
+    const calls: Array<{ action: string; args: Record<string, unknown> }> = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = Object.assign(async (url: unknown, init?: RequestInit) => {
+      expect(url).toBe("http://localhost/experimental/extensions/call");
+      expect(init?.method).toBe("POST");
+      const body = JSON.parse(String(init?.body));
+      expect(body.extensionId).toBe("media-generation");
+      calls.push(body);
+      if (!responses.length) throw new Error("Unexpected extension call");
+      return Response.json(responses.shift());
+    }, { preconnect: original.preconnect });
+    stops.push(() => { globalThis.fetch = original; });
+    return calls;
+  }
+
+  test("lists model refs, forwards the exact image and polls only the submitted ID with the merged context", async () => {
+    const models = [{ ref: model, name: "Test" }];
+    const calls = mockExtension(
+      { ok: true, models },
+      { ok: true, result: { ok: true, job: { id: job.id, status: "queued" } } },
+      { ok: true, result: { ok: true, job } },
+      { ok: true, job },
+    );
+    const { tool } = await JuggleWorkExtensionsPreview({ directory: "/tmp/main", workspaceID: "ws_1" });
+    const list = await tool.jugglework_3d_models_list.execute({ mode: image.mode }, context);
+    expect(JSON.parse(list).models).toEqual(models);
+    const output = await tool.jugglework_3d_generate.execute(image, context);
+    expect(JSON.parse(output).result.job).toEqual(job);
+    const lookup = await tool.jugglework_3d_job_get.execute({ jobId: job.id }, context);
+    expect(JSON.parse(lookup).job).toEqual(job);
+    expect(calls.map(c => c.action)).toEqual(["three_d_models_list", "three_d_generate", "three_d_job_get", "three_d_job_get"]);
+    expect(calls.map(c => c.args)).toEqual([
+      { mode: image.mode }, { ...image, clientRequestId: expect.any(String) }, { jobId: job.id }, { jobId: job.id },
+    ]);
+    for (const call of calls) expect(call).toMatchObject({
+      context: { directory: "/tmp/main", workspaceId: "ws_1", sessionId: context.sessionID, messageId: context.messageID },
+    });
+  });
+
+  test("uses a stable per-message deduplication key across calls, falling back only to an explicit ID", async () => {
+    const calls = mockExtension(...Array(4).fill({ ok: true, job }));
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const generate = tool.jugglework_3d_generate.execute;
+    await generate({ ...text, prompt: "猫".repeat(1024) }, context);
+    await generate({ ...text, clientRequestId: "different" }, context);
+    await generate(text, { ...context, messageID: "msg_2" });
+    await generate({ ...text, clientRequestId: "stable" }, { sessionID: context.sessionID });
+    const ids = calls.map(call => call.args.clientRequestId);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(ids[3]).toBe("stable");
+    expect(calls[0]?.args.prompt).toBe("猫".repeat(1024));
+    expect(calls[0]?.args).not.toHaveProperty("sourceImagePath");
+  });
+
+  test("rejects missing or mixed inputs, unsafe paths, missing request identity and pre-aborted submissions locally", async () => {
+    const calls = mockExtension();
+    const { tool } = await JuggleWorkExtensionsPreview();
+    await expect(tool.jugglework_3d_models_list.execute({}, context)).rejects.toThrow();
+    await expect(tool.jugglework_3d_job_get.execute({ jobId: " " }, context)).rejects.toThrow();
+    const generate = tool.jugglework_3d_generate.execute;
+    for (const args of [
+      { ...text, model: undefined }, { ...text, model: { ...model, providerID: " " } },
+      { ...text, mode: "other" }, { ...text, prompt: undefined }, { ...text, prompt: " " },
+      { ...text, prompt: "猫".repeat(1025) }, { ...text, sourceImagePath: image.sourceImagePath },
+      { ...text, sourceImagePaths: [image.sourceImagePath] }, { ...image, prompt: "猫" },
+      ...[undefined, "", "  ", "../cat.png", "a\\..\\cat.png", "/tmp/cat.png", "C:\\cat.png", "\\\\host\\cat.png", "https://example.test/cat.png", "x\0.png"]
+        .map(sourceImagePath => ({ ...image, sourceImagePath })),
+    ]) await expect(generate(args, context)).rejects.toThrow();
+    await expect(generate(text, { sessionID: context.sessionID })).rejects.toThrow("clientRequestId");
+    await expect(generate(image, { ...context, abort: AbortSignal.abort() })).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("handles direct jobs, terminal errors and ambiguous submissions without resubmitting", async () => {
+    const failed = { ok: true, job: { id: job.id, status: "failed", error: { code: "failed", message: "test" } } };
+    const unknown = { ok: true, job: { id: job.id, status: "submission_unknown" } };
+    const error = { ok: false, error: "unavailable" };
+    const calls = mockExtension(
+      { ok: true, job: { id: job.id, status: "submitting" } }, failed, unknown, error,
+      { ok: true, job: { id: job.id, status: "running" } }, { ok: true, result: error },
+    );
+    const { tool } = await JuggleWorkExtensionsPreview();
+    for (const result of [failed, unknown, error, { ok: true, result: error }]) {
+      expect(JSON.parse(await tool.jugglework_3d_generate.execute(text, context))).toEqual(result);
+    }
+    expect(calls.map(c => c.action)).toEqual([
+      "three_d_generate", "three_d_job_get", "three_d_generate", "three_d_generate", "three_d_generate", "three_d_job_get",
+    ]);
+  });
+
+  test("timeout reports just the last confirmed job ID and status, without a second submission", async () => {
+    const calls = mockExtension(
+      { ok: true, job: { id: job.id, status: "running" } },
+      { ok: true, job: { ...job, status: "downloading" } },
+    );
+    const { tool } = await JuggleWorkExtensionsPreview();
+    const timeout = new AbortController();
+    const timer = spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    try {
+      const result = tool.jugglework_3d_generate.execute(image, context);
+      await Bun.sleep(0);
+      timeout.abort();
+      expect(JSON.parse(await result)).toEqual({ ok: true, job: { id: job.id, status: "downloading" } });
+      expect(calls.map(c => c.action)).toEqual(["three_d_generate", "three_d_job_get"]);
+    } finally {
+      timer.mockRestore();
+    }
   });
 });

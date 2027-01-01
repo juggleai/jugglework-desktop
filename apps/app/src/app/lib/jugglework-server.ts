@@ -1616,6 +1616,7 @@ export function clearJuggleWorkServerSettings() {
 export type DesignSummary = { id: string; title: string; revision: number; thumbnail: string; updatedAt: number };
 type DesignDocument = import('../../react-app/domains/design/project').DesignProject;
 type RevisionAPI = import('../../react-app/domains/design/revision-plan').RevisionClient['reviseDesign'];
+
 export class JuggleWorkServerError extends Error {
   status: number;
   code: string;
@@ -3783,6 +3784,23 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
           },
         },
       ),
+
+    workshopMedia(workspaceId: string, plugin: string, version: string, service: string) {
+      if (![plugin, service].every(s => /^[a-z][a-z0-9-]{0,63}$/.test(s)) || !/^2\.\d{1,20}\.\d{1,20}$/.test(version) ||
+          !workspaceId || /^\.{1,2}$/.test(workspaceId)) throw Error("invalid_media_scope");
+      const root = `/workspace/${encodeURIComponent(workspaceId)}/workshops/${plugin}/${version}/media/${service}`;
+      const read = (path: string) => requestJson<unknown>(baseUrl, `${root}/${path}`, { token, hostToken });
+      return {
+        models: (mode: string) => read(`models?mode=${encodeURIComponent(mode)}`),
+        jobs: (session: string) => read(`jobs?sessionId=${encodeURIComponent(session)}`),
+        assets: () => read("assets"),
+        preview: (path: string) => requestBinary(baseUrl, `${root}/preview?path=${encodeURIComponent(path)}`,
+          { token, hostToken, timeoutMs: timeouts.binary }),
+        // Native approval and submission share a single non-retried POST.
+        generate: (body: Record<string, unknown>) => requestJson<unknown>(baseUrl, `${root}/generate`,
+          { method: "POST", body, token, hostToken, timeoutMs: 210_000 }),
+      };
+    },
 
     downloadWorkspaceFile: (workspaceId: string, path: string) =>
       requestBinary(

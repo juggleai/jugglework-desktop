@@ -31,6 +31,25 @@ const provider: CloudProviderConnection = {
 };
 
 describe("shared cloud provider transformations", () => {
+  test("projects 3D capabilities without advertising text output to OpenCode", () => {
+    const protocol = "tencent-tokenhub-3d";
+    const source = { ...provider, models: [
+      { id: "mesh", name: "Mesh", config: { threeDGeneration: { protocol, imageTo3D: true } } },
+      { id: "catalog", name: "Catalog" },
+      { id: "chat", name: "Chat" },
+    ] };
+    const catalog = { JuggleRouter: {
+      mesh: { threeDGeneration: { protocol, textTo3D: true }, modalities: { output: ["text"] } },
+      catalog: { threeDGeneration: { protocol, textTo3D: true, imageTo3D: true } },
+    } };
+    expect(buildRuntimeProviderPatch(source, source.id, null, catalog)).toMatchObject({ lpr_router: { models: {
+      mesh: { threeDGeneration: { protocol, imageTo3D: true }, modalities: { input: ["image"], output: [] } },
+      catalog: { threeDGeneration: { protocol, textTo3D: true, imageTo3D: true }, modalities: { input: ["text", "image"], output: [] } },
+    } } });
+    expect(buildCloudProviderConfig(source, catalog).models?.chat).toEqual({ id: "chat", name: "Chat" });
+    expect(isCloudProviderOutOfSync(source, { ...buildCloudImportedProvider(source), metadataVersion: 11 })).toBe(true);
+  });
+
   test("requires serving-model billing support for managed imports, including old servers", () => {
     const model = (managed: boolean, billing?: unknown, catalogBilling?: unknown) =>
       buildCloudProviderConfig({ ...provider, managed, models: [{ id: "media", name: "Media", config: {

@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, resolve, sep } from "node:path";
 
@@ -10,10 +10,11 @@ export async function readWorkspaceArtifact(input: {
   workspaceRoot: string;
   relativePath: string;
   expectedBytes?: number;
+  expectedFile?: BigIntStats;
   maxBytes: number;
   pathError: string;
   artifactError: string;
-}): Promise<Uint8Array> {
+}) {
   const root = await realpath(input.workspaceRoot);
   const lexicalPath = resolve(root, input.relativePath);
   if (lexicalPath === root || !isContained(root, lexicalPath)) throw new Error(input.pathError);
@@ -51,6 +52,25 @@ export async function readWorkspaceArtifact(input: {
       if (!metadata.isFile() || metadata.size <= 0 || metadata.size > input.maxBytes ||
         (input.expectedBytes !== undefined && metadata.size !== input.expectedBytes)) {
         throw new Error(input.artifactError);
+      }
+      // Bind strict reads to the preflight inode, even if a link is swapped back before the final lstat.
+      const expected = input.expectedFile;
+      if (expected) {
+        const verify = async () => {
+          const current = await handle.stat({ bigint: true });
+          if (current.dev !== expected.dev || current.ino !== expected.ino || current.nlink !== 1n ||
+              current.ctimeNs !== expected.ctimeNs || current.size !== expected.size) throw new Error(input.artifactError);
+        };
+        await verify();
+        // Never read past the checked size, including when the file grows during the read.
+        const bytes = new Uint8Array(metadata.size);
+        for (let offset = 0; offset < bytes.length;) {
+          const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+          if (!bytesRead) throw new Error(input.artifactError);
+          offset += bytesRead;
+        }
+        await verify();
+        return bytes;
       }
       const bytes = new Uint8Array(await handle.readFile());
       if (bytes.byteLength !== metadata.size ||

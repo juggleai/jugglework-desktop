@@ -95,6 +95,8 @@ import { allowsAutomaticFileOpen, type OpenTargetOptions } from "@/lib/target-pr
 import { VoicePanel } from "../voice/voice-panel";
 import { SidePanel } from "../panel/side-panel";
 import { ToolsLauncher } from "../panel/tools-launcher";
+import { SessionWorkshopPanel, useWorkshopPanelHost } from "../../workshops/launcher";
+import { useSessionWorkshops, workshopForTab } from "../../workshops/session-projects";
 import { FilesPanel } from "../files/files-panel";
 import { useFilesPanelStore } from "../files/files-panel-store";
 import { TerminalDock } from "../terminal/terminal-dock";
@@ -432,6 +434,16 @@ export function SessionPage(props: SessionPageProps) {
   const surfaceVisible = useSessionSurfaceVisible();
   const hyperFramesBridge = getHyperFramesSessionBridge();
   const pluginAvailability = useDesktopPluginAvailability();
+  const workshopsEnabled = !props.embedded && isLocalWorkspace && !props.surface?.isRemoteWorkspace && !props.surface?.isSandboxWorkspace &&
+    isElectronRuntime() && !!props.runtimeWorkspaceId && (!!props.juggleworkServerClient || pluginAvailability.localWorkshopSample);
+  const workshops = useSessionWorkshops(workshopsEnabled ? props.runtimeWorkspaceId : null, actionSessionId);
+  useEffect(() => {
+    if (!actionSessionId || !surfaceVisible || workshops.loading || !props.runtimeWorkspaceId) return;
+    const tabs = usePanelTabStore.getState().sessions[actionSessionId]?.tabs ?? [];
+    for (const tab of tabs) {
+      if (tab.type === "workshop" && !workshopForTab(workshops.panels, tab)) closeTab(actionSessionId, tab.id);
+    }
+  }, [actionSessionId, surfaceVisible, workshops.loading, props.runtimeWorkspaceId, workshops.panels, closeTab]);
   const installed = pluginAvailability.allows("hyperframes");
   const chatEnabled = installed && typeof window !== "undefined" && window.__JUGGLEWORK_ELECTRON__?.hyperframesChatEnabled === true;
   const hyperFramesScope = surfaceVisible ? resolveHyperFramesSessionScope({
@@ -498,6 +510,8 @@ export function SessionPage(props: SessionPageProps) {
   const voiceRailActive = activeSidePanel === "voice";
   const motionOpen = surfaceVisible && panelRailActive && activePanelTab?.type === "motion" && Boolean(motionKey && activePanelTab.projectKey === motionKey);
   const gameOpen = surfaceVisible && panelRailActive && activePanelTab?.type === "game" && Boolean(gameKey && activePanelTab.projectKey === gameKey);
+  const workshopOpen = surfaceVisible && panelRailActive && workshopForTab(workshops.panels, activePanelTab);
+  const { host: workshopHost, mount: mountWorkshopHost } = useWorkshopPanelHost();
   const [motionHost] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const mountMotionHost = useCallback((slot: HTMLDivElement | null) => {
     if (!slot || !motionHost) return;
@@ -518,7 +532,7 @@ export function SessionPage(props: SessionPageProps) {
   const filesPanelExpanded = filesRailActive && filesPanelFullscreen && Boolean(sidePanelSessionId);
   const [expandedBrowserSession, setExpandedBrowserSession] = useState<string>();
   const browserPanelExpanded = panelRailActive && (activePanelTab?.type === "launcher" || activePanelTab?.type === "browser"
-    || activePanelTab?.type === "design" || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen || (activePanelTab?.type === "hyperframes" && !!generatedScopeKey?.startsWith("generated:project:")))
+    || activePanelTab?.type === "design" || activePanelTab?.type === "terminal" || activePanelTab?.type === "extensions" || motionOpen || gameOpen || !!workshopOpen || (activePanelTab?.type === "hyperframes" && !!generatedScopeKey?.startsWith("generated:project:")))
     && !!sidePanelSessionId && expandedBrowserSession === sidePanelSessionId;
   useEffect(() => {
     if (!browserPanelExpanded) setExpandedBrowserSession(undefined);
@@ -1059,7 +1073,7 @@ export function SessionPage(props: SessionPageProps) {
     if (!filesPanelExpanded && !browserPanelExpanded) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.fullscreenElement) return;
 
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -1615,6 +1629,7 @@ export function SessionPage(props: SessionPageProps) {
 
   const filesContent = sidePanelSessionId ? <FilesPanel
     sessionId={sidePanelSessionId}
+    workshops={workshopsEnabled ? workshops : undefined}
     showFullscreenButton={false}
     client={props.juggleworkServerClient}
     workspaceId={props.runtimeWorkspaceId}
@@ -1692,6 +1707,11 @@ export function SessionPage(props: SessionPageProps) {
         };
         if (tab.type === "design") return surfaceVisible ? <DesignPanelHost tab={tab} /> : null;
         if (tab.type === "files") return <div className="min-h-0 flex-1 overflow-hidden">{filesContent}</div>;
+        if (tab.type === "workshop") {
+          if (!surfaceVisible || !panelRailActive) return null;
+          if (!workshopForTab(workshops.panels, tab)) return null;
+          return <div className="min-h-0 min-w-0 flex-1 overflow-hidden" ref={mountWorkshopHost} />;
+        }
         if (tab.type === "terminal") return canOpenTerminal && actionSessionId && <div className="min-h-0 flex-1 overflow-hidden"><TerminalDock
           workspaceId={props.runtimeWorkspaceId ?? ""}
           sessionId={actionSessionId}
@@ -1732,6 +1752,7 @@ export function SessionPage(props: SessionPageProps) {
           onExtensions={props.settingsSlot && actionSessionId ? () => replace("extensions", t("extensions.title")) : props.onOpenSettings}
           onMotion={motionKey ? () => replace("motion", t("jugglemotion.editor"), motionKey) : undefined}
           onGame={gameKey ? () => replace("game", t("jugglegame.try_template"), gameKey) : undefined}
+          workshops={workshops.tools(tabId)}
           hyperFramesLabel={hyperFramesLabel}
           onHyperFrames={motionKey && generatedScopeKey?.startsWith("generated:project:") ? undefined : hyperFramesScopeKey ? () => replace("hyperframes", hyperFramesLabel, hyperFramesScopeKey) : undefined}
         />;
@@ -2119,8 +2140,9 @@ export function SessionPage(props: SessionPageProps) {
                         {...props.surface!}
                         {...(props.surface!.resolveSessionModelProps?.(props.selectedSessionId!) ?? {})}
                         {...(props.surface!.resolveSessionAgentProps?.(props.selectedSessionId!) ?? {})}
-                        client={props.juggleworkServerClient!}
-                        environmentClient={props.environmentClient}
+                         client={props.juggleworkServerClient!}
+                          workshopsEnabled={workshopsEnabled && surfaceVisible}
+                         environmentClient={props.environmentClient}
                         workspaceId={props.runtimeWorkspaceId!}
                         sessionId={props.selectedSessionId!}
                         isControlTarget={focusedWorkbenchPane === "primary"}
@@ -2154,8 +2176,9 @@ export function SessionPage(props: SessionPageProps) {
                           {...props.surface!}
                           {...(props.surface!.resolveSessionModelProps?.(splitSessionId!) ?? {})}
                           {...(props.surface!.resolveSessionAgentProps?.(splitSessionId!) ?? {})}
-                          client={props.juggleworkServerClient!}
-                          environmentClient={props.environmentClient}
+                           client={props.juggleworkServerClient!}
+                            workshopsEnabled={workshopsEnabled && surfaceVisible}
+                           environmentClient={props.environmentClient}
                           workspaceId={props.runtimeWorkspaceId!}
                           sessionId={splitSessionId!}
                           isControlTarget={focusedWorkbenchPane === "secondary"}
@@ -2394,6 +2417,11 @@ export function SessionPage(props: SessionPageProps) {
             </div>
           </div>
         ) : null}
+        {workshopOpen && workshopHost && sidePanelSessionId && createPortal(
+          <SessionWorkshopPanel key={workshopOpen.id} item={workshopOpen} sample={workshops.sample} client={props.juggleworkServerClient} sessionId={sidePanelSessionId}
+            workspaceId={props.runtimeWorkspaceId} workspaceRoot={props.selectedWorkspaceRoot}
+            baseUrl={reactSessionBaseUrl} token={reactSessionToken} />, workshopHost,
+        )}
         {motionOpen && motionId && motionHost && createPortal(
            <>
            {projects.length > 0 && (rootMotionId || projects.length > 1) && <select

@@ -3,17 +3,19 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { verifyDesktopPluginPackage } from "../electron/desktopPluginPackage.mjs";
 import { createQshellAdapter } from "./qiniu-release/qshell.mjs";
-import { loadHyperframesRelease, loadDevRelease } from "./hyperframesDevCatalog.mjs";
+import { loadHyperframesRelease, loadDevRelease, workshopReleases } from "./hyperframesDevCatalog.mjs";
 
 const { values } = parseArgs({ options: {
-  juggledesign: { type: "string" },
+  juggledesign: { type: "string" }, juggle3d: { type: "string" }, workshop: { type: "string", multiple: true },
   releases: { type: "string" }, "code-review": { type: "string" }, hyperframes: { type: "string" }, jugglemotion: { type: "string" },
   "toon-factory": { type: "string" }, jugglegame: { type: "string" }, upload: { type: "boolean" },
 } });
 const ids = ["code-review", "toon-factory", "jugglegame"];
-const windows = (values.hyperframes === undefined && values.jugglemotion === undefined && values.juggledesign === undefined) || ids.some(id => values[id] !== undefined);
+const universal = workshopReleases(values);
+if (values.juggledesign !== undefined) universal.set("juggledesign", values.juggledesign);
+const windows = (!universal.size && values.hyperframes === undefined && values.jugglemotion === undefined) || ids.some(id => values[id] !== undefined);
 if (!path.isAbsolute(values.releases ?? "") || (windows && ids.some(id => !/^\d{1,20}\.\d{1,20}\.\d{1,20}$/.test(values[id] ?? "")))) {
-  throw new Error("Required: --releases <absolute-dir> (--code-review <version> --toon-factory <version> --jugglegame <version> | --hyperframes <version> | --jugglemotion <version> | --juggledesign <version>) [--upload]");
+  throw new Error("Required: --releases <absolute-dir> (--code-review <version> --toon-factory <version> --jugglegame <version> | --hyperframes <version> | --jugglemotion <version> | --juggledesign <version> | --juggle3d <version> | --workshop <id>@<version>) [--upload]");
 }
 const mime = { "package.zip": "application/zip", "release.sig": "application/octet-stream", "release.json": "application/json" };
 const origin = "https://downloads.jugglework.cn";
@@ -39,8 +41,8 @@ for (const target of windows ? ["win32-x64", "win32-arm64"] : []) {
   }
 }
 
-if (values.juggledesign !== undefined) {
-  objects.push(...(await loadDevRelease(values.releases, "juggledesign", values.juggledesign, "universal", trustedPublicKey)).objects);
+for (const [id, version] of universal) {
+  objects.push(...(await loadDevRelease(values.releases, id, version, "universal", trustedPublicKey)).objects);
 }
 
 if (values.upload) {

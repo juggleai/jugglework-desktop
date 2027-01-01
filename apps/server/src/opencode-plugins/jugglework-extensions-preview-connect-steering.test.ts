@@ -144,6 +144,7 @@ describe("composeJuggleWorkExtensionDiscoveryInstruction", () => {
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).not.toContain("Gmail");
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("jugglework_image_models_list");
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("jugglework_video_models_list");
+    expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("other than local image/video/3D generation");
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("before Cloud search");
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("relay connectionStatus.action exactly");
     expect(JUGGLEWORK_CLOUD_CONNECTION_INSTRUCTION).toContain("results are live, not cached");

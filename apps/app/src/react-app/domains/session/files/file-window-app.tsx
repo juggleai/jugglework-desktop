@@ -152,7 +152,7 @@ export function FileWindowApp({ onAppearanceChange }: { onAppearanceChange?: (ap
     const rect = contentRef.current?.getBoundingClientRect();
     if (rect?.width) setConversationWidth(Math.min(65, Math.max(28, (rect.right - clientX) / rect.width * 100)));
   };
-  const mediaReadOnly = active ? ["image", "video"].includes(getArtifactType(active.path)) : false;
+  const mediaReadOnly = active ? /\.glb$/i.test(active.path) || ["image", "video"].includes(getArtifactType(active.path)) : false;
   const document = useQuery({
     queryKey: [
       "office-document",

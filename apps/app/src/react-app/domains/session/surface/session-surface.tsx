@@ -104,6 +104,8 @@ import { captureSessionHistoryEdit, deriveContextEstimationMessages, deriveRende
 import { useLocal } from "@/react-app/kernel/local-provider";
 import { isAttachmentFileReadable, resolveAttachmentFileMetadata, materializeComposerAttachment } from "@/react-app/domains/session/sync/attachment-file-part";
 import { SessionDesign } from '../../design/session-design';
+import { SessionWorkshops, useWorkshopChat, type WorkshopEditTurn } from '../../workshops/session-projects';
+import { workshopImageTurn } from '../../workshops/image-turn';
 import { designResult } from '../../design/turn-result';
 import { deriveSessionRenderModel } from "@/react-app/domains/session/sync/transition-controller";
 import { useSessionScrollController } from "./scroll-controller";
@@ -293,6 +295,7 @@ export type SessionSurfaceProps = {
   searchFiles: (query: string) => Promise<string[]>;
   isRemoteWorkspace: boolean;
   isSandboxWorkspace: boolean;
+  workshopsEnabled?: boolean;
   activePermission?: PendingPermission | null;
   permissionReplyBusy?: boolean;
   respondPermission?: (requestID: string, reply: "once" | "always" | "reject") => void;
@@ -548,6 +551,14 @@ const hyperFramesInstruction = `[jugglework:hyperframes:v1]
 画布 CSS 尺寸与声明一致，去除页边距并隐藏溢出。用内联 CSS 关键帧和 HTML/SVG 实现确定性动画，首帧可见，结束保持画面。禁止外链、网络请求、本地文件、外部依赖、脚本及音视频资源，输出静音画面。直接绘制用户要求的视觉元素，不要将分镜标题或描述作为画面。未提供 Logo 时设计原创几何标志；要求粒子聚合时用多组不同方向和延迟的粒子实际汇成标志形状，用 CSS 渐变和扫光表现光效。优先用 div、i、span 和 CSS 动画，复用样式并控制代码长度。SVG 仅用基本几何图形和 path，不写 xmlns、filter、渐变标签、动画标签、url() 或外部链接。`;
 
 export function SessionSurface(props: SessionSurfaceProps) {
+  return <SessionWorkshops workspace={props.workspaceId} session={props.sessionId}
+    enabled={!!props.workshopsEnabled && props.hostKind !== "file" && !props.isRemoteWorkspace && !props.isSandboxWorkspace}>
+    <SessionSurfaceContent {...props} />
+  </SessionWorkshops>;
+}
+
+function SessionSurfaceContent(props: SessionSurfaceProps) {
+  const workshopChat = useWorkshopChat();
   // Rotate discovery in every mounted surface without resetting drafts or jobs.
   const providerEpoch = useManagedProviderEpoch();
   useManagedProviderCatalogRevision();
@@ -686,6 +697,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   const [historyEdit, setHistoryEdit] = useState<ReturnType<typeof captureSessionHistoryEdit>>(null);
   const activeSurfaceIdentityRef = useRef(`${props.workspaceId}:${props.sessionId}`);
   const inFlightSendIdentitiesRef = useRef(new Set<string>());
+  const checkingImage = useRef(new Set<string>());
   activeSurfaceIdentityRef.current = `${props.workspaceId}:${props.sessionId}`;
   const opencodeClient = useMemo(
     () => createClient(props.opencodeBaseUrl, undefined, { token: props.juggleworkToken, mode: "jugglework" }),
@@ -1576,7 +1588,43 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const originalDraft = draft;
     const text = stripOfficePluginTokens(originalDraft).trim();
     if (!videoChat && !text && attachments.length === 0) return;
-    const nextDraft = buildDraft(text, attachments);
+    let nextDraft = buildDraft(text, attachments);
+    let projectDescription = "";
+    let workshopEdit: WorkshopEditTurn | undefined;
+    let workshopImage: { accepted(): boolean } | undefined;
+    if (workshopChat) {
+      if (workshopChat.pending) return;
+      if (!workshopChat.instruction) { toast.warning(t("desktop_plugins.workshop_needed")); return; }
+      projectDescription = nextDraft.parts.map(part => part.type === "text" || part.type === "paste" ? part.text : "").join("").trim();
+      if (videoChat || designTask || officePlugin || chatStreaming || submission.delivery !== "start" ||
+          imageGeneration || videoGeneration || (attachments.length && !workshopChat.prepareImage) || nextDraft.command || nextDraft.mode === "shell" ||
+          props.selectedAgent?.trim().toLowerCase() === "plan" || text !== originalDraft.trim() ||
+          nextDraft.parts.some(part => part.type !== "text" && part.type !== "paste") || (!projectDescription && !attachments.length) ||
+          /^[!/]/.test(projectDescription) || projectDescription.includes("[cloud-doc ")) {
+        toast.warning(t(workshopChat.prepareImage ? "composer.workshop_conflict" : "composer.workshop_text_only"));
+        return;
+      }
+      if (attachments.length && workshopChat.prepareImage) {
+        if (checkingImage.current.has(surfaceIdentity) || inFlightSendIdentitiesRef.current.has(surfaceIdentity)) return;
+        checkingImage.current.add(surfaceIdentity);
+        try {
+          const turn = await workshopImageTurn(nextDraft, projectDescription);
+          const state = useComposerStateStore.getState();
+          if (activeSurfaceIdentityRef.current !== surfaceIdentity || getComposerDraft(state, props.sessionId) !== originalDraft ||
+              !sameAttachments(getComposerAttachments(state, props.sessionId), attachments)) return;
+          try { workshopImage = workshopChat.prepareImage(projectDescription, turn.image); }
+          catch { toast.warning(t("composer.workshop_image_failed")); return; }
+          nextDraft = turn.message;
+          submission = { delivery: "start", syntheticText: turn.syntheticText };
+        } catch { toast.warning(t("composer.workshop_image_limits")); return; }
+        finally { checkingImage.current.delete(surfaceIdentity); }
+      } else {
+        try { workshopEdit = workshopChat.prepare?.(projectDescription); }
+        catch { toast.warning(t("composer.workshop_edit_failed")); return; }
+        submission = { delivery: "start", messageID: workshopEdit?.messageID,
+          syntheticText: workshopEdit?.instruction ?? `[jugglework:workshop:create:v1]\n${workshopChat.instruction}` };
+      }
+    }
     if (designTask) {
       if (fileHost || props.isRemoteWorkspace || props.isSandboxWorkspace || chatStreaming || imageGeneration || videoGeneration || attachments.length || nextDraft.command || nextDraft.mode === 'shell' || props.selectedAgent?.toLowerCase()==='plan') throw Error('请在可编辑的本地会话中发送纯文本设计需求。');
       submission = {delivery:'start',messageID:designTask.messageID,syntheticText:designTask.instruction};
@@ -1665,12 +1713,23 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const currentDraft = getComposerDraft(currentState, props.sessionId);
       const currentAttachments = getComposerAttachments(currentState, props.sessionId);
       const currentInstructions = getComposerOfficeGroups(currentState, props.sessionId).map((group) => group.instruction);
+      if (workshopImage) {
+        if (!sameAttachments(currentAttachments, sentAttachments)) return;
+        try {
+          if (!workshopImage.accepted()) { toast.warning(t("composer.workshop_image_failed")); return; }
+        } catch { toast.warning(t("composer.workshop_image_failed")); return; }
+      }
       const sentInstructions = nextDraft.parts.filter((part) => part.type === "office-selection").map((part) => part.instruction);
       if ((currentState.sessions[props.sessionId]?.imageGeneration ?? null) === imageGeneration && currentDraft === originalDraft && sameAttachments(currentAttachments, sentAttachments) && JSON.stringify(currentInstructions) === JSON.stringify(sentInstructions)) {
         clearComposer(true);
         sentAttachments.forEach(revokeAttachmentPreview);
       } else {
         // If typing continued during admission, consume only the first-turn chip.
+        if (workshopImage) {
+          currentState.setDraft(props.sessionId, currentDraft.replaceAll(`[attachment ${sentAttachments[0].id}]`, ""));
+          setComposerAttachments(props.sessionId, []);
+          sentAttachments.forEach(revokeAttachmentPreview);
+        }
         if (imageGeneration && currentState.sessions[props.sessionId]?.imageGeneration === imageGeneration) {
           currentState.setImageMode(props.sessionId, null);
         }
@@ -1683,6 +1742,9 @@ export function SessionSurface(props: SessionSurfaceProps) {
           .forEach(revokeAttachmentPreview);
       }
       designTask?.accepted();
+      if (workshopEdit) {
+        void workshopEdit.accepted(async signal => (await props.client.getSessionSnapshot(props.workspaceId, props.sessionId, { limit: 32, signal })).item);
+      } else if (!workshopImage) workshopChat?.accepted(projectDescription);
     } catch (nextError) {
       if (imageGeneration && nextError instanceof ImageReceiptUnknown) rememberImageReceipt(imageGeneration, nextDraft);
       if (activeSurfaceIdentityRef.current === surfaceIdentity) {
@@ -1702,7 +1764,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         phase: "finished",
       });
     }
-  }, [imageIssue, fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, videoGeneration]);
+  }, [workshopChat, props.client, imageIssue, fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, setComposerAttachments, videoGeneration]);
 
   // Goals are a local-workspace feature in the first release.
   const goalsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
@@ -1788,6 +1850,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   }, [attachments.length, chatStreaming, clearComposer, goalRequestFailed, goalRunOptions, officeGroups.length, props.taskSubmissionDisabled, sessionGoal.create, setPersistent, persistentDraft]);
   const handleSend = useCallback(async () => {
     const request = goalsAvailable ? persistentCommand(draft) : null;
+    if (workshopChat && (persistent || request !== null)) { toast.warning(t("composer.workshop_text_only")); return; }
     if (request !== null || persistent) {
       if (isGoalUnfinished(sessionGoal.goal) || request === "") {
         if (request === "") handleComposerDraftChange("");
@@ -1800,7 +1863,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       return;
     }
     await submitComposerDraft();
-  }, [goalsAvailable, draft, persistent, sessionGoal.goal, handleComposerDraftChange, openGoal, submitComposerDraft, submitGoalFromComposer]);
+  }, [workshopChat, goalsAvailable, draft, persistent, sessionGoal.goal, handleComposerDraftChange, openGoal, submitComposerDraft, submitGoalFromComposer]);
   const visibleGoal = goalsAvailable && sessionGoal.goal && sessionGoal.goal.id !== dismissedGoalId ? sessionGoal.goal : null;
   const goalPending = sessionGoal.lifecycle.isPending || sessionGoal.continueGoal.isPending || sessionGoal.create.isPending;
   const goalCard = visibleGoal ? (
@@ -1837,11 +1900,11 @@ export function SessionSurface(props: SessionSurfaceProps) {
   }, [goalMode, submitComposerDraft]);
 
   const handleSteer = useCallback(async () => {
-    if (fileHost) return;
+    if (fileHost || workshopChat) return;
     if (goalMode) { toast.info(t("goal.mode_session_busy")); return; }
     setSteering(true);
     await submitComposerDraft({ delivery: "steer", admissionId: `local-steer-${crypto.randomUUID()}` });
-  }, [fileHost, goalMode, submitComposerDraft]);
+  }, [fileHost, workshopChat, goalMode, submitComposerDraft]);
 
   const handleRetryCloudSubmission = useCallback(() => {
     if (draft.trim() || attachments.length > 0) {
@@ -1855,6 +1918,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
   // Queue: hold the draft locally and clear the composer. The drain effect
   // sends it once the session reports idle.
   const handleQueue = useCallback(async () => {
+    if (workshopChat) { toast.info(t("composer.workshop_text_only")); return; }
     if (fileHost) { toast.info(t("file_window.session_busy")); return; }
     // A busy session cannot start a goal; queuing the text would send it as a plain follow-up.
     if (goalMode || (goalsAvailable && persistentCommand(draft) !== null)) { toast.info(t("goal.mode_session_busy")); return; }
@@ -1885,7 +1949,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
       const referenceIds = finishOfficeSubmission();
       if (referenceIds.length) void props.client.releaseOfficeSelections(props.workspaceId, props.sessionId, referenceIds).catch(() => {});
     }
-  }, [goalMode, goalsAvailable, imageIssue, fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, props.queueContext, props.opencodeBaseUrl, videoGeneration]);
+  }, [workshopChat, goalMode, goalsAvailable, imageIssue, fileHost, appendQueuedDraft, attachments, buildDraft, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, props.sessionId, props.workspaceId, props.client, props.taskSubmissionDisabled, props.queueContext, props.opencodeBaseUrl, videoGeneration]);
 
   useEffect(() => {
     if (!officeSend || props.taskSubmissionDisabled || sending) return;
@@ -2016,6 +2080,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
 
   const stopGuard = useMemo(() => createStopGuard({ onPendingChange: setStopPending }), []);
   const handleAbort = useCallback(async () => {
+    workshopChat?.cancel();
     // One Stop at a time; if it is unresolved after the window, re-read the
     // server's run list and the snapshot so stale-projection recovery can act.
     await stopGuard.run({
@@ -2026,7 +2091,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
         void snapshotQuery.refetch();
       },
     });
-  }, [activeRunsQuery.refetch, chatStreaming, runAbort, snapshotQuery.refetch, stopGuard]);
+  }, [workshopChat, activeRunsQuery.refetch, chatStreaming, runAbort, snapshotQuery.refetch, stopGuard]);
 
   const handleDismissError = useCallback(() => {
     setError(null);
@@ -2139,6 +2204,10 @@ export function SessionSurface(props: SessionSurfaceProps) {
   };
 
   const handleAttachFiles = (files: File[]) => {
+    if (workshopChat && (!workshopChat.prepareImage || files.length !== 1 || attachments.length || !/^image\/(png|jpeg|webp)$/.test(files[0].type))) {
+      toast.warning(t(workshopChat.prepareImage ? "composer.workshop_image_limits" : "composer.workshop_text_only"));
+      return;
+    }
     if (!props.attachmentsEnabled && !imageGeneration?.sessionImageJobs) {
       toast.warning(props.attachmentsDisabledReason ?? "Attachments are unavailable.");
       return;

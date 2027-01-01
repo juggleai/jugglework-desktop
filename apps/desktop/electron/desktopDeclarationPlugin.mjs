@@ -44,7 +44,7 @@ export async function prepareDeclaration({ validate, maxBytes, prefix, declarati
 }
 
 /** Main-process only. Revalidate the active local installation per call, including offline. */
-export async function readDeclarationState({ id, validate, maxBytes, declarationFile = defaultDeclarationFile }, { registry, target, trustedPublicKey }) {
+export async function readDeclarationState({ id, validate, maxBytes, declarationFile = defaultDeclarationFile }, { registry, target, trustedPublicKey }, localState = (_entry) => ({})) {
   const unavailable = { verifiedInstalled: false, installedVersion: null };
   try {
     const entry = await registry.resolve(publisher, id);
@@ -64,7 +64,7 @@ export async function readDeclarationState({ id, validate, maxBytes, declaration
     const current = await registry.resolve(publisher, id);
     if (current?.directory !== entry.directory || current.runtimeReady !== true || current.sha256 !== entry.sha256 ||
         current.target !== entry.target || current.version !== entry.version) return unavailable;
-    return { verifiedInstalled: true, installedVersion: entry.version, ...capabilities };
+    return { ...localState(current), verifiedInstalled: true, installedVersion: entry.version, ...capabilities };
   } catch {
     return unavailable;
   }

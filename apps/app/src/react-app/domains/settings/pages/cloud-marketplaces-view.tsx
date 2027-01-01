@@ -39,7 +39,10 @@ import { canDisconnectNativeProviderAccount } from "@/react-app/domains/connecti
 import { ExtensionCard } from "@/react-app/design-system/extension-card";
 import { ExtensionDetailModal } from "@/react-app/design-system/extension-detail-modal";
 import { desktopPluginLogo } from "@/react-app/design-system/desktop-plugin-logo";
-import { desktopPluginDetailId, isInstalledDesktopPlugin, VIDEO_WORKSHOP_PLUGIN_ID } from "@/react-app/shell/desktop-plugin-catalog";
+import {
+  desktopPluginDetailId, isInstalledDesktopPlugin, isVersionedWorkshop, isWorkshopId,
+  readDesktopPluginBridge, VIDEO_WORKSHOP_PLUGIN_ID,
+} from "@/react-app/shell/desktop-plugin-catalog";
 import {
   aggregatePluginDelivery,
   resolvePluginMcpComponents,
@@ -77,10 +80,9 @@ import {
   isJuggleWorkExtensionEnabled,
 } from "@/react-app/domains/settings/extension-state";
 import { CatalogHeader, type CatalogSource } from "./catalog-source";
-import { DesktopPluginPackageNotice, useDesktopPluginPackages, type CatalogEntry } from "./desktop-plugin-packages-section";
+import { catalogPluginLogo, DesktopPluginPackageNotice, useDesktopPluginPackages, type CatalogEntry } from "./desktop-plugin-packages-section";
 import { officePluginKinds, type OfficePluginKind } from "../../session/surface/composer/office-plugin";
 import { OfficePluginIcon } from "../../session/surface/composer/plugin-tag-icon";
-import { readDesktopPluginBridge } from "@/react-app/shell/desktop-plugin-catalog";
 import { useOllamaInstallation } from "./use-ollama-installation";
 import {
   marketplaceResolvedCacheKey,
@@ -298,6 +300,7 @@ const desktopPackageLabels = {
   "toon-factory": ["desktop_plugins.toon_factory", "desktop_plugins.toon_factory_description"],
   jugglegame: ["navigation.jugglegame", "desktop_plugins.jugglegame_description"],
   juggledesign: ["navigation.juggledesign", "desktop_plugins.juggledesign_description"],
+  juggle3d: ["navigation.juggle3d", "desktop_plugins.juggle3d_description"],
   [VIDEO_WORKSHOP_PLUGIN_ID]: ["navigation.jugglemotion", "desktop_plugins.jugglemotion_description"],
 } as const;
 
@@ -823,7 +826,7 @@ export function CloudMarketplacesView({
     const description = labels ? t(labels[1]) : t("marketplace.no_description");
     const installed = isInstalledDesktopPlugin(entry);
     return { source: "desktop-package", marketplaceId: "jugglework-builtins", entry, name, description,
-      status: !installed ? "available" : desktopPackages.configured && entry.installedVersion && entry.installedVersion !== entry.version ? "update_available" : "installed",
+      status: !installed ? "available" : desktopPackages.hasCatalogRelease(entry) && entry.installedVersion && entry.installedVersion !== entry.version ? "update_available" : "installed",
       searchableText: `${name} ${entry.name} ${entry.id} ${description}` };
   });
   const workshop = packageRows.find(row => row.entry.id === VIDEO_WORKSHOP_PLUGIN_ID);
@@ -1129,8 +1132,12 @@ export function CloudMarketplacesView({
         <CatalogHeader
           title={title ?? t("extensions.marketplace_title")}
           description={description ?? t(`customization.${source}_description`)}
-          busy={showsOrganization && busy}
-          onRefresh={() => { if (source === "organization") void refresh(); else void onRefreshLocal?.(); }}
+          busy={(showsOrganization && busy) || (source === "public" && Boolean(desktopPackages.operation))}
+          onRefresh={() => {
+            if (source === "organization") return void refresh();
+            if (source === "public") void desktopPackages.run("refresh");
+            void onRefreshLocal?.();
+          }}
           source={source}
           onSourceChange={onSourceChange}
           organizationName={organizationName ?? activeOrg?.name}
@@ -1287,16 +1294,27 @@ export function CloudMarketplacesView({
                 onClick={() => setDetailSelection({ rowKey: marketplaceRowKey(row), organizationId: activeOrgId, workspaceKey })} />;
             }
             if (row.source === "desktop-package") {
+              const disabled = isDisabledPackage(row);
+              const showUpdate = hasWorkshopUpdate(row);
+              const busy = desktopPackages.operation?.id === row.entry.id;
+              const install = () => void desktopPackages.run("install", row.entry);
               return (
-                <div key={marketplaceRowKey(row)} className="relative min-w-0">
+                <div key={marketplaceRowKey(row)} className={showUpdate ? "relative min-w-0 [&>button:first-child]:pr-32" : "relative min-w-0"}>
                   <ExtensionCard name={row.name} description={row.description} kind="extension"
-                    icon={desktopPluginLogo(row.entry.id, "size-6")}
-                    preview={isPackagePreview(row, developmentPlugins)} connected={row.status !== "available"} statusBadge="icon-only"
-                    connecting={desktopPackages.operation?.id === row.entry.id} plain={plainCards}
+                    icon={catalogPluginLogo(row.entry.id, "size-6")}
+                    preview={isPackagePreview(row, developmentPlugins)} connected={row.status !== "available" && !disabled} statusBadge="icon-only"
+                    actionLabel={disabled ? t("marketplace.installed_disabled") : undefined}
+                    connecting={busy} plain={plainCards}
                     onClick={() => setDetailSelection({ rowKey: marketplaceRowKey(row), organizationId: activeOrgId, workspaceKey })} />
-                  <PluginCardAction installed={row.status !== "available"} busy={desktopPackages.operation?.id === row.entry.id}
-                    disabled={desktopPackages.disabled} updateAvailable={row.status === "update_available"}
-                    preview={isPackagePreview(row, developmentPlugins)} onInstall={() => void desktopPackages.run("install", row.entry)}
+                  {showUpdate && <div className="absolute right-12 top-2.5">
+                    <Button size="sm" disabled={desktopPackages.disabled} onClick={install}>
+                      {busy && desktopPackages.operation?.action === "install" ? t("extensions.updating") : t("marketplace.action_update")}
+                    </Button>
+                  </div>}
+                  <PluginCardAction installed={row.status !== "available"} busy={busy}
+                    disabled={desktopPackages.disabled} updateAvailable={!showUpdate && row.status === "update_available"}
+                    enabled={row.entry.enabled} onToggle={desktopPackages.canToggle(row.entry) ? () => void desktopPackages.run("toggle", row.entry) : undefined}
+                    preview={isPackagePreview(row, developmentPlugins)} onInstall={install}
                     onUninstall={() => void desktopPackages.run("uninstall", row.entry)} />
                 </div>
               );
@@ -1458,9 +1476,10 @@ export function CloudMarketplacesView({
        ) : detailRow?.source === "desktop-package" ? (
           <ExtensionDetailModal presentation={inlineDetails ? "page" : "modal"} open
             onClose={() => setDetailSelection(null)} name={detailRow.name} description={detailRow.description}
-            icon={desktopPluginLogo(detailRow.entry.id, "size-7")}
-             kind="extension" preview={detailRow.entry.id !== "web-clone" && isPackagePreview(detailRow, developmentPlugins)} connected={detailRow.status !== "available"}
-           connectedLabel={t("marketplace.lifecycle_current")} disconnectedLabel={t("mcp.friendly_status_not_installed")}
+            icon={catalogPluginLogo(detailRow.entry.id, "size-7")}
+             kind="extension" preview={detailRow.entry.id !== "web-clone" && isPackagePreview(detailRow, developmentPlugins)} connected={detailRow.status !== "available" && !isDisabledPackage(detailRow)}
+           connectedLabel={t(hasWorkshopUpdate(detailRow) ? "marketplace.lifecycle_update_available" : "marketplace.lifecycle_current")}
+           disconnectedLabel={t(isDisabledPackage(detailRow) ? "marketplace.installed_disabled" : "mcp.friendly_status_not_installed")}
            connecting={desktopPackages.operation?.id === detailRow.entry.id} showEnablementCard={false}
            configSlot={<div className="space-y-2 text-sm text-dls-secondary">
              {(detailRow.entry.id === "hyperframes" || detailRow.entry.id === VIDEO_WORKSHOP_PLUGIN_ID) && <p>{t("hyperframes.usage")}</p>}
@@ -1470,9 +1489,9 @@ export function CloudMarketplacesView({
                  <span>{t("jugglemotion.legacy")}</span>
                  <DesktopPackageActions row={legacyAnimation} packages={desktopPackages} />
                </div>}
-             {detailRow.entry.id !== "juggledesign" && <p>{t(developmentPlugins ? "desktop_plugins.dev_description" : "desktop_plugins.description")}</p>}
-              {desktopPackages.configured ? <p>{t("desktop_plugins.available_version", { version: detailRow.entry.version })}</p> : null}
-              {detailRow.status !== "available" && detailRow.entry.installedVersion ? <p>{t(developmentPlugins || detailRow.entry.id === "juggledesign" ? "desktop_plugins.dev_installed_version" : "desktop_plugins.installed_version", { version: detailRow.entry.installedVersion })}</p> : null}
+             {!isVersionedWorkshop(detailRow.entry.id) && <p>{t(developmentPlugins ? "desktop_plugins.dev_description" : "desktop_plugins.description")}</p>}
+              {desktopPackages.hasCatalogRelease(detailRow.entry) ? <p>{t("desktop_plugins.available_version", { version: detailRow.entry.version })}</p> : null}
+              {detailRow.status !== "available" && detailRow.entry.installedVersion ? <p>{t(developmentPlugins || isVersionedWorkshop(detailRow.entry.id) ? "desktop_plugins.dev_installed_version" : "desktop_plugins.installed_version", { version: detailRow.entry.installedVersion })}</p> : null}
              <DesktopPluginPackageNotice packages={desktopPackages} managementDisabled={desktopPluginManagementDisabled} />
              {!inlineDetails ? <DesktopPackageActions row={detailRow} packages={desktopPackages} /> : null}
            </div>} />
@@ -1598,7 +1617,7 @@ export function CloudMarketplacesView({
         categoryLabel={title ?? t("extensions.marketplace_title")}
          name={name}
          icon={detailRow.source === "office" ? <OfficePluginIcon kind={detailRow.kind} size={36} /> : detailRow.source === "desktop-package" || detailRow.source === "built-in"
-           ? desktopPluginLogo(detailRow.entry.id ?? "", "size-9") : undefined}
+          ? catalogPluginLogo(detailRow.entry.id ?? "", "size-9") : undefined}
          description={detailRow.source === "desktop-package" || detailRow.source === "office" ? detailRow.description : detailRow.source === "cloud"
           ? detailRow.plugin.description || t("marketplace.no_description")
           : detailRow.source === "host-registry"
@@ -1623,7 +1642,15 @@ export function CloudMarketplacesView({
 }
 
 function isPackagePreview(row: DesktopPackageRow, development: boolean) {
-  return !development && row.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID && row.entry.id !== "juggledesign";
+  return !development && row.entry.id !== VIDEO_WORKSHOP_PLUGIN_ID && !isVersionedWorkshop(row.entry.id);
+}
+
+function hasWorkshopUpdate(row: DesktopPackageRow) {
+  return isWorkshopId(row.entry.id) && row.status === "update_available";
+}
+
+function isDisabledPackage(row: DesktopPackageRow) {
+  return isWorkshopId(row.entry.id) && row.status !== "available" && row.entry.enabled !== true;
 }
 
 function DesktopPackageActions({ row, packages }: { row: DesktopPackageRow; packages: ReturnType<typeof useDesktopPluginPackages> }) {
@@ -1632,8 +1659,12 @@ function DesktopPackageActions({ row, packages }: { row: DesktopPackageRow; pack
   return <>
     {row.status !== "installed" ? <Button size="sm" disabled={packages.disabled} onClick={() => void packages.run("install", row.entry)}>
       {busy && packages.operation?.action === "install" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
-      {busy && packages.operation?.action === "install" ? t("marketplace.lifecycle_installing")
+      {busy && packages.operation?.action === "install" ? t(hasWorkshopUpdate(row) ? "extensions.updating" : "marketplace.lifecycle_installing")
         : t(row.status === "update_available" ? "marketplace.action_update" : preview ? "desktop_plugins.install_preview" : "marketplace.install_plugin")}
+    </Button> : null}
+    {packages.canToggle(row.entry) ? <Button size="sm" variant="outline" disabled={packages.disabled} onClick={() => void packages.run("toggle", row.entry)}>
+      {busy && packages.operation?.action === "toggle" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
+      {t(row.entry.enabled ? "marketplace.disable_plugin" : "marketplace.enable_plugin")}
     </Button> : null}
     {row.status !== "available" ? <Button size="sm" variant="destructive" disabled={packages.disabled} onClick={() => void packages.run("uninstall", row.entry)}>
       {busy && packages.operation?.action === "uninstall" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
@@ -1960,7 +1991,7 @@ function PluginCardAction(props: {
           {props.busy ? <Loader2 className="size-4 animate-spin" /> : <Ellipsis className="size-4" />}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-40">
-          {props.builtIn ? (
+          {props.builtIn || props.onToggle ? (
             <DropdownMenuItem disabled={props.disabled || !props.onToggle}
               {...(props.desktopToggle ? {
                 render: <button type="button" className="w-full text-left" data-cua-action={JSON.stringify(['desktop-toggle', !props.enabled])} />,
@@ -1970,7 +2001,8 @@ function PluginCardAction(props: {
               <Power className="size-4" />
               {t(props.enabled ? "marketplace.disable_plugin" : "marketplace.enable_plugin")}
             </DropdownMenuItem>
-          ) : (
+          ) : null}
+          {!props.builtIn && (
             <>
               {props.updateAvailable ? (
                 <DropdownMenuItem disabled={props.disabled || !props.onInstall} onClick={props.onInstall}>

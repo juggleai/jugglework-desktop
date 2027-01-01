@@ -111,6 +111,7 @@ import {
   customProviderInputFromConfigContent,
   formatConfigWithCustomProvider,
   formatConfigWithoutCustomProvider,
+  hasTokenHubConflict,
   normalizeCustomProviderInput,
   validateCustomProviderInput,
   type ConfiguredLocalProviderSummary,
@@ -1739,9 +1740,9 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
    * 当前项目中的同名配置，否则项目级配置会继续覆盖刚保存的全局值。
    */
   const writeCustomProviderConfig = async (
-    providerId: string,
-    config: ReturnType<typeof buildCustomProviderConfig>,
+    input: CustomProviderInput,
   ) => {
+    const { providerId } = input;
     const globalConfigFile = (await readGlobalConfigFile()) as { content?: string } | null;
     if (!globalConfigFile) {
       throw new Error(t("providers.global_config_unavailable"));
@@ -1750,7 +1751,15 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
     const globalRaw = globalConfigFile.content?.trim()
       ? globalConfigFile.content
       : '{\n  "$schema": "https://opencode.ai/config.json"\n}\n';
-    const nextGlobal = formatConfigWithCustomProvider(globalRaw, providerId, config);
+    const projectConfigFile = (await readProjectConfigFile()) as { content?: string } | null;
+    if (input.models.some((model) => model.threeDGeneration) && hasTokenHubConflict(
+      input,
+      [globalRaw, projectConfigFile?.content ?? "{}"],
+      options.providerConnectedIds().includes(providerId),
+    )) {
+      throw new Error(t("providers.custom_3d_tokenhub_required"));
+    }
+    const nextGlobal = formatConfigWithCustomProvider(globalRaw, providerId, buildCustomProviderConfig(input));
     if (!configsAreSemanticallyEqual(globalRaw, nextGlobal)) {
       await writeGlobalConfigFile(nextGlobal);
     }
@@ -1759,7 +1768,6 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       configuredLocalProvidersFromConfigContent(nextGlobal),
     );
 
-    const projectConfigFile = (await readProjectConfigFile()) as { content?: string } | null;
     if (!projectConfigFile?.content?.trim()) return;
     const nextProject = formatConfigWithoutCustomProvider(
       projectConfigFile.content,
@@ -1799,10 +1807,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
 
     setStateField("providerAuthBusy", true);
     try {
-      await writeCustomProviderConfig(
-        normalized.providerId,
-        buildCustomProviderConfig(normalized),
-      );
+      await writeCustomProviderConfig(normalized);
       // Re-adding a provider that was previously disconnected must undo the
       // `disabled_providers` entry that Disconnect parks config providers in.
       await ensureProjectProviderDisabledState(normalized.providerId, false);

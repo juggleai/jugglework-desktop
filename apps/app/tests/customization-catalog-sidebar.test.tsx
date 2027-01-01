@@ -28,13 +28,27 @@ describe("global Plugins sidebar", () => {
     expect(items.filter(item => item.source === "public" && item.section === "plugins").map(item => item.id).sort())
       .toEqual(["office:docx", "office:pptx", "office:xlsx"]);
   });
+  test("a verified disabled workshop keeps its catalog name, default logo and detail route", async () => {
+    const entry = { id: "workshop-audio-2", name: "Sound Studio", workshop: true, version: "2.1.0", installedVersion: "2.0.0", verifiedInstalled: true, enabled: false };
+    const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
+      entry, { ...entry, id: "workshop-failed", verifiedInstalled: false }, { ...entry, id: "workshop-old", installedVersion: "1.0.0" },
+      { ...entry, id: "workshop-invalid!" }, { ...entry, id: "workshop-unmarked", workshop: undefined },
+    ] });
+    expect(items).toEqual([{ id: `desktop-package:${entry.id}`, name: entry.name, section: "plugins", source: "public" }]);
+    const renderer = await act(async () => TestRenderer.create(<CustomizationCatalogSidebar activeSection="plugins" installedItems={items}
+      onSelectSection={() => {}} onSelectInstalledItem={() => {}} />));
+    expect(renderer.root.findByProps({ "data-desktop-plugin-logo": entry.id }).findByType("svg")).toBeDefined();
+    await act(async () => renderer.unmount());
+  });
   test("shows installed desktop packages and opens the matching public catalog detail", async () => {
     const items = globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
       { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true },
+      { id: "juggle3d", name: "3D", version: "2.1.0", installedVersion: "2.0.0", verifiedInstalled: true, enabled: false },
       { id: "jugglegame", name: "游戏工坊", version: "2.0.0", installedVersion: "1.0.0" },
       { id: "toon-factory", name: "漫画工坊", version: "1.0.0", installedVersion: null },
     ] });
-    expect(items.map(item => item.id).sort()).toEqual(["desktop-package:jugglegame", "desktop-package:jugglemotion"]);
+    expect(items.map(item => item.id).sort()).toEqual(["desktop-package:juggle3d", "desktop-package:jugglegame", "desktop-package:jugglemotion"]);
+    expect(items.find(item => item.id === "desktop-package:juggle3d")?.name).toBe(t("navigation.juggle3d"));
     const selected: string[] = [];
     const renderer = await act(async () => TestRenderer.create(<CustomizationCatalogSidebar activeSection="plugins" installedItems={items}
       onSelectSection={() => {}} onSelectInstalledItem={(item) => selected.push(`${item.source}/${item.detailId ?? item.id}`)} />));
@@ -46,6 +60,8 @@ describe("global Plugins sidebar", () => {
     await act(async () => renderer.unmount());
     expect(globalCustomizationInstalledItems({ plugins: [], skills: [], connectors: [], desktopPluginEntries: [
       { id: "jugglemotion", name: "视频工坊", version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: false },
+      { id: "juggle3d", name: "3D", version: "2.0.0", installedVersion: "1.0.0", verifiedInstalled: true },
+      { id: "juggle3d", name: "3D", version: "2.1.0", installedVersion: "2.0.0", verifiedInstalled: false },
     ] })).toEqual([]);
   });
 

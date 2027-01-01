@@ -180,8 +180,172 @@ test.each([true, false])("JuggleDesign uses standard install and uninstall actio
   expect(renderer!.root.findByType(ExtensionDetailModal).props.connected).toBe(false);
 });
 
-test.each([true, false])("offline JuggleDesign only allows verified removal (development=%s)", async (development) => {
-  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1.0.0", installedVersion: "1.0.0" as string | null, verifiedInstalled: true };
+test.each([true, false])("Juggle3D hides toggle actions without desktopPluginSetEnabled (enabled=%s)", async (enabled) => {
+  const entry = { id: "juggle3d", name: "3D", version: "2.0.0", installedVersion: "2.0.0", verifiedInstalled: true, enabled };
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [entry] }),
+    desktopPluginInstall: mock(async () => {}), desktopPluginUninstall: mock(async () => {}),
+  } });
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
+  const card = renderer!.root.findByType(ExtensionCard);
+  expect(card.props.connected).toBe(enabled);
+  await act(async () => card.props.onClick());
+  const labels = renderer!.root.findAllByType("button").flatMap(button => button.children);
+  expect(labels).toContain(t("marketplace.uninstall_plugin"));
+  expect(labels).not.toContain(t("marketplace.enable_plugin"));
+  expect(labels).not.toContain(t("marketplace.disable_plugin"));
+});
+
+const workshopFixtures = [
+  { id: "juggle3d", name: "3D" },
+  { id: "workshop-audio-2", name: "Sound Studio", workshop: true },
+] as const;
+
+test.each([
+  [workshopFixtures[0], true], [workshopFixtures[0], false],
+  [workshopFixtures[1], true], [workshopFixtures[1], false],
+] as const)("%j starts uninstalled and follows verified catalog changes (development=%s)", async (workshop, development) => {
+  const entry = { ...workshop, version: "2.0.0", installedVersion: null as string | null, verifiedInstalled: false, enabled: false };
+  const install = mock(async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = entry.enabled = true; });
+  const setEnabled = mock(async (_id: string, enabled: boolean) => {
+    entry.enabled = enabled;
+    if (!enabled) throw new Error("IPC interrupted after disable");
+  });
+  const uninstall = mock(async () => { entry.installedVersion = null; entry.verifiedInstalled = entry.enabled = false; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...entry }] }),
+    desktopPluginDevelopment: development,
+    desktopPluginInstall: install, desktopPluginSetEnabled: setEnabled, desktopPluginUninstall: uninstall,
+  } });
+  const action = (label: string) => renderer!.root.findAllByType("button").find(b => b.props["aria-label"] === label || b.children.includes(label));
+  const click = (label: string) => act(async () => action(label)!.props.onClick(new Event("click", { cancelable: true })));
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
+  const card = () => renderer!.root.findByType(ExtensionCard);
+  expect(card().props).toMatchObject({ connected: false, preview: false });
+  expect(card().findByProps({ "data-desktop-plugin-logo": entry.id }).findByType("svg")).toBeDefined();
+  if (entry.id === "juggle3d") {
+    expect(card().props).toMatchObject({ name: t("navigation.juggle3d"), description: t("desktop_plugins.juggle3d_description") });
+  } else {
+    expect(card().props).toMatchObject({ name: entry.name, description: t("marketplace.no_description") });
+    await render({ searchValue: "sound studio", builtInExtensionsDisabled: true });
+    expect(renderer!.root.findAllByType(ExtensionCard)).toHaveLength(0);
+    await render({ builtInExtensionsDisabled: false });
+    expect(card().props.name).toBe(entry.name);
+  }
+  expect(install).not.toHaveBeenCalled();
+  expect(setEnabled).not.toHaveBeenCalled();
+  await click(t("marketplace.install_plugin"));
+  expect(install).toHaveBeenCalledWith(entry.id, entry.version);
+  expect(card().props.connected).toBe(true);
+  entry.enabled = false;
+  await act(async () => header().props.onRefresh());
+  expect(card().props.actionLabel).toBe(t("marketplace.installed_disabled"));
+  await act(async () => card().props.onClick());
+  await click(t("marketplace.enable_plugin"));
+  expect(setEnabled).toHaveBeenCalledWith(entry.id, true);
+  await render({ desktopPluginManagementDisabled: true });
+  expect(action(t("marketplace.disable_plugin"))!.props.disabled).toBe(true);
+  expect(action(t("marketplace.uninstall_plugin"))!.props.disabled).toBe(true);
+  await click(t("marketplace.disable_plugin"));
+  await click(t("marketplace.uninstall_plugin"));
+  expect(setEnabled).toHaveBeenCalledTimes(1);
+  expect(uninstall).not.toHaveBeenCalled();
+  await render({ desktopPluginManagementDisabled: false });
+  await click(t("marketplace.disable_plugin"));
+  expect(setEnabled).toHaveBeenCalledWith(entry.id, false);
+  expect(text()).toContain(t("marketplace.installed_disabled"));
+  expect(action(t("marketplace.install_plugin"))).toBeUndefined();
+  await click(t("marketplace.uninstall_plugin"));
+  expect(uninstall).toHaveBeenCalledWith(entry.id);
+  expect(action(t("marketplace.install_plugin"))).toBeDefined();
+});
+
+test.each(workshopFixtures)("%o updates only on request and keeps the verified installation manageable after download failure", async workshop => {
+  const entry = { ...workshop, version: "2.10.0", installedVersion: "2.9.1", verifiedInstalled: true, enabled: true };
+  const catalog = mock(async () => ({ configured: true, entries: [{ ...entry }] }));
+  const install = mock(async (_id: string, version: string) => { entry.installedVersion = version; });
+  install.mockImplementationOnce(async () => { throw new Error("Official desktop package download failed"); });
+  const setEnabled = mock(async (_id: string, enabled: boolean) => { entry.enabled = enabled; });
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: catalog, desktopPluginInstall: install, desktopPluginSetEnabled: setEnabled, desktopPluginUninstall: mock(async () => {}),
+  } });
+  const card = () => renderer!.root.findByType(ExtensionCard);
+  const action = (label: string) => renderer!.root.findAllByType("button").find(button => button.children.includes(label));
+  const update = () => action(t("marketplace.action_update"));
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: true });
+  expect(update()!.props.disabled).toBe(true);
+  await render({ desktopPluginManagementDisabled: false });
+  expect(card().props).toMatchObject({ connected: true, preview: false });
+  expect(update()!.props["data-slot"]).toBe("button");
+  expect(install).not.toHaveBeenCalled();
+  await act(async () => update()!.props.onClick());
+  expect(install).toHaveBeenCalledWith(entry.id, "2.10.0");
+  expect(catalog).toHaveBeenCalledTimes(2);
+  expect(text()).toContain(t("desktop_plugins.download_failed"));
+  expect(card().props.connected).toBe(true);
+  await act(async () => card().props.onClick());
+  const detail = () => renderer!.root.findByType(ExtensionDetailModal).props;
+  expect(detail().connectedLabel).toBe(t("marketplace.lifecycle_update_available"));
+  expect(text()).toContain(t("desktop_plugins.available_version", { version: "2.10.0" }));
+  expect(text()).toContain(t("desktop_plugins.dev_installed_version", { version: "2.9.1" }));
+  expect(action(t("marketplace.uninstall_plugin"))).toBeDefined();
+  await act(async () => action(t("marketplace.disable_plugin"))!.props.onClick());
+  expect(setEnabled).toHaveBeenCalledWith(entry.id, false);
+  expect(detail()).toMatchObject({ connected: false, disconnectedLabel: t("marketplace.installed_disabled") });
+  expect(install).toHaveBeenCalledTimes(1);
+  await act(async () => update()!.props.onClick());
+  expect(install).toHaveBeenCalledTimes(2);
+  expect(update()).toBeUndefined();
+  expect(detail().connected).toBe(false);
+  expect(text()).toContain(t("desktop_plugins.dev_installed_version", { version: "2.10.0" }));
+  expect(action(t("marketplace.enable_plugin"))).toBeDefined();
+});
+
+test.each(workshopFixtures)("%o excludes declaration releases and never offers a downgrade", async workshop => {
+  const entry = { ...workshop, version: "1.0.0", installedVersion: "1.0.0", verifiedInstalled: true, enabled: true };
+  const install = mock(async () => {});
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries: [{ ...entry }] }),
+    desktopPluginInstall: install, desktopPluginUninstall: mock(async () => {}),
+  } });
+  await render({ searchValue: entry.id, desktopPluginManagementDisabled: false });
+  expect(renderer!.root.findAllByType(ExtensionCard)).toHaveLength(0);
+  entry.version = "2.0.0";
+  await act(async () => header().props.onRefresh());
+  expect(renderer!.root.findByType(ExtensionCard).props.connected).toBe(false);
+  expect(renderer!.root.findByProps({ "aria-label": t("marketplace.install_plugin") })).toBeDefined();
+  entry.installedVersion = "2.0.1";
+  await act(async () => header().props.onRefresh());
+  const card = renderer!.root.findByType(ExtensionCard);
+  expect(card.props.connected).toBe(true);
+  await act(async () => card.props.onClick());
+  expect(renderer!.root.findAllByType("button").some(button => button.children.includes(t("marketplace.action_update")))).toBe(false);
+  expect(install).not.toHaveBeenCalled();
+});
+
+test("the catalog only offers marked workshops with official ids and compatible releases", async () => {
+  const ids = ["workshop-a", `workshop-${"a".repeat(48)}`];
+  const base = { name: "Workshop fixture", workshop: true, version: "2.1.0", installedVersion: null };
+  const entries = [
+    ...[...ids, "workshop-", "workshop-7", "workshop-A", "workshop-x_y", `workshop-${"a".repeat(49)}`, "unrelated"].map(id => ({ ...base, id })),
+    { ...base, id: "workshop-unmarked", workshop: undefined },
+    { ...base, id: "workshop-disabled", workshop: false },
+    { ...base, id: "workshop-beta", version: "2.0.0-beta" },
+  ];
+  Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {
+    desktopPluginCatalog: async () => ({ configured: true, entries }),
+    desktopPluginInstall: mock(async () => {}), desktopPluginUninstall: mock(async () => {}),
+  } });
+  await render({ searchValue: base.name, desktopPluginManagementDisabled: false });
+  expect(renderer!.root.findAllByType(ExtensionCard).map(card => card.props.icon.props["data-desktop-plugin-logo"])).toEqual(ids);
+});
+
+test.each([
+  ["juggledesign", true], ["juggledesign", false], ["juggle3d", true], ["juggle3d", false],
+  ["workshop-audio-2", false],
+] as const)("offline %s only allows verified removal (development=%s)", async (id, development) => {
+  const version = id === "juggledesign" ? "1.0.0" : "2.0.0";
+  const entry = { id, name: id, workshop: id.startsWith("workshop-") || undefined, version, installedVersion: version as string | null, verifiedInstalled: true, enabled: false };
   const install = mock(async () => {});
   const uninstall = mock(async () => { entry.installedVersion = null; entry.verifiedInstalled = false; });
   Object.defineProperty(window, "__JUGGLEWORK_ELECTRON__", { value: {

@@ -5,6 +5,8 @@ import zh from "../src/i18n/locales/zh";
 import {
   configuredLocalProvidersFromConfigContent,
   buildCustomProviderConfig,
+  hasTokenHubConflict,
+  TOKENHUB_BASE_URL,
   CUSTOM_PROVIDER_NPM,
   CUSTOM_PROVIDER_RESPONSES_NPM,
   customProviderCredentialEnv,
@@ -92,6 +94,53 @@ describe("custom provider raw config edit source", () => {
         outputVideo: { mimeTypes: ["video/mp4"], resolutions: ["480p", "720p", "1080p", "4k"] },
       },
     });
+  });
+});
+
+describe("TokenHub 3D model configuration", () => {
+  const threeDGeneration = { protocol: "tencent-tokenhub-3d", imageTo3D: true } as const;
+  const model = { id: "mesh", name: "Mesh", threeDGeneration };
+  const input = baseInput({ baseUrl: `${TOKENHUB_BASE_URL}/`, models: [...baseInput().models, model] });
+
+  test("round-trips the top-level field and reuses the adapter credential in a mixed provider", () => {
+    expect(validateCustomProviderInput(input)).toBeNull();
+    expect(input.models[1].chat).toBe(false);
+    expect(customProviderModelType(input.models[1])).toBe("3d");
+    const config = buildCustomProviderConfig(input);
+    expect(config.env).toEqual(["CUSTOM_MY_RELAY_API_KEY"]);
+    expect(config.models?.mesh).toEqual({ name: "Mesh", modalities: { input: ["image"], output: [] }, threeDGeneration });
+    expect(config.models?.["gpt-4o"]).toEqual({ name: "GPT-4o" });
+    const raw = formatConfigWithCustomProvider("{}", input.providerId, config);
+    const draft = customProviderInputFromConfigContent(raw, input.providerId, {
+      id: input.providerId, name: input.name, models: { mesh: { id: "mesh", name: "Mesh" } },
+    });
+    expect(draft).toEqual(input);
+    expect(customProviderCredentialEnvEntry(draft!, "")).toBeNull();
+    const noModalities = customProviderInputFromProvider({
+      id: input.providerId, name: input.name, options: { baseURL: TOKENHUB_BASE_URL },
+      models: { mesh: { ...model, api: { npm: CUSTOM_PROVIDER_NPM } } },
+    });
+    expect(noModalities?.models[0]).toEqual({ ...model, chat: false });
+  });
+
+  test("rejects disabled modes and non-TokenHub hosts instead of silently enabling chat", () => {
+    const invalid = baseInput({ baseUrl: TOKENHUB_BASE_URL, models: [
+      { ...model, threeDGeneration: { ...threeDGeneration, imageTo3D: false } },
+    ] });
+    expect(validateCustomProviderInput(invalid)).toBe("providers.custom_model_capability_required");
+    expect(validateCustomProviderInput({ ...input, baseUrl: `${TOKENHUB_BASE_URL}/other` })).toBe("providers.custom_3d_tokenhub_required");
+  });
+
+  test("blocks collisions before either scope or a shared credential can be overwritten", () => {
+    const existing = formatConfigWithCustomProvider("{}", input.providerId, buildCustomProviderConfig(baseInput()));
+    const tokenHub = formatConfigWithCustomProvider("{}", input.providerId, buildCustomProviderConfig(input));
+    const otherId = formatConfigWithCustomProvider("{}", "my_relay", buildCustomProviderConfig(baseInput({ credentialEnv: input.credentialEnv })));
+    expect(hasTokenHubConflict(input, [existing, "{}"], false)).toBe(true);
+    expect(hasTokenHubConflict(input, [tokenHub, existing], true)).toBe(true);
+    expect(hasTokenHubConflict(input, [otherId], false)).toBe(true);
+    expect(hasTokenHubConflict(input, ["{}"], true)).toBe(true);
+    expect(hasTokenHubConflict(input, [tokenHub], true)).toBe(false);
+    expect(hasTokenHubConflict(input, ["{}"], false)).toBe(false);
   });
 });
 

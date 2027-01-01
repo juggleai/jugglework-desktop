@@ -1,6 +1,13 @@
 import { applyEdits, modify, parse } from "jsonc-parser";
 import type { ProviderConfig } from "@opencode-ai/sdk/v2/client";
-import { parseImageGenerationCapabilities, parseMediaGenerationCapabilities, type ImageGenerationCapabilities, type MediaGenerationCapabilities } from "@jugglework/types/media-generation";
+import {
+  parseImageGenerationCapabilities,
+  parseMediaGenerationCapabilities,
+  parseThreeDGenerationCapabilities,
+  type ImageGenerationCapabilities,
+  type MediaGenerationCapabilities,
+  type ThreeDGenerationCapabilities,
+} from "@jugglework/types/media-generation";
 
 import { isCloudManagedProviderKey } from "./cloud-provider-config";
 
@@ -20,7 +27,9 @@ import { isCloudManagedProviderKey } from "./cloud-provider-config";
 export const CUSTOM_PROVIDER_NPM = "@ai-sdk/openai-compatible";
 export const CUSTOM_PROVIDER_RESPONSES_NPM = "@ai-sdk/openai";
 export type CustomProviderTextProtocol = "chat-completions" | "responses";
-export type CustomProviderModelType = "text" | "image" | "video";
+export type CustomProviderModelType = "text" | "image" | "video" | "3d";
+export const TOKENHUB_BASE_URL = "https://tokenhub.tencentmaas.com/v1";
+export const TOKENHUB_3D_MODELS = ["hy-3d-3.6-flash", "hy-3d-3.6"] as const;
 export const CUSTOM_REASONING_DEPTHS = ["none", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type CustomReasoningDepth = (typeof CUSTOM_REASONING_DEPTHS)[number];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -37,6 +46,7 @@ export type CustomProviderModel = {
   reasoningDepths?: CustomReasoningDepth[];
   mediaGeneration?: MediaGenerationCapabilities;
   imageGeneration?: ImageGenerationCapabilities;
+  threeDGeneration?: ThreeDGenerationCapabilities;
 };
 
 /**
@@ -44,8 +54,8 @@ export type CustomProviderModel = {
  * configs may contain mixed capability metadata, so editing resolves those
  * deterministically instead of guessing from the model id.
  */
-export const customProviderModelType = (model: Pick<CustomProviderModel, "mediaGeneration" | "imageGeneration">): CustomProviderModelType =>
-  model.mediaGeneration ? "video" : model.imageGeneration ? "image" : "text";
+export const customProviderModelType = (model: Pick<CustomProviderModel, "mediaGeneration" | "imageGeneration" | "threeDGeneration">): CustomProviderModelType =>
+  model.threeDGeneration ? "3d" : model.mediaGeneration ? "video" : model.imageGeneration ? "image" : "text";
 
 export type CustomProviderInput = {
   providerId: string;
@@ -112,6 +122,31 @@ export const normalizeCustomProviderId = (value: string) =>
 export const normalizeCustomProviderBaseUrl = (value: string) =>
   value.trim().replace(/\/+$/, "");
 
+// A provider has one URL and one credential, shared by all of its models.
+export function canUseTokenHub(baseUrl: string, originalBaseUrl?: string) {
+  return (!originalBaseUrl || normalizeCustomProviderBaseUrl(originalBaseUrl) === TOKENHUB_BASE_URL) &&
+    (!baseUrl.trim() || normalizeCustomProviderBaseUrl(baseUrl) === TOKENHUB_BASE_URL);
+}
+
+/** Check both scopes before replacing the global block or removing a legacy project block. */
+export function hasTokenHubConflict(input: CustomProviderInput, contents: string[], connected: boolean) {
+  let existing = false;
+  for (const content of contents) {
+    const config: unknown = parse(content);
+    if (!isRecord(config) || !isRecord(config.provider)) continue;
+    for (const [id, provider] of Object.entries(config.provider)) {
+      const sameId = id === input.providerId;
+      // Distinct ids like foo-bar and foo_bar can share the generated env key.
+      const sharesKey = input.credentialEnv && isRecord(provider) && Array.isArray(provider.env) && provider.env.includes(input.credentialEnv);
+      if (!sameId && !sharesKey) continue;
+      const options = isRecord(provider) ? provider.options : undefined;
+      if (!isRecord(options) || typeof options.baseURL !== "string" || normalizeCustomProviderBaseUrl(options.baseURL) !== TOKENHUB_BASE_URL) return true;
+      if (sameId) existing = true;
+    }
+  }
+  return connected && !existing;
+}
+
 /**
  * One model per line (or comma separated). `id` alone uses the id as the
  * display name; `id = Display Name` sets one. Ids keep their original case and
@@ -141,6 +176,9 @@ export const normalizeCustomProviderInput = (
     const id = model.id.trim();
     const mediaGeneration = parseMediaGenerationCapabilities(model.mediaGeneration);
     const imageGeneration = parseImageGenerationCapabilities(model.imageGeneration);
+    const threeDGeneration = parseThreeDGenerationCapabilities(model.threeDGeneration);
+    // Invalid generation metadata must fail validation rather than become chat.
+    const chat = model.chat !== false && model.threeDGeneration === undefined;
     return id ? [{
       id,
       name: model.name.trim() || id,
@@ -150,16 +188,17 @@ export const normalizeCustomProviderInput = (
       ...((model.outputLimit ?? input.outputLimit) != null
         ? { outputLimit: model.outputLimit ?? input.outputLimit }
         : {}),
-      ...(model.chat === false ? { chat: false } : {}),
-      ...((model.textProtocol ?? "chat-completions") === "responses" ? { textProtocol: "responses" as const } : {}),
-      ...(model.chat !== false && model.reasoningDepths?.length
+      ...(!chat ? { chat: false } : {}),
+      ...(model.textProtocol === "responses" && !threeDGeneration ? { textProtocol: "responses" as const } : {}),
+      ...(chat && model.reasoningDepths?.length
         ? { reasoningDepths: CUSTOM_REASONING_DEPTHS.filter((depth) => model.reasoningDepths?.includes(depth)) }
         : {}),
       ...(mediaGeneration ? { mediaGeneration } : {}),
       ...(imageGeneration ? { imageGeneration } : {}),
+      ...(threeDGeneration ? { threeDGeneration } : {}),
     }] : [];
   });
-  const needsAdapterCredential = models.some((model) => model.mediaGeneration || model.imageGeneration);
+  const needsAdapterCredential = models.some((model) => model.mediaGeneration || model.imageGeneration || model.threeDGeneration);
   return {
     providerId,
     name: input.name.trim() || providerId,
@@ -181,6 +220,7 @@ export type CustomProviderValidationKey =
   | "providers.custom_id_reserved"
   | "providers.custom_base_url_required"
   | "providers.custom_base_url_invalid"
+  | "providers.custom_3d_tokenhub_required"
   | "providers.custom_credential_env_invalid"
   | "providers.custom_models_required"
   | "providers.custom_model_capability_required"
@@ -212,11 +252,13 @@ export const validateCustomProviderInput = (
   if (input.models.length === 0) {
     return "providers.custom_models_required";
   }
-  if (input.models.some((model) => model.chat === false && !model.mediaGeneration && !model.imageGeneration)) {
-    return "providers.custom_model_capability_required";
-  }
-
   for (const model of input.models) {
+    if (model.threeDGeneration !== undefined) {
+      if (!parseThreeDGenerationCapabilities(model.threeDGeneration)) return "providers.custom_model_capability_required";
+      if (input.baseUrl !== TOKENHUB_BASE_URL) return "providers.custom_3d_tokenhub_required";
+    } else if (model.chat === false && !model.mediaGeneration && !model.imageGeneration) {
+      return "providers.custom_model_capability_required";
+    }
     const hasContext = typeof model.contextLimit === "number";
     const hasOutput = typeof model.outputLimit === "number";
     if (hasContext !== hasOutput) return "providers.custom_limits_incomplete";
@@ -232,7 +274,7 @@ export const buildCustomProviderConfig = (
   input: CustomProviderInput,
 ): ProviderConfig => {
   const credentialEnv = input.credentialEnv?.trim() ||
-    (input.models.some((model) => parseMediaGenerationCapabilities(model.mediaGeneration) || parseImageGenerationCapabilities(model.imageGeneration))
+    (input.models.some((model) => parseMediaGenerationCapabilities(model.mediaGeneration) || parseImageGenerationCapabilities(model.imageGeneration) || parseThreeDGenerationCapabilities(model.threeDGeneration))
       ? customProviderCredentialEnv(input.providerId)
       : null);
   return {
@@ -244,6 +286,21 @@ export const buildCustomProviderConfig = (
       input.models.map((model) => [
         model.id,
         (() => {
+          const threeDGeneration = parseThreeDGenerationCapabilities(model.threeDGeneration);
+          if (threeDGeneration) {
+            // OpenCode has no native 3D output modality. Keep the adapter data at model level.
+            return {
+              name: model.name,
+              threeDGeneration,
+              modalities: {
+                input: [
+                  ...(threeDGeneration.textTo3D ? ["text" as const] : []),
+                  ...(threeDGeneration.imageTo3D ? ["image" as const] : []),
+                ],
+                output: [],
+              },
+            };
+          }
           const limit = typeof model.contextLimit === "number" && typeof model.outputLimit === "number"
             ? { context: model.contextLimit, output: model.outputLimit }
             : null;
@@ -299,6 +356,7 @@ export const customProviderInputFromProvider = (
       limit?: { context?: number; output?: number };
       mediaGeneration?: unknown;
       imageGeneration?: unknown;
+      threeDGeneration?: unknown;
       modalities?: { input?: string[]; output?: string[] };
       variants?: Record<string, unknown>;
     }>;
@@ -310,7 +368,9 @@ export const customProviderInputFromProvider = (
   const models = Object.values(provider.models ?? {});
   const capabilities = models.map((model) => parseMediaGenerationCapabilities(model.mediaGeneration));
   const imageCapabilities = models.map((model) => parseImageGenerationCapabilities(model.imageGeneration));
-  const chatModes = models.map((model) => !Array.isArray(model.modalities?.output) || model.modalities.output.includes("text"));
+  const threeDCapabilities = models.map((model) => parseThreeDGenerationCapabilities(model.threeDGeneration));
+  const chatModes = models.map((model) => model.threeDGeneration === undefined &&
+    (!Array.isArray(model.modalities?.output) || model.modalities.output.includes("text")));
   if (
     !baseUrl ||
     models.length === 0 ||
@@ -323,17 +383,13 @@ export const customProviderInputFromProvider = (
     return null;
   }
 
+  const credentialEnv = provider.env?.find((entry) => typeof entry === "string" && entry.trim())?.trim() ||
+    (capabilities[0] || threeDCapabilities.some(Boolean) ? customProviderCredentialEnv(provider.id) : undefined);
   return {
     providerId: provider.id,
     name: provider.name,
     baseUrl,
-    ...(provider.env?.find((entry) => typeof entry === "string" && entry.trim())?.trim() || capabilities[0]
-      ? {
-          credentialEnv:
-            provider.env?.find((entry) => typeof entry === "string" && entry.trim())?.trim() ||
-            customProviderCredentialEnv(provider.id),
-        }
-      : {}),
+    ...(credentialEnv ? { credentialEnv } : {}),
     models: Object.values(provider.models).map((model, index) => ({
       id: model.id,
       name: model.name || model.id,
@@ -354,6 +410,7 @@ export const customProviderInputFromProvider = (
         : {}),
       ...(capabilities[index] ? { mediaGeneration: capabilities[index] } : {}),
       ...(imageCapabilities[index] ? { imageGeneration: imageCapabilities[index] } : {}),
+      ...(threeDCapabilities[index] ? { threeDGeneration: threeDCapabilities[index] } : {}),
     })),
   };
 };
@@ -376,6 +433,7 @@ export function customProviderInputFromConfigContent(
       modalities?: { input?: string[]; output?: string[] };
       mediaGeneration?: unknown;
       imageGeneration?: unknown;
+      threeDGeneration?: unknown;
     }>;
   } | null,
 ): CustomProviderInput | null {
@@ -393,6 +451,9 @@ export function customProviderInputFromConfigContent(
     return [[modelID, {
       ...runtimeModel,
       ...modelRaw,
+      // A stale runtime projection must not resurrect a removed 3D capability.
+      threeDGeneration: modelRaw.threeDGeneration,
+      modalities: modelRaw.modalities ?? (runtimeModel?.threeDGeneration ? undefined : runtimeModel?.modalities),
       id: typeof modelRaw.id === "string" && modelRaw.id.trim() ? modelRaw.id : modelID,
       name: typeof modelRaw.name === "string" && modelRaw.name.trim() ? modelRaw.name : modelID,
       api: isRecord(modelRaw.provider)

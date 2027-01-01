@@ -4,6 +4,25 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
+test("3D host allowed, editor, fixtures and stale renamed chunks rejected", t => {
+  const { verifyNoBundledDesktopPlugins } = require("./verify-no-bundled-desktop-plugins.cjs");
+  for (const file of ["\\node_modules\\three\\build\\three.cjs", "/node_modules/.pnpm/three@0.184.0", "/electron/test-support/three-d-preload.cjs", "/juggle3d/studio.mjs"]) {
+    assert.throws(() => verifyCompiledRuntimeContractEntries([file]), /bundled workshop path/);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workshop-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const assets = path.join(dir, "app-dist", "assets");
+  fs.mkdirSync(assets, { recursive: true });
+  const file = path.join(assets, "lazy-123.js");
+  fs.writeFileSync(file, "jw-workshop://juggle3d/; three_d.plugin_needed");
+  verifyNoBundledDesktopPlugins(dir);
+  for (const code of ["THREE.WebGLRenderer", "data-three-d-studio", "three_d.part_hint", "threeDWorkshopJobs",
+    "jugglework:three-d:game", "/three-d/workshop/generate", "/three-d/preview?path=", "/three-d/assets"]) {
+    fs.writeFileSync(file, code);
+    assert.throws(() => verifyNoBundledDesktopPlugins(dir), /bundled workshop implementation/);
+  }
+});
+
 const {
   normalizeArch,
   normalizeAsarEntries,

@@ -3,6 +3,7 @@ import * as React from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  Blocks,
   Film,
   Folders,
   Gamepad2,
@@ -153,7 +154,7 @@ function SidePanelTab({ tab, active, onSelect, onClose }: SidePanelTabProps) {
             <ArtifactIcon type={tab.preview} />
           ) : tab.type === "design" ? (
             <PanelsTopLeft />
-          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <HyperFramesIcon /> : tab.type === "game" ? <Gamepad2 /> : <Plus />}
+          ) : tab.type === "files" ? <Folders /> : tab.type === "extensions" ? <Settings2 /> : tab.type === "terminal" ? <Terminal /> : tab.type === "motion" ? <Film /> : tab.type === "hyperframes" ? <HyperFramesIcon /> : tab.type === "game" ? <Gamepad2 /> : tab.type === "workshop" ? <Blocks /> : <Plus />}
           <span className="min-w-0 flex-1 truncate text-left">{tab.label}</span>
         </PanelTab>
         <PanelTabClose
@@ -662,7 +663,7 @@ export function SidePanel({
               </PanelTabList>
             </div>
             {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
-              || activeTab?.type === "design" || activeTab?.type === "motion" || activeTab?.type === "game" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
+              || activeTab?.type === "design" || activeTab?.type === "motion" || activeTab?.type === "game" || activeTab?.type === "workshop" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
               || (isBrowserAvailable && activeTab?.type === "browser") ? (
               <Button
                 variant="ghost"

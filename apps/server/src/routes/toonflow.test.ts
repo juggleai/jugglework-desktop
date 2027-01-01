@@ -48,7 +48,9 @@ test("Toonflow broker uses canonical credentials and durable workspace-owned vid
     const provider = {
       npm: "@ai-sdk/openai-compatible", name: "Configured models", env: ["TOON_TEST_KEY"],
       options: { baseURL: `http://127.0.0.1:${upstream.port}/v1` },
-      models: { text: { name: "Text" }, image: { imageGeneration: { textToImage: true } }, video: { mediaGeneration: { textToVideo: true, imageToVideo: true, protocol: "openai" } } },
+      models: { text: { name: "Text" }, image: { imageGeneration: { textToImage: true } }, video: { mediaGeneration: { textToVideo: true, imageToVideo: true, protocol: "openai" } },
+        mesh: { threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true } },
+        projectedMesh: { capabilities: { output: { text: false, image: false, video: false } } } },
     };
     const responsesProvider = {
       npm: "@ai-sdk/openai", name: "OpenAI responses", env: ["TOON_TEST_KEY"],

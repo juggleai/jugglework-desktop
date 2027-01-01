@@ -40,6 +40,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ProviderIcon } from "../../../design-system/provider-icon";
 import { TextInput } from "../../../design-system/text-input";
 import {
+  canUseTokenHub,
+  TOKENHUB_BASE_URL,
+  TOKENHUB_3D_MODELS,
   normalizeCustomProviderId,
   normalizeCustomProviderInput,
   customProviderModelType,
@@ -92,6 +95,8 @@ type CustomModelEditorForm = {
   videoMaxDuration: string;
   videoResolutions: VideoResolutionPreset[];
   imageModes: Array<"text-to-image" | "image-to-image" | "multi-image-to-image">;
+  threeDId: string;
+  threeDModes: Array<"textTo3D" | "imageTo3D">;
 };
 
 const EMPTY_CUSTOM_FORM: CustomProviderForm = {
@@ -116,6 +121,8 @@ const EMPTY_MODEL_EDITOR: CustomModelEditorForm = {
   videoMaxDuration: "20",
   videoResolutions: ["720p"],
   imageModes: ["text-to-image", "image-to-image", "multi-image-to-image"],
+  threeDId: TOKENHUB_3D_MODELS[0],
+  threeDModes: ["textTo3D", "imageTo3D"],
 };
 
 const customProviderFormFromInput = (input: CustomProviderInput): CustomProviderForm => {
@@ -154,6 +161,10 @@ const customModelEditorFromModel = (model: CustomProviderModel): CustomModelEdit
     videoMaxDuration: media?.outputVideo?.maxDurationSeconds ? String(media.outputVideo.maxDurationSeconds) : "20",
     videoResolutions: media?.outputVideo?.resolutions ?? ["720p"],
     imageModes: imageModes.length ? imageModes : ["text-to-image", "image-to-image", "multi-image-to-image"],
+    threeDId: model.threeDGeneration ? model.id : TOKENHUB_3D_MODELS[0],
+    threeDModes: model.threeDGeneration
+      ? EMPTY_MODEL_EDITOR.threeDModes.filter((mode) => model.threeDGeneration?.[mode])
+      : EMPTY_MODEL_EDITOR.threeDModes,
   };
 };
 
@@ -486,22 +497,32 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
 
   const customEntryEnabled = Boolean(props.onConnectCustomProvider);
   const customModels = customForm.models;
+  const tokenHubAllowed = canUseTokenHub(customForm.baseUrl, props.customProviderDraft?.baseUrl);
+  const tokenHubLocked = tokenHubAllowed && (modelEditor?.modelType === "3d" || customModels.some((model) => model.threeDGeneration));
+  // Derive the preset instead of mutating the URL on selection: cancel/delete restores the draft.
+  const customBaseUrl = tokenHubLocked ? TOKENHUB_BASE_URL : customForm.baseUrl;
   const updateModelEditor = (update: Partial<CustomModelEditorForm>) => {
     setModelEditor((current) => current ? { ...current, ...update } : current);
     if (localError) setLocalError(null);
   };
   const saveModelEditor = () => {
     if (!modelEditor) return;
-    const id = modelEditor.id.trim();
+    const isThreeD = modelEditor.modelType === "3d";
+    const id = (isThreeD ? modelEditor.threeDId : modelEditor.id).trim();
     if (!id) {
       setLocalError(t("providers.custom_model_id_required"));
       return;
     }
     if (
       (modelEditor.modelType === "image" && modelEditor.imageModes.length === 0) ||
-      (modelEditor.modelType === "video" && modelEditor.videoModes.length === 0)
+      (modelEditor.modelType === "video" && modelEditor.videoModes.length === 0) ||
+      (isThreeD && modelEditor.threeDModes.length === 0)
     ) {
       setLocalError(t("providers.custom_model_capability_required"));
+      return;
+    }
+    if (isThreeD && !tokenHubAllowed) {
+      setLocalError(t("providers.custom_3d_tokenhub_required"));
       return;
     }
     if (customForm.models.some((model) => model.id === id && model.id !== modelEditor.originalId)) {
@@ -552,7 +573,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
     } : undefined;
     const model: CustomProviderModel = {
       id,
-      name: modelEditor.name.trim() || id,
+      name: isThreeD && modelEditor.name.trim() === modelEditor.originalId ? id : modelEditor.name.trim() || id,
       contextLimit,
       outputLimit,
       ...(modelEditor.modelType === "text" ? {} : { chat: false }),
@@ -560,6 +581,11 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
       ...(modelEditor.modelType === "text" && modelEditor.reasoningDepths.length ? { reasoningDepths: modelEditor.reasoningDepths } : {}),
       ...(mediaGeneration ? { mediaGeneration } : {}),
       ...(imageGeneration ? { imageGeneration } : {}),
+      ...(isThreeD ? { threeDGeneration: {
+        protocol: "tencent-tokenhub-3d",
+        ...(modelEditor.threeDModes.includes("textTo3D") ? { textTo3D: true } : {}),
+        ...(modelEditor.threeDModes.includes("imageTo3D") ? { imageTo3D: true } : {}),
+      } } : {}),
     };
     setCustomForm((current) => ({
       ...current,
@@ -677,6 +703,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
   useEffect(() => {
     if (!props.open || !props.customProviderDraft) return;
     setCustomForm(customProviderFormFromInput(props.customProviderDraft));
+    setModelEditor(null);
     setCustomIdEdited(true);
     setCustomProviderEditing(false);
     setLocalError(null);
@@ -958,12 +985,12 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
   };
 
   const handleCustomSubmit = async () => {
-    if (!props.onConnectCustomProvider || actionDisabled) return;
+    if (!props.onConnectCustomProvider || actionDisabled || modelEditor) return;
 
     const input = normalizeCustomProviderInput({
       providerId: customProviderId,
       name: customForm.name,
-      baseUrl: customForm.baseUrl,
+      baseUrl: customBaseUrl,
       credentialEnv: props.customProviderDraft?.credentialEnv,
       models: customModels,
     });
@@ -1424,8 +1451,8 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                   <TextInput
                     label={t("providers.custom_base_url_label")}
                     placeholder="https://api.example.com/v1"
-                    hint={t("providers.custom_base_url_hint")}
-                    value={customForm.baseUrl}
+                    hint={t(tokenHubLocked ? "providers.custom_3d_hint" : "providers.custom_base_url_hint")}
+                    value={customBaseUrl}
                     onChange={(event) => {
                       const baseUrl = event.currentTarget.value;
                       setCustomForm((current) => ({ ...current, baseUrl }));
@@ -1434,7 +1461,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    disabled={actionDisabled || isViewingCustomProvider}
+                    disabled={actionDisabled || isViewingCustomProvider || tokenHubLocked}
                   />
 
                   {!isViewingCustomProvider ? (
@@ -1461,7 +1488,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                     <div className="overflow-hidden rounded-xl border border-gray-6/60">
                       {customModels.length ? customModels.map((model) => {
                         const types = [
-                          model.chat !== false
+                          model.chat !== false && !model.threeDGeneration
                             ? `${t("providers.custom_model_type_text")} · ${t(model.textProtocol === "responses" ? "providers.custom_text_protocol_responses_short" : "providers.custom_text_protocol_chat_short")}`
                             : null,
                           model.mediaGeneration?.textToVideo ? `${t("providers.custom_video_t2v")} · ${t(model.mediaGeneration.protocol === "volcengine-ark-v3" ? "providers.custom_video_protocol_volc_short" : "providers.custom_video_protocol_openai_short")}` : null,
@@ -1469,6 +1496,8 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                           model.imageGeneration?.textToImage ? t("providers.custom_image_t2i") : null,
                           model.imageGeneration?.imageToImage ? t("providers.custom_image_i2i") : null,
                           model.imageGeneration?.multiImageToImage ? t("providers.custom_image_multi_i2i") : null,
+                          model.threeDGeneration?.textTo3D ? t("providers.custom_3d_t2d") : null,
+                          model.threeDGeneration?.imageTo3D ? t("providers.custom_3d_i2d") : null,
                         ].filter((value): value is string => Boolean(value));
                         return (
                           <div key={model.id} className="flex items-center gap-3 border-b border-gray-6/50 px-3 py-2.5 last:border-b-0">
@@ -1478,7 +1507,10 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                             </div>
                             {!isViewingCustomProvider ? <>
                               <Button type="button" variant="ghost" size="icon" aria-label={t("common.edit")} onClick={() => setModelEditor(customModelEditorFromModel(model))}><Pencil className="size-3.5" /></Button>
-                              <Button type="button" variant="ghost" size="icon" aria-label={t("common.delete")} onClick={() => setCustomForm((current) => ({ ...current, models: current.models.filter((item) => item.id !== model.id) }))}><Trash2 className="size-3.5" /></Button>
+                              <Button type="button" variant="ghost" size="icon" aria-label={t("common.delete")} onClick={() => {
+                                if (modelEditor?.originalId === model.id) setModelEditor(null);
+                                setCustomForm((current) => ({ ...current, models: current.models.filter((item) => item.id !== model.id) }));
+                              }}><Trash2 className="size-3.5" /></Button>
                             </> : null}
                           </div>
                       );
@@ -1490,13 +1522,26 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                       <div className="rounded-xl border border-gray-6/60 bg-gray-2/40 p-3 space-y-3">
                         <div className="text-xs font-medium text-gray-12">{modelEditor.originalId ? t("providers.custom_model_edit") : t("providers.custom_model_add")}</div>
                         <div className="grid grid-cols-2 gap-3">
-                          <TextInput label={t("providers.custom_model_id_label")} value={modelEditor.id} onChange={(event) => updateModelEditor({ id: event.currentTarget.value })} disabled={actionDisabled} />
+                          {modelEditor.modelType === "3d" ? (
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_model_id_label")}</div>
+                              <Select value={modelEditor.threeDId} onValueChange={(value) => {
+                                if (value) updateModelEditor({ threeDId: value });
+                              }} disabled={actionDisabled}>
+                                <SelectTrigger aria-label={t("providers.custom_model_id_label")} className="w-full rounded-lg"><SelectValue /></SelectTrigger>
+                                <SelectContent align="start">
+                                  {TOKENHUB_3D_MODELS.map((id) => <SelectItem key={id} value={id}>{id}</SelectItem>)}
+                                  {!TOKENHUB_3D_MODELS.some((id) => id === modelEditor.threeDId) ? <SelectItem value={modelEditor.threeDId}>{modelEditor.threeDId}</SelectItem> : null}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          ) : <TextInput label={t("providers.custom_model_id_label")} value={modelEditor.id} onChange={(event) => updateModelEditor({ id: event.currentTarget.value })} disabled={actionDisabled} />}
                           <TextInput label={t("providers.custom_model_name_label")} value={modelEditor.name} onChange={(event) => updateModelEditor({ name: event.currentTarget.value })} disabled={actionDisabled} />
                         </div>
                         <div className="space-y-2 border-t border-gray-6/40 pt-3">
                           <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_model_type_label")}</div>
-                          <RadioGroup className="grid grid-cols-3 gap-2" value={modelEditor.modelType} onValueChange={(value) => updateModelEditor({ modelType: value as CustomProviderModelType })} disabled={actionDisabled}>
-                            {(["text", "image", "video"] as const).map((modelType) => (
+                          <RadioGroup className="grid grid-cols-2 gap-2" value={modelEditor.modelType} onValueChange={(value) => updateModelEditor({ modelType: value as CustomProviderModelType })} disabled={actionDisabled}>
+                            {(["text", "image", "video", "3d"] as const).map((modelType) => (
                               <label key={modelType} className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-6/60 px-3 py-2 text-xs text-gray-11 has-data-checked:border-primary/50 has-data-checked:bg-primary/5">
                                 <RadioGroupItem value={modelType} />
                                 <span>{t(`providers.custom_model_type_${modelType}`)}</span>
@@ -1522,6 +1567,22 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                             disabled={actionDisabled}
                           />
                         </div> : null}
+                        {modelEditor.modelType === "3d" ? <div className="space-y-3 border-t border-gray-6/40 pt-3">
+                          <div className={tokenHubAllowed ? "text-xs text-gray-10" : "text-xs text-red-11"}>
+                            {t(tokenHubAllowed ? "providers.custom_3d_hint" : "providers.custom_3d_tokenhub_required")} {TOKENHUB_BASE_URL}
+                          </div>
+                          <GenerationModeMultiSelect
+                            label={t("providers.custom_3d_modes")}
+                            placeholder={t("providers.custom_model_capability_required")}
+                            options={[
+                              { value: "textTo3D", label: t("providers.custom_3d_t2d") },
+                              { value: "imageTo3D", label: t("providers.custom_3d_i2d") },
+                            ] as const}
+                            value={modelEditor.threeDModes}
+                            onChange={(threeDModes) => updateModelEditor({ threeDModes })}
+                            disabled={actionDisabled}
+                          />
+                        </div> : null}
                         {modelEditor.modelType === "video" ? <div className="space-y-3 border-t border-gray-6/40 pt-3">
                           <div className="space-y-1"><div className="text-xs font-medium text-dls-secondary">{t("providers.custom_video_protocol_label")}</div><Select value={modelEditor.videoProtocol} onValueChange={(value) => updateModelEditor({ videoProtocol: value as VideoApiProtocol })} disabled={actionDisabled}><SelectTrigger className="w-full rounded-lg"><SelectValue /></SelectTrigger><SelectContent align="start"><SelectItem value="openai">{t("providers.custom_video_protocol_openai")}</SelectItem><SelectItem value="volcengine-ark-v3">{t("providers.custom_video_protocol_volc")}</SelectItem></SelectContent></Select></div>
                           <GenerationModeMultiSelect
@@ -1535,7 +1596,10 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                           <TextInput label={t("providers.custom_video_duration")} inputMode="numeric" value={modelEditor.videoMaxDuration} onChange={(event) => updateModelEditor({ videoMaxDuration: event.currentTarget.value })} disabled={actionDisabled} />
                           <VideoResolutionMultiSelect value={modelEditor.videoResolutions} onChange={(videoResolutions) => updateModelEditor({ videoResolutions })} disabled={actionDisabled} />
                         </div> : null}
-                        <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setModelEditor(null)}>{t("common.cancel")}</Button><Button type="button" onClick={saveModelEditor}>{t("common.save")}</Button></div>
+                        <div className="flex justify-end gap-2">
+                          <Button type="button" variant="outline" onClick={() => { setModelEditor(null); setLocalError(null); }}>{t("common.cancel")}</Button>
+                          <Button type="button" onClick={saveModelEditor}>{t("common.save")}</Button>
+                        </div>
                       </div>
                     ) : null}
                   </div>
@@ -1550,7 +1614,8 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                         disabled={
                           actionDisabled ||
                           !customProviderId.trim() ||
-                          !customForm.baseUrl.trim() ||
+                          Boolean(modelEditor) ||
+                          !customBaseUrl.trim() ||
                           customModels.length === 0
                         }
                       >

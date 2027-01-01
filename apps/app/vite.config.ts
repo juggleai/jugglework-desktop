@@ -7,6 +7,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { whiteboardAssetsPlugin } from "./vite-whiteboard-assets";
+import { pluginBoundary } from "./vite-plugin-boundary";
 
 const portValue = Number.parseInt(process.env.PORT ?? "", 10);
 const devPort = Number.isFinite(portValue) && portValue > 0 ? portValue : 5173;
@@ -93,7 +94,7 @@ function loadMigrationReleaseEnv(): Record<string, string> {
   }
   return out;
 }
-const migrationReleaseEnv = loadMigrationReleaseEnv();
+const migrationReleaseEnv = process.env.JUGGLEWORK_SKIP_MIGRATION_ENV === "1" ? {} : loadMigrationReleaseEnv();
 
 // Electron packaged builds load index.html via `file://`, so asset URLs
 // must be relative. Tauri serves via its own protocol so absolute paths
@@ -102,6 +103,7 @@ const isElectronPackagedBuild = process.env.JUGGLEWORK_ELECTRON_BUILD === "1";
 
 export default defineConfig({
   base: isElectronPackagedBuild ? "./" : "/",
+  worker: { plugins: () => [pluginBoundary()] },
   define: {
     ...Object.fromEntries(
       Object.entries(migrationReleaseEnv).map(([k, v]) => [
@@ -123,6 +125,7 @@ export default defineConfig({
       },
     },
     whiteboardAssetsPlugin(appRoot),
+    pluginBoundary(),
     tailwindcss(),
     react({
       babel: {

@@ -14,12 +14,13 @@ test("tokenless file-window client reads preview bytes and Office JSON through M
         expect(new Headers(init.headers).has("authorization")).toBe(false);
         expect(new URL(url).searchParams.has("token")).toBe(false);
         calls.push(url);
-        const raw = url.includes("/files/raw?");
+        const glb = url.includes("/media/model3d/preview?");
+        const raw = glb || url.includes("/files/raw?");
         const value = url.includes("/files/stat?")
           ? { exists: true, kind: "file", size: bytes.length, updatedAt: 123 }
           : { document: { documentId: "od_A" } };
         return { status: 200, statusText: "OK",
-          headers: [["content-type", raw ? "application/pdf" : "application/json"]],
+          headers: [["content-type", glb ? "model/gltf-binary" : raw ? "application/pdf" : "application/json"]],
           body: raw ? bytes.buffer : JSON.stringify(value) };
       },
     },
@@ -32,7 +33,13 @@ test("tokenless file-window client reads preview bytes and Office JSON through M
     expect(new Uint8Array(file.bytes)).toEqual(bytes);
     expect((await client.openOfficeDocument("ws", "ses", "report.docx")).document.documentId).toBe("od_A");
     expect((await client.getOfficeDocument("ws", "od_A")).document.documentId).toBe("od_A");
-    expect(calls).toHaveLength(4);
+    const path = "模型/车 #1 & 2+.GLB";
+    const preview = await client.workshopMedia("ws 1", "workshop-models", "2.0.0", "model3d").preview(path);
+    expect(() => client.workshopMedia("ws", "workshop-models", "2.0.0", "../other")).toThrow();
+    expect(calls).toHaveLength(5);
+    expect(calls[4]).toBe(`http://127.0.0.1:1234/workspace/ws%201/workshops/workshop-models/2.0.0/media/model3d/preview?path=${encodeURIComponent(path)}`);
+    expect(preview.contentType).toBe("model/gltf-binary");
+    expect(new Uint8Array(preview.data)).toEqual(bytes);
   } finally {
     (globalThis as typeof globalThis & { window: Window | undefined }).window = previousWindow;
     globalThis.fetch = previousFetch;

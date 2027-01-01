@@ -26,9 +26,11 @@ import {
 import {
   FileAccessError,
   loadWorkspaceFile,
+  PLUGIN_PREVIEW_EXTENSIONS,
   type LoadedFile,
 } from "./file-content";
 import { useFilesPanelStore, type FilesPanelDraft } from "./files-panel-store";
+import { WorkshopPreview, type Workshop } from "../../workshops/runtime";
 import { OfficeEditor } from "../office/office-editor";
 import { DelimitedFileView } from "./delimited-file-view";
 import { useSharedFileEditor, saveSharedFileText } from "./shared-file-editor";
@@ -42,6 +44,7 @@ const ArtifactTextEditor = React.lazy(() =>
 const WorkbookFileView = React.lazy(() => import("./workbook-file-view").then((module) => ({ default: module.WorkbookFileView })));
 
 type FileViewerProps = {
+  workshops?: Workshop[];
   client: JuggleWorkServerClient;
   workspaceId: string;
   sessionId: string;
@@ -74,6 +77,7 @@ function describeError(cause: unknown): string {
  * @param draft 该文件的未保存草稿
  */
 export function FileViewer({
+  workshops,
   client,
   workspaceId,
   sessionId,
@@ -94,6 +98,11 @@ export function FileViewer({
         hideHeader={hideOfficeHeader}
       />
     );
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
+  const workshop = ext && workshops?.find(w => w.api.Preview && w.api.extensions?.includes(ext));
+  if (workshop || (ext && PLUGIN_PREVIEW_EXTENSIONS.has(ext))) {
+    return <WorkshopPreview key={`${workspaceId}:${path}`} workshop={workshop || undefined} client={client} workspaceId={workspaceId} path={path} />;
+  }
   return (
     <StandardFileViewer
       client={client}

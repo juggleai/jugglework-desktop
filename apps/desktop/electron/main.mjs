@@ -56,6 +56,7 @@ import { configureFakeMediaForTests, createMeetingPermissionRequester, installMe
 import { resolveMacArchitectureDownloadUrl } from "./architecture-download.mjs";
 import { registerMigrationIpc } from "./migration.mjs";
 import { createRuntimeManager } from "./runtime.mjs";
+import { decodeThreeDImage } from "./three-d-image.mjs";
 import { createRuntimeIpcHandlers } from "./runtime-ipc.mjs";
 import { registerUpdaterIpc } from "./updater.mjs";
 import { createJoinableCleanup, waitForQuitCleanup } from "./quit-cleanup.mjs";
@@ -79,7 +80,6 @@ import { createJuggleChatSkillBridge } from "./jugglechat-skill-bridge.mjs";
 import { startRouterServer, stopRouterServer } from "./router-server.mjs";
 import { createApplicationMenu } from "./app-menu.mjs";
 import { applyBrandAppName } from "./brand-app-name.mjs";
-import { createBrowserPanel } from "./browser-panel.mjs";
 import { createOfficePanel } from "./office-panel.mjs";
 import { createOfficeSelectionBridge } from "./office-selection-bridge.mjs";
 import { createSystemFileOpening, systemOfficeFilePaths, secondInstanceOfficeFilePaths } from "./system-file-opening.mjs";
@@ -315,7 +315,12 @@ import { registerHyperframesStudio } from './hyperframesStudio.mjs';
 import { prepareJuggleGameInstallation, resolveInstalledJuggleGame } from "./juggleGamePlugin.mjs";
 import { prepareVideoWorkshopInstallation, readVideoWorkshopVerifiedState, videoWorkshopPluginId } from "./videoWorkshopPlugin.mjs";
 import { juggleDesignPluginId, prepareJuggleDesignInstallation, readJuggleDesignVerifiedState } from "./juggleDesignPlugin.mjs";
+import { createWorkshopSetEnabledHandler, isWorkshopId, workshopCapabilityAllowed,
+  prepareWorkshopInstallation, readWorkshopVerifiedState } from "./juggle3DPlugin.mjs";
+import { registerWorkshopScheme, serveWorkshopModules } from "./juggle3DProtocol.mjs";
+import { browserPreviewScheme, createBrowserPanel } from "./browser-panel.mjs";
 import { createJuggleGameToolRequest } from "./juggleGameService.mjs";
+import { createGameAssetHost } from "./game-asset-host.mjs";
 import { createDesktopPluginRegistry } from "./desktopPluginRegistry.mjs";
 import { createDesktopPluginHost } from "./desktopPluginHost.mjs";
 import { codeReviewPluginId, prepareFullCodeReviewInstallation } from "./codeReviewPlugin.mjs";
@@ -358,9 +363,13 @@ if (screenTrial) {
 
 const hyperframesCanaryConfig = readHyperframesCanaryConfig({ env: process.env, isPackaged: app.isPackaged, userData: app.getPath("userData") });
 const packagedIndexPath = path.join(process.resourcesPath, "app-dist", "index.html");
+registerWorkshopScheme(protocol, {
+  browserPreviewScheme,
+  canaryScheme: hyperframesCanaryConfig ? canaryScheme : undefined,
+});
+let invalidateWorkshopModules = (_id = undefined) => {};
 let hyperframesCanary;
 if (hyperframesCanaryConfig) {
-  protocol.registerSchemesAsPrivileged([{ scheme: canaryScheme, privileges: { standard: true, stream: true } }]);
   hyperframesCanary = registerHyperframesCanary({
     config: hyperframesCanaryConfig, appUrl: hyperframesCanaryConfig.devAppUrl ?? pathToFileURL(packagedIndexPath).href, getOwner: () => mainWindow, ipcMain,
     showSaveDialog: async owner => {
@@ -1841,6 +1850,15 @@ function validateSkillName(raw) {
   return trimmed;
 }
 
+async function workshopAllowed(id, version, capability) {
+  const owner = mainWindow;
+  const active = () => owner && owner === mainWindow && !owner.isDestroyed() && !owner.webContents.isDestroyed() &&
+    !pluginMutation && !quitCleanupInProgress && !quitCleanupComplete && isTrustedCodeReviewAppUrl(owner.webContents.getURL());
+  if (!active()) return false;
+  const allowed = await workshopCapabilityAllowed(() => fileWindowDesktopContext.read(owner), getWorkshopStatus, id, version, capability);
+  return allowed && !!active();
+}
+
 let webCloneRenderBusy = false;
 const runtimeManager = createRuntimeManager({
   app,
@@ -1848,6 +1866,25 @@ const runtimeManager = createRuntimeManager({
   listLocalWorkspacePaths: () => workspaceStore.listLocalWorkspacePaths(),
   syncGameWorkspaces: entries => workspaceActivityWatcher.mutate(() => workspaceStore.syncGameWorkspaces(entries)),
   videoWorkshopAvailable: async () => (await getVideoWorkshopStatus()).verifiedInstalled,
+  workshopAllowed,
+  threeDHost: {
+    decode: decodeThreeDImage,
+    async confirm({ root, model, mode, source, estimatedCny }, signal) {
+      if (!mainWindow || mainWindow.isDestroyed() || signal.aborted) return false;
+      const image = mode === "image-to-3d";
+      const zh = app.getLocale().startsWith("zh");
+      const quote = value => JSON.stringify(value).replace(/[\u202a-\u202e\u2066-\u2069]/g, "");
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: "question", signal, defaultId: 0, cancelId: 0,
+        message: zh ? `向腾讯混元提交 1 次 3D 生成？预计 ¥${estimatedCny.toFixed(2)}` : `Submit one Tencent 3D job for about CNY ${estimatedCny.toFixed(2)}?`,
+        detail: [zh ? "使用个人 API Key，实际费用以腾讯账单为准。停止等待不会取消计费。" : "Uses your personal API key. Tencent determines final charges. Stopping the wait does not cancel billing.",
+          `${quote(model.providerID)} / ${model.modelID}`, quote(root),
+          zh ? (image ? "上传原图（含元数据）：" : "上传提示词：") : (image ? "Upload original image including metadata:" : "Upload prompt:"), quote(source)].join("\n"),
+        buttons: zh ? ["取消", "确认上传并付费生成"] : ["Cancel", "Upload and generate"],
+      });
+      return response === 1 && !signal.aborted;
+    },
+  },
   getHyperFramesRenderer: () => hyperFramesRenderer,
   webCloneSkillDirectory: () => path.join(webCloneSkillsDirectory(), WEB_CLONE_ID),
   renderWebClone: async (raw, collector, signal) => {
@@ -4179,8 +4216,16 @@ async function createMainWindow() {
     },
   });
   hyperframesCanary?.attach(mainWindow);
-  mainWindow.webContents.on("render-process-gone", () => juggleGameRuntime.close());
-  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) juggleGameRuntime.close(); });
+  mainWindow.webContents.on("render-process-gone", () => {
+    invalidateWorkshopModules();
+    juggleGameRuntime.close();
+  });
+  mainWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) {
+      invalidateWorkshopModules();
+      juggleGameRuntime.close();
+    }
+  });
   const windowRecovery = installMainWindowRecovery(mainWindow, {
     record: (event, data) => readMeetingNativeDiagnostics.record?.(event, data),
   });
@@ -4286,6 +4331,7 @@ async function createMainWindow() {
 
   const officeComposerContents = mainWindow.webContents;
   mainWindow.on("closed", () => {
+    invalidateWorkshopModules();
     windowRecovery.dispose();
     desktopNotificationActionRelay.reset(officeComposerContents.id);
     desktopPet?.closeHost();
@@ -4423,6 +4469,7 @@ let desktopPluginCatalog;
 // Leave the old preview registry untouched: its read-only package is not a full workbench.
 const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath("userData"), "desktop-plugins", app.isPackaged ? "downloaded-v1" : "downloaded-dev-v1"), {
   prepareInstallation: (directory, input) => {
+    if (isWorkshopId(input.expected.id)) return prepareWorkshopInstallation(directory, input);
     switch (input.expected.id) {
       case "jugglegame": return prepareJuggleGameInstallation(directory, input);
       case WEB_CLONE_ID: return prepareWebCloneInstallation(directory, input);
@@ -4451,6 +4498,17 @@ async function getHyperFramesStatus() {
   return workshop.includesHyperFrames ? workshop : getLegacyHyperFramesStatus();
 }
 const getVideoWorkshopStatus = () => verifiedPluginStatus(readVideoWorkshopVerifiedState);
+const getWorkshopStatus = id => verifiedPluginStatus(options => readWorkshopVerifiedState(options, id));
+
+const gameAssets = createGameAssetHost({
+  assertHost: assertJuggleGameHost, trusted: isTrustedCodeReviewAppUrl,
+  blocked: () => pluginMutation || quitCleanupInProgress || quitCleanupComplete || !runtimeManager.gameImportAvailable(),
+  requireGame: () => requireDownloadedPlugin("jugglegame"),
+  workshopAllowed,
+  readWorkspaces: async () => (await workspaceStore.readWorkspaceState()).workspaces,
+  runtimeManager, resolveInstalledService,
+});
+ipcMain.handle("jugglework:workshop:game-assets", gameAssets.handle);
 async function verifiedPluginStatus(readState) {
   try {
     const status = await readState(installedPluginOptions());
@@ -4476,6 +4534,7 @@ const codeReviewWorkbenchIPC = registerCodeReviewWorkbenchIPC({
     getTrustKey: getDesktopPluginTrustKey, target: desktopPluginTarget }),
 });
 async function changeCodeReviewContext(update) {
+  invalidateWorkshopModules();
   studio.invalidate();
   codeReviewContextWrites++;
   codeReviewWorkbenchIPC.invalidate();
@@ -4495,6 +4554,7 @@ function getDesktopPluginCatalog() {
     requiresRuntimeProof: () => true,
     readVideoWorkshopStatus: getVideoWorkshopStatus,
     readJuggleDesignStatus: () => verifiedPluginStatus(readJuggleDesignVerifiedState),
+    readWorkshopStatus: getWorkshopStatus,
     readHyperFramesStatus: getLegacyHyperFramesStatus,
   });
 }
@@ -4528,10 +4588,12 @@ async function requireDownloadedPlugin(id) {
 async function mutateDownloadedPlugin(id, operation) {
   if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
   pluginMutation = true;
+  if (isWorkshopId(id)) invalidateWorkshopModules(id);
   studio.invalidate();
   try {
     if (id === hyperFramesPluginId || id === videoWorkshopPluginId) hyperFramesRenderer?.invalidate();
     if (id === "toon-factory") await toonFactoryRuntime.close();
+    if (id === "jugglegame" || isWorkshopId(id)) await gameAssets.drain();
     if (id === "jugglegame") {
       pendingGameLease = null;
       await Promise.all([juggleGameRuntime.drain(), initializeLocalGame.drain(), gameToolRequests.drain()]);
@@ -4542,9 +4604,16 @@ async function mutateDownloadedPlugin(id, operation) {
 }
 
 async function authorizeDesktopPlugins(event, mutate) {
-  assertTerminalSender(event, mainWindow);
-  const config = await fileWindowDesktopContext.read(mainWindow);
-  assertTerminalSender(event, mainWindow);
+  const owner = mainWindow;
+  const frame = event.senderFrame;
+  const checkSender = () => {
+    assertTerminalSender(event, owner);
+    if (owner !== mainWindow || !frame || frame !== event.senderFrame || frame.detached || frame.isDestroyed() ||
+        !isTrustedCodeReviewAppUrl(frame.url)) throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
+  };
+  checkSender();
+  const config = await fileWindowDesktopContext.read(owner);
+  checkSender();
   if (!config || config.allowBuiltInExtensions === false || (mutate && config.allowManageExtensions === false)) {
     throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
   }
@@ -4589,6 +4658,14 @@ ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) =
     await getDesktopPluginCatalog().install(id, version, authorize);
     if (id === WEB_CLONE_ID) await syncWebCloneSkill(pluginRegistryOptions());
   });
+});
+const setWorkshopEnabled = createWorkshopSetEnabledHandler({
+  authorize: authorizeDesktopPlugins, getOptions: pluginRegistryOptions,
+});
+ipcMain.handle("jugglework:desktop-plugin:set-enabled", async (event, id, enabled) => {
+  await authorizeDesktopPlugins(event, true);
+  if (!isWorkshopId(id) || typeof enabled !== "boolean") throw new Error("DESKTOP_PLUGIN_INVALID_ARGUMENT");
+  return mutateDownloadedPlugin(id, () => setWorkshopEnabled(event, id, enabled));
 });
 ipcMain.handle("jugglework:desktop-plugin:uninstall", async (event, id) => {
   const authorize = () => authorizeDesktopPlugins(event, true);
@@ -4720,6 +4797,7 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
         remoteControlAgent?.stop(),
         remoteEventDiagnostics.flush(),
         juggleGameRuntime.close(),
+        gameAssets.drain(),
         toonFactoryRuntime.dispose(),
         disposeRuntimeBeforeQuit(),
         uiControlServer.stop(),
@@ -4764,6 +4842,11 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
   });
 
   app.whenReady().then(async () => {
+    invalidateWorkshopModules = serveWorkshopModules({ ipcMain, protocol, options: installedPluginOptions,
+      authorize: event => authorizeDesktopPlugins(event, false),
+      getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
+      isBlocked: () => pluginMutation || codeReviewContextWrites > 0 || quitCleanupInProgress || quitCleanupComplete,
+    });
     readMeetingNativeDiagnostics = installMeetingDiagnostics(app, path.join(app.getPath("userData"), "meeting-native-diagnostics.json"),
       window => window === mainWindow ? "main" : window === meetingWindow ? "meeting" : "other");
     runtimeHealthMonitor = installRuntimeHealthMonitor({

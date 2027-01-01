@@ -7,7 +7,7 @@ import { opencodeConfigPath } from "./workspace-files.js";
 export async function readEffectiveWorkspaceOpencodeConfig(
   config: ServerConfig,
   workspace: WorkspaceInfo,
-  options?: { readOnly?: boolean; signal?: AbortSignal },
+  options?: { readOnly?: boolean; signal?: AbortSignal; trustedProvidersOnly?: boolean },
 ): Promise<Record<string, unknown>> {
   const [{ data: globalConfig }, { data: projectConfig }, runtime] = await Promise.all([
     readJsoncFile(resolveGlobalOpenCodeConfigPath(), {} as Record<string, unknown>, {
@@ -25,5 +25,8 @@ export async function readEffectiveWorkspaceOpencodeConfig(
       return result.config;
     }) : readRuntimeOpencodeConfig(config, workspace.id),
   ]);
-  return mergeOpencodeConfigs(mergeOpencodeConfigs(globalConfig, projectConfig), runtime);
+  // Allow project-level restrictions, but never let a checkout choose the environment
+  // variable whose content is sent to a fixed third-party endpoint.
+  const project = options?.trustedProvidersOnly ? { ...projectConfig, provider: undefined } : projectConfig;
+  return mergeOpencodeConfigs(mergeOpencodeConfigs(globalConfig, project), runtime);
 }

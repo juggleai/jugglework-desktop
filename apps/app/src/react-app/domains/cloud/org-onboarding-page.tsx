@@ -1031,11 +1031,10 @@ interface ProviderCardProps {
 function ProviderCard({ provider, selectedDefault, onSelectDefault }: ProviderCardProps) {
   // The local provider ID matches the cloud provider's org-level ID
   const localProviderId = provider.id.trim();
-  const firstModel = provider.models[0] ?? null;
+  const selection = buildDefaultModelSelection(provider);
   const isSelected = selectedDefault?.providerId === localProviderId;
 
   const handleUseAsDefault = () => {
-    const selection = buildDefaultModelSelection(provider);
     if (!selection) return;
     onSelectDefault(isSelected ? null : selection);
   };
@@ -1064,7 +1063,7 @@ function ProviderCard({ provider, selectedDefault, onSelectDefault }: ProviderCa
               : `${provider.models.length} models`}
           </div>
         </div>
-        {firstModel ? (
+        {selection ? (
           <button
             type="button"
             className={cn(

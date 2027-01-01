@@ -141,6 +141,11 @@ contextBridge.exposeInMainWorld("__JUGGLEWORK_ELECTRON__", {
   ollamaStatus: () => ipcRenderer.invoke("jugglework:ollama:status"),
   ollamaInstall: () => ipcRenderer.invoke("jugglework:ollama:install"),
   desktopPluginInstall: (id, version) => ipcRenderer.invoke("jugglework:desktop-plugin:install", id, version),
+  ...(process.isMainFrame ? {
+    desktopPluginSetEnabled: (id, enabled) => ipcRenderer.invoke("jugglework:desktop-plugin:set-enabled", id, enabled),
+    workshopModule: (id, version, name) => ipcRenderer.invoke("jugglework:desktop-plugin:workshop-module", id, version, name),
+    workshopGameAssets: (id, version, input) => ipcRenderer.invoke("jugglework:workshop:game-assets", id, version, input),
+  } : {}),
   desktopPluginUninstall: id => ipcRenderer.invoke("jugglework:desktop-plugin:uninstall", id),
   codeReviewPluginAvailable: workspaceId => ipcRenderer.invoke("jugglework:code-review-plugin:available", workspaceId),
   codeReviewPluginOpen: (workspaceId, snapshot) => ipcRenderer.invoke("jugglework:code-review-plugin:open", workspaceId, snapshot),

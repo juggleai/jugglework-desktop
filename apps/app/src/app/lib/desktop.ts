@@ -77,6 +77,9 @@ export type DesktopPluginCatalog = {
     /** Local package verification by Electron main, including for offline entries. */
     verifiedInstalled?: boolean;
     enabled?: boolean;
+    workshop?: boolean;
+    /** Derived locally from the verified declaration, not the remote listing. */
+    capabilities?: string[];
     includesHyperFrames?: boolean;
   }[];
 };
@@ -100,6 +103,9 @@ declare global {
       ollamaStatus?: () => Promise<{ installed: boolean; automatic: boolean; managedLinux?: boolean }>;
       ollamaInstall?: () => Promise<"installed" | "external">;
       desktopPluginInstall?: (id: string, version: string) => Promise<void>;
+      desktopPluginSetEnabled?: (id: string, enabled: boolean) => Promise<void>;
+      workshopModule?: (id: string, version: string, name: "studio.mjs" | "parser.mjs") => Promise<string>;
+      workshopGameAssets?: (id: string, version: string, input: unknown) => Promise<unknown>;
       desktopPluginUninstall?: (id: string) => Promise<void>;
       codeReviewPluginAvailable?: (workspaceId: string) => Promise<boolean>;
       codeReviewPluginOpen?: (workspaceId: string, snapshot: import("@jugglework/types/reviews").ReviewWorkbenchSnapshot) => Promise<void>;

@@ -38,11 +38,18 @@ export type ImageGenerationCapabilities = {
   outputImage?: { mimeTypes: string[] }
 }
 
+export type ThreeDGenerationCapabilities = {
+  protocol: "tencent-tokenhub-3d"
+  textTo3D?: boolean
+  imageTo3D?: boolean
+}
+
 export type NormalizedModelCapabilities = {
   attachment?: boolean
   modalities?: { input: string[]; output: string[] }
   mediaGeneration?: MediaGenerationCapabilities
   imageGeneration?: ImageGenerationCapabilities
+  threeDGeneration?: ThreeDGenerationCapabilities
 }
 
 export type VideoModelRef = { providerID: string; modelID: string }
@@ -121,6 +128,16 @@ export function parseImageGenerationCapabilities(value: unknown): ImageGeneratio
   }
 }
 
+export function parseThreeDGenerationCapabilities(value: unknown): ThreeDGenerationCapabilities | undefined {
+  if (!isRecord(value) || value.protocol !== "tencent-tokenhub-3d") return undefined
+  if (value.textTo3D !== true && value.imageTo3D !== true) return undefined
+  return {
+    protocol: value.protocol,
+    ...(value.textTo3D === true ? { textTo3D: true } : {}),
+    ...(value.imageTo3D === true ? { imageTo3D: true } : {}),
+  }
+}
+
 export function parseNormalizedModelCapabilities(value: unknown): NormalizedModelCapabilities | undefined {
   if (!isRecord(value)) return undefined
   const modalities = isRecord(value.modalities) ? value.modalities : null
@@ -128,18 +145,25 @@ export function parseNormalizedModelCapabilities(value: unknown): NormalizedMode
   const output = stringList(modalities?.output)
   const mediaGeneration = parseMediaGenerationCapabilities(value.mediaGeneration)
   const imageGeneration = parseImageGenerationCapabilities(value.imageGeneration)
-  if (value.attachment !== true && input.length === 0 && output.length === 0 && !mediaGeneration && !imageGeneration) return undefined
+  const threeDGeneration = parseThreeDGenerationCapabilities(value.threeDGeneration)
+  if (value.attachment !== true && input.length === 0 && output.length === 0 && !mediaGeneration && !imageGeneration && !threeDGeneration) return undefined
   return {
     ...(value.attachment === true ? { attachment: true } : {}),
     ...(input.length > 0 || output.length > 0 ? { modalities: { input, output } } : {}),
     ...(mediaGeneration ? { mediaGeneration } : {}),
     ...(imageGeneration ? { imageGeneration } : {}),
+    ...(threeDGeneration ? { threeDGeneration } : {}),
   }
 }
 
 export function isChatSelectableProviderModel(model: unknown): boolean {
-  if (isRecord(model) && isRecord(model.capabilities) && isRecord(model.capabilities.output)) {
+  if (!isRecord(model)) return true;
+  if (parseThreeDGenerationCapabilities(model.threeDGeneration)) return false;
+  // OpenCode may project a generation-only model without the custom metadata.
+  if (isRecord(model.modalities) && Array.isArray(model.modalities.output) && model.modalities.output.length === 0) return false;
+  if (isRecord(model.capabilities) && isRecord(model.capabilities.output)) {
     const output = model.capabilities.output;
+    if (output.text === false && !Object.values(output).includes(true)) return false;
     if ((output.video === true || output.image === true) && output.text !== true) return false;
   }
   const output = parseNormalizedModelCapabilities(model)?.modalities?.output ?? [];

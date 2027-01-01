@@ -102,6 +102,7 @@ import { externalFetch, loopbackFetch } from "./server-fetch.js";
 import { createWorkspaceEngineWarmup } from "./workspace-engine-warmup.js";
 import { registerCoreRoutes } from "./routes/core.js";
 import { registerFileRoutes, resolveWorkspaceArtifactTargets, normalizeWorkspaceRelativePath } from "./routes/files.js";
+import { registerWorkshopMediaRoutes, type WorkshopAllowed } from "./routes/workshop-media.js";
 import { OfficeEngine } from "./office/engine.js";
 import { OfficeDocuments } from "./office/documents.js";
 import { assertOfficeFileEditable } from "./office/file-compatibility.js";
@@ -164,6 +165,9 @@ import { AutomationRepository } from "./automation/repository.js";
 import { SessionPermissionModeStore } from "./session-permission-mode-store.js";
 import { SessionResponseLanguageStore } from "./session-response-language-store.js";
 import { ImageGenerationRepository, MediaGenerationRepository } from "./media-generation/repository.js";
+import { ThreeDRuntime, type ThreeDHost } from "./media-generation/three-d-runtime.js";
+import { createMediaServiceRegistry } from "./media-generation/service-registry.js";
+import { publicJob as publicThreeDJob } from "./media-generation/three-d-jobs.js";
 import { ToonflowImageRuntime } from "./media-generation/image-runtime.js";
 import { filterVideoSubmissionEligibleModels, MediaGenerationService, videoSubmissionAllowed } from "./media-generation/service.js";
 import { MediaGenerationWorker } from "./media-generation/worker.js";
@@ -1031,6 +1035,8 @@ export async function startServer(config: ServerConfig, options: {
   referenceMediaTools?: ReferenceMediaTools | null;
   /** Desktop supplies an authoritative local installation check; direct server callers retain existing behavior. */
   videoWorkshopAvailable?: () => Promise<boolean>;
+  threeDHost?: ThreeDHost;
+  workshopAllowed?: WorkshopAllowed;
   hyperFramesRenderer?: HyperFramesRenderer;
   renderWebClone?: (url: string, signal: AbortSignal) => Promise<unknown>;
   interactionResolutions?: InteractionResolutionCoordinator;
@@ -1244,7 +1250,13 @@ export async function startServer(config: ServerConfig, options: {
         updatedAt: typeof target.updatedAt === "number" ? target.updatedAt : undefined,
       };
     },
-    readMediaJob: (workspaceId, sessionId, requestId) => mediaGenerationRepository.getByRequest(workspaceId, sessionId, requestId),
+    readMediaJob: (workspaceId, sessionId, requestId) => {
+      if (requestId.startsWith("3d_")) {
+        const row = mediaGenerationRepository.threeD.get(requestId, { workspaceId, sessionId });
+        if (row) return publicThreeDJob(row);
+      }
+      return mediaGenerationRepository.getByRequest(workspaceId, sessionId, requestId);
+    },
     async saveTarget(workspaceId, origin, target) {
       if (!officeDocuments || !target.documentId) throw new Error("Office 保存服务不可用");
       if (fileDeliveries!.registry(workspaceId).list(origin.sessionId).turns.find((turn) => turn.turnId === origin.turnId)?.officeSelection &&
@@ -1646,7 +1658,28 @@ export async function startServer(config: ServerConfig, options: {
         return Boolean(await mediaCredentials.organizationProviderProvenance({ workspaceId, ...model, declaredEnvKeys, providerConfig: provider }));
       },
     });
+  const threeD = new ThreeDRuntime({
+    jobs: mediaGenerationRepository.threeD, host: options.threeDHost,
+    credentials: config.readOnly ? createWorkspaceProviderCredentialResolver({ config, env, readOnly: true }) : mediaCredentials,
+    async workspace(context, access) {
+      if (access !== "read") ensureWritable(config);
+      const active = resolveMediaWorkspace(context);
+      const workspace = await resolveWorkspaceWithoutBootstrap(config, active.id);
+      const dir = typeof context.directory === "string" && context.directory ? resolve(context.directory) : workspace.path;
+      if (workspace.workspaceType === "remote" || (dir !== workspace.path && !dir.startsWith(workspace.path + sep)) ||
+        await realpath(workspace.path) !== workspace.path) throw new ApiError(403, "3d_workspace_invalid", "仅支持已授权的本地工作区。");
+      return workspace;
+    },
+    async config(workspace) {
+      const local = await resolveWorkspaceWithoutBootstrap(config, workspace.id);
+      return readEffectiveWorkspaceOpencodeConfig(config, local, { readOnly: true, trustedProvidersOnly: true });
+    },
+    async bind(workspaceId, sessionId, messageId, id) {
+      await fileDeliveries!.bindMediaSubmission(workspaceId, sessionId, messageId, id);
+    },
+  });
   const mediaGenerationRuntime = {
+    threeD,
     async status(context: Record<string, unknown>) {
       const workspace = resolveMediaWorkspace(context);
       const runtime = await resolveMediaRuntime(workspace);
@@ -1808,6 +1841,11 @@ export async function startServer(config: ServerConfig, options: {
     requireVideoWorkshop,
     options.renderWebClone,
   );
+  registerWorkshopMediaRoutes(routes, {
+    services: createMediaServiceRegistry(threeD, mediaGenerationRepository.threeD),
+    workshopAllowed: options.workshopAllowed, resolveWorkspaceWithoutBootstrap, readJsonBody,
+    authorizeWrite: ctx => { ensureWritable(config); requireClientScope(ctx, "collaborator"); },
+  });
   if (motionReferenceJobs) registerMotionReferenceRoutes(routes, motionReferenceJobs, ensureWritable);
   let closeHyperFrames: (() => Promise<void>) | undefined;
   if (options.hyperFramesRenderer && allowsHyperFramesChat(config)) {
@@ -2182,6 +2220,7 @@ export async function startServer(config: ServerConfig, options: {
     sessionPermissionBroker.start();
   }
   mediaGenerationWorker.start();
+  threeD.start();
   const reconcileActiveSessionRuns = async (): Promise<ActiveSessionMutation[]> => {
     // Workspace registry updates are not an engine terminal signal. A reload
     // can temporarily remove an entry while the old engine is still running;
@@ -2225,6 +2264,7 @@ export async function startServer(config: ServerConfig, options: {
       try { await closeWorkflows(); } catch (error) { errors.push(error); }
       try { await automationScheduler.dispose(); } catch (error) { errors.push(error); }
       try { await mediaGenerationWorker.dispose(); } catch (error) { errors.push(error); }
+      try { await threeD.dispose(); } catch (error) { errors.push(error); }
       try { await officeDocuments!.dispose(); } catch (error) { errors.push(error); }
       try { await reviewWorkflow.dispose(); } catch (error) { errors.push(error); }
       try { await reviewService.dispose(); } catch (error) { errors.push(error); }

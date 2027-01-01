@@ -208,6 +208,8 @@ function verifyCompiledRuntimeContractEntries(packageEntries) {
   // backslash-delimited entries while the archive itself uses POSIX paths.
   // Normalize before enforcing the cross-platform package contract.
   const entries = normalizeAsarEntries(packageEntries);
+  const { verifyWorkshopPath } = require("./verify-no-bundled-desktop-plugins.cjs");
+  entries.forEach(verifyWorkshopPath);
   const runtimePackageRoot = "/node_modules/@jugglework/types/";
   const compiledContract = "/dist/runtime/desktop-remote-control.js";
   const automationContract = `${runtimePackageRoot}dist/automation.js`;

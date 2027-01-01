@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @config "../../tailwind.config.ts";
+@source not "../react-app/domains/three-d/**";
 
 @import "../styles/colors.css";
 

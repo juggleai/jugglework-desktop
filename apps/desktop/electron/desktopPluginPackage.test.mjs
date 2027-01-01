@@ -49,7 +49,8 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 
 /** @param {Record<string, Buffer>} [entries] @param {(manifest: any) => void} [edit] */
 function fixture(entries = { "ui/index.html": Buffer.from("review") }, edit = () => {}, identity = release) {
-  const archive = Buffer.from(zipSync(entries));
+  // Mock requests rebuild the same release; the ZIP timestamp must not vary between requests.
+  const archive = Buffer.from(zipSync(entries, { mtime: new Date(2024, 0, 1) }));
   const files = Object.entries(entries).map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: digest(bytes) }));
   const manifest = { schemaVersion: 1, ...identity, bytes: archive.length, sha256: digest(archive),
     unpackedBytes: files.reduce((sum, file) => sum + file.bytes, 0), files };

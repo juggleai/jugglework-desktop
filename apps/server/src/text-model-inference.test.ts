@@ -56,6 +56,8 @@ test("reasoning capability or options never make a text model ineligible", () =>
     expect(textModelIneligibility(model)).toBeNull();
   }
   expect(textModelIneligibility({ capabilities: { output: { text: false } } })).toBe("model_non_text");
+  expect(textModelIneligibility({ threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true },
+    capabilities: { output: { text: true } } })).toBe("model_non_text");
   expect(textModelIneligibility({ limit: { output: 256 } })).toBe("model_output_limit");
 });
 

@@ -24,10 +24,14 @@ function AvailabilityProbe() {
   return <output data-reviews={plugins.allows("reviews")} data-toon={plugins.allows("toon-factory")} data-game={plugins.allows("jugglegame")} />;
 }
 
-test("design availability requires local verification, enablement and built-in permission", async () => {
-  const entry = { id: "juggledesign", name: "JuggleDesign", version: "1", installedVersion: "1", verifiedInstalled: true, enabled: true };
+test.each(["juggledesign", "juggle3d", "workshop-audio-2"] as const)("%s availability requires local verification, enablement and built-in permission", async (id) => {
+  const runtime = id !== "juggledesign";
+  const version = runtime ? "2.1.0" : "1.0.0";
+  const entry = { id, name: id, version, installedVersion: version, verifiedInstalled: true, enabled: true,
+    ...(id === "workshop-audio-2" ? { workshop: true } : {}) };
   function Probe() {
-    return <output data-design={useDesktopPluginAvailability().allows("juggledesign")} />;
+    const plugins = useDesktopPluginAvailability();
+    return <output data-allowed={plugins.allows(id)} data-workshops={plugins.workshops} data-sample={plugins.localWorkshopSample} />;
   }
   async function check(change: Partial<typeof entry>, allowed = true, development = true) {
     const bridge = { desktopPluginDevelopment: development, desktopPluginCatalog: async () => ({ configured: false, entries: [{ ...entry, ...change }] }) };
@@ -36,19 +40,108 @@ test("design availability requires local verification, enablement and built-in p
       view?.unmount();
       view = TestRenderer.create(<SessionDesktopConfigProvider config={{ allowBuiltInExtensions: allowed }}><Probe /></SessionDesktopConfigProvider>);
     });
-    return view!.root.findByType("output").props["data-design"];
+    const props = view!.root.findByType("output").props;
+    expect(props["data-workshops"]).toEqual(runtime && props["data-allowed"] ? [{ id, name: id, version: change.installedVersion ?? version }] : []);
+    expect(props["data-sample"]).toBe(false);
+    return props["data-allowed"];
   }
   expect(await check({})).toBe(true);
   expect(await check({}, false)).toBe(false);
-  expect(await check({ enabled: undefined }, true, false)).toBe(true);
+  expect(await check({}, true, false)).toBe(true);
+  expect(await check({ enabled: undefined }, true, false)).toBe(id === "juggledesign");
   expect(await check({ enabled: false }, true, false)).toBe(false);
   expect(await check({ verifiedInstalled: false }, true, false)).toBe(false);
-  expect(await check({ installedVersion: "0" }, true, false)).toBe(false);
+  expect(await check({ installedVersion: "1.0.1" }, true, false)).toBe(false);
   expect(await check({}, false, false)).toBe(false);
-  expect(await check({ enabled: undefined })).toBe(true);
+  expect(await check({ enabled: undefined })).toBe(id === "juggledesign");
+  expect(await check({ version: "", installedVersion: "" })).toBe(false);
   expect(await check({ verifiedInstalled: false })).toBe(false);
   expect(await check({ enabled: false })).toBe(false);
-  expect(await check({ installedVersion: "0" })).toBe(false);
+  expect(await check({ installedVersion: "2.0.0" })).toBe(runtime);
+  if (runtime) {
+    for (const invalid of ["1.0.0", "2", "2.0", "2.0.1-beta", "2.0.1+build", "2.0.01", "3.0.0"]) {
+      expect(await check({ version: invalid, installedVersion: invalid })).toBe(false);
+    }
+  }
+});
+
+test("offline availability lists all and only authorized workshop runtimes at their local versions", async () => {
+  const base = { workshop: true, version: "2.8.0", installedVersion: "2.2.0", verifiedInstalled: true, enabled: true };
+  const entries = [
+    { ...base, id: "workshop-audio-2", name: "Audio Studio" },
+    { ...base, id: "juggle3d", name: "3D", version: "3.0.0", installedVersion: "2.1.0" },
+    { ...base, id: "workshop-hidden", name: "Hidden", enabled: false },
+    { ...base, id: "workshop-broken", name: "Broken", verifiedInstalled: false },
+    { ...base, id: "workshop-old", name: "Old", installedVersion: "1.0.0" },
+    { ...base, id: "workshop-missing", name: "Missing", installedVersion: null },
+    { ...base, id: "workshop-unmarked", name: "Unmarked", workshop: undefined },
+    { ...base, id: "workshop-1", name: "Invalid" },
+    { ...base, id: "other", name: "Other" },
+  ];
+  const bridge = { desktopPluginDevelopment: true, desktopPluginCatalog: async () => ({ configured: false, entries }) };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    __JUGGLEWORK_ELECTRON__: bridge, location: new URL("http://localhost:5173/"),
+  } });
+  function Probe() {
+    const plugins = useDesktopPluginAvailability();
+    return <output data-workshops={plugins.workshops} data-sample={plugins.localWorkshopSample} />;
+  }
+  const tree = (allowed: boolean) => <SessionDesktopConfigProvider config={{ allowBuiltInExtensions: allowed }}><Probe /></SessionDesktopConfigProvider>;
+  await act(async () => { view = TestRenderer.create(tree(true)); });
+  expect(view!.root.findByType("output").props["data-workshops"]).toEqual([
+    { id: "workshop-audio-2", name: "Audio Studio", version: "2.2.0" },
+    { id: "juggle3d", name: "3D", version: "2.1.0" },
+  ]);
+  await act(async () => view!.update(tree(false)));
+  expect(view!.root.findByType("output").props).toMatchObject({ "data-workshops": [], "data-sample": false });
+});
+
+test.each(["juggle3d", "workshop-audio-2"])("%s exposes only the refreshed local version through failed updates, retries and toggles", async id => {
+  const entry = { id, name: "Studio", workshop: true, version: "2.1.0", installedVersion: "2.0.0", verifiedInstalled: true, enabled: true };
+  const bridge = {
+    ...fixture(),
+    desktopPluginCatalog: mock(async () => ({ configured: true, entries: [{ ...entry }] })),
+    desktopPluginInstall: mock(async (_id: string, version: string) => { entry.installedVersion = version; }),
+    desktopPluginSetEnabled: mock(async (_id: string, enabled: boolean) => { entry.enabled = enabled; }),
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { __JUGGLEWORK_ELECTRON__: bridge } });
+  let packages: ReturnType<typeof useDesktopPluginPackages>;
+  function Probe() {
+    packages = useDesktopPluginPackages(false);
+    const plugins = useDesktopPluginAvailability();
+    return <output data-allowed={plugins.allows(id)} data-version={plugins.workshops[0]?.version} />;
+  }
+  await act(async () => {
+    view = TestRenderer.create(<SessionDesktopConfigProvider config={{}}><Probe /></SessionDesktopConfigProvider>);
+  });
+  const check = (version?: string) => {
+    const props = view!.root.findByType("output").props;
+    expect(props["data-allowed"]).toBe(version !== undefined);
+    expect(props["data-version"]).toBe(version);
+  };
+  const update = () => act(async () => packages.run("install", packages.entries[0]));
+  const toggle = () => act(async () => packages.run("toggle", packages.entries[0]));
+  check("2.0.0");
+  expect(bridge.desktopPluginInstall).not.toHaveBeenCalled();
+  bridge.desktopPluginInstall.mockImplementationOnce(async () => { throw new Error("Official desktop package download failed"); });
+  await update();
+  expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(2);
+  check("2.0.0");
+  await toggle();
+  expect(bridge.desktopPluginSetEnabled).toHaveBeenCalledWith(entry.id, false);
+  check();
+  bridge.desktopPluginSetEnabled.mockImplementationOnce(async () => {});
+  await toggle();
+  expect(bridge.desktopPluginSetEnabled).toHaveBeenCalledWith(entry.id, true);
+  check();
+  await toggle();
+  check("2.0.0");
+  await update();
+  check("2.1.0");
+  expect(bridge.desktopPluginCatalog).toHaveBeenCalledTimes(6);
+  bridge.desktopPluginCatalog.mockImplementationOnce(async () => { throw new Error("Verification unavailable"); });
+  await act(async () => packages.run("refresh"));
+  check();
 });
 
 function VideoWorkshopProbe() {

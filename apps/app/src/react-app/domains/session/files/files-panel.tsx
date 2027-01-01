@@ -23,6 +23,10 @@ import { CloudDocPanel } from "../../cloud-docs/cloud-doc-panel";
 import { FileTabs } from "./file-tabs";
 import { FileTree } from "./file-tree";
 import { FileViewer } from "./file-viewer";
+import { WorkshopBoundary } from "../../workshops/runtime";
+import { mediaServices } from "../../../shell/workshop-services";
+import { WorkshopLauncher } from "../../workshops/launcher";
+import type { useSessionWorkshops } from "../../workshops/session-projects";
 import { ArtifactActionsProvider } from "../artifacts/artifact-actions-provider";
 import { useFilesPanelSession, useFilesPanelStore } from "./files-panel-store";
 import { useRefreshWorkspaceChanges, useWorkspaceChanges, type WorkspaceChange } from "./use-workspace-changes";
@@ -42,6 +46,7 @@ type FilesPanelProps = {
   /** 远程工作区不启用本机文件操作。 */
   isRemoteWorkspace?: boolean;
   showFullscreenButton?: boolean;
+  workshops?: ReturnType<typeof useSessionWorkshops>;
 };
 
 /**
@@ -69,6 +74,7 @@ export function FilesPanel({
   busy,
   isRemoteWorkspace = false,
   showFullscreenButton = true,
+  workshops,
 }: FilesPanelProps) {
   const surfaceVisible = useSessionSurfaceVisible();
   const session = useFilesPanelSession(sessionId);
@@ -228,6 +234,14 @@ export function FilesPanel({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
+        {!isRemoteWorkspace && surfaceVisible && client && workspaceId && workshops?.items.map(item => item.api.Assets && (
+          <WorkshopBoundary workshop={item} key={`${item.id}:${item.version}:${workspaceId}`}><item.api.Assets client={mediaServices(item, client, workspaceId)} workspaceId={workspaceId} activePath={activeTab?.path}
+            onOpen={file => openFile(sessionId, file)} /></WorkshopBoundary>
+        ))}
+        {!isRemoteWorkspace && surfaceVisible && client && workspaceId && sessionId && workshops?.panels.map(item => (
+          <WorkshopLauncher key={`${item.id}:${item.version}:${item.scope}`} item={item} sample={workshops.sample} client={client} workspaceId={workspaceId}
+            workspaceRoot={workspaceRoot} sessionId={sessionId} tree={opencodeClient} activePath={activeTab?.path} />
+        ))}
         <div className="min-w-0 flex-1 overflow-hidden">
           <FileTabs
             tabs={session.tabs}
@@ -333,6 +347,7 @@ export function FilesPanel({
                 running={busy}
               >
                 <FileViewer
+                  workshops={!isRemoteWorkspace ? workshops?.items : undefined}
                   client={client}
                   workspaceId={workspaceId}
                   sessionId={sessionId}

@@ -665,7 +665,7 @@ export function resolveReferenceMediaTools(isPackaged, resourcesPath = process.r
 }
 
 /** 创建桌面运行时；替换或停止存活 Server 前，先由文件宿主完成保存确认。 */
-export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, getHyperFramesRenderer = () => undefined, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
+export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths, readDenBaseUrl, syncGameWorkspaces = undefined, videoWorkshopAvailable = async () => false, threeDHost = undefined, workshopAllowed = undefined, getHyperFramesRenderer = () => undefined, renderWebClone = undefined, webCloneSkillDirectory = undefined, beforeStop = async () => {}, startEmbeddedServer: startEmbeddedServerOverride = null, sandboxRuntime: sandboxRuntimeOverride = null }) {
   const engineState = createEngineState();
   const juggleworkServerState = createJuggleWorkServerState();
 
@@ -1223,6 +1223,8 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       officeResourceDirectory: resolveOfficeEngineResourceDirectory({ isPackaged: app.isPackaged, desktopRoot, resourcesPath: process.resourcesPath }),
       referenceMediaTools,
       videoWorkshopAvailable,
+      threeDHost: options.remoteAccessEnabled ? undefined : threeDHost,
+      workshopAllowed: options.remoteAccessEnabled ? undefined : workshopAllowed,
       hyperFramesRenderer: options.remoteAccessEnabled ? undefined : getHyperFramesRenderer(),
       renderWebClone: options.remoteAccessEnabled || !renderWebClone ? undefined : async (url, signal) =>
         renderWebClone(url, await import(pathToFileURL(trustedWebCloneCollector).href), signal),
@@ -1672,6 +1674,7 @@ export function createRuntimeManager({ app, desktopRoot, listLocalWorkspacePaths
       return { server, baseUrl: state.baseUrl, hostToken: state.hostToken };
     },
     gameWorkspace: id => inProcessServer?.config.workspaces.find(w => w.id === id && w.projectType === 'game' && !w.hidden && w.workspaceType === 'local'),
+    gameImportAvailable: () => lifecycleState === 'healthy' && !!inProcessServer && !inProcessServer.config.readOnly,
     localGameTarget(root) {
       const entries = inProcessServer?.config.workspaces.filter(w => !w.hidden && !w.fileAssistantManaged && w.workspaceType === 'local' && w.path === root);
       return entries?.length === 1 ? entries[0] : undefined;

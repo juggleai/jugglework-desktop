@@ -1,3 +1,4 @@
+import { isChatSelectableProviderModel } from "@jugglework/cloud-provider";
 import type { JuggleWorkApiClient, RuntimeProviderList, WorkspaceInfo } from "./api.js";
 
 export type AvailableModel = {
@@ -14,8 +15,7 @@ export function availableModels(payload: RuntimeProviderList): AvailableModel[] 
   return (payload.all ?? [])
     .filter((provider) => connected.has(provider.id) && provider.id.trim().toLowerCase() !== "opencode")
     .flatMap((provider) => Object.entries(provider.models ?? {}).flatMap(([modelId, model]) => {
-      const output = model.capabilities?.output;
-      if (output && output.text !== true && (output.image === true || output.video === true)) return [];
+      if (!isChatSelectableProviderModel(model)) return [];
       return [{
         id: `${provider.id}/${modelId}`,
         provider: provider.id,

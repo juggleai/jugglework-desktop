@@ -6,8 +6,24 @@ import {
   parseImageGenerationCapabilities,
   parseMediaGenerationCapabilities,
   parseNormalizedModelCapabilities,
+  parseThreeDGenerationCapabilities,
   supportsVideoGenerationMode,
 } from "../src/media-generation.ts"
+
+test("requires the TokenHub protocol and at least one explicit 3D capability", () => {
+  const protocol = "tencent-tokenhub-3d"
+  for (const invalid of [null, [], {}, { textTo3D: true }, { protocol: "openai", imageTo3D: true },
+    { protocol, textTo3D: false, imageTo3D: false }, { protocol, imageTo3D: "true", textTo3D: 1 }]) {
+    assert.equal(parseThreeDGenerationCapabilities(invalid), undefined)
+  }
+  for (const modes of [{ textTo3D: true }, { imageTo3D: true }, { textTo3D: true, imageTo3D: true }]) {
+    const threeDGeneration = { protocol, ...modes }
+    assert.deepEqual(parseThreeDGenerationCapabilities({ ...threeDGeneration, extra: "ignored" }), threeDGeneration)
+    assert.deepEqual(parseNormalizedModelCapabilities({ threeDGeneration }), { threeDGeneration })
+    assert.equal(isChatSelectableProviderModel({ threeDGeneration, modalities: { output: ["text"] } }), false)
+  }
+  assert.equal(isChatSelectableProviderModel({ id: "hy-3d-3.6-flash" }), true)
+})
 
 test("chat selection excludes output-only media in both provider model shapes", () => {
   for (const model of [
@@ -84,6 +100,7 @@ test("built media generation runtime is importable without TypeScript source loa
   const runtime = await import("@jugglework/types/media-generation")
   assert.deepEqual(runtime.VIDEO_RESOLUTION_PRESETS, ["480p", "720p", "1080p", "4k"])
   assert.equal(runtime.parseImageGenerationCapabilities({ textToImage: true })?.textToImage, true)
+  assert.equal(runtime.parseThreeDGenerationCapabilities({ protocol: "tencent-tokenhub-3d", imageTo3D: true })?.imageTo3D, true)
 })
 
 test("built provider credential runtime is importable without TypeScript source loading", async () => {
