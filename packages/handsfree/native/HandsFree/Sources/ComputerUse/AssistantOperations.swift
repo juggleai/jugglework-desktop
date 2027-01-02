@@ -252,6 +252,22 @@ final class AssistantOperations {
     }
 
     // Same focus, mode and identity checks as a write. Only a calculator value leaves the helper.
+    // Read-only preflight. Never return document, field, title or menu data.
+    func inspect(_ target: ProbeWindow, kind: String, argument: String) throws -> String {
+        guard ["axView","axDraft","axClick","axPanel","axFocus","axSearch","axType","axScroll","axPlace","tab"].contains(kind)
+        else { throw OperationFailure.unsupported }
+        let current = try Observation(target,kind:kind,argument:argument)
+        switch kind {
+        case "axSearch","axType","axDraft": return current.value.isEmpty ? "ready" : "occupied"
+        case "axScroll":
+            return (argument == "top" && Double(current.value) == 0) ||
+                (argument == "bottom" && Double(current.value) == 1) ? "satisfied" : "ready"
+        case "axPlace":
+            return current.value == "\(target.bounds.minX)/\(target.bounds.minY)" ? "satisfied" : "ready"
+        default: return current.value == "1" ? "satisfied" : "ready"
+        }
+    }
+
     func calculatorReading(_ target: ProbeWindow) throws -> [String: Any] {
         let current = try Observation(target, kind: "press", argument: "=")
         return ["display": current.value, "result": current.result]
@@ -305,7 +321,7 @@ final class AssistantOperations {
                     !before.value.hasSuffix("-") && !before.value.hasSuffix("*") && !before.value.hasSuffix("/") {
             throw OperationFailure.initial
         }
-        if ["fill", "searchFonts", "axSearch", "axType"].contains(kind), !before.value.isEmpty { throw OperationFailure.initial }
+        if ["fill", "searchFonts", "axSearch", "axType", "axDraft"].contains(kind), !before.value.isEmpty { throw OperationFailure.initial }
         if kind == "axClear" {
             guard let saved = searchOwner, saved.0 == target, CFEqual(saved.1, before.control),
                   saved.2 == argument else { throw OperationFailure.initial }
@@ -365,7 +381,7 @@ final class AssistantOperations {
             } while ProcessInfo.processInfo.systemUptime < deadline
             throw OperationFailure.unknown
         case "press", "tab": error = AXUIElementPerformAction(live.control, kAXPressAction as CFString)
-        case "axClick", "axPanel": error = live.value == "1" ? .success : AXUIElementPerformAction(live.control, kAXPressAction as CFString)
+        case "axClick", "axPanel", "axView": error = live.value == "1" ? .success : AXUIElementPerformAction(live.control, kAXPressAction as CFString)
         case "axFocus": error = live.value == "1" ? .success : AXUIElementSetAttributeValue(live.control, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         case "searchFonts", "clearSearch", "axSearch", "axClear":
             // Font Book accepts AXValue without updating its list unless the field is focused.
@@ -381,7 +397,7 @@ final class AssistantOperations {
             else { throw OperationFailure.interrupted }
             let text = ["clearSearch","axClear"].contains(kind) ? "" : argument
             error = AXUIElementSetAttributeValue(focused.control, kAXValueAttribute as CFString, text as CFString)
-        case "fill", "axType": error = AXUIElementSetAttributeValue(live.control, kAXValueAttribute as CFString, argument as CFString)
+        case "fill", "axType", "axDraft": error = AXUIElementSetAttributeValue(live.control, kAXValueAttribute as CFString, argument as CFString)
         case "scroll", "axScroll":
             guard let start = Double(live.value) else { throw OperationFailure.unknown }
             let fraction = argument == "top" ? 0.0 : argument == "bottom" ? 1.0 : min(1, max(0, start + (argument == "down" ? 0.1 : -0.1)))
@@ -400,9 +416,9 @@ final class AssistantOperations {
             var verified = false
             switch kind {
             case "axFocus","axClick","axPanel": verified = CFEqual(next.control,before.control) && next.value == "1"
-            case "axSearch","axType": verified = CFEqual(next.control,before.control) && next.value == argument
+            case "axSearch","axType","axDraft": verified = CFEqual(next.control,before.control) && next.value == argument
             case "axClear": verified = CFEqual(next.control,before.control) && next.value.isEmpty
-            case "tab": verified = next.value == "1"
+            case "tab","axView": verified = next.value == "1"
             case "clearSearch": verified = next.value.isEmpty && next.page != before.page
             case "searchFonts": verified = next.value == argument && next.page != before.page
             case "fill": verified = next.value == argument

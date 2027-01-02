@@ -157,6 +157,15 @@ private final class AssistantProbe: @unchecked Sendable {
                 return state.merging(["request": request]) { _, new in new }
             } catch let failure as OperationFailure { return error(failure.rawValue) }
             catch { return ["request": request, "error": "unknown"] }
+        case "inspect":
+            guard dialogue, crossApp, let operations, let window = target,
+                  msg["token"] as? String == token, activatedToken == token,
+                  let kind = msg["kind"] as? String, let argument = msg["argument"] as? String
+            else { return error("unbound") }
+            do {
+                return ["request":request,"state":try operations.inspect(window,kind:kind,argument:argument)]
+            } catch let reason as OperationFailure { return error(reason.rawValue) }
+            catch { return ["request":request,"error":"unknown"] }
         case "boundFocus":
             guard crossApp, dialogue, let window = target, msg["token"] as? String == token,
                   activatedToken == token else { return error("unbound") }

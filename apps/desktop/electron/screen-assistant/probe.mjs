@@ -91,6 +91,7 @@ export function launchProbe(binary, onKey, onFailure, hotkey = true, operations 
     catalog: () => request("catalog", {}),
     activateApp: (app) => request("activateApp", { app }),
     cancelSwitch: () => request("cancelSwitch", {}),
+    inspect: (token, kind, argument) => request("inspect", { token, kind, argument }),
     boundFocus: token => request("boundFocus", { token }),
     calculatorFocus: (token, raise) => request("calculatorFocus", { token, raise }),
     calculatorReading: (token) => request("calculatorReading", { token }),

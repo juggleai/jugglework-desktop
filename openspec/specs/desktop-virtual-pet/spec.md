@@ -764,3 +764,30 @@ The P13 desktop trial SHALL check a spoken task twice locally, verify foreground
 - **THEN** only a read-only observation may continue while the target is covered
 - **AND** the native helper must validate the current reference and end the stream before preparing the selected control
 - **AND** persistent coverage, a changed target or user intervention prevents the write, and the helper never retries a commit
+
+### Requirement: Adaptive local desktop voice tasks
+The opted-in macOS trial SHALL ground a spoken task in installed applications and permitted actions. The planner SHALL only choose from speech-derived tools. A fresh native observation SHALL bound each adaptive routing decision. The renderer SHALL disclose continuous capture and automatic control before starting a task session.
+
+#### Scenario: Inspect before acting
+- **WHEN** an eligible control is found in the bound foreground window
+- **THEN** the model may choose the native operation, a supported visual lookup or a safe stop
+- **AND** skipping an already satisfied goal requires a second matching observation
+- **AND** menu shortcuts select only recognized Finder view items with matching Command shortcuts and verified menu state
+
+#### Scenario: Transfer a calculation without replacing content
+- **WHEN** the speaker asks to write the result into TextEdit
+- **THEN** the value must come from a verified calculation in the last two minutes of this session and only an empty untitled native document is eligible
+- **AND** the assistant verifies the exact numeric value in the same text area without saving or sending
+- **AND** an occupied draft blocks remaining steps unless the speaker explicitly requested skipping it and the model and second observation confirm the skip
+
+#### Scenario: Stop or continue a conversation
+- **WHEN** the assistant is planning or executing an intelligent task
+- **THEN** a distinct stop-only microphone turn may cancel it and no other utterance from that turn may be queued or executed
+- **AND** ending the session releases capture, invalidates pending decisions and forgets the result
+- **AND** successful tasks resume normal listening for text replies, recent result questions or continuation arithmetic after checking the original calculator identity and display
+
+#### Scenario: Start an isolated voice trial
+- **WHEN** the P16 voice trial starts without the explicit workspace option
+- **THEN** the local voice host and pet SHALL start without waiting for workspace login, runtime preparation or remote services
+- **AND** opening the assistant or refreshing permissions SHALL NOT start recording
+- **AND** quitting the trial SHALL release the guide and its worker without invoking workspace shutdown or bypassing the save checks in the full workspace

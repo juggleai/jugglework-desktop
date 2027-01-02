@@ -8,7 +8,7 @@ export function probeFixture(overrides) {
     startVision: unexpected, stopVision: unexpected, visionStatus: unexpected,
     checkVision: unexpected, visionImage: unexpected, windows: unexpected, select: unexpected,
     catalog: async () => ({ installed: ["calculator", "clock", "fonts"] }),
-    activateApp: unexpected, cancelSwitch: unexpected, calculatorFocus: unexpected, boundFocus: unexpected,
+    activateApp: unexpected, cancelSwitch: unexpected, calculatorFocus: unexpected, boundFocus: unexpected, inspect: unexpected,
     calculatorReading: unexpected, prepare: unexpected, commit: unexpected, scan: unexpected,
     mark: unexpected, clear: unexpected, bind: unexpected, observe: unexpected, release: unexpected,
     ...overrides,

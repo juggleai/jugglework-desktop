@@ -331,6 +331,18 @@ export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMa
 
   return {
     setVisible, focus, pauseGuide,
+    async trialCommand(kind) {
+      if (!standalone || !screenAssistant?.adaptiveTasks || !guide) return;
+      if (kind === "stop") return guide.command({ type: "stop" });
+      if (guide.state()?.continuous) return;
+      const shown = !!window && !window.isDestroyed();
+      await setVisible(true);
+      if (guide.state()?.continuous) return;
+      if (!guide.state()?.open || (kind === "refresh" && shown)) await guide.command({ type: "open" });
+      const state = guide.state();
+      if (kind === "start" && state?.phase === "idle" && state?.adaptiveTasks && state.screenAllowed && state.operations)
+        return guide.command({ type: "crossStart", visual: true, controls: true, tasks: true });
+    },
     /** 宠物正在取得键盘焦点时，应用激活事件不能顺带唤起主窗口。 */
     isKeyboardActive() { return keyboard; },
     /** 主任务宿主重载时失效操作回执，保留明确的未知结果。 */

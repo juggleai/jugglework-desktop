@@ -1,3 +1,4 @@
+import { canInspect, decideNext, interruptPhrase } from "./adaptive-task.mjs";
 import { taskPlan } from "./task-planner.mjs";
 import { modelPlan, recoveryPlan } from "./model-planner.mjs";
 import { locateControl, locateAccessible, visualGoal } from "./task-vision.mjs";
@@ -104,6 +105,7 @@ export function createScreenGuide({
   visualTasks = false,
   modelTasks = false,
   robustTasks = false,
+  adaptiveTasks = false,
   meetingActive = () => false,
   launch = launchProbe,
 }) {
@@ -127,6 +129,24 @@ export function createScreenGuide({
   const appLabel = key => directory.names.get(key) ?? appNames[key];
   let genericEnabled = false, previousSearch;
   let drill = false, boundAt = 0, observing = false;
+  let interruptRun;
+  // A different capability from a normal turn. No speech collected while
+  // executing can ever enter ask(), become a write or start a subsequent turn.
+  function cancelInterrupt() {
+    if (!interruptRun) return;
+    const id=interruptRun;
+    interruptRun=undefined;
+    voice({id,kind:"cancel"});
+    if (view?.interruptListening) update({interruptListening:false});
+  }
+  function monitorStop() {
+    if (!adaptiveTasks || !taskMode || !view?.continuous || !view.crossActive || meetingActive()) return;
+    interruptRun=randomUUID();
+    voice({kind:"start",id:interruptRun,engine:"local",continuous:true,stableSpeech:true,interruptOnly:true});
+  }
+  function recentResult() {
+    if (calculatorContext && performance.now()-calculatorContext.at < 120000) return calculatorContext.display;
+  }
   let taskMode = false, taskTurn = 0, focusTimer;
   function resetBindings() {
     drill = observing = taskMode = false;
@@ -211,7 +231,7 @@ export function createScreenGuide({
       kind: "start",
       ...(trial ? { engine: view.engine } : {}),
       ...(auto ? { continuous: true } : {}),
-      ...(auto && taskMode ? { longTurn: true, ...(robustTasks ? {stableSpeech:true} : {}) } : {}),
+      ...(auto && taskMode ? { longTurn: true, ...(adaptiveTasks ? {fastSpeech:true} : {}), ...(robustTasks ? {stableSpeech:true} : {}) } : {}),
     });
   }
   function forget() {
@@ -236,6 +256,7 @@ export function createScreenGuide({
           }
         : {}),
       ...(crossApp ? { crossActive: Boolean(view.crossActive) } : {}),
+      ...(adaptiveTasks ? {interruptListening:Boolean(view.interruptListening)} : {}),
       phase: view.phase,
       ax: view.ax,
       online: view.online,
@@ -247,6 +268,7 @@ export function createScreenGuide({
     publish();
   }
   function invalidate() {
+    cancelInterrupt();
     if (batch) {
       trial?.report({ batch: "cancelled" });
       batch = undefined;
@@ -452,7 +474,7 @@ export function createScreenGuide({
             // launched. Defer only during a read. A fresh identity/focus
             // check is mandatory after observation and before prepare.
             if (robustTasks && taskMode && key==="activation" && app && app===binding?.operationApp &&
-                observing && view.phase==="thinking" && performance.now()-boundAt<2200) {
+                (observing || adaptiveTasks) && view.phase==="thinking" && performance.now()-boundAt<2200) {
               trial?.report({focusCheck:"lateActivation"});
               return;
             }
@@ -505,7 +527,7 @@ export function createScreenGuide({
       available = Object.keys(appNames).filter(name => catalog.installed.includes(name));
       directory = applicationDirectory(discoverApps ? catalog.additional : []);
       available.push(...directory.names.keys());
-      update({ installed: available.map(appLabel), discoverApps, genericControls, visualTasks, modelTasks, robustTasks });
+      update({ installed: available.map(appLabel), discoverApps, genericControls, visualTasks, modelTasks, robustTasks, adaptiveTasks });
     }
     if (trial) {
       const online = await trial.configured().catch(() => false);
@@ -713,7 +735,7 @@ export function createScreenGuide({
     switching = app;
     if (binding && binding.operationApp !== app) lastApp = binding.operationApp;
     // A text-only plan may share warm weights with its first window only.
-    detachVision(modelTasks && taskMode && !binding && !watching);
+    detachVision(modelTasks && taskMode && (adaptiveTasks || (!binding && !watching)));
     token = binding = undefined;
     update({ phase: "switching", operationApp: "", target: undefined, crossHint: undefined,
       message: "正在打开" + appLabel(app) + "并核对前台窗口…" });
@@ -814,7 +836,7 @@ export function createScreenGuide({
   async function ask(text, retry = false) {
     if (typeof text !== "string" || !text.trim() || text.length > 300) return stop("请输入 1 至 300 个字。");
     const started = performance.now();
-    if ((extended && view.crossActive && stopPhrase(text)) || /^(停|停止|取消|算了|结束对话|停止对话|别听了|停止聆听|stop|cancel)$/.test(clean(text)) ||
+    if ((adaptiveTasks && taskMode && interruptPhrase(text)) || (extended && view.crossActive && stopPhrase(text)) || /^(停|停止|取消|算了|结束对话|停止对话|别听了|停止聆听|stop|cancel)$/.test(clean(text)) ||
         (automaticCalculator && /^(?:请)?(?:结束|停止|关闭|退出)(?:连续)?(?:对话|会话|监听|收音|录音|聆听)?(?:吧|了)?$/.test(clean(text)))) {
       if (dialogue && view.continuous && spoken) trial?.report({ voiceStop: true });
       endVision();
@@ -828,13 +850,20 @@ export function createScreenGuide({
       if (extended) {
         let parsed;
         if (taskMode && modelTasks) {
+          if (adaptiveTasks && /^(?:刚才|上次|上一步|前面)(?:的)?(?:计算|算的)?(?:结果|答案|算出来的)(?:是|为)?(?:多少|几)(?:呢|啊)?$/.test(clean(text))) {
+            const value=recentResult();
+            silentUntil=undefined;
+            trial?.report({contextAnswer:value===undefined?"missing":"verified"});
+            return update({phase:"idle",sequence:undefined,message:value===undefined?"近两分钟没有已核对的计算结果。":"上次计算结果是 "+value+"。"});
+          }
+          monitorStop();
           abort=new AbortController();
           const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
           trial?.report({taskStage:"planning",unboundStart:!binding});
           update({phase:"thinking",sequence:undefined,message:"本机大模型正在规划任务…"});
           try {
             parsed=await modelPlan({text,current:binding?.operationApp,last:lastApp,installed:allowed,
-              directory,generate:vision.structured,signal,robust:robustTasks});
+              directory,generate:vision.structured,signal,robust:robustTasks,adaptive:adaptiveTasks,hasResult:recentResult()!==undefined});
           } catch {
             if (epoch!==generation) return;
             trial?.report({taskStage:"rejected",planner:"error",outcome:"plan_failed"});
@@ -861,12 +890,12 @@ export function createScreenGuide({
         }
         if (robustTasks && taskMode) silentUntil=undefined;
         const count = parsed.steps.length;
-        const recovery = modelTasks && taskMode ? {used:false,remaining:[]} : undefined;
+        const recovery = modelTasks && taskMode ? {used:false,omitted:false,remaining:[]} : undefined;
         trial?.report({ recognition:parsed.normalized ? "normalized" : "exact", sequenceLength:count, sequenceState:"running" });
         for (const [i,intent] of parsed.steps.entries()) {
           if (epoch !== generation || meetingActive() || !view.crossActive) return;
           trial?.report({ sequenceStep:i+1 });
-          update({ phase:"thinking", sequence:count > 1 ? "第 " + (i+1) + " / " + count + " 步" : undefined });
+          update({ phase:"thinking", sequence:count > 1 ? "第 " + (i+1) + " / " + count + " 步" + (adaptiveTasks && intent.app ? " · "+appLabel(intent.app) : "") : undefined });
           if (recovery) recovery.remaining=parsed.steps.slice(i+1).map(step=>step.action);
           const done = await runStep(intent,epoch,recovery);
           if (epoch !== generation) return;
@@ -877,6 +906,8 @@ export function createScreenGuide({
           }
         }
         trial?.report({sequenceState:"completed", ...(taskMode ? {taskStage:"completed"} : {})});
+        if (adaptiveTasks && recovery?.omitted)
+          return update({sequence:"文稿已有内容，已按要求跳过写入 · 其余步骤已完成"});
         return update({sequence:count > 1 ? "已完成 " + count + " 步" : undefined});
       }
       const intent = appCommand(text, binding?.operationApp, lastApp);
@@ -915,7 +946,67 @@ export function createScreenGuide({
       update({phase:"idle",message:"已绑定"+appLabel(intent.app)+"，请继续说。"});
       return true;
     }
-    const goal = taskMode && visualGoal(intent);
+    let goal = taskMode && visualGoal(intent);
+    if (adaptiveTasks && taskMode && canInspect.has(intent.action) && !(drill && goal)) {
+      const owner=token;
+      const active=()=>generation===epoch && token===owner && view.crossActive && !meetingActive();
+      if (!await stableBinding(epoch,1) || !active()) return false;
+      if (intent.action==="axDraft") {
+        const value=recentResult();
+        if (value===undefined) {
+          update({phase:"idle",message:"没有可用的近期计算结果，未写入。"});
+          return false;
+        }
+        intent={...intent,argument:value};
+      }
+      const inspect=()=>probe.inspect(owner,intent.action,intent.argument);
+      let state;
+      try { ({state}=await inspect()); }
+      catch (error) {
+        if (!active()) return false;
+        if (!["ambiguous","unsupported"].includes(error.message)) throw error;
+        update({phase:"idle",message:intent.action==="axDraft"?"请先准备一个未命名的空白文本编辑文稿。":"未找到唯一可操作的控件，已暂停。"});
+        trial?.report({decision:"unavailable"});
+        return false;
+      }
+      if (!active()) return false;
+      const optional=state==="occupied" && intent.action==="axDraft" && intent.skipOccupied===true;
+      if (state==="occupied" && !optional) {
+        trial?.report({decision:"occupied"});
+        update({phase:"idle",message:"已有内容，未覆盖。请换一个空白目标。"});
+        return false;
+      }
+      abort=new AbortController();
+      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(8000)]);
+      const began=performance.now();
+      update({phase:"thinking",message:"正在核对当前状态并选择下一步…"});
+      let method;
+      try {
+        method=await decideNext({state:optional?"optionalOccupied":state,action:intent.action,visual:Boolean(goal),
+          remaining:recovery?.remaining??[],generate:vision.structured,signal});
+      } catch { method="stop"; }
+      if (!active()) return false;
+      trial?.report({decision:method,decisionMs:Math.round(performance.now()-began)});
+      if (method==="stop") {
+        update({phase:"idle",message:"无法确认下一步，已暂停。"});
+        return false;
+      }
+      if (method==="skip") {
+        const fresh=await inspect();
+        if (!active()) return false;
+        if (fresh.state!==state) throw Error("changed");
+        if (optional) {
+          if (recovery) recovery.omitted=true;
+          trial?.report({appAction:intent.action,outcome:"skippedOccupied"});
+          update({phase:"idle",message:"文稿已有内容，按要求跳过写入。"});
+          return true;
+        }
+        trial?.report({appAction:intent.action,outcome:"satisfied"});
+        update({phase:"idle",message:"已核对目标状态，无需重复操作。"});
+        return true;
+      }
+      if (method==="native") goal=undefined;
+    }
     if (!goal) {
       if (robustTasks && taskMode && !await stableBinding(epoch,1)) return false;
       return executeBound(intent,epoch,started);
@@ -1000,8 +1091,13 @@ export function createScreenGuide({
       const read = ["axPoint","axList"].includes(intent.action);
       update({phase:read?"thinking":"executing",message:read?"正在识别控件…":"正在核对目标并操作…"});
       trial?.report({appAction:intent.action,outcome:"preparing"});
+      if (intent.action==="axDraft" && recentResult()!==intent.argument) {
+        update({phase:"idle",message:"计算结果已过期，未写入。"});
+        return false;
+      }
       const result = await performControl({intent, token:owner, probe, active, previous:previousSearch, selection});
       if (!result || !active()) return false;
+      if (intent.action==="axDraft") trial?.report({transfer:result.ok?"verified":"blocked"});
       if (result.ok && ["axSearch","axType"].includes(intent.action)) previousSearch = {token:owner,value:intent.argument};
       if (result.ok && ["axClear","axPlace"].includes(intent.action)) previousSearch = undefined;
       const latency=Math.round(performance.now()-started);
@@ -1412,6 +1508,7 @@ export function createScreenGuide({
     command,
     close,
     canDecode(id, engine) {
+      if (interruptRun && id===interruptRun) return engine==="local" && !!view?.crossActive && !meetingActive();
       return Boolean(
         trial &&
         run &&
@@ -1426,6 +1523,20 @@ export function createScreenGuide({
       close();
     },
     voiceResult(result) {
+      if (interruptRun && result?.id===interruptRun) {
+        if (meetingActive()) return close();
+        if (result.kind==="recording") return update({interruptListening:true});
+        if (["partial","final"].includes(result.kind) && (stopPhrase(result.text) || interruptPhrase(result.text))) {
+          trial?.report({voiceStop:true,bargeIn:true});
+          return stop("已停止任务和聆听，已完成的操作保留。");
+        }
+        if (result.kind==="error") return cancelInterrupt();
+        if (result.kind==="final") {
+          cancelInterrupt();
+          monitorStop();
+        }
+        return;
+      }
       if (!run || result?.id !== run) return;
       if (meetingActive()) return close();
       if (result.kind === "error") {
@@ -1485,7 +1596,10 @@ export function createScreenGuide({
         return task
           .catch((e) => fail(epoch, e))
           .then(() => {
-            if (epoch === generation) resume();
+            if (epoch === generation) {
+              cancelInterrupt();
+              resume();
+            }
           });
       }
     },

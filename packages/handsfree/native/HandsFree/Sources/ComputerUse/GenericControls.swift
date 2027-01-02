@@ -38,6 +38,54 @@ struct GenericControl {
             var ok = DarwinBoolean(false)
             return AXUIElementIsAttributeSettable(item, key as CFString, &ok) == .success && ok.boolValue
         }
+        if kind == "axView" {
+            // Only the Finder View menu. Verify the menu title AND unmodified
+            // Command shortcut, never synthesize keystrokes in the front app.
+            let views = ["图标":("1","asicons"),"列表":("2","aslist"),
+                         "分栏":("3","ascolumns"),"画廊":("4","asgallery")]
+            guard app == "finder", let (key,english) = views[argument],
+                  let bar = window.attribute(AXUIElementCreateApplication(window.pid),kAXMenuBarAttribute),
+                  CFGetTypeID(bar) == AXUIElementGetTypeID() else { throw OperationFailure.unsupported }
+            func children(_ item: AXUIElement) -> [AXUIElement] {
+                window.attribute(item,kAXChildrenAttribute) as? [AXUIElement] ?? []
+            }
+            let menus = children(bar as! AXUIElement).filter { ["显示","查看","View"].contains(string($0,kAXTitleAttribute)) }
+            guard menus.count == 1 else { throw OperationFailure.ambiguous }
+            let items = children(menus[0]).filter { string($0,kAXRoleAttribute) == "AXMenu" }.flatMap(children).filter {
+                string($0,kAXRoleAttribute) == "AXMenuItem" &&
+                [english,argument+"视图","为"+argument,"显示为"+argument,argument].contains(normalized(string($0,kAXTitleAttribute))) &&
+                string($0,kAXMenuItemCmdCharAttribute) == key &&
+                (window.attribute($0,kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue == 0 &&
+                window.attribute($0,kAXEnabledAttribute) as? Bool == true
+            }
+            guard items.count == 1, let item = items.first else { throw OperationFailure.ambiguous }
+            let selected = !string(item,kAXMenuItemMarkCharAttribute).isEmpty
+            return Self(element:item,rect:window.bounds,value:selected ? "1":"0",label:argument)
+        }
+        if kind == "axDraft" {
+            guard app == "editor", string(root,kAXDocumentAttribute).isEmpty,
+                  string(root,kAXTitleAttribute).range(of: #"^(未命名|无标题|Untitled)( ?[0-9]+)?( ?[—-] ?(已编辑|Edited))?$"#, options:.regularExpression) != nil,
+                  argument.range(of: #"^-?[0-9]{1,30}(\.[0-9]{1,20})?$"#, options:.regularExpression) != nil
+            else { throw OperationFailure.unsupported }
+            var queue = [root], fields: [Self] = []
+            var index = 0
+            while index < queue.count {
+                let item = queue[index]
+                index += 1
+                let role = string(item,kAXRoleAttribute)
+                if role == "AXTextArea", string(item,kAXSubroleAttribute) != "AXSecureTextField",
+                   settable(item,kAXValueAttribute), let frame = window.frame(item),
+                   frame.intersects(window.bounds), let text = window.attribute(item,kAXValueAttribute) as? String {
+                    fields.append(Self(element:item,rect:frame.intersection(window.bounds),
+                        value:text.isEmpty || text == argument ? text : "occupied",label:"draft"))
+                } else if ["AXWindow","AXGroup","AXSplitGroup","AXScrollArea"].contains(role) {
+                    queue += window.attribute(item,kAXChildrenAttribute) as? [AXUIElement] ?? []
+                    guard queue.count <= 100 else { throw OperationFailure.ambiguous }
+                }
+            }
+            guard fields.count == 1 else { throw OperationFailure.ambiguous }
+            return fields[0]
+        }
         if kind == "axPlace" {
             guard settable(root,kAXPositionAttribute),
                   window.attribute(root,"AXFullScreen") as? Bool != true else { throw OperationFailure.unsupported }

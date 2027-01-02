@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>JuggleWork P16 · 语音助手</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:; object-src 'none'; base-uri 'none'"/>
+<style>
+:root{color-scheme:light dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:light-dark(#f5f6fa,#1d1e23);color:light-dark(#202334,#f1f2fb)}
+body{margin:28px 30px}header,section,footer{display:flex;align-items:center;gap:12px}
+header{margin-bottom:16px}h1{font-size:22px;letter-spacing:.5px;margin:0}
+header small{font-size:12px;color:light-dark(#5750bc,#b7b2ff);font-weight:600}
+p{line-height:1.6;margin:10px 0;color:light-dark(#575c71,#c2c5d5);font-size:13px}
+section{padding:12px 14px;border-bottom:1px solid #9095ab30}section:last-child{border:0}
+section strong{font-size:14px;font-weight:540}section span{margin-left:auto;font-size:12px;opacity:.8}
+section span[data-ok=true]{color:light-dark(#08764f,#68d9ad)}
+article{border-radius:14px;background:light-dark(white,#282a32);margin:18px 0}
+button{font:inherit;font-size:13px;color:inherit;padding:7px 12px;border:none;border-radius:8px;background:#8388a51f;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button:hover:enabled{filter:brightness(1.12)}
+footer{justify-content:flex-end;margin:20px 0 14px}footer button{padding:10px 14px}
+#start{background:#5b50df;color:white;font-weight:550;flex:1}
+#state{min-height:23px;font-size:13px;line-height:1.5}kbd{font:inherit;border:1px solid #9095ab60;padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<header><h1>跨应用语音助手</h1><small>JuggleWork P16</small></header>
+<p>本机识别中文，读取目标窗口并自动操作控件。桌宠用文字回复，完成后继续听下一句。执行时可说「停止操作」或按 <kbd>Esc</kbd>。</p>
+<article>
+<section><strong>设备控制</strong><span id="ax">检查中</span><button id="accessibility">打开设置</button></section>
+<section><strong>屏幕录制</strong><span id="screen">检查中</span><button id="capture">请求权限</button></section>
+<section><strong>麦克风</strong><span id="mic">检查中</span><button id="microphone">请求权限</button></section>
+</article>
+<div id="state" role="status">正在连接桌宠…</div>
+<footer><button id="refresh">刷新权限</button><button id="restart">重启助手</button><button id="start" disabled>开始智能语音任务</button></footer>
+<p>试说「先看内存，再打开秒表，最后算七加八」。<br>更改录屏权限后如未生效，请重启助手。</p>
+<script type="module" src="/src/react-app/domains/screen-assistant/standalone.ts"></script>
+</body>
+</html>

@@ -9,7 +9,12 @@ class GuideCapture extends AudioWorkletProcessor {
     this.previous = this.filtered = 0;
     this.endFrames = options?.processorOptions?.longTurn === true ? 50 : 27;
     if (this.stableSpeech) this.endFrames = 59;
-    this.block = new Float32Array(6400);
+    // Shorter chunks improve interim captions. The stop-only channel can
+    // finish early because it cannot execute a compound instruction.
+    const {fastSpeech,interruptOnly}=options?.processorOptions ?? {};
+    if (fastSpeech) this.endFrames = 46;
+    if (interruptOnly) this.endFrames = 15;
+    this.block = new Float32Array(fastSpeech || interruptOnly ? 3840 : 6400);
     this.frame = new Float32Array(320);
     this.pending = [];
     this.noise = 0.002;

@@ -13,6 +13,7 @@
     "dev": "node ./scripts/electron-dev.mjs",
     "dev:sound": "node ./scripts/electron-dev.mjs --sound-dev-catalog",
     "dev:music": "node ./scripts/electron-dev.mjs --music-dev-catalog",
+    "screen-assistant:p16": "node ./scripts/screen-assistant-p3/package.mjs --p16",
     "screen-assistant:p13.1": "node ./scripts/screen-assistant-p3/package.mjs --p13.1",
     "screen-assistant:p13": "node ./scripts/screen-assistant-p3/package.mjs --p13",
     "screen-assistant:p12": "node ./scripts/screen-assistant-p3/package.mjs --p12",

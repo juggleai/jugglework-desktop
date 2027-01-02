@@ -418,3 +418,32 @@ test("screen guide limits IPC to the right main frames and cancels on lock, host
   } finally { f.cleanup(); }
   assert.equal(powerMonitor.listenerCount("lock-screen"), 0);
 });
+
+test("P16 standalone starts idle, refreshes permissions and cancels the only microphone turn on quit",async()=>{
+  let screenRecording=false;
+  const messages=[];
+  const f=fixture(undefined,{
+    dialogue:true,crossApp:true,automaticCalculator:true,extended:true,discoverApps:true,genericControls:true,
+    visualTasks:true,modelTasks:true,robustTasks:true,adaptiveTasks:true,vision:Object.assign(async()=>{}, {warm(){}}),
+    trial:{configured:async()=>false,report(){}},binary:()=>"test",
+    launch:()=>({
+      ready:Promise.resolve({version:2,operations:true,permissions:{accessibility:true,screenRecording}}),
+      catalog:async()=>({installed:["calculator"],additional:[]}),windows:async()=>({windows:[]}),close(){},
+    }),
+  });
+  f.main.webContents.send=(channel,msg)=>{if(channel==="jugglework:pet:guide-voice")messages.push(msg)};
+  try {
+    await f.pet.setVisible(true);
+    await f.pet.trialCommand("start");
+    assert.equal(messages.length,0);
+    screenRecording=true;
+    await f.pet.trialCommand("refresh");
+    assert.equal(messages.length,0);
+    await f.pet.trialCommand("start");
+    await f.pet.trialCommand("start");
+    assert.deepEqual(messages.map(m=>m.kind),["start"]);
+    assert.equal(f.handlers.get("jugglework:pet:state")().guide.taskMode,true);
+  } finally { f.cleanup(); }
+  assert.deepEqual(messages.map(m=>m.kind),["start","cancel"]);
+  assert.equal(messages[0].id,messages[1].id);
+});

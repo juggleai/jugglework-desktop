@@ -6,7 +6,7 @@ import captureUrl from "./capture.js?url&no-inline";
 type Reply = (reply: Omit<GuideReply, "id">) => void;
 type Trial = NonNullable<DesktopPetBridge["guideTrial"]>;
 
-function localVoice(id: string, trial: Trial, reply: Reply, continuous = false, longTurn = false, stableSpeech = false) {
+function localVoice(id: string, trial: Trial, reply: Reply, continuous = false, longTurn = false, stableSpeech = false, fastSpeech = false, interruptOnly = false) {
   const owner = "screen-guide:" + id;
   const pcm = new Float32Array(16000 * 20);
   let stream: MediaStream | undefined, context: AudioContext | undefined, node: AudioWorkletNode | undefined;
@@ -69,7 +69,7 @@ function localVoice(id: string, trial: Trial, reply: Reply, continuous = false, 
       if (disposed) return;
       await audio.resume();
       if (disposed) return;
-      node = new AudioWorkletNode(audio, "guide-capture", { processorOptions: { continuous, longTurn, stableSpeech } });
+      node = new AudioWorkletNode(audio, "guide-capture", { processorOptions: { continuous, longTurn, stableSpeech, fastSpeech, interruptOnly } });
       node.port.onmessage = receive;
       node.onprocessorerror = fail;
       source = audio.createMediaStreamSource(tracks);
@@ -91,7 +91,7 @@ export function installTrialVoice(bridge: DesktopPetBridge) {
     recording?.dispose();
     recording = undefined;
   }
-  const off = bridge.onGuideVoice(({ id, kind, engine, continuous, longTurn, stableSpeech }) => {
+  const off = bridge.onGuideVoice(({ id, kind, engine, continuous, longTurn, stableSpeech, fastSpeech, interruptOnly }) => {
     if (kind !== "start" && current !== id) return;
     if (kind === "release") { void recording?.stop(); return; }
     cancel();
@@ -107,7 +107,7 @@ export function installTrialVoice(bridge: DesktopPetBridge) {
       },
       onTranscript: text => reply({ kind: "final", text }),
       onEmpty: () => reply({ kind: "final", text: "" }),
-    }) : localVoice(id, trial, reply, continuous, longTurn, stableSpeech);
+    }) : localVoice(id, trial, reply, continuous, longTurn, stableSpeech, fastSpeech, interruptOnly);
     void recording.start().catch(() => reply({ kind: "error" }));
   });
   window.addEventListener("pagehide", () => { off(); cancel(); }, { once: true });

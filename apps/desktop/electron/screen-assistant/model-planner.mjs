@@ -1,3 +1,4 @@
+import { extraTools, extraClause } from "./adaptive-task.mjs";
 import { spokenCalculation } from "./operations.mjs";
 import { mandarin } from "./mandarin.mjs";
 import { appCommand } from "./app-commands.mjs";
@@ -9,7 +10,7 @@ import { controlIntent } from "./generic-controls.mjs";
 const tabs = new Map([["秒表","stopwatch"],["世界时钟","world"],["计时器","timer"],["闹钟","alarm"]]);
 const panels = ["CPU","内存","能耗","磁盘","网络"];
 const calendar = ["日","周","月","年"];
-const tools = [...tabs.keys(),...panels,...calendar.map(x=>x+"视图"),"算式1","算式2","续算","查词","查字体","摆放1","摆放2","滚动1","滚动2","搜索1","搜索2"];
+const tools = [...extraTools,...tabs.keys(),...panels,...calendar.map(x=>x+"视图"),"算式1","算式2","续算","查词","查字体","摆放1","摆放2","滚动1","滚动2","搜索1","搜索2"];
 const schema = {type:"object",additionalProperties:false,required:["steps"]};
 const system = "你是本机中文任务规划器。按实际执行先后输出工具数组，每个目标一次，不增加无关步骤。工具会自动打开对应应用。窗口摆放、滚动、应用内搜索按原句中各自出现的次序编号，如摆放1、摆放2。每项一次。日历只是应用名，切到月视图只选月视图。跑步掐表计时用秒表，跨城市时差用世界时钟，倒数时间用计时器。秒表、世界时钟、计时器、闹钟只显示页面。CPU、内存、能耗、磁盘、网络在活动监视器。日视图、周视图、月视图、年视图在日历。续算指对上一个结果继续运算，必须放在原算式之后。查词使用词典，查字体使用字体册。算式按在原句中出现的顺序编号，从算式1开始，每个算式只用一次。例如‘看看秒表顺便算三加二’输出{\"steps\":[\"秒表\",\"算式1\"]}。‘算三加二前先看看内存’输出{\"steps\":[\"内存\",\"算式1\"]}。不能执行或有歧义就输出空数组。";
 const binary = /[零一二三四五六七八九十两\d]+(?:加上?|减去?|乘以?|除以|[+*/×÷−-])[零一二三四五六七八九十两\d]+/gu;
@@ -17,7 +18,7 @@ const forbidden = /授权|提交|发送|发布|密码|验证码|删除|付款|�
 
 // Extract explicitly scoped native operations without exposing a window
 // handle or raw AX selector to the language model. Preserve literal searches.
-function scopedActions(text,current,directory,targets) {
+function scopedActions(text,current,directory,targets,adaptive) {
   const counts=new Map();
   const parts=text.split(/[,。、]?(?:然后再?|接着再?|顺便|最后再?|之后再?|再(?=把|将|打开|看|去|用|算|到|切|在|滚|移))[,、]?/u);
   if (parts.length>8 || parts.some(p=>!p)) return text;
@@ -37,6 +38,10 @@ function scopedActions(text,current,directory,targets) {
   }
   return parts.map(part=>{
     const q=part.replace(/^(?:请)?(?:帮我)?(?:先)?(?:把|将|去|在|用|打开)?/,"");
+    if (adaptive) {
+      const extra=extraClause(q,current,resolve,add);
+      if (extra) return extra;
+    }
     const placement=/^(.*?)(?:的)?(?:窗口)?(?:放到|放在|移到|移至|挪到|靠|放|移|摆到|摆在|移动到)?(左边|右边|左侧|右侧|居中|中间|中央|靠左|靠右)$/.exec(q);
     if (placement && /窗口|居中|靠|移|挪|放|摆/.test(q)) {
       const side=placement[2];
@@ -51,13 +56,18 @@ function scopedActions(text,current,directory,targets) {
       if (intent?.action!=="axSearch" || /再|并|开启|调出|运行|启动/.test(search[2])) return "无效";
       return add("搜索",app,intent.action,intent.argument);
     }
+    if (adaptive && current && /^(?:搜索一下|搜索|搜一下)/.test(q)) {
+      const intent=controlIntent(q,current);
+      if (intent?.action==="axSearch" && !/再|并|开启|调出|运行|启动/.test(intent.argument))
+        return add("搜索",current,intent.action,intent.argument);
+    }
     // An implicit reference is valid only after another scoped operation.
     current=undefined;
     return part;
   }).join("然后");
 }
 
-function slots(text,current,installed,directory,robust) {
+function slots(text,current,installed,directory,robust,adaptive) {
   if (!text || forbidden.test(text.replace(/(\d)\/(?=\d)/g,"$1除以"))) return null;
   const targets = new Map();
   const mentioned = [];
@@ -67,7 +77,7 @@ function slots(text,current,installed,directory,robust) {
   // Parse numbers and payloads from the original utterance before considering
   // the proposed tools. Never let the model repair a number or add a query.
   let bad=false, number=0;
-  let q=robust ? scopedActions(text,current,directory,targets) : text;
+  let q=robust ? scopedActions(text,current,directory,targets,adaptive) : text;
   q=q.replace(/(?:在|用|打开)?(?:词典|辞典|字典)(?:里|中)?(?:搜索一下|搜索|查一下|查查|查找|查|搜一下|搜)([\p{L}\p{N}]{1,24}?)(?=然后|接着|顺便|再帮|再算|再看|再打开|最后|[,。、]|$)/gu,(_,literal)=>{
     const intent=controlIntent("搜索"+literal,app("词典"));
     if (intent?.action!=="axSearch" || /再|并|然后|启动|调出|关闭|清空|输入/.test(literal)) bad=true;
@@ -141,13 +151,26 @@ function compile(names,slots,current) {
   return steps.length<=8 ? {steps,normalized:true,planner:"model"} : null;
 }
 
-export async function modelPlan({text,current,last,installed,directory,generate,signal,robust=false}) {
+export async function modelPlan({text,current,last,installed,directory,generate,signal,robust=false,adaptive=false,hasResult=false}) {
   const phrase=mandarin(text);
   if (!phrase) return null;
-  const grounded=slots(phrase,current,installed,directory,robust);
+  if (adaptive && hasResult && installed.includes("calculator") && spokenCalculation(phrase)?.follow)
+    return {planner:"local",normalized:true,steps:[
+      ...(current==="calculator"?[]:[{app:"calculator",action:"open",activate:true}]),
+      {app:"calculator",action:"calculate",text:phrase,activate:false}]};
+  // An optional write is the only supported conditional. Anchor the clause
+  // directly to a named destination. No model can infer permission to skip.
+  const source=adaptive?phrase.replace(/(写到|写入|记到|填到|写在|输入到)(文本编辑器?(?:里|中)?)[,、]?如果(?:已经|已)?有内容就跳过(?=[,、]|然后|最后|再|$)/u,"$1$2"):phrase;
+  const grounded=slots(source,current,installed,directory,robust,adaptive);
+  if (source!==phrase) {
+    const transfer=grounded?.targets.get("写入结果1");
+    if (!transfer || transfer.action!=="axDraft") return null;
+    transfer.skipOccupied=true;
+  }
   if (!grounded) {
     // Retain legacy explicit commands (including contextual arithmetic and
     // generic controls) without letting a language model invent write payloads.
+    if (adaptive && /写入|写到|记到|填到|写在|输入到|command|cmd|⌘/i.test(phrase)) return null;
     const parsed=taskPlan(text,current,last,installed,directory);
     return parsed && {...parsed,planner:"local"};
   }
@@ -160,10 +183,17 @@ export async function modelPlan({text,current,last,installed,directory,generate,
   const expected=[...grounded.mentioned];
   if (expected.length===2 && /(?:之前|前)先/.test(phrase)) expected.reverse();
   if (expected.includes("续算") && expected.indexOf("续算")<expected.indexOf("算式1")) return null;
-  const request={请求:phrase,可用工具:candidates,目标数量:count};
+  const transfer=expected.indexOf("写入结果1");
+  if (transfer>=0) {
+    const calculations=expected.filter(k=>k.startsWith("算式")||k==="续算");
+    if (calculations.length ? calculations.some(k=>expected.indexOf(k)>transfer) : !hasResult) return null;
+  }
+  const request={请求:source,可用工具:candidates,目标数量:count};
   for (let pass=0;pass<(robust?2:1);pass++) {
     const prompt=pass?system+"上次计划有重复、遗漏或顺序错误。仔细按要求核对目标顺序，每个工具最多出现一次，不要输出用于打开应用的额外动作。":system;
-    const result=await generate(prompt,request,bounded,signal);
+    const guidance=adaptive && candidates.some(k=>extraTools.includes(k))
+      ? "访达菜单或快捷键选择视图用访达视图1，聚焦搜索框用聚焦1，选择标签用导航1，结果写到文本编辑用写入结果1，严格按先后顺序。" : "";
+    const result=await generate(prompt+guidance,request,bounded,signal);
     signal.throwIfAborted();
     if (!result || Object.keys(result).length!==1 || !Array.isArray(result.steps) ||
         result.steps.length!==count || result.steps.some(name=>!candidates.includes(name))) return null;

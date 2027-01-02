@@ -69,7 +69,7 @@ export async function performControl({intent, token, probe, active, previous, se
   }
   if (!active()) return;
   if(!result?.verified || !result.receipt) throw Error("unknown");
-  const reply={axPlace:arg==="center"?"窗口已居中":arg==="left"?"窗口已靠左":"窗口已靠右",axPanel:"已切到「"+arg+"」视图",axClick:"已选中「"+arg+"」",axFocus:"已聚焦搜索框",axSearch:"已填写搜索框",axType:"已输入文字",
+  const reply={axView:"访达已切到"+arg+"视图",axDraft:"结果已写入空白文稿，未保存",axPlace:arg==="center"?"窗口已居中":arg==="left"?"窗口已靠左":"窗口已靠右",axPanel:"已切到「"+arg+"」视图",axClick:"已选中「"+arg+"」",axFocus:"已聚焦搜索框",axSearch:"已填写搜索框",axType:"已输入文字",
     axClear:"已清空本轮搜索",axScroll:arg==="top"?"已到顶部":arg==="bottom"?"已到底部":arg==="down"?"已向下滚动":"已向上滚动"};
   return {ok:true,message:reply[action]+" · 已核对控件"};
 }

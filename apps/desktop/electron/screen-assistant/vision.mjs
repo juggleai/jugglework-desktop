@@ -103,7 +103,7 @@ function launch(root) {
   };
 }
 
-// Retain weights only for this selected window, never conversation KV or prompts.
+// Retain weights only for the selected window or active adaptive session, never conversation KV or prompts.
 export function createVisionSession(root) {
   let worker, idle;
   function reset() {

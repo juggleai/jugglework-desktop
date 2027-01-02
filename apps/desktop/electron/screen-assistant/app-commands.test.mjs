@@ -23,12 +23,13 @@ test("P7 parses whole app commands and never dispatches fragments", () => {
   assert.equal(appCommand("清空搜索","calculator"),null);
 });
 
-async function setup(t, crossApp=true, extended=false, additional=[], restricted=false, tasks=false, structured=undefined, robust=false, drill=false) {
+async function setup(t, crossApp=true, extended=false, additional=[], restricted=false, tasks=false, structured=undefined, robust=false, drill=false, adaptive=false) {
   const f={opens:[],events:[],writes:[],voice:[],display:"0",revision:1,identity:"A",running:false};
   const scene=()=>({ready:true,revision:f.revision,strip:"strip"+f.revision,display:f.display,controls:23});
   let token, receipt;
   const probe={
-    catalog:async()=>({installed:["calculator","clock","fonts"],additional}),
+    catalog:async()=>({installed:["calculator","clock","fonts",...(adaptive?["finder","editor"]:[])],additional}),
+    inspect:async(_,action)=>({state:f.inspect?.(action)??"ready"}),
     ready:Promise.resolve({version:2,operations:true,permissions:{accessibility:true,screenRecording:true}}),
     windows:async()=>({windows:[]}), close(){}, clear:async()=>{f.cleared=true;}, cancelSwitch:async()=>{}, release:async t=>{assert.equal(t, token);f.released=true;},
     activateApp:async app=>{
@@ -73,7 +74,7 @@ async function setup(t, crossApp=true, extended=false, additional=[], restricted
     },
   };
   const guide=createScreenGuide({crossApp,extended,discoverApps:additional.length>0,dialogue:true,automaticCalculator:true,genericControls:tasks,visualTasks:tasks,
-    modelTasks:Boolean(structured),robustTasks:robust,
+    modelTasks:Boolean(structured),robustTasks:robust,adaptiveTasks:adaptive,
     vision:tasks ? Object.assign(async()=>{f.duringModel?.();return {kind:"point",ref:f.wrongRef?"e2":"e1"};},{structured})
       : async()=>assert.fail("no model invocation"),
     trial:{configured:async()=>false,report:p=>f.events.push(p)},binary:()=>"",publish(){},
@@ -461,4 +462,97 @@ test("P13.1 a sheet, background app or obscured window outside the live observat
     assert.equal(observations,1);
     assert.ok(f.events.some(e=>e.diagnosis===reason));
   }
+});
+
+const intelligent=(t,planner)=>setup(t,true,true,[monitorRow],false,true,planner,true,false,true);
+test("P16 transfers verified digits, skips satisfied tabs, recalls and live-checks follow-up arithmetic",async t=>{
+  const f=await intelligent(t,async(_,q)=>q.可选?{method:q.可选[0]}:{steps:["算式1","写入结果1","秒表"]});
+  assert.equal(f.voice.at(-1).fastSpeech,true);
+  f.inspect=k=>k==="tab"?"satisfied":"ready";
+  await f.say("先算三加二，再把结果写到文本编辑，最后打开秒表");
+  assert.deepEqual(f.opens,["calculator","editor","clock"]);
+  assert.deepEqual(f.writes.slice(4),[["axDraft","5"]]);
+  assert.ok(f.events.some(e=>e.outcome==="satisfied"));
+  await f.say("刚才的结果是多少");
+  assert.match(f.state().message,/5/);
+  await f.say("再乘以四");
+  assert.equal(f.display,"20");
+  assert.equal(f.opens.at(-1),"calculator");
+  assert.ok(f.events.some(e=>e.outcome==="contextVerified"));
+  await f.say("结束对话");
+  assert.equal(f.state().crossActive,false);
+});
+test("P16 occupied draft or changed skip condition never authorizes a write or later step",async t=>{
+  for (const occupied of [true,false]) {
+    const f=await intelligent(t,async(_,q)=>q.可选?{method:"跳过"}:{steps:occupied?["算式1","写入结果1","秒表"]:["访达视图1","秒表"]});
+    let reads=0;
+    f.inspect=()=>occupied?"occupied":(++reads===1?"satisfied":"ready");
+    await f.say(occupied?"先算三加二，再把结果写到文本编辑，最后打开秒表":"把访达切到列表视图再打开秒表");
+    assert.deepEqual(f.opens,occupied?["calculator","editor"]:["finder"]);
+    assert.ok(f.writes.every(([k])=>k==="press"));
+    assert.ok(f.events.some(e=>e.sequenceState==="blocked"));
+  }
+});
+test("P16 stop-only channel ignores unrelated speech, stale IDs and cancels outstanding planning",async t=>{
+  /** @type {(value: unknown) => void} */ let finish=(_)=>{assert.fail("planner did not start");};
+  const f=await intelligent(t,async()=>new Promise(resolve=>{finish=resolve;}));
+  const turn=f.say("先打开秒表再算三加二");
+  await wait(10);
+  const first=f.voice.at(-1);
+  assert.ok(first.interruptOnly);
+  await f.reply({id:first.id,kind:"final",text:"打开计算器"});
+  const next=f.voice.at(-1);
+  assert.notEqual(next.id,first.id);
+  await f.reply({id:first.id,kind:"partial",text:"停止操作"});
+  assert.ok(f.state().crossActive);
+  await f.reply({id:next.id,kind:"recording"});
+  assert.ok(f.state().interruptListening);
+  await f.reply({id:next.id,kind:"partial",text:"停一下"});
+  finish({steps:["秒表","算式1"]});
+  await turn;
+  assert.equal(f.state().crossActive,false);
+  assert.equal(f.state().interruptListening,false);
+  assert.ok(f.events.some(e=>e.bargeIn));
+  assert.deepEqual(f.opens,[]);
+  assert.deepEqual(f.writes,[]);
+});
+test("P16 model routing cannot survive a stop at prepare",async t=>{
+  const f=await intelligent(t,async(_,q)=>q.可选?{method:"控件"}:{steps:["访达视图1","秒表"]});
+  f.onTicket=()=>f.reply({id:f.voice.at(-1).id,kind:"final",text:"停止操作"});
+  await f.say("把访达切到列表视图再打开秒表");
+  assert.deepEqual(f.opens,["finder"]);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.state().crossActive,false);
+});
+test("P16 explicitly conditional transfer skips an occupied draft and continues only after rechecking",async t=>{
+  const f=await intelligent(t,async(_,q)=>q.可选?{method:q.可选[0]}:{steps:["算式1","写入结果1","秒表"]});
+  let reads=0;
+  f.inspect=k=>k==="axDraft"?(reads++,"occupied"):"ready";
+  await f.say("先算三加二，再把结果写到文本编辑，如果已有内容就跳过，最后打开秒表");
+  assert.equal(reads,2);
+  assert.deepEqual(f.writes.slice(4),[["tab","stopwatch"]]);
+  assert.match(f.state().sequence,/跳过写入/);
+});
+test("P16 rejects stale dependencies, invented payloads, arbitrary shortcuts and unsupported conditions",async()=>{
+  const {modelPlan}=await import("./model-planner.mjs");
+  const {decideNext}=await import("./adaptive-task.mjs");
+  const args={current:undefined,last:undefined,directory:undefined,installed:["calculator","finder","editor","clock"],robust:true,adaptive:true,signal:new AbortController().signal,
+    generate:async()=>assert.fail("must reject before planning")};
+  for(const text of ["把结果写到文本编辑","先把结果写入文本编辑，再算七加八","访达commandQ","把访达切到列表视图然后删除","算七加八再把结果写到文本编辑如果有内容就覆盖","算七加八再把结果发给朋友"])
+    assert.equal(await modelPlan({...args,text}),null,text);
+  assert.equal(await modelPlan({...args,text:"算七加八再把结果写到文本编辑",generate:async()=>({steps:["算式1","写入结果1"],value:"100"})}),null);
+  const run=async(state,method)=>decideNext({...args,state,visual:false,remaining:[],action:"axDraft",generate:async()=>({method})});
+  assert.equal(await run("occupied","控件"),"stop");
+  assert.equal(await run("optionalOccupied","控件"),"stop");
+  assert.equal(await run("ready","跳过"),"stop");
+  assert.equal(await run("ready","视觉"),"stop");
+});
+test("P16 semantic shortcut and scoped focus keep application and search literal bound",async()=>{
+  const {modelPlan}=await import("./model-planner.mjs");
+  const args={current:undefined,last:undefined,directory:undefined,installed:["finder","editor"],robust:true,adaptive:true,signal:new AbortController().signal};
+  const view=await modelPlan({...args,text:"访达command二",generate:async()=>({steps:["访达视图1"]})});
+  assert.equal(view.steps[1].argument,"列表");
+  const focus=await modelPlan({...args,text:"在访达里聚焦搜索框然后搜索春天",generate:async()=>({steps:["聚焦1","搜索1"]})});
+  assert.deepEqual(focus.steps.map(x=>x.action),["open","axFocus","axSearch"]);
+  assert.equal(focus.steps[2].argument,"春天");
 });

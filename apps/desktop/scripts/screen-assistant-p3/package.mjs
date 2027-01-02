@@ -18,7 +18,7 @@ import { parseAllDocuments } from "yaml";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const desktop = resolve(here, "../..");
 const root = resolve(desktop, "../..");
-const version = process.argv.includes("--p13.1") ? "P13.1" : process.argv.includes("--p13") ? "P13" : process.argv.includes("--p12") ? "P12" : process.argv.includes("--p11") ? "P11" : process.argv.includes("--p10") ? "P10" : process.argv.includes("--p9") ? "P9" : process.argv.includes("--p8") ? "P8" : process.argv.includes("--p7") ? "P7" : process.argv.includes("--p6") ? "P6" : process.argv.includes("--p5") ? "P5" : process.argv.includes("--p4") ? "P4" : "P3";
+const version = process.argv.includes("--p16") ? "P16" : process.argv.includes("--p13.1") ? "P13.1" : process.argv.includes("--p13") ? "P13" : process.argv.includes("--p12") ? "P12" : process.argv.includes("--p11") ? "P11" : process.argv.includes("--p10") ? "P10" : process.argv.includes("--p9") ? "P9" : process.argv.includes("--p8") ? "P8" : process.argv.includes("--p7") ? "P7" : process.argv.includes("--p6") ? "P6" : process.argv.includes("--p5") ? "P5" : process.argv.includes("--p4") ? "P4" : "P3";
 const work = join(root, "tmp/screen-assistant-" + version.toLowerCase());
 const bundle = join(work, "package/mac-arm64/JuggleWork " + version + ".app");
 const env = {

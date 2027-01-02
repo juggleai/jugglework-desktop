@@ -46,13 +46,13 @@ export function ScreenGuide({ view, bridge, onDraft }: {
     </header>
     <div className="guide-row"><Mic size={14}/><strong>{view.phase === "listening" ? "正在听" : view.phase === "starting" ? "准备聆听…" :
       view.phase === "switching" ? "正在切换窗口…" : view.phase === "decoding" ? "正在识别…" : "正在核对…"}</strong>
-      <small>{vision?.revision ? "画面 " + vision.revision + " · 控件 " + vision.controls : view.target ? "系统控件" : "本机中文"}</small></div>
+      <small>{view.interruptListening ? "可说「停止操作」" : vision?.revision ? "画面 " + vision.revision + " · 控件 " + vision.controls : view.target ? "系统控件" : "本机中文"}</small></div>
     {view.heard && <small className="guide-heard">你说　{view.heard}</small>}
     <div role="status" aria-live="polite">{view.message}</div>
     {view.sequence && <small>{view.sequence}</small>}
     {view.notice && <small className="guide-change">{view.notice}</small>}
-    <div className="guide-sight"><small>{view.drill ? "验收已开启 · 首次定位将重新规划" : view.crossHint || (view.modelTasks && view.taskMode ? "还可以说「看看活动监视器的内存」" : "试说「打开计算器，三加二等于」")}</small>
-      <small>{view.taskMode && view.robustTasks ? "试说「先看内存，再打开秒表，最后算七加八」" : view.taskMode && view.modelTasks ? "试说「打开秒表，顺便算七加八」" : view.taskMode ? "试说「打开秒表，再算七加八」" : "可说「切到时钟」「打开字体册」「切回计算器」"}</small>
+    <div className="guide-sight"><small>{view.drill ? "验收已开启 · 首次定位将重新规划" : view.adaptiveTasks && view.taskMode && view.operationApp==="finder" ? "可说「切到列表视图」或「访达窗口居中」" : view.crossHint || (view.modelTasks && view.taskMode ? "还可以说「看看活动监视器的内存」" : "试说「打开计算器，三加二等于」")}</small>
+      <small>{view.adaptiveTasks && view.taskMode ? "可追问「刚才的结果是多少」或说「再乘以五」" : view.taskMode && view.robustTasks ? "试说「先看内存，再打开秒表，最后算七加八」" : view.taskMode && view.modelTasks ? "试说「打开秒表，顺便算七加八」" : view.taskMode ? "试说「打开秒表，再算七加八」" : "可说「切到时钟」「打开字体册」「切回计算器」"}</small>
     </div>
     <div className="guide-row"><small style={{flex:1}}>说「结束对话」或按 Esc</small>
       <button className="guide-auto" aria-pressed="true" onClick={() => void send({type:"stop"})}><Square size={11}/>停止</button></div>
@@ -66,11 +66,17 @@ export function ScreenGuide({ view, bridge, onDraft }: {
       允许 JuggleWork {view.extended ? "" : view.crossApp ? "P7" : view.automaticCalculator ? "P6" : view.dialogue ? "P5" : view.canVision ? "P4" : "P3"} 控制设备 · 开启后刷新
     </button>}
     {view.crossApp && allowTalk && !auto && !view.demo && <div className="guide-sight">
+      {view.adaptiveTasks && view.screenAllowed && !restricted && !drill && <>
+        <button className="guide-auto guide-cross-start" disabled={busy || !view.operations}
+          onClick={()=>void send({type:"crossStart",visual:true,controls:true,tasks:true})}>
+          <Mic size={14}/>开始智能语音任务</button>
+        <small>本机持续听写、读取目标窗口并免确认操作控件。执行中仅响应停止口令，按 Esc 随时退出。</small>
+      </>}
       <button className="guide-auto guide-cross-start" disabled={busy || !view.operations} onClick={() => {
         void send({ type: "crossStart", visual, restricted, controls: controls && !restricted, tasks: tasks && controls && !restricted, drill: drill && tasks && controls && !restricted });
         setDrill(false);
       }}>
-        <Mic size={14}/>开始跨应用语音</button>
+        <Mic size={14}/>{view.adaptiveTasks ? "按下方选项开始" : "开始跨应用语音"}</button>
       {view.extended ? <>
         <small>本机中文 · 免确认计算、切换时钟页面、搜索字体。说「停止」退出。</small>
         <label><input type="checkbox" checked={restricted} onChange={e=>setRestricted(e.target.checked)}/> 仅允许计算器、时钟和字体册</label>

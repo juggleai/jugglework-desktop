@@ -146,6 +146,7 @@ export default defineConfig({
         overlay: resolve(appRoot, "overlay.html"),
         fileWindow: resolve(appRoot, "file-window.html"),
         pet: resolve(appRoot, "pet.html"),
+        screenVoice: resolve(appRoot, "screen-voice.html"),
         whiteboard: resolve(appRoot, "whiteboard.html"),
         annotation: resolve(appRoot, "annotation.html"),
       },

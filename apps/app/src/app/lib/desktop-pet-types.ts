@@ -35,11 +35,11 @@ export type PetTask = PetTarget & {
 
 export type GuideConfig = { operations?: boolean; handoff?: boolean; workspaceId: string; model?: { providerID: string; modelID: string }; voiceEnabled: boolean };
 export type GuideEngine = "local" | "realtime";
-export type GuideVoice = { stableSpeech?: boolean; longTurn?: boolean; continuous?: boolean; engine?: GuideEngine; kind: "start" | "release" | "cancel"; id: string };
+export type GuideVoice = { fastSpeech?: boolean; interruptOnly?: boolean; stableSpeech?: boolean; longTurn?: boolean; continuous?: boolean; engine?: GuideEngine; kind: "start" | "release" | "cancel"; id: string };
 export type GuideReply = { id: string; kind: "recording" | "endpoint" | "error" | "partial" | "final"; text?: string; busy?: boolean };
 type GuideWindow = { id: string; name: string; width: number; height: number; number: number };
 export type GuideView = {
-  extended?: boolean; discoverApps?: boolean; genericControls?: boolean; visualTasks?: boolean; modelTasks?: boolean; robustTasks?: boolean; drill?: boolean; taskMode?: boolean; installed?: string[]; sequence?: string; crossApp?: boolean; crossActive?: boolean; crossHint?: string;
+  extended?: boolean; discoverApps?: boolean; genericControls?: boolean; visualTasks?: boolean; modelTasks?: boolean; robustTasks?: boolean; adaptiveTasks?: boolean; interruptListening?: boolean; drill?: boolean; taskMode?: boolean; installed?: string[]; sequence?: string; crossApp?: boolean; crossActive?: boolean; crossHint?: string;
   automaticCalculator?: boolean; dialogue?: boolean; continuous?: boolean; notice?: string; turns?: number; latency?: number;
   canVision?: boolean; screenAllowed?: boolean; demo?: boolean;
   vision?: { revision?: number; texts?: number; controls?: number; matched?: number };

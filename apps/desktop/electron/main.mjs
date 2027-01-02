@@ -197,8 +197,9 @@ const mainProcessFetch = createMainProcessFetch({
 });
 const NATIVE_DEEP_LINK_EVENT = "jugglework:deep-link-native";
 const REMOTE_CONTROL_POLICY_RECOVERY_EVENT = "jugglework:remote-control:policy-recovery";
+const p16 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P16";
 const p131 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P13.1";
-const p13 = p131 || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P13";
+const p13 = p16 || p131 || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P13";
 const p12 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P12";
 const p11 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P11";
 const p10 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P10";
@@ -276,7 +277,7 @@ const systemFiles = createSystemFileOpening({
 });
 const startupOfficeFiles = systemOfficeFilePaths(process.argv, { packaged: app.isPackaged });
 systemFiles.enqueue(startupOfficeFiles);
-const APP_IDENTIFIER = p131 ? "com.juggleai.jugglework.p13.1" : p13 ? "com.juggleai.jugglework.p13" : p12 ? "com.juggleai.jugglework.p12" : p11 ? "com.juggleai.jugglework.p11" : p10 ? "com.juggleai.jugglework.p10" : p9 ? "com.juggleai.jugglework.p9" : p8 ? "com.juggleai.jugglework.p8" : crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
+const APP_IDENTIFIER = p16 ? "com.juggleai.jugglework.p16" : p131 ? "com.juggleai.jugglework.p13.1" : p13 ? "com.juggleai.jugglework.p13" : p12 ? "com.juggleai.jugglework.p12" : p11 ? "com.juggleai.jugglework.p11" : p10 ? "com.juggleai.jugglework.p10" : p9 ? "com.juggleai.jugglework.p9" : p8 ? "com.juggleai.jugglework.p8" : crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
   process.env.JUGGLEWORK_ELECTRON_APP_IDENTIFIER?.trim() ||
   (isDevMode ? DEV_APP_IDENTIFIER : TAURI_APP_IDENTIFIER);
 if (process.env.JUGGLEWORK_ELECTRON_USE_MOCK_KEYCHAIN === "1") {
@@ -4253,10 +4254,10 @@ async function createMainWindow() {
         dialogue: dialogueTrial || integratedGuide,
         integratedGuide,
         automaticCalculator: automaticCalculator || integratedGuide, crossApp: crossApp || integratedGuide,
-        extended: p13 || p12 || p11 || p10 || p9 || p8 || integratedGuide, discoverApps: p13 || p12 || p11 || p10 || p9, genericControls: p13 || p12 || p11 || p10, visualTasks: p13 || p12 || p11, modelTasks: p13 || p12, robustTasks: p13,
+        extended: p13 || p12 || p11 || p10 || p9 || p8 || integratedGuide, discoverApps: p13 || p12 || p11 || p10 || p9, genericControls: p13 || p12 || p11 || p10, visualTasks: p13 || p12 || p11, modelTasks: p13 || p12, robustTasks: p13, adaptiveTasks: p16,
         vision: dialogueTrial ? createVisionSession(path.join(process.resourcesPath,"vision")) : visionTrial ? (text, frame, signal) => readVision(path.join(process.resourcesPath, "vision"), text, frame, signal) : undefined,
         trial: screenTrial || integratedGuide ? createTrial({
-          p13, p12, p11, p10, p9, p8, integratedGuide,
+          p16, p13, p12, p11, p10, p9, p8, integratedGuide,
           visionTrial, dialogueTrial, automaticCalculator, crossApp,
           profile: app.getPath("userData"), resources: process.resourcesPath, originalEnv: originalVoiceStore,
           shell, systemPreferences,
