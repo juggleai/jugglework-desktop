@@ -2,6 +2,8 @@
 import { afterAll, expect, mock, test } from "bun:test";
 import type { ReactNode } from "react";
 import TestRenderer, { act } from "react-test-renderer";
+import * as realMusic from "../src/react-app/domains/music/project";
+import { LyricResultCard } from "../src/react-app/domains/workshops/lyric-result";
 import { t } from "../src/react-app/domains/three-d/messages";
 import { t as ui } from "../src/i18n";
 import type { ComposerProps } from "../src/react-app/domains/session/surface/composer/composer";
@@ -24,6 +26,8 @@ const music = { ...sound, id: "workshop-music", label: "音乐工坊", api: { ..
 } } };
 let textWorkshop: typeof sound | typeof music = sound;
 let soundInstalled = false;
+let useRealMusic = false;
+const realPlugin = { ...music, version: "2.2.1", api: { ...music.api, ...realMusic } };
 type Tab = { id: string; type: string; workshopId?: string; projectKey?: string };
 const sessions: Record<string, { tabs: Tab[]; activeTabId: string }> = {};
 const watchers = new Set<() => void>();
@@ -39,7 +43,7 @@ mock.module("../src/react-app/domains/session/panel/panel-tab-store", () => ({ u
 } }));
 mock.module("../src/react-app/domains/workshops/runtime", () => ({
   WorkshopBoundary: ({ children }: { children: ReactNode }) => children,
-  useWorkshops: (enabled: boolean) => ({ items: enabled && soundInstalled ? [textWorkshop] : enabled && installed ? [legacy
+  useWorkshops: (enabled: boolean) => ({ items: enabled && useRealMusic ? [realPlugin] : enabled && soundInstalled ? [textWorkshop] : enabled && installed ? [legacy
     ? { ...plugin, version: "2.2.0", api: { ProjectPicker: plugin.api.ProjectPicker } } : plugin] : [] }),
 }));
 const design = { active: false, pending: false };
@@ -443,5 +447,97 @@ test("音乐首发不带文件夹，接收后恢复普通输入，只有当前�
     delete sessions.test;
     bound = before;
     soundInstalled = false;
+  }
+});
+
+test("整首首发仅在接收后建项目，精确回合交付一次，切走面板拒绝迟到写入", async () => {
+  const oldStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const index = new Map<string,string>();
+  Object.defineProperty(globalThis, "localStorage", {configurable:true, value:{getItem:(k:string)=>index.get(k)??null,setItem:(k:string,v:string)=>index.set(k,v)}});
+  useRealMusic = true;
+  let view!: TestRenderer.ReactTestRenderer;
+  const request = "帮我写一首毕业季歌曲";
+  const select = async () => {
+    await act(async () => view.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
+    await act(async () => view.root.findAllByProps({ role: "menuitem" }).find(row =>
+      row.findAllByType("span").some(span => span.children.includes(music.label)))!.props.onClick());
+    return selection()!.prepare!(request)!;
+  };
+  const current = () => realMusic.projects(realMusic.snapshot("ws"))!.sessions.test;
+  const response = (job: {messageID:string; instruction:string}, text?: string) => {
+    const {messageID, instruction} = job, sessionID = "test";
+    const input = {turn:instruction.split("\n")[1].slice(5),command:JSON.stringify({op:"writeSong",title:"粉笔灰",parts:[{kind:"verse",text:"最后一排还在等"},{kind:"chorus",text:"风吹散了点名声"}],scores:[15,17,16,18,16]})};
+    return {session:{id:sessionID},status:{type:"idle"},messages:[
+      {info:{id:messageID,role:"user",sessionID},parts:[{type:"text",synthetic:true,text:instruction,messageID,sessionID}]},
+      {info:{id:"a",role:"assistant",sessionID,parentID:messageID,time:{completed:1},finish:"stop"},parts:text !== undefined ? [{type:"text",id:"t",messageID:"a",sessionID,text}] : [{type:"tool",tool:"jugglework_workshop_plan",messageID:"a",sessionID,id:"p",callID:"c",state:{status:"completed",input,output:JSON.stringify(input)}}]},
+    ]} as unknown as import("../src/app/lib/jugglework-server").JuggleWorkSessionSnapshot;
+  };
+  try {
+    const render = (turnId: string) => <SessionWorkshops workspace="ws" session="test" enabled>
+      <Probe /><ReactSessionComposer {...composerProps()} draft={request}/><LyricResultCard turnId={turnId}/><LyricResultCard turnId="unrelated"/></SessionWorkshops>;
+    await act(async () => { view = TestRenderer.create(render("initial")); });
+    const job = await select();
+    expect(job.instruction).toContain("writeSong");
+    expect(current()).toBeUndefined();
+    const read = mock(async () => response(job));
+    await act(async () => { await job.accepted(read); await job.accepted(read); });
+    expect(selection()).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    const store = realMusic.editor("ws", "test",current());
+    expect(store.read().data.pages.lyrics.draft.title).toBe("粉笔灰");
+    expect(store.read().data.pages.lyrics.past).toHaveLength(1);
+    const lyrics = "## Verse 1\n校门落了锁\n梧桐还站着\n**[Chorus]**\n留一格给风\n等夏天回信";
+    async function plain(text: string) {
+      const turn = await select();
+      const reader = mock(async () => response(turn,text));
+      await act(async () => view.update(render(turn.messageID)));
+      await act(async () => { await turn.accepted(reader); });
+      return { reader, project: realMusic.editor("ws","test",current()) };
+    }
+    const auto = await plain(`《夏天回信》\n${lyrics}\n创作说明：略`);
+    expect(auto.project.read().data.pages.lyrics.draft.title).toBe("夏天回信");
+    expect(auto.project.read().data.pages.lyrics.draft.scores).toBeUndefined();
+    expect(view.root.findAllByProps({role:"status"}).some(el=>el.children.join("").includes("2"))).toBe(true);
+    expect(auto.reader).toHaveBeenCalledTimes(1);
+    const multi = await plain(`版本一：《校门》\n${lyrics}\n版本二：《梧桐》\n${lyrics}`);
+    expect(multi.project.read().data.mode).toBe("idea");
+    const picker = view.root.findByType("select");
+    expect(picker.props.value).toBe(-1);
+    await act(async () => picker.props.onChange({target:{value:"1"}}));
+    const importButton = () => view.root.findAllByType("button").find(b=>/导入音乐工坊|Import into Music/.test(b.children.join("")));
+    const click = importButton()!.props.onClick;
+    await act(async () => { await Promise.all([click(),click()]); });
+    expect(multi.reader).toHaveBeenCalledTimes(2);
+    expect(multi.project.read().data.pages.lyrics.draft.title).toBe("梧桐");
+    expect(multi.project.read().data.pages.lyrics.past).toHaveLength(1);
+    expect(importButton()).toBeUndefined();
+    const ambiguous = await plain(lyrics);
+    ambiguous.project.edit({title:"手动标题"},"","lyrics");
+    await act(async () => importButton()!.props.onClick());
+    expect(ambiguous.project.read().data.pages.lyrics.draft.title).toBe("手动标题");
+    expect(ambiguous.project.read().data.pages.lyrics.draft.parts[0].text).toBe("");
+    expect(importButton()).toBeUndefined();
+    const changed = await plain(lyrics);
+    changed.reader.mockImplementation(async () => response(job, "unrelated"));
+    await act(async () => importButton()!.props.onClick());
+    expect(changed.project.read().data.mode).toBe("idea");
+    expect(importButton()).toBeUndefined();
+    await Promise.all([auto,multi,ambiguous,changed].map(x=>x.project.flush()));
+    const late = await select();
+    let release!: () => void, signal!: AbortSignal;
+    await act(async () => { await late.accepted(async s => {
+      signal=s; await new Promise<void>(resolve => { release=resolve; }); return response(late);
+    }); });
+    const latest = realMusic.editor("ws", "test",current());
+    expect(latest).not.toBe(store);
+    await act(async () => { sessions.test.activeTabId="elsewhere"; notify(); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => release());
+    expect(latest.read().data.pages.lyrics.draft.title).toBe("");
+    await Promise.all([store.flush(),latest.flush()]);
+  } finally {
+    await act(async () => view?.unmount());
+    delete sessions.test; useRealMusic=false; realMusic.dispose();
+    if (oldStorage) Object.defineProperty(globalThis,"localStorage",oldStorage); else Reflect.deleteProperty(globalThis,"localStorage");
   }
 });

@@ -3,6 +3,20 @@ import { expect, test } from "bun:test";
 import { skills, skillPlan, musicAdvice } from "./skills";
 import { chatProject } from "./project";
 
+test("only whole-song briefs request a scored write", () => {
+  expect(chatProject.prepareSong("写首歌，讲一次离别，不要写得太伤感")).toBeDefined();
+  expect(chatProject.prepareSong("给这首歌写一段副歌")).toBeUndefined();
+  expect(chatProject.prepareSong("写一首歌，只需要一个副歌")).toBeUndefined();
+  for (const text of ["写一首关于毕业季的中文歌", "写一首关于异地恋的中文流行歌曲歌词，要有两段主歌、副歌和桥段", "帮我写歌词，主题是车站", "创作一首校园民谣", "Write a full song with a verse and a chorus", "只写完整歌词"]) {
+    const instruction = chatProject.prepareSong(text)!.instruction;
+    for (const term of ["writeSong", "十三辙", "江阳", "上声", "Hook", "第一轮", "第二轮", "风格与原创表达", "说唱", "民谣", "国风", "摇滚", "流行"]) expect(instruction).toContain(term);
+    expect(instruction).not.toContain("不调用任何工具");
+  }
+  for (const text of ["请写一段歌词", "写一首纯音乐", "给这首歌写副歌，只写一段副歌", "只写副歌", "帮我写音乐提示词", "点评这首歌", "不要写歌词", "写一首歌但不要自动写入", "教我怎么写一首歌", "给这首歌评分", "write a verse", "[jugglework:workshop:v1] 写一首歌"]) {
+    expect(chatProject.prepareSong(text)).toBeUndefined();
+  }
+});
+
 test("11 independent instruction packs are reachable and only selected bodies are included", () => {
   const cases = [
     ["毕业季，写一首民谣歌曲", "music-producer"], ["只写歌词", "lyrics-writer"],

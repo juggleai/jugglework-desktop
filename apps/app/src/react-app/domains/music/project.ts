@@ -1,10 +1,12 @@
 import { openHistory } from "../workshops/private-history";
 import { briefSettings, editIntent } from "./chat";
 import { musicAdvice, skillPlan, type SkillKey } from "./skills";
+import { parseSong, sections, sectionNames, validScores, wholeSong, type Section } from "./song";
+import { parseLyricText } from "./lyric-text";
 
 export type Mode = "lyrics" | "idea" | "instrumental";
-export type Part = { id: string; kind: "verse" | "chorus" | "bridge"; text: string };
-export type Draft = { title: string; text: string; style: string; bpm: number; parts: Part[] };
+export type Part = { id: string; kind: Section; text: string };
+export type Draft = { title: string; text: string; style: string; bpm: number; parts: Part[]; scores?: number[] };
 type Card = { id: string; title: string };
 type Library = { projects: Card[]; sessions: Record<string, string> };
 type Take = { id: number; mode: Mode; draft: Draft; seed: number };
@@ -48,8 +50,9 @@ function checkDraft(d: Draft, mode: Mode) {
   ensure(validString(d.title, 80) && validString(d.text, 5000) && validString(d.style, 1024) && validBpm(d.bpm));
   ensure(Array.isArray(d.parts) && (mode === "lyrics" ? d.parts.length > 0 && d.parts.length <= 32 : d.parts.length === 0));
   const ids = new Set<string>();
+  ensure(d.scores === undefined || (mode === "lyrics" && validScores(d.scores)));
   for (const p of d.parts) {
-    ensure(typeof p.id === "string" && p.id && !ids.has(p.id) && ["verse", "chorus", "bridge"].includes(p.kind) && validString(p.text, 5000));
+    ensure(typeof p.id === "string" && p.id && !ids.has(p.id) && sections.includes(p.kind) && validString(p.text, 5000));
     ids.add(p.id);
   }
 }
@@ -144,6 +147,7 @@ export class MusicStore {
   edit(patch: Partial<Draft>, field = "", mode = this.state.data.mode) {
     const { data } = this.state, page = data.pages[mode];
     const draft = { ...page.draft, ...patch };
+    if (!Object.hasOwn(patch, "scores")) delete draft.scores;
     checkDraft(draft, mode);
     const past = field && field === this.batch ? page.past : [...page.past, page.draft].slice(-30);
     this.batch = field;
@@ -237,6 +241,58 @@ export const chatProject = {
   instruction: creationGuide,
   creationInstruction(text: string) {
     return `${creationGuide}\n${skillPlan(text, "create").instruction}`;
+  },
+  prepareSong(description: string) {
+    const text = description.trim();
+    if (!wholeSong(text)) return;
+    const plan = skillPlan(text, "song");
+    let admitted = false;
+    return { instruction: plan.instruction, start(w: string, s: string) {
+      ensure(!admitted, "stale_song");
+      admitted = true;
+      const data = fromBrief(text);
+      ensure(data.mode === "idea");
+      const card = activate(w, s, { start: data });
+      const store = editor(w, s, card.id);
+      store.showSkills(plan.keys);
+      let used = false;
+      const check = (signal: AbortSignal) => {
+        ensure(!used, "stale_song");
+        const state = store.read();
+        ensure(!signal.aborted && stores.get(store.key) === store && projects(snapshot(w))?.sessions[s] === card.id &&
+          state.status !== "conflict" && state.data.pages === data.pages && !bindings.get(store.key)?.turn, "stale_song");
+      };
+      let delivered = false;
+      return {
+        card,
+        apply(command: unknown, signal: AbortSignal) {
+          check(signal);
+          ensure(!delivered, "stale_song");
+          delivered = used = true;
+          const song = parseSong(command);
+          store.edit(song, "", "lyrics");
+          return song.parts.length;
+        },
+        fromText(reply: string, signal: AbortSignal) {
+          check(signal);
+          ensure(!delivered, "stale_song");
+          delivered = true;
+          const candidates = parseLyricText(reply);
+          return candidates.map(candidate => ({
+            title: candidate.title,
+            automatic: candidates.length === 1 && candidate.automatic,
+            preview: candidate.parts.map(p => ({ labels: sectionNames[p.kind], text: p.text })),
+            importLyrics(signal: AbortSignal) {
+              check(signal);
+              used = true;
+              const parts = candidate.parts.map(p => ({ ...part(p.kind), text: p.text }));
+              store.edit({ parts, title: candidate.title, scores: candidate.scores }, "", "lyrics");
+              return parts.length;
+            },
+          }));
+        },
+      };
+    } };
   },
   advice: musicAdvice,
   create(w: string, s: string, description = "") {

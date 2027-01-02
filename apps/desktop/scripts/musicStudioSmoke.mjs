@@ -92,7 +92,22 @@ async function smoke(root) {
         if(/雾港密笺|暮色民谣|潮汐暗号|远山来信/.test(exposed)) throw Error('Private music text leaked into metadata or chat');
       };
       if(current) mount(current);
-      else if(session==='song') {
+      else if(session==='plain') {
+        const job=api.chatProject.prepareSong('写一首关于夜班的歌').start('ws',session);
+        mount(job.card);
+        window.finishText=()=>{
+          const signal=new AbortController().signal;
+          const candidates=job.fromText('**《灯塔轮班》**\\n### Verse 1\\n一把钥匙传给我\\n另一把放在窗边\\n【副歌】\\n换我等你回航\\n换我点亮海面\\n演唱建议：轻声',signal);
+          if(candidates.length!==1 || !candidates[0].automatic || candidates[0].importLyrics(signal)!==2) throw Error('Plain text import failed');
+        };
+      } else if(session==='whole') {
+        const plan=api.chatProject.prepareSong('写一首关于毕业季的歌，90 BPM');
+        if(!plan.instruction.includes('十三辙') || !plan.instruction.includes('writeSong')) throw Error('Missing songwriting skill');
+        const job=plan.start('ws',session);mount(job.card);
+        window.finishSong=()=>job.apply({op:'writeSong',title:'回程票',scores:[16,17,18,19,17],parts:[
+          {kind:'verse',text:'铅笔在课桌滚了半圈'}, {kind:'prechorus',text:'下课铃响了'}, {kind:'chorus',text:'把回程票留给夏天'},
+          {kind:'bridge',text:'校门外换了车站'}, {kind:'chorus',text:'把回程票留给夏天'}]},new AbortController().signal);
+      } else if(session==='song') {
         const instruction=api.chatProject.creationInstruction(${JSON.stringify(brief)});
         if(!instruction.includes('【music-producer】') || !instruction.includes('【lyrics-writer】') || instruction.includes('【instrumental-composer】')) throw Error('Wrong skill routing');
         window.checkPrivacy(instruction);
@@ -159,8 +174,24 @@ async function smoke(root) {
     await win.loadFile(file);
     await run(`await wait(()=>document.body.innerText.includes('100 BPM')&&document.body.innerText.includes('成品 A'));`);
     await checkChatProject(win, file, run);
+    const whole = () => win.loadFile(file, {query:{session:'whole'}});
+    const checkWhole = () => run(`await wait(()=>document.querySelector('[aria-label="作品标题"]')?.value==='回程票' && btn('自填歌词')?.getAttribute('aria-pressed')==='true'
+      && document.querySelector('[aria-label="预副歌 2"]')?.value==='下课铃响了' && document.querySelector('[aria-label="副歌 5"]')?.value==='把回程票留给夏天'
+      && document.body.innerText.includes('87/100') && document.body.innerText.includes('本地已保存'));
+      if(JSON.stringify(localStorage).includes('回程票'))throw Error('Private title or lyric in index');`);
+    await whole();
+    await run(`await wait(()=>btn('歌曲灵感')?.getAttribute('aria-pressed')==='true');window.finishSong()`);
+    await checkWhole();
+    await run(`await press('撤销');await wait(()=>!document.body.innerText.includes('87/100') && document.querySelector('[aria-label="作品标题"]').value==='');await press('重做')`);
+    await checkWhole();await whole();await checkWhole();
+    const plain = () => win.loadFile(file, {query:{session:'plain'}});
+    const checkPlain = () => run(`await wait(()=>document.querySelector('[aria-label="作品标题"]')?.value==='灯塔轮班'
+      && document.querySelector('[aria-label="副歌 2"]')?.value==='换我等你回航\\n换我点亮海面' && document.body.innerText.includes('本地已保存'));
+      if(document.body.innerText.includes('/100') || JSON.stringify(localStorage).includes('灯塔轮班'))throw Error('Unexpected score or public lyrics');`);
+    await plain(); await run(`await wait(()=>btn('歌曲灵感')?.getAttribute('aria-pressed')==='true');window.finishText()`);
+    await checkPlain(); await plain(); await checkPlain();
     assert.deepEqual(external, []); assert.deepEqual(errors, []);
-    console.log("PASS signed package, picker, edit, A/B, WAV + original lyrics downloads, first-message preview, automatic section edits, privacy, reload, no external requests");
+    console.log("PASS signed package, tool and text song import, optional score, undo/redo, picker, edit, A/B, WAV + original lyrics downloads, first-message preview, automatic section edits, privacy, reload, no external requests");
   } finally { win.destroy(); }
 }
 

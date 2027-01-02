@@ -73,3 +73,25 @@ test("revocation while reading prevents delivery even if a matching result arriv
   const pending = awaitWorkshopTurn(async () => { controller.abort(); return snapshot().data; }, sessionID, request, controller.signal);
   await expect(pending).rejects.toThrow();
 });
+
+test("plain lyrics are opt-in and require a single completed, visible assistant response without tools", () => {
+  const f = snapshot();
+  const music = { ...request, songText: true as const };
+  const observe = () => observeWorkshopTurn(f.data, sessionID, music);
+  const text = {type:"text", text:"song",messageID:"final",sessionID};
+  Object.assign(f.final,{parts:[text,{...text,synthetic:true,text:"hidden"},{...text,ignored:true},{...text,type:"reasoning"}]});
+  expect(observe()).toEqual({kind:"plan",value:{op:"undo"}});
+  f.tool.state.output = "invalid";
+  expect(observe).toThrow();
+  f.raw.messages.splice(1,1);
+  expect(f.result()).toEqual({kind:"discussion"});
+  f.raw.status.type = "busy";
+  expect(observe()).toBeUndefined();
+  f.raw.status.type = "idle";
+  expect(observe()).toEqual({kind:"discussion",reply:{messageID:"final",text:"song"}});
+  text.messageID = "other";
+  expect(observe).toThrow("invalid_song_origin");
+  text.messageID = "final";
+  f.raw.messages.push(f.final);
+  expect(observe()).toEqual({kind:"discussion"});
+});

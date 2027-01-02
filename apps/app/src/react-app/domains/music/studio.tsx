@@ -4,6 +4,7 @@ import { currentLocale } from "@/i18n";
 import { bind, editor, openProject, part, projects, snapshot, subscribe, type Mode, type MusicStore, type Part } from "./project";
 import { Player, playerStyles } from "./player";
 import { skills, type SkillKey } from "./skills";
+import { scoreNames, sectionNames, sections } from "./song";
 
 const button = "rounded-lg border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-40 aria-pressed:border-teal-600 aria-pressed:bg-teal-500/10";
 const primary = "rounded-lg bg-teal-700 text-white px-4 py-2 font-medium hover:bg-teal-800 disabled:opacity-40";
@@ -67,7 +68,7 @@ function Panel({ store, zh }: { store: MusicStore; zh: boolean }) {
   const base = useMemo(() => ({ seed: take?.seed ?? 937, bpm: take?.draft.bpm ?? 80,
     title: take ? (take.draft.title.trim() || (zh ? "器乐小样" : "Instrumental")) + ` #${take.id}` : (zh ? "海岸来信 · 示例" : "Coast · Demo") }), [take, zh]);
   const labels = zh ? { lyrics: "自填歌词", idea: "歌曲灵感", instrumental: "纯音乐" } : { lyrics: "Lyrics", idea: "Song idea", instrumental: "Instrumental" };
-  const kinds = zh ? { verse: "主歌", chorus: "副歌", bridge: "桥段" } : { verse: "Verse", chorus: "Chorus", bridge: "Bridge" };
+  const kindLabel = (kind: Part["kind"]) => sectionNames[kind][zh ? 0 : 1];
   const storage = zh ? { loading: "读取中", ready: "本地已保存", saving: "保存中", memory: "存储不可用，修改仅留在内存", conflict: "检测到并发修改，未覆盖磁盘版本" }
     : { loading: "Loading", ready: "Saved locally", saving: "Saving", memory: "Storage unavailable. In memory only.", conflict: "Concurrent change. Disk copy not replaced." };
   if (status === "loading") return <p className="p-3" role="status">{storage.loading}</p>;
@@ -82,7 +83,7 @@ function Panel({ store, zh }: { store: MusicStore; zh: boolean }) {
   }
   function downloadLyrics() {
     if (exportLyrics !== store.read().data || !take || take.id !== final?.take || take.mode !== "lyrics") return;
-    const text = take.draft.parts.map(p => `[${kinds[p.kind]}]\n${p.text}`).join("\n\n");
+    const text = take.draft.parts.map(p => `[${kindLabel(p.kind)}]\n${p.text}`).join("\n\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     a.download = `JuggleMusic-${take.id}-lyrics.txt`;
@@ -140,11 +141,16 @@ function Panel({ store, zh }: { store: MusicStore; zh: boolean }) {
         <section className={box}>
           <input className={field + " font-semibold"} maxLength={80} value={draft.title} aria-label={zh ? "作品标题" : "Title"} placeholder={zh ? "给作品起个名字" : "Name this piece"} onChange={e => store.edit({ title: e.target.value }, "title")} />
           {mode === "lyrics" ? <>
+            {draft.scores && <details className="rounded-lg border p-2 text-xs">
+              <summary className="cursor-pointer text-teal-700 dark:text-teal-300">{zh ? "歌词 · 模型自评" : "Lyrics · Model self-rating"} {draft.scores.reduce((sum, n) => sum + n, 0)}/100</summary>
+              <ul className="mt-2 grid gap-1">{draft.scores.map((n, i) => <li className={row} key={i}><span>{scoreNames[i][zh ? 0 : 1]}</span><b>{n}/20</b></li>)}</ul>
+              <p className={muted}>{zh ? "仅评估本版文字，未试听演唱。修改后不再显示旧评分。" : "Text only, not an audio evaluation. Editing clears the rating."}</p>
+            </details>}
             <div className="grid max-h-[38dvh] min-w-0 gap-3 overflow-y-auto p-1">
               {draft.parts.map((p, i) => <div key={p.id} className="grid min-w-0 gap-1.5">
                 <div className={row}>
                   <select className="rounded-md border bg-background p-1" aria-label={`${zh ? "段落" : "Part"} ${i+1}`} value={p.kind} onChange={e => changePart(p.id, { kind: e.target.value as Part["kind"] })}>
-                    {(["verse", "chorus", "bridge"] as const).map(k => <option key={k} value={k}>{i+1} · {kinds[k]}</option>)}
+                    {sections.map(k => <option key={k} value={k}>{i+1} · {kindLabel(k)}</option>)}
                   </select>
                   <div className={line}>
                     <button className={button} disabled={!i} onClick={() => up(i)} aria-label={zh ? "上移" : "Move up"}>↑</button>
@@ -152,10 +158,10 @@ function Panel({ store, zh }: { store: MusicStore; zh: boolean }) {
                     <button className={button} disabled={draft.parts.length === 1} onClick={() => store.edit({ parts: draft.parts.filter(x => x !== p) })}>{zh ? "移除" : "Remove"}</button>
                   </div>
                 </div>
-                <textarea aria-label={`${kinds[p.kind]} ${i+1}`} rows={3} maxLength={5000} className={field + " resize-y leading-6"} value={p.text} onChange={e => changePart(p.id, { text: e.target.value }, true)} placeholder={zh ? "在此输入原创歌词" : "Write original lyrics here"} />
+                <textarea aria-label={`${kindLabel(p.kind)} ${i+1}`} rows={3} maxLength={5000} className={field + " resize-y leading-6"} value={p.text} onChange={e => changePart(p.id, { text: e.target.value }, true)} placeholder={zh ? "在此输入原创歌词" : "Write original lyrics here"} />
               </div>)}
             </div>
-            <div className={line}>{(["verse", "chorus", "bridge"] as const).map(k => <button className={button} key={k} disabled={draft.parts.length >= 32} onClick={() => store.edit({ parts: [...draft.parts, part(k)] })}>＋ {kinds[k]}</button>)}</div>
+            <div className={line}>{sections.map(k => <button className={button} key={k} disabled={draft.parts.length >= 32} onClick={() => store.edit({ parts: [...draft.parts, part(k)] })}>＋ {kindLabel(k)}</button>)}</div>
             <p className={muted}>{zh ? "聊天可指定“第 2 段”或唯一的“副歌”，也可手动选段。不会发送歌词，需要原文时请在聊天中提供。" : "Name a section number or a unique chorus in chat, or select a target. Lyrics stay private; provide any text needed in chat."}</p>
           </> : <label className="grid gap-2">{labels[mode]}
             <textarea rows={7} maxLength={5000} className={field} value={draft.text} onChange={e => store.edit({ text: e.target.value }, "brief")} placeholder={mode === "idea" ? zh ? "记录歌曲故事、视角和主题" : "Story and point of view" : zh ? "场景、情绪、乐器与节奏变化" : "Scene, mood, instruments and rhythm"} />

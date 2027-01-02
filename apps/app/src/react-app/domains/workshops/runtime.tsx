@@ -14,6 +14,15 @@ import { isWorkshopId, useDesktopPluginAvailability } from "../../shell/desktop-
 import { mediaServices, nativeServices } from "../../shell/workshop-services";
 
 export type Project = { id: string; title: string };
+export type SongDelivery = {
+  card: Project;
+  apply(command: unknown, signal: AbortSignal): number | void;
+  fromText?(text: string, signal: AbortSignal): {
+    title: string; automatic: boolean;
+    preview: { labels: readonly [string, string]; text: string }[];
+    importLyrics(signal: AbortSignal): number;
+  }[];
+};
 export type ProjectAction = "new" | "switch" | "rename";
 export type Workspace = { workspaceId: string; sessionId: string; workspaceRoot: string; activePath?: string;
   tree: Parameters<typeof useWorkspaceDir>[0]; client: JuggleWorkServerClient };
@@ -27,6 +36,10 @@ type Extension = {
   chatProject?: {
     instruction: string;
     creationInstruction?(text: string): string;
+    prepareSong?(text: string): {
+      instruction: string;
+      start(workspace: string, session: string): SongDelivery;
+    } | undefined;
     advice?(text: string): boolean;
     create(workspace: string, session: string, description: string): Project;
     image?(workspace: string, session: string, project: string | undefined, caption: string, image: Blob): Project;
@@ -121,6 +134,7 @@ async function activate(identity: Identity, signal: AbortSignal) {
   if (api.chatProject !== undefined && (!api.ProjectPicker || typeof api.chatProject?.create !== "function" ||
     typeof api.chatProject.instruction !== "string" || !api.chatProject.instruction.trim() ||
     (api.chatProject.creationInstruction !== undefined && typeof api.chatProject.creationInstruction !== "function") ||
+    (api.chatProject.prepareSong !== undefined && typeof api.chatProject.prepareSong !== "function") ||
     (api.chatProject.advice !== undefined && typeof api.chatProject.advice !== "function") ||
     (api.chatProject.prepare !== undefined && typeof api.chatProject.prepare !== "function") ||
     (api.chatProject.image !== undefined && typeof api.chatProject.image !== "function"))) throw Error("invalid_chat_project");

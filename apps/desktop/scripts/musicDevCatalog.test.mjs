@@ -51,10 +51,10 @@ test("signed Music fixture upgrades offline, rejects downgrade, reopens and fail
     decryptString: ref => secrets.get(ref.toString()) };
   const start = (store = storage) => createMusicDevCatalog(root, "win32-x64", store, compile);
   await assert.rejects(start({ isEncryptionAvailable: () => false }), /安全存储/);
-  const previous = "2.0.0";
+  const previous = "2.2.0";
   const old = await createWorkshopDevCatalog(root, "win32-x64", storage, {
     id, version: previous, name: "JuggleMusic", label: "音乐工坊", grants: [],
-    archive: buildWorkshopArchive(id, previous, 'export const version = "2.0.0";'),
+    archive: buildWorkshopArchive(id, previous, `export const version = "${previous}";`),
   });
   const oldCatalog = old.overlay({ list: async () => ({ entries: [] }) });
   let dev = await start();
@@ -160,6 +160,10 @@ test("signed Music package loads the real studio and creates a session project w
       for (const [, name] of plan.matchAll(/【([a-z-]+)】/g)) skills.add(name);
     }
     assert.equal(skills.size, 11);
+    const song = api.chatProject.prepareSong("写一首毕业季歌曲");
+    assert.match(song.instruction, /十三辙/);
+    assert.match(song.instruction, /writeSong/);
+    assert.equal(api.chatProject.prepareSong("只写副歌"), undefined);
     assert.equal(api.chatProject.advice("点评这首歌"), true);
     assert.equal(api.chatProject.advice("查天气"), false);
 
@@ -175,6 +179,13 @@ test("signed Music package loads the real studio and creates a session project w
     assert.match(card.title, /\S/);
     assert.deepEqual(library().projects, [card]);
     assert.equal(library().sessions[session], card.id);
+    const signal = new AbortController().signal;
+    const plain = song.start(workspace, "session-text");
+    const [candidate] = plain.fromText("《小站》\n[主歌1]\n车站的钟慢了两秒\n行李箱滚过拐角\nChorus\n我把车票收好\n把脚步还给街道", signal);
+    assert.equal(candidate.automatic, true);
+    assert.equal(candidate.importLyrics(signal), 2);
+    assert.throws(() => candidate.importLyrics(signal), /stale_song/);
+    assert.doesNotMatch(api.snapshot(workspace), /小站|行李箱/);
   } finally {
     api.dispose();
   }

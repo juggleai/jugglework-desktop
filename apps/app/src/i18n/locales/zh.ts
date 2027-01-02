@@ -591,6 +591,8 @@ export default {
   "composer.workshop_placeholder": "描述你想创建的项目…",
   "composer.music_placeholder": "描述想创作的音乐，如：海边日落的轻快配乐，96 BPM…",
   "composer.music_too_long": "音乐创作描述请控制在 5000 字符以内。",
+  "composer.music_song_ready": "整首歌词已写入右侧「自填歌词」，可撤销。",
+  "composer.music_no_song": "未能自动写入完整歌词，已保留现有草稿。请查看聊天回复，或将定稿手动填入歌词页。",
   "composer.workshop_image_placeholder": "输入项目需求，或粘贴、拖入一张参考图…",
   "composer.workshop_image_limits": "请添加一张静态 JPG、PNG 或 WebP 图片，宽高各为 128–5000 像素，大小不超过 6 MiB。",
   "composer.workshop_image_hint": "图片仅交给本地工坊，聊天模型只收到文字。发送不会启动生成。",

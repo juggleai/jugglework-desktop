@@ -37,14 +37,15 @@ function ordinal(value: string) {
 // Undefined means no explicit reference; null means never fall back to a selection.
 function section(text: string, parts: Part[]): Part | null | undefined {
   const numbered = [...text.matchAll(/第\s*([\d零一二两三四五六七八九十百]+)\s*段|\b(?:section|part|paragraph)\s*#?(\d+)\b|首段|末段|最后一段/gi)];
-  const named = [...text.matchAll(/主歌|副歌|桥段|\b(?:verse|chorus|bridge)\b/gi)];
+  const named = [...text.matchAll(/主歌|预副歌|副歌|桥段|前奏|尾声|尾奏|\b(?:verse|pre-?chorus|chorus|bridge|intro|outro)\b/gi)];
   const multiple = /第\s*[\d零一二两三四五六七八九十]+\s*段?\s*[,、和或到至及-]\s*第?\s*[\d零一二两三四五六七八九十]+\s*段|所有段|每一段|前两段|\b(?:sections|parts|verses|choruses)\b/i;
-  const unsupported = /倒数第|第\s*(?:几|哪|[-.]\d+|\d+\.\d+)\s*段|第.{1,4}(?:个|次)(?:主歌|副歌|桥段)|前奏|尾奏|间奏|预副歌|\b(?:verse|chorus|bridge)\s*#?\d/i;
+  const unsupported = /倒数第|第\s*(?:几|哪|[-.]\d+|\d+\.\d+)\s*段|第.{1,4}(?:个|次)(?:主歌|预?副歌|桥段|前奏|尾声|尾奏)|间奏|\b(?:verse|chorus|bridge|intro|outro)\s*#?\d/i;
   const location = text.split(/改成|改为|替换为|写成|:/, 1)[0];
   if (/第\s*[\d零一二两三四五六七八九十]+\s*[句行节]/.test(location)) return null;
   if (numbered.length > 1 || named.length > 1 || multiple.test(text) || unsupported.test(text)) return null;
   const name = named[0]?.[0].toLowerCase();
-  const kind = name === "副歌" ? "chorus" : name === "主歌" ? "verse" : name === "桥段" ? "bridge" : name;
+  const aliases = new Map([["副歌", "chorus"], ["主歌", "verse"], ["桥段", "bridge"], ["预副歌", "prechorus"], ["pre-chorus", "prechorus"], ["前奏", "intro"], ["尾声", "outro"], ["尾奏", "outro"]]);
+  const kind = name && (aliases.get(name) ?? name);
   if (numbered.length) {
     const [label, cn, en] = numbered[0];
     const index = cn || en ? ordinal(cn || en) : label === "首段" ? 1 : parts.length;

@@ -588,6 +588,8 @@ export default {
   "composer.workshop_placeholder": "Describe the project you want to create…",
   "composer.music_placeholder": "Describe your music, e.g. an upbeat seaside sunset at 96 BPM…",
   "composer.music_too_long": "Keep the music brief within 5,000 characters.",
+  "composer.music_song_ready": "The complete song is in the Lyrics editor. You can undo this change.",
+  "composer.music_no_song": "Lyrics were not imported. Your draft is unchanged. Check the reply or enter the final lyrics manually.",
   "composer.workshop_image_placeholder": "Describe your project, paste an image or drop one here…",
   "composer.workshop_image_limits": "Add one static JPG, PNG or WebP, 128–5000 pixels on each side, up to 6 MiB.",
   "composer.workshop_image_hint": "The image stays in the local workshop. Chat receives only text. Sending does not start generation.",

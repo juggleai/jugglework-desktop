@@ -30,6 +30,81 @@ async function setup() {
 }
 const signal = new AbortController().signal;
 const edit = { op: "edit", text: "updated" };
+const song = { op: "writeSong", title: "末班摆渡", scores: [16, 18, 15, 19, 16], parts: [
+  {kind:"verse", text:"掌心的票根\n沾了半枚潮印"}, {kind:"prechorus", text:"桅灯亮了两次"},
+  {kind:"chorus", text:"让船先走"}, {kind:"bridge", text:"渡口搬回巷子里"}, {kind:"chorus", text:"让船先走"},
+] };
+const freshSong = () => chatProject.prepareSong("写一首民谣歌曲，风格：木吉他，98 BPM")!.start("w", "s");
+test("tool and plain text share a private, single-use delivery with score provenance and undo", async () => {
+  const reply = "Title: Night Bus\n[Verse]\nA folded ticket\nA rolled-up map\nChorus\nMiss my stop\nUnroll the stars\nScores: 15 18 16 17 19";
+  const job = freshSong(), store = editor("w","s",job.card.id);
+  const [option] = job.fromText(reply, signal);
+  expect(option.automatic).toBe(true);
+  expect(option.importLyrics(signal)).toBe(2);
+  expect(store.read().data.pages.lyrics.draft).toMatchObject({title:"Night Bus",scores:[15,18,16,17,19]});
+  expect(() => option.importLyrics(signal)).toThrow("stale_song");
+  expect(() => job.apply(song, signal)).toThrow("stale_song");
+  expect(snapshot("w")).not.toMatch(/Night Bus|rolled-up/);
+  store.move("past"); expect(store.read().data.pages.lyrics.draft.parts[0].text).toBe("");
+  store.move("future"); expect(store.read().data.pages.lyrics.draft.title).toBe("Night Bus");
+  await store.flush();
+  const tool = freshSong();
+  expect(() => tool.apply({op:"bad"}, signal)).toThrow();
+  expect(() => tool.fromText(reply,signal)).toThrow("stale_song");
+  await editor("w","s",tool.card.id).flush();
+  const late = freshSong(), [first,second] = late.fromText(reply+"\n"+reply,signal);
+  expect(first.automatic || second.automatic).toBe(false);
+  expect(() => first.importLyrics(AbortSignal.abort())).toThrow("stale_song");
+  openProject("w","s");
+  expect(() => second.importLyrics(signal)).toThrow("stale_song");
+  await editor("w","s",late.card.id).flush();
+});
+test("first structured song opens private lyrics and scores in one undoable operation, preserving the take", async () => {
+  const { card, apply } = freshSong();
+  const store = editor("w", "s", card.id), before = store.read().data;
+  bind(store, "");
+  apply(song, signal);
+  const data = store.read().data, draft = data.pages.lyrics.draft;
+  expect(data.mode).toBe("lyrics");
+  expect(draft).toMatchObject({ title: song.title, style:"木吉他", bpm:98, scores:song.scores });
+  expect(draft.parts.map(({kind,text})=>({kind,text}))).toEqual(song.parts);
+  expect(new Set(draft.parts.map(p => p.id)).size).toBe(5);
+  expect(data.pages.idea).toBe(before.pages.idea);
+  expect(data.takes).toBe(before.takes);
+  expect(snapshot("w")).not.toMatch(/末班摆渡|船先走|scores|木吉他/);
+  expect(() => apply(song, signal)).toThrow("stale_song");
+  store.move("past"); expect(store.read().data.pages.lyrics.draft).toEqual(before.pages.lyrics.draft);
+  store.move("future"); expect(store.read().data.pages.lyrics.draft).toEqual(draft);
+  await store.flush(); dispose();
+  const restored = editor("w", "s", card.id); await restored.load();
+  expect(restored.read().data.pages.lyrics.draft).toEqual(draft);
+  bind(restored, "");
+  await expect(chatProject.prepare("w", "s", card.id,"改写副歌").apply(edit, signal)).rejects.toThrow();
+  await chatProject.prepare("w", "s", card.id,"改写预副歌").apply(edit, signal);
+  const next = restored.read().data.pages.lyrics.draft;
+  expect(next.scores).toBeUndefined(); expect(next.parts[1].text).toBe("updated");
+  expect(next.parts[2]).toEqual(draft.parts[2]);
+  await restored.flush();
+});
+test("invalid score, partial song, forged fields, late or cancelled delivery cannot overwrite a draft", async () => {
+  for (const patch of [{scores:[21,12,12,12,12]}, {scores:[19]}, {path:"x"}, {op:"edit"}, {title:""}, {parts:song.parts.slice(0,2)},
+    {parts:[...song.parts,{kind:"chorus",text:"同上"}]}, {parts:[...song.parts,{kind:"verse",text:"ok",id:"foreign"}]},
+    {parts:[...song.parts,{kind:"foo",text:"ok"}]}, {parts:[...song.parts,{kind:"outro",text:"x".repeat(5001)}]}]) {
+    const {card, apply} = freshSong(), store = editor("w","s",card.id), before = store.read().data;
+    expect(() => apply({...song,...patch},signal)).toThrow(); expect(store.read().data).toBe(before); await store.flush();
+  }
+  for (const action of ["cancel", "manual", "switch", "next", "dispose"]) {
+    const {card, apply} = freshSong(), store = editor("w","s",card.id);
+    await store.load(); bind(store, "");
+    if (action === "manual") store.edit({title:"手写"},"","lyrics");
+    if (action === "switch") openProject("w","s");
+    if (action === "next") chatProject.prepare("w","s",card.id,"改写副歌");
+    if (action === "dispose") dispose();
+    const state = store.read().data;
+    expect(() => apply(song,action === "cancel" ? AbortSignal.abort() : signal)).toThrow("stale_song");
+    expect(store.read().data).toBe(state); await store.flush();
+  }
+});
 test("review skills are admission-only, scoped and unable to modify or export private drafts", async () => {
   const { id, store } = await setup();
   const before = store.read().data;

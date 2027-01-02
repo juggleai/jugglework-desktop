@@ -12,6 +12,7 @@ import vocal from "./skills/vocal-director/SKILL.md?raw";
 import reviewer from "./skills/music-reviewer/SKILL.md?raw";
 import revision from "./skills/music-revision/SKILL.md?raw";
 import { briefSettings } from "./chat";
+import { wholeSong, songProtocol } from "./song";
 import type { Mode } from "./project";
 
 function skill(id: string, zh: string, en: string, source: string) {
@@ -43,7 +44,7 @@ const cues = {
   theory: /作曲|旋律|乐理|调性|调式|和弦|和声|节拍|拍号|节奏|速度|\b(?:chords?|harmony|melody|rhythm|theory|tempo|time signature)\b|bpm\b/i,
   instrumental: /配乐|器乐|纯音乐|背景音乐|无缝循环|游戏音乐|环境音乐|\b(?:instrumental|soundtrack|bgm|background music|game music|ambient music)\b/i,
   vocal: /演唱|唱法|怎么唱|人声|男声|女声|换气|咬字|气声|音域|\b(?:sing|singing|vocals?|singer|breathing)\b/i,
-  reviewer: /评审|评价|点评|评估|分析|检查|打分|挑毛病|优缺点|\b(?:review|critique|evaluate|assess|analyze|analyse)\b/i,
+  reviewer: /评审|评价|点评|评分|评估|分析|检查|打分|挑毛病|优缺点|\b(?:review|critique|evaluate|assess|analyze|analyse|rate)\b/i,
   revision: /改|替换|重写|润色|调整|优化|\b(?:rewrite|revise|edit|change|replace|adjust|improve)\b/i,
 };
 const topic = /音乐|歌曲|这首歌|曲子|曲风|编曲|配器|节拍|和弦|和声|旋律|乐理|调性|拍号|歌词|主歌|副歌|唱法|演唱|配乐|器乐|小样|\b(?:music|song|lyrics?|chorus|verse|vocals?|melody|chords?|harmony|arrangement|instrumental|soundtrack|bgm|tempo)\b/i;
@@ -59,10 +60,10 @@ export function musicAdvice(request: string) {
     /怎么唱|配器|演唱指导|唱法指导|编曲思路|换气|给.{0,8}编曲|(?:副歌|主歌|歌词).{0,12}(?:更有|再有|记忆点|更押韵|更好唱)/.test(s));
 }
 
-type Purpose = "create" | "advice" | "edit";
+type Purpose = "create" | "advice" | "edit" | "song";
 export function skillPlan(request: string, purpose: Purpose, mode: Mode = briefSettings(request).mode, fields: string[] = []) {
   const text = clean(request);
-  const creation = purpose === "create";
+  const creation = purpose === "create" || purpose === "song";
   const edit = purpose === "edit";
   const noVoice = mode === "instrumental" || (!creation && briefSettings(text).mode === "instrumental");
   const review = cues.reviewer.test(text);
@@ -77,6 +78,7 @@ export function skillPlan(request: string, purpose: Purpose, mode: Mode = briefS
     if (noVoice) keys.add("instrumental");
     else { keys.add("writer"); keys.add("vocal"); }
   }
+  if (creation && wholeSong(request)) { keys.add("writer"); keys.add("structure"); }
   if (noVoice && !edit && !review) keys.add("instrumental");
   for (const key of Object.keys(cues) as (keyof typeof cues)[]) {
     if (!cues[key].test(text)) continue;
@@ -94,7 +96,7 @@ export function skillPlan(request: string, purpose: Purpose, mode: Mode = briefS
   }
   if (!keys.size) keys.add("producer");
   const instructions = [...keys].map(k => `【${skills[k].id}】\n${skills[k].body}`).join("\n");
-  const delivery = edit ? "仅按上方本轮允许的字段和工具协议处理，技能不扩大权限。没有允许字段时不调用工具。"
+  const delivery = purpose === "song" ? songProtocol : edit ? "仅按上方本轮允许的字段和工具协议处理，技能不扩大权限。没有允许字段时不调用工具。"
     : "本轮只在聊天中输出文字，不调用任何工具，不改写项目。" + (review ? "只评审用户提供的材料，不自行重写。"
     : promptOnly ? "按要求给出可复制的音乐描述。" : broad ? "给出精炼的创作方案（主题、速度与律动、结构、配器），并提供" +
       (noVoice ? "器乐动机及场景衔接，不写歌词。" : "有明确段落标注的原创歌词和演唱建议。") : "只回答用户指定的任务。");

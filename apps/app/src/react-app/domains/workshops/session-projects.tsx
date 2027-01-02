@@ -3,8 +3,9 @@ import { t } from "@/i18n";
 import { toast } from "@/components/ui/sonner";
 import { usePanelTabStore, type PanelTab } from "../session/panel/panel-tab-store";
 import { GLOBAL_VOICE_SIDE_PANEL_KEY, useUiStateStore } from "../../shell/ui-state-store";
-import { useWorkshops, WorkshopBoundary, type Project, type Workshop } from "./runtime";
-import { awaitWorkshopTurn, musicId, workshopCreation, workshopTurn, type ReadSnapshot } from "./chat-turn";
+import { useWorkshops, WorkshopBoundary, type Project, type SongDelivery, type Workshop } from "./runtime";
+import { awaitWorkshopTurn, observeWorkshopTurn, musicId, workshopCreation, workshopTurn, type ReadSnapshot } from "./chat-turn";
+import { LyricResultContext, type LyricResult } from "./lyric-result";
 
 type Action = { id: string; label: string; description: string; launch(): void; project?: boolean };
 const Context = createContext<Action[]>([]);
@@ -16,7 +17,7 @@ type Chat = {
   pickProject?(): void;
   creationInstruction?(text: string): string;
   advice?(text: string): boolean;
-  prepare?(text: string): WorkshopEditTurn;
+  prepare?(text: string): WorkshopEditTurn | undefined;
   prepareImage?(caption: string, image: Blob): { accepted(): boolean };
 };
 const ChatContext = createContext<Chat | null>(null);
@@ -120,9 +121,15 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   const [pending, setPending] = useState(false);
   const [feedback, report] = useState<string>();
   const active = useRef<AbortController | null>(null);
+  // First-song delivery crosses the selection -> visible project transition.
+  // Hand it off once to that exact panel, not to any future tab or session.
+  const song = useRef<SongDelivery & {
+    workspace: string; session: string; item: Workshop;
+    request: ReturnType<typeof workshopTurn>; read: ReadSnapshot;
+  } | null>(null);
   const applying = useRef<AbortController | null>(null);
   const imageEpoch = useRef(0);
-  const cancel = useCallback(() => { imageEpoch.current++; active.current?.abort(); active.current = null; setPending(false); }, []);
+  const cancel = useCallback(() => { song.current = null; imageEpoch.current++; active.current?.abort(); active.current = null; setPending(false); }, []);
   // The composer chip is one-shot. A visible project supplies a separate edit
   // target; it never locks the ordinary composer, queue, attachments or menus.
   const music = !choice && enabled ? items.find(item => item.id === musicId && item.api.chatProject?.prepare) : undefined;
@@ -135,6 +142,7 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
     if (card && visibleKey === projectKey(workspace, card)) return { workspace, session, item: music, card };
   }, [workspace, session, musicApi, musicIndex, visibleKey]);
   const current = choice?.workspace === workspace && choice.session === session ? choice : continuation;
+  const [receipt, setReceipt] = useState<{ owner: typeof continuation; result: LyricResult }>();
   const available = current && items.find(item => item.api === current.item.api && item.id === current.item.id && item.version === current.item.version);
   // Sound and Music are text-only. Image workshops must retain their blocked selection so
   // a private reference cannot silently become an ordinary chat attachment.
@@ -148,9 +156,63 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
       if (textWorkshopUnavailable) toast.info(t(choice.item.id === "workshop-music" ? "composer.music_unavailable" : "composer.sound_unavailable"));
     }
     live.current = api ? current : undefined;
+    setReceipt(undefined);
     setPending(false);
     return () => { imageEpoch.current++; live.current = undefined; active.current?.abort(); active.current = null; };
   }, [choice, current, api, textWorkshopUnavailable]);
+  useEffect(() => {
+    const job = song.current;
+    if (!job) return;
+    song.current = null;
+    if (!continuation || !available || workspace !== job.workspace || session !== job.session ||
+        available.api !== job.item.api || available.version !== job.item.version || continuation.card.id !== job.card.id) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setPending(true);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]);
+    const valid = () => live.current === continuation && !controller.signal.aborted &&
+      visibleMusicKey(session) === projectKey(workspace, job.card) && boundCard(available, workspace, session)?.id === job.card.id;
+    const turnId = job.request.messageID;
+    const done = (count: number | void) => {
+      if (count) setReceipt({ owner: continuation, result: { turnId, count } });
+      toast.info(t("composer.music_song_ready"));
+    };
+    void awaitWorkshopTurn(job.read, session, job.request, signal).then(result => {
+      if (!valid() || active.current !== controller) return;
+      signal.throwIfAborted();
+      if (result.kind === "plan") return done(job.apply(result.value, signal));
+      const reply = result.reply;
+      const options = reply && job.fromText?.(reply.text, signal);
+      if (!reply || !options?.length) { toast.info(t("composer.music_no_song")); return; }
+      if (options.length === 1 && options[0].automatic) return done(options[0].importLyrics(signal));
+      let used = false;
+      setReceipt({ owner: continuation, result: {
+        turnId, choices: options.map(({ title, preview, automatic }) => ({ title, preview, automatic })),
+        async choose(index) {
+          if (used || !valid() || active.current || !options[index]) return;
+          used = true;
+          const check = new AbortController();
+          active.current = check;
+          const verifying = AbortSignal.any([check.signal, AbortSignal.timeout(15000)]);
+          try {
+            // Reject a reverted, superseded or edited reply even while the UI
+            // is still showing the old candidate. No second model request.
+            const latest = observeWorkshopTurn(await job.read(verifying), session, job.request);
+            verifying.throwIfAborted();
+            if (!valid() || active.current !== check) return;
+            if (latest?.kind !== "discussion" || latest.reply?.messageID !== reply.messageID || latest.reply.text !== reply.text) throw Error("stale_reply");
+            done(options[index].importLyrics(verifying));
+          } catch {
+            if (valid()) { setReceipt(undefined); toast.warning(t("composer.music_no_song")); }
+          } finally { if (active.current === check) active.current = null; }
+        },
+      } });
+    }).catch(() => {
+      if (!controller.signal.aborted && valid()) toast.warning(t("composer.music_no_song"));
+    }).finally(() => {
+      if (active.current === controller) { active.current = null; setPending(false); }
+    });
+  }, [continuation, api, workspace, session, choice]);
   function exit() { cancel(); live.current = undefined; choose(undefined); report(undefined); }
   const bound = (item: Workshop) => boundCard(item, workspace, session);
   // Panel actions run outside the composer subtree. Reflect only confirmed changes
@@ -238,6 +300,21 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
           if (active.current === controller) { active.current = null; setPending(false); }
         }
       } };
+    } : available?.id === musicId && api?.chatProject?.prepareSong ? text => {
+      const plan = api.chatProject!.prepareSong!(text);
+      if (!plan) return;
+      const request = workshopTurn(plan.instruction, musicId);
+      request.songText = true;
+      let consumed = false;
+      return { ...request, async accepted(read) {
+        if (consumed || live.current !== current || active.current) return;
+        consumed = true;
+        try {
+          const delivery = plan.start(workspace, session);
+          enter(available, delivery.card);
+          song.current = { ...delivery, workspace, session, item: available, read, request };
+        } catch { toast.error(t("composer.workshop_create_failed")); }
+      } };
     } : undefined,
     accepted(description) {
       if (current.card || live.current !== current || !available?.api.chatProject || !description.trim()) return;
@@ -267,7 +344,9 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   });
   return <Context.Provider value={actions}>
     <ChatContext.Provider value={continuation ? null : chat}>
-      <MusicEditContext.Provider value={continuation ? chat : null}>{children}</MusicEditContext.Provider>
+      <MusicEditContext.Provider value={continuation ? chat : null}>
+        <LyricResultContext.Provider value={receipt && receipt.owner === continuation ? receipt.result : null}>{children}</LyricResultContext.Provider>
+      </MusicEditContext.Provider>
     </ChatContext.Provider>
     {selected && Picker && <WorkshopBoundary workshop={selected} key={dialog}><Picker workspace={workspace} session={session}
       open={card => enter(selected, card)} close={() => setDialog(undefined)} /></WorkshopBoundary>}
