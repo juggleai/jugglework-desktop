@@ -6,6 +6,8 @@ export const juggle3DVersion = "2.0.0";
 export const soundPluginId = "workshop-sound";
 export const soundVersion = "2.0.0";
 export const soundGrants = Object.freeze(["media:audio", "voice:enroll"]);
+export const musicPluginId = "workshop-music";
+export const musicVersion = "2.1.0";
 export const juggle3DDeclarationFile = "juggle3d.json";
 export const workshopModules = Object.freeze(["studio.mjs", "parser.mjs"]);
 export const workshopMaxManifest = 16 * 1024;
@@ -33,6 +35,7 @@ export function workshopDeclarationFile(id) {
 // catalog fields nor renderer-provided claims participate in the decision.
 const standardGrants = Object.freeze(["directory:list", "game:assets", "media:model3d"]);
 export function supportedWorkshopGrants(id, version) {
+  if (id === musicPluginId) return [];
   if (id === soundPluginId) return version === soundVersion ? soundGrants : [];
   return standardGrants;
 }

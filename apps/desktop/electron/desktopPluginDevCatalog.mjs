@@ -8,13 +8,22 @@ const universalNames = new Map([
   ["hyperframes", "视频动效工坊"], ["jugglemotion", "视频动效工坊"], ["juggledesign", "图文工作台"],
 ]);
 
-export function useSoundDevCatalog({ isPackaged, isDevMode, argv, startUrl }) {
-  if (isPackaged || !isDevMode || !argv.includes("--sound-dev-catalog")) return false;
+function localDevLaunch({ isPackaged, isDevMode, startUrl }) {
+  if (isPackaged || !isDevMode) return false;
   try {
     const url = new URL(startUrl);
     return url.protocol === "http:" && !url.username && !url.password &&
       ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   } catch { return false; }
+}
+
+export function useSoundDevCatalog(launch) {
+  return localDevLaunch(launch) && launch.argv.includes("--sound-dev-catalog");
+}
+
+export function useMusicDevCatalog(launch) {
+  return localDevLaunch(launch) && launch.argv.includes("--music-dev-catalog") &&
+    !launch.argv.includes("--sound-dev-catalog") && !launch.remoteDebugging && launch.nodeEnv !== "production";
 }
 
 export function devReleaseEntry(id, version, target, name = id) {
@@ -30,7 +39,7 @@ export function devReleaseEntry(id, version, target, name = id) {
 }
 
 // Only the catalog can come from disk. Downloads still go through the pinned CDN and verifier.
-export function devCatalogOptions({ isPackaged, isDevMode, target = undefined, env, fetcher = fetch, soundPreview = false }) {
+export function devCatalogOptions({ isPackaged, isDevMode, target = undefined, env, fetcher = fetch, workshopPreview = false }) {
   if (isPackaged || !isDevMode) return {};
   const options = {};
   if (target === "darwin-arm64" && env.JUGGLEWORK_CODE_REVIEW_ACCEPTANCE === "1") {
@@ -38,9 +47,9 @@ export function devCatalogOptions({ isPackaged, isDevMode, target = undefined, e
   }
   const file = env.JUGGLEWORK_DESKTOP_PLUGIN_DEV_CATALOG;
   // Never make a local preview wait for the full package download timeout.
-  if (file || soundPreview) {
+  if (file || workshopPreview) {
     options.fetcher = (url, init) => url.href === DOMESTIC_DESKTOP_PLUGIN_CATALOG
-      ? fetcher(url, { ...init, signal: AbortSignal.any([init.signal, AbortSignal.timeout(soundPreview ? 3000 : 10_000)]) })
+      ? fetcher(url, { ...init, signal: AbortSignal.any([init.signal, AbortSignal.timeout(workshopPreview ? 3000 : 10_000)]) })
       : fetcher(url, init);
   }
   if (!file) return options;

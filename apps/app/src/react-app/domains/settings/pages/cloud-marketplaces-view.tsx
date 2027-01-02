@@ -302,6 +302,7 @@ const desktopPackageLabels = {
   juggledesign: ["navigation.juggledesign", "desktop_plugins.juggledesign_description"],
   juggle3d: ["navigation.juggle3d", "desktop_plugins.juggle3d_description"],
   "workshop-sound": ["navigation.jugglesound", "desktop_plugins.jugglesound_description"],
+  "workshop-music": ["navigation.jugglemusic", "desktop_plugins.jugglemusic_description"],
   [VIDEO_WORKSHOP_PLUGIN_ID]: ["navigation.jugglemotion", "desktop_plugins.jugglemotion_description"],
 } as const;
 

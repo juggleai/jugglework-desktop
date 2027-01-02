@@ -328,7 +328,7 @@ import { codeReviewPluginId, prepareFullCodeReviewInstallation } from "./codeRev
 import { createCodeReviewWorkbenchHost } from "./codeReviewWorkbenchHost.mjs";
 import { registerCodeReviewWorkbenchIPC } from "./codeReviewWorkbenchIPC.mjs";
 import { DOMESTIC_DESKTOP_PLUGIN_CATALOG } from "./codeReviewAcceptanceCatalog.mjs";
-import { devCatalogOptions, useSoundDevCatalog } from "./desktopPluginDevCatalog.mjs";
+import { devCatalogOptions, useMusicDevCatalog, useSoundDevCatalog } from "./desktopPluginDevCatalog.mjs";
 import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 
 // Production and development builds use separate JuggleWork identifiers so
@@ -1925,7 +1925,7 @@ function installedPluginOptions() {
   return pluginRegistryOptions();
 }
 function workshopOptions(id, standard) {
-  return soundDev && id === soundDev.id ? soundDev.options : standard;
+  return workshopDev && id === workshopDev.id ? workshopDev.options : standard;
 }
 const resolveInstalledService = () => resolveInstalledJuggleGame(installedPluginOptions());
 const toonFactoryRuntime = createToonFactoryRuntime({
@@ -4472,7 +4472,7 @@ ipcMain.on("jugglework:desktop-notification-actions-not-ready", (event) => {
 ipcMain.handle("jugglework:desktop", handleDesktopInvoke);
 
 let desktopPluginCatalog;
-let soundDev;
+let workshopDev;
 // Leave the old preview registry untouched: its read-only package is not a full workbench.
 const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath("userData"), "desktop-plugins", app.isPackaged ? "downloaded-v1" : "downloaded-dev-v1"), {
   prepareInstallation: (directory, input) => {
@@ -4554,7 +4554,7 @@ function getDesktopPluginCatalog() {
       ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
       : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
     ...(isDevMode && !app.isPackaged ? { mapEntries: withWorkshopRelease } : {}),
-    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env, soundPreview: !!soundDev }),
+    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env, workshopPreview: !!workshopDev }),
     downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
     trustedPublicKey: getDesktopPluginTrustKey(),
     registry: desktopPluginRegistry,
@@ -4565,7 +4565,7 @@ function getDesktopPluginCatalog() {
     readWorkshopStatus: getWorkshopStatus,
     readHyperFramesStatus: getLegacyHyperFramesStatus,
   });
-  return desktopPluginCatalog = soundDev ? soundDev.overlay(standard) : standard;
+  return desktopPluginCatalog = workshopDev ? workshopDev.overlay(standard) : standard;
 }
 
 const studio = registerHyperframesStudio({
@@ -4851,14 +4851,19 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
   });
 
   app.whenReady().then(async () => {
-    if (useSoundDevCatalog({ isPackaged: app.isPackaged, isDevMode, argv: process.argv,
-      startUrl: process.env.JUGGLEWORK_ELECTRON_START_URL })) {
+    const previewLaunch = { isPackaged: app.isPackaged, isDevMode, argv: process.argv,
+      startUrl: process.env.JUGGLEWORK_ELECTRON_START_URL, nodeEnv: process.env.NODE_ENV,
+      remoteDebugging: remoteDebugPort > 0 || app.commandLine.hasSwitch("remote-debugging-port") || app.commandLine.hasSwitch("remote-debugging-pipe") };
+    const musicPreview = useMusicDevCatalog(previewLaunch);
+    if (musicPreview || useSoundDevCatalog(previewLaunch)) {
+      const label = musicPreview ? "音乐工坊" : "声音工作台";
       try {
-        const { createSoundDevCatalog } = await import("../scripts/soundDevCatalog.mjs");
-        soundDev = await createSoundDevCatalog(app.getPath("userData"), desktopPluginTarget, require("electron").safeStorage);
-        console.log("[desktop-plugins] 声音工作台（本地开发版）已加入插件市场，需手动安装。");
+        const createPreview = musicPreview ? (await import("../scripts/musicDevCatalog.mjs")).createMusicDevCatalog
+          : (await import("../scripts/soundDevCatalog.mjs")).createSoundDevCatalog;
+        workshopDev = await createPreview(app.getPath("userData"), desktopPluginTarget, require("electron").safeStorage);
+        console.log(`[desktop-plugins] ${label}（本地开发版）已加入插件市场，需手动安装。`);
       } catch (error) {
-        console.error("[desktop-plugins] 声音工作台开发目录初始化失败：", error.message);
+        console.error(`[desktop-plugins] ${label}开发目录初始化失败：`, error.message);
         app.exit(1);
         return;
       }

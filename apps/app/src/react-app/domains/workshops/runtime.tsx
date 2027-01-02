@@ -26,10 +26,14 @@ type Extension = {
   projectActions?: readonly ProjectAction[];
   chatProject?: {
     instruction: string;
+    creationInstruction?(text: string): string;
+    advice?(text: string): boolean;
     create(workspace: string, session: string, description: string): Project;
     image?(workspace: string, session: string, project: string | undefined, caption: string, image: Blob): Project;
     prepare?(workspace: string, session: string, project: string, text: string): {
       instruction: string;
+      readOnly?: boolean;
+      admitted?(): void;
       apply(command: unknown, signal: AbortSignal): string | Promise<string>;
     };
   };
@@ -116,6 +120,8 @@ async function activate(identity: Identity, signal: AbortSignal) {
     !api.projectActions.every(action => ["new", "switch", "rename"].includes(action)))) throw Error("invalid_project_actions");
   if (api.chatProject !== undefined && (!api.ProjectPicker || typeof api.chatProject?.create !== "function" ||
     typeof api.chatProject.instruction !== "string" || !api.chatProject.instruction.trim() ||
+    (api.chatProject.creationInstruction !== undefined && typeof api.chatProject.creationInstruction !== "function") ||
+    (api.chatProject.advice !== undefined && typeof api.chatProject.advice !== "function") ||
     (api.chatProject.prepare !== undefined && typeof api.chatProject.prepare !== "function") ||
     (api.chatProject.image !== undefined && typeof api.chatProject.image !== "function"))) throw Error("invalid_chat_project");
   if (api.Preview && (!Array.isArray(api.extensions) || !api.extensions.every(ext => /^[a-z0-9]{1,16}$/.test(ext)))) throw Error("invalid_preview");

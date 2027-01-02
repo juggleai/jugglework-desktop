@@ -14,13 +14,19 @@ function isDesignInstruction(text: string) {
   }
 }
 
+function isMusicInstruction(text: string) {
+  return text.startsWith("[jugglework:workshop:create:v1]\nplugin=workshop-music\n") ||
+    /^\[jugglework:workshop:v1\]\nturn=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\nplugin=workshop-music\n/.test(text);
+}
+
 /** Project the persisted synthetic instruction to display metadata only. */
 export function officePluginDisplayPart(part: { id: string; text: string; synthetic?: boolean; ignored?: boolean }) {
   if (part.synthetic !== true || part.ignored) return null;
   const officePlugin = officePluginFromInstruction(part.text);
   const motionPlugin = part.text.startsWith("This user selected JuggleMotion for this message only. Call ");
   const marker = officePlugin ? { officePlugin } : motionPlugin ? { motionPlugin: true }
-    : isDesignInstruction(part.text) ? { designPlugin: true } : null;
+    : isDesignInstruction(part.text) ? { designPlugin: true }
+    : isMusicInstruction(part.text) ? { musicPlugin: true } : null;
   if (!marker) return null;
   return {
     type: "text" as const,
@@ -35,6 +41,8 @@ export function splitMessagePluginText(text: string) {
   const body = text.split(CAPABILITY_INSTRUCTION_RE).map(segment => {
     const plugin = parseCapabilityInstruction(segment);
     if (!plugin) return segment;
+    // Music workshop labels come only from synthetic instructions, never pasted extension tokens.
+    if (plugin.kind === "extension" && /^(?:JuggleMusic|workshop-music|音乐工坊)$/i.test(plugin.name)) return segment;
     plugins.push(plugin);
     return "";
   }).join("");

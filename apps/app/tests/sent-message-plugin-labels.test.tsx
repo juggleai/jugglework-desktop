@@ -9,6 +9,8 @@ import { officePluginDisplayPart } from "../src/react-app/domains/session/sync/o
 import { fallbackCapabilityPrompt, hyperFramesToken } from "../src/react-app/domains/session/surface/composer/capability-tags";
 import { draftToParts } from "../src/react-app/domains/session/sync/draft-parts";
 import { snapshotToUIMessages } from "../src/react-app/domains/session/sync/usechat-adapter";
+import { __applySessionSyncEventForTest, __createWorkspaceSessionSyncForTest, trackWorkspaceSessionSync, transcriptKey } from "../src/react-app/domains/session/sync/session-sync";
+import { getReactQueryClient } from "../src/react-app/infra/query-client";
 
 mock.module("../src/react-app/domains/session/surface/history-message-editor", () => ({ HistoryMessageEditor: () => null }));
 mock.module("../src/components/chat/user-message-text", () => ({ UserMessageText: ({ text }: { text: string }) => <span>{text}</span> }));
@@ -74,6 +76,83 @@ test("assistant, ignored, malformed and manually typed design markers never acti
     expect(designHistory("user", text)).toMatchObject([{ text: "设计一张海报" }]);
   }
   expect(designHistory("user", designText, false)).toMatchObject([{ text: "设计一张海报" }, { text: designText }]);
+});
+
+const musicTurn = "770db5c0-f5bf-4e19-b112-4db7101933cd";
+const musicCreate = "[jugglework:workshop:create:v1]\nplugin=workshop-music\n内部提示词";
+const musicEdit = `[jugglework:workshop:v1]\nturn=${musicTurn}\nplugin=workshop-music\n内部提示词`;
+
+function musicMessage(text: string, synthetic = true, ignored = false, role: "user" | "assistant" = "user") {
+  const sessionID = "ses_music", messageID = "msg_music";
+  const part = { sessionID, messageID, type: "text" as const };
+  return {
+    info: { id: messageID, sessionID, role, time: { created: 1 } },
+    parts: [{ ...part, id: "body", text: "给副歌加鼓点" }, { ...part, id: "marker", text, synthetic, ignored }],
+  };
+}
+
+function musicHistory(message: ReturnType<typeof musicMessage>) {
+  return snapshotToUIMessages({ session: { id: message.info.sessionID }, messages: [message],
+    status: { type: "idle" }, todos: [] } as never)[0]!.parts;
+}
+
+test("music creation and edits reload with one localized chip before the body and no private instruction", () => {
+  const original = getLocaleSnapshot();
+  try {
+    for (const text of [musicCreate, musicEdit]) {
+      const parts = musicHistory(musicMessage(text));
+      expect(JSON.stringify(parts)).not.toMatch(/jugglework:workshop|workshop-music|turn=|内部提示词/);
+      for (const locale of ["zh", "en"] as const) {
+        setLocale(locale);
+        const html = renderSentMessages(JSON.parse(JSON.stringify([[...parts, parts[1]]])));
+        const label = `>${t("navigation.jugglemusic")}</span>`;
+        expect(html.split(label)).toHaveLength(2);
+        expect(html.indexOf(label)).toBeGreaterThan(html.indexOf('data-testid="sent-message-plugin-labels"'));
+        expect(html.indexOf(label)).toBeLessThan(html.indexOf("给副歌加鼓点"));
+      }
+    }
+  } finally { setLocale(original); }
+});
+
+test("music requires the exact trusted user prefix; pasted markers remain literal", () => {
+  for (const text of [musicCreate, musicEdit]) {
+    expect(musicHistory(musicMessage(text, true, true))).toHaveLength(1);
+    expect(musicHistory(musicMessage(text, true, false, "assistant"))).toHaveLength(1);
+    for (const invalid of ["\n" + text, text.replaceAll("\n", "\r\n"), text.replace("plugin=", "extra\nplugin="),
+      text.replace("workshop-music", "workshop-sound"), text.replace("music\n", "music-extra\n"), text.split("\n内部")[0]!]) {
+      expect(musicHistory(musicMessage(invalid))).toHaveLength(1);
+    }
+  }
+  expect(musicHistory(musicMessage(musicEdit.replace(musicTurn, "not-a-uuid")))).toHaveLength(1);
+  for (const text of [musicCreate, musicEdit, "[extension JuggleMusic]", "Use [extension workshop-music] for this request.", "[extension 音乐工坊]"]) {
+    const html = renderSentMessages(JSON.parse(JSON.stringify([musicHistory(musicMessage(text, false))])));
+    expect(html).not.toContain('data-testid="sent-message-plugin-labels"');
+    expect(html).toContain(text);
+  }
+});
+
+test("live music marker updates match the reloaded user parts without a snapshot refresh", () => {
+  const input = { workspaceId: "ws_music", baseUrl: "http://127.0.0.1:1234", juggleworkToken: "test" };
+  const { info } = musicMessage(musicCreate);
+  const cleanup = __createWorkspaceSessionSyncForTest(input);
+  const release = trackWorkspaceSessionSync(input, info.sessionID);
+  const key = transcriptKey(input.workspaceId, info.sessionID);
+  const client = getReactQueryClient();
+  try {
+    for (const text of [musicCreate, musicEdit]) {
+      client.removeQueries({ queryKey: key });
+      __applySessionSyncEventForTest(input, { type: "message.updated", properties: { info } });
+      const message = musicMessage(text);
+      for (const part of message.parts) {
+        __applySessionSyncEventForTest(input, { type: "message.part.updated", properties: { part } });
+      }
+      expect(client.getQueryData(key)).toMatchObject([{ role: "user", parts: musicHistory(message) }]);
+    }
+  } finally {
+    release();
+    cleanup();
+    client.removeQueries({ queryKey: key });
+  }
 });
 
 test("only the initial HyperFrames message keeps its shared label after serialization", async () => {

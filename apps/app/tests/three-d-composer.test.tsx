@@ -17,22 +17,39 @@ let installed = false;
 let legacy = false;
 const sound = { ...plugin, id: "workshop-sound", label: "声音工作台", api: { ...plugin.api,
   chatProject: { ...plugin.api.chatProject, image: undefined } } };
+const admitted = mock(() => {});
+const music = { ...sound, id: "workshop-music", label: "音乐工坊", api: { ...sound.api, chatProject: {
+  ...sound.api.chatProject, creationInstruction: () => "creation skills", advice: (text: string) => text === "点评副歌",
+  prepare: (_workspace: string, _session: string, _project: string, text: string) => ({ instruction: "test editor", apply, admitted, readOnly: text === "点评副歌" }),
+} } };
+let textWorkshop: typeof sound | typeof music = sound;
 let soundInstalled = false;
-const openTab = mock(() => {});
+type Tab = { id: string; type: string; workshopId?: string; projectKey?: string };
+const sessions: Record<string, { tabs: Tab[]; activeTabId: string }> = {};
+const watchers = new Set<() => void>();
+const notify = () => watchers.forEach(fn => fn());
+const openTab = mock((session: string, tab: Tab) => {
+  sessions[session] = { tabs: [tab], activeTabId: tab.id };
+  notify();
+});
 const notice = mock(() => {});
 mock.module("../src/components/ui/sonner", () => ({ toast: { info: notice, error: notice, warning: notice } }));
-mock.module("../src/react-app/domains/session/panel/panel-tab-store", () => ({ usePanelTabStore: { getState: () => ({ openTab }) } }));
+mock.module("../src/react-app/domains/session/panel/panel-tab-store", () => ({ usePanelTabStore: {
+  getState: () => ({ openTab, sessions }), subscribe(fn: () => void) { watchers.add(fn); return () => watchers.delete(fn); },
+} }));
 mock.module("../src/react-app/domains/workshops/runtime", () => ({
   WorkshopBoundary: ({ children }: { children: ReactNode }) => children,
-  useWorkshops: (enabled: boolean) => ({ items: enabled && soundInstalled ? [sound] : enabled && installed ? [legacy
+  useWorkshops: (enabled: boolean) => ({ items: enabled && soundInstalled ? [textWorkshop] : enabled && installed ? [legacy
     ? { ...plugin, version: "2.2.0", api: { ProjectPicker: plugin.api.ProjectPicker } } : plugin] : [] }),
 }));
 const design = { active: false, pending: false };
 const desktopConfig = await import("../src/react-app/domains/cloud/desktop-config-provider");
 mock.module("../src/react-app/domains/cloud/desktop-config-provider", () => ({ ...desktopConfig, useDesktopRestriction: () => false }));
-const { SessionWorkshops, useWorkshopChat } = await import("../src/react-app/domains/workshops/session-projects");
+const { SessionWorkshops, useWorkshopChat, useMusicEdit } = await import("../src/react-app/domains/workshops/session-projects");
 let chat: ReturnType<typeof useWorkshopChat> = null;
-function Probe() { chat = useWorkshopChat(); return null; }
+let editor: ReturnType<typeof useMusicEdit> = null;
+function Probe() { chat = useWorkshopChat(); editor = useMusicEdit(); return null; }
+const editingMusic = () => editor;
 const selection = () => chat;
 mock.module("../src/react-app/domains/design/session-design", () => ({ useDesignChat: () => design }));
 mock.module("../src/react-app/domains/session/surface/composer/editor", () => ({ LexicalPromptEditor: () => null }));
@@ -81,7 +98,8 @@ function composerProps(): ComposerProps {
   };
 }
 
-test.each([false, true])("声音工作台失效退出聊天，保留草稿且不自动发送（已有项目：%s）", async editing => {
+for (const item of [sound, music]) test.each([false, true])(`${item.label}失效退出聊天，保留草稿且不自动发送（已有项目：%s）`, async editing => {
+  textWorkshop = item;
   const props = composerProps();
   const send = mock(() => {}), change = mock(() => {}), queue = mock(() => {});
   const render = () => <SessionWorkshops workspace="ws" session="test" enabled><Probe />
@@ -98,9 +116,9 @@ test.each([false, true])("声音工作台失效退出聊天，保留草稿且不
     await act(async () => { view = TestRenderer.create(render()); });
     await act(async () => view.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
     await act(async () => view.root.findAllByProps({ role: "menuitem" }).find(row =>
-      row.findAllByType("span").some(span => span.children.includes(sound.label)))!.props.onClick());
+      row.findAllByType("span").some(span => span.children.includes(item.label)))!.props.onClick());
     const old = selection()!;
-    expect(old.editing).toBe(editing);
+    expect(old.editing).toBe(editing && item !== music);
     const turn = old.prepare?.("更新声音描述");
     let pending: Promise<void> | undefined, signal: AbortSignal | undefined;
     let release!: () => void;
@@ -117,7 +135,7 @@ test.each([false, true])("声音工作台失效退出聊天，保留草稿且不
     soundInstalled = false;
     await act(async () => view.update(render()));
     expect(selection()).toBeNull();
-    expect(notice).toHaveBeenCalledWith(ui("composer.sound_unavailable"));
+    expect(notice).toHaveBeenCalledWith(ui(item === sound ? "composer.sound_unavailable" : "composer.music_unavailable"));
     expect(notice.mock.calls.length).toBe(priorNotices + 1);
     if (turn) expect(signal?.aborted).toBe(true);
     soundInstalled = true;
@@ -160,6 +178,9 @@ test("无快捷操作声明的已发布包：点面板项目名打开完整选�
 });
 
 test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建项目，接收后仅创建一次", async () => {
+  openTab.mockClear();
+  create.mockClear();
+  apply.mockClear();
   const noop = () => {};
   const onSend = mock(noop), onDraftChange = mock(noop), onQueue = mock(noop);
   const props = { ...composerProps(), onSend, onDraftChange, onQueue };
@@ -328,5 +349,99 @@ test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建�
     expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(1);
   } finally {
     await act(async () => view.unmount());
+  }
+});
+
+test("音乐首发不带文件夹，接收后恢复普通输入，只有当前面板可续改", async () => {
+  textWorkshop = music;
+  soundInstalled = true;
+  const before = bound;
+  bound = { id: "old", title: "上一个项目" };
+  const initialCreates = create.mock.calls.length, initialEdits = apply.mock.calls.length;
+  const props = { ...composerProps(), draft: "日落配乐，96 BPM", onSend: mock(() => {}) };
+  const render = (session = "test") => <SessionWorkshops workspace="ws" session={session} enabled>
+    <Probe /><ReactSessionComposer {...props} sessionId={session} /></SessionWorkshops>;
+  let view!: TestRenderer.ReactTestRenderer;
+  const select = async () => {
+    await act(async () => view.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
+    await act(async () => view.root.findAllByProps({ role: "menuitem" }).find(row =>
+      row.findAllByType("span").some(span => span.children.includes(music.label)))!.props.onClick());
+  };
+  try {
+    await act(async () => { view = TestRenderer.create(render()); });
+    await select();
+    const chip = selection()!;
+    expect(chip.editing).toBe(false);
+    expect(chip.creationInstruction?.(props.draft)).toBe("creation skills");
+    expect(view.root.findAllByProps({ "aria-label": ui("composer.workshop_open_project") })).toHaveLength(0);
+    expect(view.root.findByProps({ placeholder: ui("composer.music_placeholder") })).toBeDefined();
+    await act(async () => view.root.findByProps({ title: ui("composer.run_task") }).props.onClick());
+    expect(props.onSend).toHaveBeenCalledTimes(1);
+    expect(selection()?.id).toBe(music.id);
+    expect(create.mock.calls.length).toBe(initialCreates);
+    await act(async () => { chip.accepted(props.draft); chip.accepted(props.draft); });
+    expect(create.mock.calls.length).toBe(initialCreates + 1);
+    expect(create).toHaveBeenCalledWith("ws", "test", props.draft);
+    expect(selection()).toBeNull();
+    expect(view.root.findAllByProps({ "aria-label": ui("composer.workshop_exit", { name: music.label }) })).toHaveLength(0);
+    expect(editingMusic()?.editing).toBe(true);
+    expect(editingMusic()?.advice?.("点评副歌")).toBe(true);
+    const review = editingMusic()!.prepare!("点评副歌");
+    expect(review.instruction).toBe("[jugglework:workshop:create:v1]\nplugin=workshop-music\ntest editor");
+    const noRead = mock(async (): Promise<never> => { throw Error("review cannot poll for writes"); });
+    expect(admitted).not.toHaveBeenCalled();
+    await act(async () => { await review.accepted(noRead); await review.accepted(noRead); });
+    expect(noRead).not.toHaveBeenCalled();
+    expect(admitted).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls.length).toBe(initialCreates + 1);
+    expect(apply.mock.calls.length).toBe(initialEdits);
+    const edit = editingMusic()!.prepare!("速度改到 108 BPM");
+    const { messageID } = edit, sessionID = "test";
+    const input = { turn: edit.instruction.split("\n")[1].slice(5), command: '{"op":"edit","bpm":108}' };
+    expect(edit.instruction.split("\n")[2]).toBe("plugin=workshop-music");
+    const read = mock(async () => ({ session:{ id: sessionID }, status:{ type:"idle" }, messages:[
+      {info:{ id:messageID, role:"user", sessionID }, parts:[{type:"text", text:edit.instruction, synthetic:true, messageID, sessionID}]},
+      {info:{ id:"a", parentID:messageID, role:"assistant", sessionID, time:{completed:1}, finish:"stop" }, parts:[
+        {type:"tool",tool:"jugglework_workshop_plan",messageID:"a",sessionID,id:"p",callID:"c",state:{status:"completed",input,output:JSON.stringify(input)}}]},
+    ]} as unknown as import("../src/app/lib/jugglework-server").JuggleWorkSessionSnapshot));
+    await act(async () => { await edit.accepted(read); await edit.accepted(read); });
+    expect(apply.mock.calls.length).toBe(initialEdits + 1);
+    expect(selection()).toBeNull();
+    const stale = editingMusic()!.prepare!("改写副歌");
+    await act(async () => { sessions.test.activeTabId = "other"; notify(); });
+    expect(editingMusic()).toBeNull();
+    await act(async () => { sessions.test.activeTabId = sessions.test.tabs[0].id; notify(); });
+    await act(async () => stale.accepted(read));
+    expect(read).toHaveBeenCalledTimes(1);
+    const old = editingMusic()!.prepare!("速度改到 90 BPM");
+    await act(async () => view.update(render("other")));
+    expect(editingMusic()).toBeNull();
+    await act(async () => view.update(render()));
+    await act(async () => old.accepted(read));
+    expect(read).toHaveBeenCalledTimes(1);
+    await select();
+    expect(selection()?.editing).toBe(false);
+    expect(editingMusic()).toBeNull();
+    await act(async () => selection()!.exit());
+    const pending = editingMusic()!.prepare!("改写副歌");
+    let signal!: AbortSignal, release!: () => void, delivery!: Promise<void>;
+    await act(async () => {
+      delivery = pending.accepted(async s => {
+        signal = s;
+        await new Promise<void>(resolve => { release = resolve; });
+        return read();
+      });
+    });
+    soundInstalled = false;
+    await act(async () => view.update(render()));
+    expect(signal.aborted).toBe(true);
+    await act(async () => { release(); await delivery; });
+    expect(apply.mock.calls.length).toBe(initialEdits + 1);
+    expect(editingMusic()).toBeNull();
+  } finally {
+    await act(async () => view?.unmount());
+    delete sessions.test;
+    bound = before;
+    soundInstalled = false;
   }
 });

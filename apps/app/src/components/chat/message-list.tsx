@@ -23,6 +23,7 @@ import {
   Download,
   FileIcon,
   LoaderCircle,
+  Music,
   NotebookTabs,
   Pencil,
   Split,
@@ -768,10 +769,14 @@ type UserMessageProps = {
   isStreaming: boolean
 }
 
-function UserSkillChip(props: { kind: ComposerCapabilityKind; name: string; pluginStyle?: boolean; designPlugin?: boolean }) {
+type UserPluginChip = { kind: ComposerCapabilityKind; name: string; designPlugin?: boolean; musicPlugin?: boolean }
+
+function UserSkillChip(props: UserPluginChip & { pluginStyle?: boolean }) {
   useLocale()
-  const icon = props.designPlugin ? desktopPluginLogo("juggledesign", "size-4") : pluginTagIcon(props.kind, props.name)
-  const label = props.designPlugin ? t("navigation.juggledesign") : localizedCapabilityLabel(props.kind, props.name)
+  const icon = props.musicPlugin ? desktopPluginLogo("workshop-music", "size-4") ?? <Music size={16} aria-hidden />
+    : props.designPlugin ? desktopPluginLogo("juggledesign", "size-4") : pluginTagIcon(props.kind, props.name)
+  const label = props.musicPlugin ? t("navigation.jugglemusic")
+    : props.designPlugin ? t("navigation.juggledesign") : localizedCapabilityLabel(props.kind, props.name)
     ?? (props.kind === "skill" && props.name === "workflow-creator" ? "生成工作流" : props.name)
   return (
     <span
@@ -854,7 +859,7 @@ const UserMessage = React.memo(
       const text = validSelection?.text ?? (typeof metadata?.cloudDocSourceText === "string" ? metadata.cloudDocSourceText : part.text);
       return { part, ...splitMessagePluginText(text), selection: validSelection };
     });
-    const pluginChips = new Map<string, { kind: ComposerCapabilityKind; name: string; designPlugin?: boolean }>();
+    const pluginChips = new Map<string, UserPluginChip>();
     for (const item of displayParts) {
       for (const plugin of item.plugins ?? []) pluginChips.set(JSON.stringify([plugin.kind, plugin.name]), plugin);
     }
@@ -863,6 +868,9 @@ const UserMessage = React.memo(
     }
     if (message.role === "user" && message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.designPlugin === true)) {
       pluginChips.set(JSON.stringify(["extension", "JuggleDesign"]), { kind: "extension", name: "JuggleDesign", designPlugin: true });
+    }
+    if (message.role === "user" && message.parts.some(part => part.type === "text" && part.providerMetadata?.opencode?.musicPlugin === true)) {
+      pluginChips.set(JSON.stringify(["extension", "JuggleMusic"]), { kind: "extension", name: "JuggleMusic", musicPlugin: true });
     }
     const hasContent = inlineParts.length > 0
 

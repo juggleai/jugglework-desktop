@@ -276,9 +276,14 @@ const cdpPortRaw = process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? 
 const cdpPort = cdpPortRaw === "" || cdpPortRaw === "0" ? "" : cdpPortRaw;
 const localVite = !explicitStartUrl && !cdpPort && await looksLikeVite(resolvedStartUrl);
 const hyperFramesEnv = hyperFramesDevEnv(process.env, localVite);
-const soundDevCatalog = process.argv.includes("--sound-dev-catalog");
-if (soundDevCatalog && (!localVite || (process.env.JUGGLEWORK_DEV_MODE ?? "1") !== "1" || process.env.NODE_ENV === "production")) {
-  console.error("[electron-dev] dev:sound 需要本机 Vite 开发环境，请关闭自定义启动地址和远程调试。");
+const previewArgs = ["--sound-dev-catalog", "--music-dev-catalog"].filter(flag => process.argv.includes(flag));
+const musicDevCatalog = previewArgs.includes("--music-dev-catalog");
+if (previewArgs.length > 1) {
+  console.error("[electron-dev] dev:sound 与 dev:music 请分别启动。");
+  await stopAll(1);
+}
+if (previewArgs.length && (!localVite || (process.env.JUGGLEWORK_DEV_MODE ?? "1") !== "1" || process.env.NODE_ENV === "production")) {
+  console.error(`[electron-dev] dev:${musicDevCatalog ? "music" : "sound"} 需要本机 Vite 开发环境，请关闭自定义启动地址和远程调试。`);
   await stopAll(1);
 }
 
@@ -287,7 +292,7 @@ const electronExecutable = createRequire(import.meta.url)("electron");
 /** 启动源码开发版；应用请求重启时复用开发会话及前端服务。 */
 function launchElectron() {
   let relaunchRequested = false;
-  const child = run(electronExecutable, ["./electron/main.mjs", ...(soundDevCatalog ? ["--sound-dev-catalog"] : [])], {
+  const child = run(electronExecutable, ["./electron/main.mjs", ...previewArgs], {
     cwd: desktopRoot,
     stdio: ["ignore", "inherit", "inherit", "ipc"],
     env: {
@@ -296,6 +301,7 @@ function launchElectron() {
       JUGGLEWORK_DATA_DIR: process.env.JUGGLEWORK_DATA_DIR ?? defaultDevDataDir,
       JUGGLEWORK_ELECTRON_START_URL: resolvedStartUrl,
       ...hyperFramesEnv,
+      ...(musicDevCatalog ? { JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT: "0" } : {}),
       ...(cdpPort ? { JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT: cdpPort } : {}),
     },
   });

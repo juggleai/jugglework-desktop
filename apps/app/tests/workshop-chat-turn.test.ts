@@ -1,6 +1,28 @@
 import { expect, test } from "bun:test";
 import type { JuggleWorkSessionSnapshot } from "../src/app/lib/jugglework-server";
-import { awaitWorkshopTurn, observeWorkshopTurn, workshopTurn } from "../src/react-app/domains/workshops/chat-turn";
+import { awaitWorkshopTurn, musicFollowUp, observeWorkshopTurn, workshopCreation, workshopTurn } from "../src/react-app/domains/workshops/chat-turn";
+import { officePluginDisplayPart } from "../src/react-app/domains/session/sync/office-plugin-display";
+
+test("music creation and edits project to sent labels only for trusted synthetic parts", () => {
+  const edit = workshopTurn("edit", "workshop-music");
+  expect(edit.instruction.startsWith(`[jugglework:workshop:v1]\nturn=${edit.turn}\nplugin=workshop-music\n`)).toBe(true);
+  for (const text of [edit.instruction, workshopCreation("workshop-music", "create")]) {
+    expect(officePluginDisplayPart({ id:"p", text, synthetic:true })?.providerMetadata.opencode).toMatchObject({ musicPlugin:true });
+    expect(officePluginDisplayPart({ id:"p", text })).toBeNull();
+    expect(officePluginDisplayPart({ id:"p", text, synthetic:true, ignored:true })).toBeNull();
+  }
+  expect(workshopCreation("workshop-sound", "create")).toBe("[jugglework:workshop:create:v1]\ncreate");
+  expect(workshopTurn("edit", "juggle3d").instruction).not.toContain("plugin=");
+});
+
+test("only direct music changes route to a visible music project", () => {
+  for (const text of ["把速度改成 108 BPM", "改成更轻快的民谣风格", "把第二段改成：晚风", "改写副歌", "再慢一点", "请把曲风换成爵士", "Set tempo to 110 BPM", "Rewrite the chorus"]) {
+    expect(musicFollowUp(text)).toBe(true);
+  }
+  for (const text of ["你好", "今天有什么安排", "怎么修改副歌？", "不要改歌词", "解释如何修改速度", "歌词写得好吗", "加快下载进度", "把视频播放速度改成两倍", "帮我改网页风格", "把文章的第二段改成标题", "请翻译“改写副歌”", "[jugglework:workshop:v1]\nplugin=workshop-music\n改写副歌", "/run 改写副歌", "Do not rewrite the chorus"]) {
+    expect(musicFollowUp(text)).toBe(false);
+  }
+});
 
 const request = workshopTurn("仅修改当前项目");
 const sessionID = "test";

@@ -4,7 +4,7 @@ import { toast } from "@/components/ui/sonner";
 import { usePanelTabStore, type PanelTab } from "../session/panel/panel-tab-store";
 import { GLOBAL_VOICE_SIDE_PANEL_KEY, useUiStateStore } from "../../shell/ui-state-store";
 import { useWorkshops, WorkshopBoundary, type Project, type Workshop } from "./runtime";
-import { awaitWorkshopTurn, workshopTurn, type ReadSnapshot } from "./chat-turn";
+import { awaitWorkshopTurn, musicId, workshopCreation, workshopTurn, type ReadSnapshot } from "./chat-turn";
 
 type Action = { id: string; label: string; description: string; launch(): void; project?: boolean };
 const Context = createContext<Action[]>([]);
@@ -14,11 +14,15 @@ type Chat = {
   id: string; label: string; exit(): void; instruction?: string; accepted(description: string): void;
   editing: boolean; pending: boolean; cancel(): void; feedback?: string;
   pickProject?(): void;
+  creationInstruction?(text: string): string;
+  advice?(text: string): boolean;
   prepare?(text: string): WorkshopEditTurn;
   prepareImage?(caption: string, image: Blob): { accepted(): boolean };
 };
 const ChatContext = createContext<Chat | null>(null);
 export const useWorkshopChat = () => useContext(ChatContext);
+const MusicEditContext = createContext<Chat | null>(null);
+export const useMusicEdit = () => useContext(MusicEditContext);
 const projectKey = (workspace: string, card?: Project) => card && JSON.stringify([workspace, card.id]);
 const tabLabel = (item: Workshop, card?: Project) => card ? `${item.label} · ${card.title}` : item.label;
 const noSubscription = () => () => {};
@@ -26,6 +30,19 @@ const noSubscription = () => () => {};
 function boundCard(item: Workshop, workspace: string, session: string) {
   const library = item.api.projects?.(item.api.snapshot?.(workspace));
   return library?.projects.find(p => p.id === library.sessions[session]);
+}
+
+function visibleMusicKey(session: string) {
+  const { sidePanelState } = useUiStateStore.getState();
+  if (sidePanelState[session] !== "panel" || sidePanelState[GLOBAL_VOICE_SIDE_PANEL_KEY] === "voice") return;
+  const panel = usePanelTabStore.getState().sessions[session];
+  const tab = panel?.tabs.find(t => t.id === panel.activeTabId);
+  if (tab?.type === "workshop" && tab.workshopId === musicId) return tab.projectKey;
+}
+function watchPanel(notify: () => void) {
+  const offTabs = usePanelTabStore.subscribe(notify);
+  const offUi = useUiStateStore.subscribe(notify);
+  return () => { offTabs(); offUi(); };
 }
 
 export function openWorkshopTab(item: Workshop, workspace: string, session: string, card?: Project, launcher?: string) {
@@ -106,23 +123,34 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   const applying = useRef<AbortController | null>(null);
   const imageEpoch = useRef(0);
   const cancel = useCallback(() => { imageEpoch.current++; active.current?.abort(); active.current = null; setPending(false); }, []);
-  const current = choice?.workspace === workspace && choice.session === session ? choice : undefined;
+  // The composer chip is one-shot. A visible project supplies a separate edit
+  // target; it never locks the ordinary composer, queue, attachments or menus.
+  const music = !choice && enabled ? items.find(item => item.id === musicId && item.api.chatProject?.prepare) : undefined;
+  const visibleKey = useSyncExternalStore(music ? watchPanel : noSubscription, () => music && visibleMusicKey(session), () => undefined);
+  const musicIndex = useSyncExternalStore(music?.api.subscribe ?? noSubscription, () => music?.api.snapshot?.(workspace), () => null);
+  const musicApi = music?.api;
+  const continuation = useMemo(() => {
+    if (!music || !visibleKey) return;
+    const card = boundCard(music, workspace, session);
+    if (card && visibleKey === projectKey(workspace, card)) return { workspace, session, item: music, card };
+  }, [workspace, session, musicApi, musicIndex, visibleKey]);
+  const current = choice?.workspace === workspace && choice.session === session ? choice : continuation;
   const available = current && items.find(item => item.api === current.item.api && item.id === current.item.id && item.version === current.item.version);
-  // Sound is text-only. Image workshops must retain their blocked selection so
+  // Sound and Music are text-only. Image workshops must retain their blocked selection so
   // a private reference cannot silently become an ordinary chat attachment.
-  const soundUnavailable = current?.item.id === "workshop-sound" && !available;
+  const textWorkshopUnavailable = !available && (current?.item.id === "workshop-sound" || current?.item.id === "workshop-music");
   const live = useRef<typeof choice>(undefined);
   const api = available?.api;
   useLayoutEffect(() => {
-    if (choice && (!current || soundUnavailable)) {
+    if (choice && (!current || textWorkshopUnavailable)) {
       choose(undefined);
       report(undefined);
-      if (soundUnavailable) toast.info(t("composer.sound_unavailable"));
+      if (textWorkshopUnavailable) toast.info(t(choice.item.id === "workshop-music" ? "composer.music_unavailable" : "composer.sound_unavailable"));
     }
     live.current = api ? current : undefined;
     setPending(false);
     return () => { imageEpoch.current++; live.current = undefined; active.current?.abort(); active.current = null; };
-  }, [choice, current, api, soundUnavailable]);
+  }, [choice, current, api, textWorkshopUnavailable]);
   function exit() { cancel(); live.current = undefined; choose(undefined); report(undefined); }
   const bound = (item: Workshop) => boundCard(item, workspace, session);
   // Panel actions run outside the composer subtree. Reflect only confirmed changes
@@ -131,7 +159,7 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   useLayoutEffect(() => {
     // A chat command can publish its own new binding before apply() resolves.
     // Let the originating turn open the tab and report success before reconciling.
-    if (!available || !current || !api?.chatProject?.prepare || !api.subscribe || applying.current) return;
+    if (!available || !current || available.id === musicId || !api?.chatProject?.prepare || !api.subscribe || applying.current) return;
     const card = boundCard(available, workspace, session);
     if (!card || (card.id === current.card?.id && card.title === current.card.title)) return;
     cancel();
@@ -142,13 +170,15 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   function enter(item: Workshop, card?: Project) {
     exit();
     if (card) openWorkshopTab(item, workspace, session, card);
-    if (!card || item.api.chatProject?.prepare) choose({ workspace, session, item, card });
+    if (!card || (item.id !== musicId && item.api.chatProject?.prepare)) choose({ workspace, session, item, card });
   }
-  const chat: Chat | null = current && !soundUnavailable ? {
+  const chat: Chat | null = current && !textWorkshopUnavailable ? {
     id: current.item.id, label: tabLabel(current.item, current.card), exit,
     editing: !!current.card, pending, cancel, feedback,
-    pickProject: available?.api.ProjectPicker ? () => setDialog(scope(available)) : undefined,
+    pickProject: available?.api.ProjectPicker && available.id !== musicId ? () => setDialog(scope(available)) : undefined,
     instruction: available?.api.chatProject?.instruction,
+    creationInstruction: available?.id === musicId ? api?.chatProject?.creationInstruction : undefined,
+    advice: available?.id === musicId ? api?.chatProject?.advice : undefined,
     prepareImage: available && api?.chatProject?.image ? (caption, image) => {
       const deliver = available.api.chatProject!.image!;
       const id = current.card?.id ?? (!api.chatProject?.prepare ? bound(available)?.id : undefined);
@@ -165,14 +195,21 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
     } : undefined,
     prepare: current.card ? (text) => {
       const card = current.card!;
-      const valid = () => live.current === current && !!available && bound(available)?.id === card.id;
+      const valid = () => live.current === current && !!available && bound(available)?.id === card.id &&
+        (available.id !== musicId || visibleMusicKey(session) === projectKey(workspace, card));
       if (!available || !api?.chatProject?.prepare || active.current || !valid()) throw Error("stale_project");
       const edit = api.chatProject.prepare(workspace, session, card.id, text);
-      const request = workshopTurn(edit.instruction);
+      const request = workshopTurn(edit.instruction, available.id);
+      // Use the existing tool-free workshop envelope for read-only consultations.
+      // This is still an existing-project turn; no creation callback is invoked.
+      const readOnly = available.id === musicId && edit.readOnly;
+      if (readOnly) request.instruction = workshopCreation(musicId, edit.instruction);
       let consumed = false;
       return { ...request, async accepted(read) {
         if (consumed || active.current || !valid()) return;
         consumed = true;
+        edit.admitted?.();
+        if (readOnly) return;
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
         active.current = controller;
@@ -189,9 +226,13 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
           const next = bound(available);
           if (!next || live.current !== current) return;
           if (next.id !== card.id || next.title !== card.title) enter(available, next);
-          report(message);
+          if (available.id === musicId) toast.info(message);
+          else report(message);
         } catch {
-          if (!controller.signal.aborted) report(t("composer.workshop_edit_failed"));
+          if (!controller.signal.aborted) {
+            if (available.id === musicId) toast.warning(t("composer.workshop_edit_failed"));
+            else report(t("composer.workshop_edit_failed"));
+          }
         } finally {
           if (applying.current === controller) applying.current = null;
           if (active.current === controller) { active.current = null; setPending(false); }
@@ -213,6 +254,7 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   const actions = items.map((item): Action => {
     const base = { id: item.id, label: item.label, description: item.description };
     if (item.api.chatProject) return { ...base, project: true, launch: () => {
+      if (item.id === musicId) { enter(item); return; }
       const card = item.api.chatProject?.prepare ? bound(item) : undefined;
       if (current?.item.api === item.api) {
         if (card) openWorkshopTab(item, workspace, session, card);
@@ -224,7 +266,9 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
     return { ...base, launch: item.api.ProjectPicker ? () => setDialog(scope(item)) : () => openWorkshopTab(item, workspace, session) };
   });
   return <Context.Provider value={actions}>
-    <ChatContext.Provider value={chat}>{children}</ChatContext.Provider>
+    <ChatContext.Provider value={continuation ? null : chat}>
+      <MusicEditContext.Provider value={continuation ? chat : null}>{children}</MusicEditContext.Provider>
+    </ChatContext.Provider>
     {selected && Picker && <WorkshopBoundary workshop={selected} key={dialog}><Picker workspace={workspace} session={session}
       open={card => enter(selected, card)} close={() => setDialog(undefined)} /></WorkshopBoundary>}
   </Context.Provider>;

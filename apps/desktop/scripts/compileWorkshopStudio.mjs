@@ -26,9 +26,12 @@ async function workshopStyles(root, inputs, scanTS) {
 export function compileWorkshopModule(root, entry, external = [], allowLocales = false) {
   const output = buildSync({ absWorkingDir: root, entryPoints: [entry], write: false, bundle: true, metafile: true,
     platform: "browser", target: "es2022", format: external.length ? "cjs" : "esm", external,
+    loader: { ".md": "text" },
     jsx: "automatic", minify: true, legalComments: "inline", define: { "process.env.NODE_ENV": '"production"' } });
   const inputs = Object.keys(output.metafile.inputs);
   for (const file of inputs) {
+    // Standalone encrypted persistence utility, bundled separately in each studio.
+    if (file === "../workshops/private-history.ts") continue;
     if (file.startsWith("../") && !file.includes("/node_modules/") && !(allowLocales && /^\.\.\/\.\.\/\.\.\/i18n\/locales\/(en|zh)\.ts$/.test(file))) {
       throw Error(`Unexpected host source in plugin: ${file}`);
     }

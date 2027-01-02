@@ -104,7 +104,8 @@ import { captureSessionHistoryEdit, deriveContextEstimationMessages, deriveRende
 import { useLocal } from "@/react-app/kernel/local-provider";
 import { isAttachmentFileReadable, resolveAttachmentFileMetadata, materializeComposerAttachment } from "@/react-app/domains/session/sync/attachment-file-part";
 import { SessionDesign } from '../../design/session-design';
-import { SessionWorkshops, useWorkshopChat, type WorkshopEditTurn } from '../../workshops/session-projects';
+import { SessionWorkshops, useMusicEdit, useWorkshopChat, type WorkshopEditTurn } from '../../workshops/session-projects';
+import { musicFollowUp, musicId, workshopCreation } from '../../workshops/chat-turn';
 import { workshopImageTurn } from '../../workshops/image-turn';
 import { designResult } from '../../design/turn-result';
 import { deriveSessionRenderModel } from "@/react-app/domains/session/sync/transition-controller";
@@ -559,6 +560,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
 
 function SessionSurfaceContent(props: SessionSurfaceProps) {
   const workshopChat = useWorkshopChat();
+  const musicEdit = useMusicEdit();
   // Rotate discovery in every mounted surface without resetting drafts or jobs.
   const providerEpoch = useManagedProviderEpoch();
   useManagedProviderCatalogRevision();
@@ -1592,19 +1594,26 @@ function SessionSurfaceContent(props: SessionSurfaceProps) {
     let projectDescription = "";
     let workshopEdit: WorkshopEditTurn | undefined;
     let workshopImage: { accepted(): boolean } | undefined;
-    if (workshopChat) {
-      if (workshopChat.pending) return;
-      if (!workshopChat.instruction) { toast.warning(t("desktop_plugins.workshop_needed")); return; }
-      projectDescription = nextDraft.parts.map(part => part.type === "text" || part.type === "paste" ? part.text : "").join("").trim();
+    const plainText = nextDraft.parts.map(part => part.type === "text" || part.type === "paste" ? part.text : "").join("").trim();
+    const musicRequest = musicEdit && !videoChat && !designTask && !officePlugin && !chatStreaming && submission.delivery === "start" &&
+      !imageGeneration && !videoGeneration && !attachments.length && !nextDraft.command && nextDraft.mode !== "shell" &&
+      props.selectedAgent?.trim().toLowerCase() !== "plan" && text === originalDraft.trim() && !text.includes("[cloud-doc ") &&
+      nextDraft.parts.every(part => part.type === "text" || part.type === "paste") && (musicFollowUp(plainText) || musicEdit.advice?.(plainText));
+    const workshop = workshopChat ?? (musicRequest ? musicEdit : null);
+    if (workshop) {
+      if (workshop.pending) { toast.info(t("composer.workshop_wait")); return; }
+      if (!workshop.instruction) { toast.warning(t("desktop_plugins.workshop_needed")); return; }
+      projectDescription = plainText;
+      if (workshop.id === musicId && !workshop.editing && projectDescription.length > 5000) { toast.warning(t("composer.music_too_long")); return; }
       if (videoChat || designTask || officePlugin || chatStreaming || submission.delivery !== "start" ||
-          imageGeneration || videoGeneration || (attachments.length && !workshopChat.prepareImage) || nextDraft.command || nextDraft.mode === "shell" ||
+          imageGeneration || videoGeneration || (attachments.length && !workshop.prepareImage) || nextDraft.command || nextDraft.mode === "shell" ||
           props.selectedAgent?.trim().toLowerCase() === "plan" || text !== originalDraft.trim() ||
           nextDraft.parts.some(part => part.type !== "text" && part.type !== "paste") || (!projectDescription && !attachments.length) ||
           /^[!/]/.test(projectDescription) || projectDescription.includes("[cloud-doc ")) {
-        toast.warning(t(workshopChat.prepareImage ? "composer.workshop_conflict" : "composer.workshop_text_only"));
+        toast.warning(t(workshop.prepareImage ? "composer.workshop_conflict" : "composer.workshop_text_only"));
         return;
       }
-      if (attachments.length && workshopChat.prepareImage) {
+      if (attachments.length && workshop.prepareImage) {
         if (checkingImage.current.has(surfaceIdentity) || inFlightSendIdentitiesRef.current.has(surfaceIdentity)) return;
         checkingImage.current.add(surfaceIdentity);
         try {
@@ -1612,17 +1621,18 @@ function SessionSurfaceContent(props: SessionSurfaceProps) {
           const state = useComposerStateStore.getState();
           if (activeSurfaceIdentityRef.current !== surfaceIdentity || getComposerDraft(state, props.sessionId) !== originalDraft ||
               !sameAttachments(getComposerAttachments(state, props.sessionId), attachments)) return;
-          try { workshopImage = workshopChat.prepareImage(projectDescription, turn.image); }
+          try { workshopImage = workshop.prepareImage(projectDescription, turn.image); }
           catch { toast.warning(t("composer.workshop_image_failed")); return; }
           nextDraft = turn.message;
           submission = { delivery: "start", syntheticText: turn.syntheticText };
         } catch { toast.warning(t("composer.workshop_image_limits")); return; }
         finally { checkingImage.current.delete(surfaceIdentity); }
       } else {
-        try { workshopEdit = workshopChat.prepare?.(projectDescription); }
-        catch { toast.warning(t("composer.workshop_edit_failed")); return; }
-        submission = { delivery: "start", messageID: workshopEdit?.messageID,
-          syntheticText: workshopEdit?.instruction ?? `[jugglework:workshop:create:v1]\n${workshopChat.instruction}` };
+        try {
+          workshopEdit = workshop.prepare?.(projectDescription);
+          submission = { delivery: "start", messageID: workshopEdit?.messageID,
+            syntheticText: workshopEdit?.instruction ?? workshopCreation(workshop.id, workshop.creationInstruction?.(projectDescription) ?? workshop.instruction) };
+        } catch { toast.warning(t("composer.workshop_edit_failed")); return; }
       }
     }
     if (designTask) {
@@ -1764,7 +1774,7 @@ function SessionSurfaceContent(props: SessionSurfaceProps) {
         phase: "finished",
       });
     }
-  }, [workshopChat, props.client, imageIssue, fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, setComposerAttachments, videoGeneration]);
+  }, [workshopChat, musicEdit, props.client, imageIssue, fileHost, attachments, buildDraft, chatStreaming, clearComposer, draft, effectiveImageGeneration.selection, effectiveVideoGeneration.selection, imageGeneration, officePluginsAvailable, props.isRemoteWorkspace, props.isSandboxWorkspace, props.onCreateNewSession, props.prepareHyperFrames, props.prepareMotionChat, props.selectedAgent, props.sessionId, props.taskSubmissionDisabled, props.workspaceId, sendDraft, setComposerAttachments, videoGeneration]);
 
   // Goals are a local-workspace feature in the first release.
   const goalsAvailable = !fileHost && !props.isRemoteWorkspace && !props.isSandboxWorkspace;
@@ -2081,6 +2091,7 @@ function SessionSurfaceContent(props: SessionSurfaceProps) {
   const stopGuard = useMemo(() => createStopGuard({ onPendingChange: setStopPending }), []);
   const handleAbort = useCallback(async () => {
     workshopChat?.cancel();
+    musicEdit?.cancel();
     // One Stop at a time; if it is unresolved after the window, re-read the
     // server's run list and the snapshot so stale-projection recovery can act.
     await stopGuard.run({
@@ -2091,7 +2102,7 @@ function SessionSurfaceContent(props: SessionSurfaceProps) {
         void snapshotQuery.refetch();
       },
     });
-  }, [workshopChat, activeRunsQuery.refetch, chatStreaming, runAbort, snapshotQuery.refetch, stopGuard]);
+  }, [workshopChat, musicEdit, activeRunsQuery.refetch, chatStreaming, runAbort, snapshotQuery.refetch, stopGuard]);
 
   const handleDismissError = useCallback(() => {
     setError(null);

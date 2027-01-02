@@ -2412,7 +2412,7 @@ export function ReactSessionComposer(props: ComposerProps) {
               mentions={props.mentions}
               pastedText={props.pastedText}
               disabled={props.disabled}
-              placeholder={workshopChat ? t(workshopImage ? "composer.workshop_image_placeholder" : workshopChat.editing ? "composer.workshop_edit" : "composer.workshop_placeholder") : design?.active ? "描述想创作的作品或要修改的内容…"
+              placeholder={workshopChat ? t(workshopChat.id === "workshop-music" ? "composer.music_placeholder" : workshopImage ? "composer.workshop_image_placeholder" : workshopChat.editing ? "composer.workshop_edit" : "composer.workshop_placeholder") : design?.active ? "描述想创作的作品或要修改的内容…"
                 : props.compact && props.compactPlaceholder ? props.compactPlaceholder : props.persistent
                 ? t("composer.goal_placeholder")
                 : props.videoGeneration

@@ -37,7 +37,9 @@ mock.module("../src/components/ui/dialog", () => ({
 }));
 mock.module("../src/components/ui/scroll-area", () => ({ ScrollArea: box, ScrollAreaViewport: box, ScrollAreaContent: box }));
 mock.module("../src/react-app/domains/session/surface/markdown", () => ({ MarkdownBlock: () => null }));
+const notifications = await import("../src/react-app/shell/notifications");
 mock.module("../src/react-app/shell/notifications", () => ({
+  ...notifications,
   drainPendingMarketplacePlugin: () => null,
   openMarketplacePluginEvent: "test-open-marketplace",
 }));
@@ -200,12 +202,13 @@ const workshopFixtures = [
   { id: "juggle3d", name: "3D" },
   { id: "workshop-audio-2", name: "Sound Studio", workshop: true },
   { id: "workshop-sound", name: "声音工作台 · JuggleSound（本地开发版）", workshop: true },
+  { id: "workshop-music", name: "音乐工坊 · JuggleMusic（本地开发版）", workshop: true },
 ] as const;
 
 test.each([
   [workshopFixtures[0], true], [workshopFixtures[0], false],
   [workshopFixtures[1], true], [workshopFixtures[1], false],
-  [workshopFixtures[2], true],
+  [workshopFixtures[2], true], [workshopFixtures[3], true],
 ] as const)("%j starts uninstalled and follows verified catalog changes (development=%s)", async (workshop, development) => {
   const entry = { ...workshop, version: "2.0.0", installedVersion: null as string | null, verifiedInstalled: false, enabled: false };
   const install = mock(async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = entry.enabled = true; });
@@ -227,6 +230,9 @@ test.each([
   expect(card().findByProps({ "data-desktop-plugin-logo": entry.id }).findByType("svg")).toBeDefined();
   if (entry.id === "juggle3d") {
     expect(card().props).toMatchObject({ name: t("navigation.juggle3d"), description: t("desktop_plugins.juggle3d_description") });
+  } else if (entry.id === "workshop-music") {
+    await render({ searchValue: "音乐工坊" });
+    expect(card().props).toMatchObject({ name: t("navigation.jugglemusic"), description: t("desktop_plugins.jugglemusic_description") });
   } else if (entry.id === "workshop-sound") {
     await render({ searchValue: "声音工作台" });
     expect(card().props).toMatchObject({ name: t("navigation.jugglesound"), description: t("desktop_plugins.jugglesound_description") });

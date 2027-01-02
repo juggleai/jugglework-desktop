@@ -33,6 +33,7 @@ export type CustomizationInstalledItem = {
 const desktopPluginNames = {
   juggle3d: "navigation.juggle3d",
   "workshop-sound": "navigation.jugglesound",
+  "workshop-music": "navigation.jugglemusic",
   juggledesign: "navigation.juggledesign",
   jugglemotion: "navigation.jugglemotion",
   hyperframes: "navigation.jugglemotion",
