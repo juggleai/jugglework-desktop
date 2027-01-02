@@ -8,23 +8,24 @@ import { writeFileSync, mkdirSync } from "node:fs";
 app.dock.hide();
 async function run() {
 await app.whenReady();
-const dir = process.argv[2] ? resolve(process.argv[2], "Contents/Resources") : null;
+const dir = process.argv[2] && !process.argv[2].startsWith("--") ? resolve(process.argv[2], "Contents/Resources") : null;
 const root = resolve(import.meta.dirname, "../..");
 const { createScreenGuide } = await import(join(dir ? join(dir, "app.asar") : root, "electron/screen-assistant/controller.mjs"));
+const extended = process.argv.includes("--p8");
 const roundTrip = process.argv.includes("--round-trip");
 const { createVisionSession } = await import(join(dir ? join(dir, "app.asar") : root, "electron/screen-assistant/vision.mjs"));
-const output = resolve(root, "../../tmp/screen-assistant-p7/evidence");
+const output = resolve(root, extended ? "../../tmp/screen-assistant-p8/evidence" : "../../tmp/screen-assistant-p7/evidence");
 mkdirSync(output, { recursive: true });
 let id, confirms = 0;
 const events = [], results = [];
 const guide = createScreenGuide({
   binary: () => join(dir ?? join(root, "resources"), "helpers/JuggleWork Computer Use.app/Contents/MacOS/ComputerUse"),
-  dialogue: true, automaticCalculator: true, crossApp: true,
+  dialogue: true, automaticCalculator: true, crossApp: true, extended,
   vision: roundTrip && dir ? createVisionSession(join(dir, "vision")) : undefined,
   publish() {},
   trial: { configured: async () => false, report(patch) {
     if (patch.phase === "confirming") confirms++;
-    if (patch.batch || patch.visualCheck || patch.result || patch.binding || patch.appAction || patch.outcome || patch.voiceStop) events.push(patch);
+    if (patch.sequenceState || patch.sequenceStep || patch.batch || patch.visualCheck || patch.result || patch.binding || patch.appAction || patch.outcome || patch.voiceStop) events.push(patch);
   }},
   voice(msg) { if (msg.kind === "start") id = msg.id; },
 });
@@ -48,6 +49,10 @@ try {
   guide.configure({ operations:true, voiceEnabled:true });
   await guide.command({type:"open"});
   assert.ok(guide.state().operations, guide.state().message || "Device control unavailable");
+  if (extended) {
+    console.log("installed",guide.state().installed);
+    for (const name of ["计算器","时钟","字体册"]) assert.ok(guide.state().installed?.includes(name));
+  }
   await guide.command({type:"crossStart"});
   if (roundTrip) await command("打开计算器七加八等于","calculator",/7\+8= 15 .*已核对/);
   await command("打开时钟切到秒表","clock",/秒表.*已核对/);
@@ -62,10 +67,15 @@ try {
     assert.equal(windows.at(-1).boundWindow,windows[0].boundWindow);
     assert.equal(events.filter(e=>e.batch === "completed").length,2);
   } else await command("切换到计算器","calculator",/已绑定计算器/);
+  if (extended && roundTrip) {
+    await command("打开时钟切到秒表然后打开字体册搜索送体然后清空搜索然后切回计算器再加一", "calculator", /75\+1= 76 .*已核对/);
+    assert.equal(guide.state().sequence, "已完成 4 步");
+    await command("打开时钟然后打开终端","calculator",/未执行/);
+  }
   await command("现在是哪个应用","calculator",/当前是计算器/);
   await command("结束对话","",/已停止/);
   assert.equal(guide.state().continuous,false);
-  writeFileSync(join(output,roundTrip ? "round-trip.json" : "app-switch.json"),JSON.stringify({input:"simulated local ASR finals",confirms,results,events},null,2));
+  writeFileSync(join(output,extended && !dir ? "dev.json" : roundTrip ? "round-trip.json" : "app-switch.json"),JSON.stringify({input:"simulated local ASR finals",confirms,results,events},null,2));
 } catch (error) {
   console.error(error, events.slice(-4));
   process.exitCode = 1;

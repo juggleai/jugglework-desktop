@@ -197,7 +197,18 @@ const mainProcessFetch = createMainProcessFetch({
 });
 const NATIVE_DEEP_LINK_EVENT = "jugglework:deep-link-native";
 const REMOTE_CONTROL_POLICY_RECOVERY_EVENT = "jugglework:remote-control:policy-recovery";
-const crossApp = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P7";
+const p131 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P13.1";
+const p13 = p131 || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P13";
+const p12 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P12";
+const p11 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P11";
+const p10 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P10";
+const p9 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P9";
+const p8 = app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P8";
+// Ordinary builds require a locally packaged model, a rollout flag and user opt-in.
+const integratedGuide = !p8 && app.isPackaged && process.platform === "darwin" && process.arch === "arm64" &&
+  path.basename(process.execPath) === "JuggleWork" && process.env.JUGGLEWORK_LOCAL_GUIDE === "1" &&
+  ["model.int8.onnx","tokens.txt","sherpa-onnx-node/package.json"].every(file => existsSync(path.join(process.resourcesPath,"speech-zh",file)));
+const crossApp = p13 || p12 || p11 || p10 || p9 || p8 || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P7";
 const automaticCalculator = crossApp || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P6";
 const dialogueTrial = automaticCalculator || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P5";
 const visionTrial = dialogueTrial || app.isPackaged && process.platform === "darwin" && path.basename(process.execPath) === "JuggleWork P4";
@@ -265,7 +276,7 @@ const systemFiles = createSystemFileOpening({
 });
 const startupOfficeFiles = systemOfficeFilePaths(process.argv, { packaged: app.isPackaged });
 systemFiles.enqueue(startupOfficeFiles);
-const APP_IDENTIFIER = crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
+const APP_IDENTIFIER = p131 ? "com.juggleai.jugglework.p13.1" : p13 ? "com.juggleai.jugglework.p13" : p12 ? "com.juggleai.jugglework.p12" : p11 ? "com.juggleai.jugglework.p11" : p10 ? "com.juggleai.jugglework.p10" : p9 ? "com.juggleai.jugglework.p9" : p8 ? "com.juggleai.jugglework.p8" : crossApp ? "com.juggleai.jugglework.p7" : automaticCalculator ? "com.juggleai.jugglework.p6" : dialogueTrial ? "com.juggleai.jugglework.p5" : screenTrial ? (visionTrial ? "com.juggleai.jugglework.p4" : "com.juggleai.jugglework.p3") :
   process.env.JUGGLEWORK_ELECTRON_APP_IDENTIFIER?.trim() ||
   (isDevMode ? DEV_APP_IDENTIFIER : TAURI_APP_IDENTIFIER);
 if (process.env.JUGGLEWORK_ELECTRON_USE_MOCK_KEYCHAIN === "1") {
@@ -4209,7 +4220,7 @@ async function createMainWindow() {
       // The renderer's existing capability flag selects the installed-plugin UI.
       devTools: !hyperFramesRenderer,
       additionalArguments: ["--jugglework-desktop-plugin-development",
-        ...(screenTrial ? ["--jugglework-screen-trial"] : []),
+        ...(screenTrial || integratedGuide ? ["--jugglework-screen-trial"] : []),
         ...((hyperFramesRenderer || (!app.isPackaged && isDevMode)) ? ["--jugglework-hyperframes-menu"] : []),
         ...(hyperFramesRenderer ? ["--jugglework-hyperframes-chat"] : []),
         ...(hyperframesCanary ? ["--jugglework-hyperframes-canary"] : [])],
@@ -4239,10 +4250,13 @@ async function createMainWindow() {
   if (!desktopPet) {
     desktopPet = createDesktopPet({
       screenAssistant: process.platform === "darwin" ? {
-        dialogue: dialogueTrial,
-        automaticCalculator, crossApp,
+        dialogue: dialogueTrial || integratedGuide,
+        integratedGuide,
+        automaticCalculator: automaticCalculator || integratedGuide, crossApp: crossApp || integratedGuide,
+        extended: p13 || p12 || p11 || p10 || p9 || p8 || integratedGuide, discoverApps: p13 || p12 || p11 || p10 || p9, genericControls: p13 || p12 || p11 || p10, visualTasks: p13 || p12 || p11, modelTasks: p13 || p12, robustTasks: p13,
         vision: dialogueTrial ? createVisionSession(path.join(process.resourcesPath,"vision")) : visionTrial ? (text, frame, signal) => readVision(path.join(process.resourcesPath, "vision"), text, frame, signal) : undefined,
-        trial: screenTrial ? createTrial({
+        trial: screenTrial || integratedGuide ? createTrial({
+          p13, p12, p11, p10, p9, p8, integratedGuide,
           visionTrial, dialogueTrial, automaticCalculator, crossApp,
           profile: app.getPath("userData"), resources: process.resourcesPath, originalEnv: originalVoiceStore,
           shell, systemPreferences,

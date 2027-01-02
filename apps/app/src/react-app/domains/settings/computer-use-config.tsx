@@ -183,9 +183,9 @@ function MacComputerUseConfig({
             onChange={event => guide.set(event.target.checked ? "text" : "off")} />桌宠屏幕指引 · 内测</label>
           <p className="text-xs text-muted-foreground">默认仅指引或预演。读取控件需在 macOS 的“隐私与安全”中允许“设备控制和数据访问”（辅助功能），无需录屏或连接 MCP。</p>
           {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.operations}
-            onChange={event => guide.setOperations(event.target.checked)} />允许受限操作 · 计算器按键、字体册搜索和滚动，每步需手动确认</label>}
+            onChange={event => guide.setOperations(event.target.checked)} />允许受限操作 · 普通模式逐步确认。跨应用语音需单独启动，支持的操作自动执行。</label>}
           {guide.enabled && <label className="flex items-center gap-2"><input type="checkbox" checked={guide.voice}
-            onChange={event => guide.set(event.target.checked ? "voice" : "text")} />按住说话时将音频发送给现有实时听写服务</label>}
+            onChange={event => guide.set(event.target.checked ? "voice" : "text")} />{window.__JUGGLEWORK_ELECTRON__?.pet?.guideTrial ? "启用本机中文语音，跨应用语音需同时开启受限操作" : "按住说话时将音频发送给现有实时听写服务"}</label>}
         </div>}
         {error ? (
           <Alert variant="destructive">

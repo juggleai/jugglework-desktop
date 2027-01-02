@@ -151,6 +151,15 @@ private struct Observation {
         func str(_ e: AXUIElement, _ k: String) -> String { target.attribute(e, k) as? String ?? "" }
         func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute) }
         func ident(_ e: AXUIElement) -> String { str(e, kAXIdentifierAttribute) }
+        if kind.hasPrefix("ax") {
+            let found = try GenericControl.resolve(target, root:root, kind:kind, argument:argument)
+            control = found.element
+            bounds = found.rect
+            value = found.value
+            page = str(root,kAXTitleAttribute) + "\u{0}" + found.label
+            result = false
+            return
+        }
         let nodes = try target.nodes(root)
         var scrollArea: AXUIElement?
         page = str(root, kAXTitleAttribute)
@@ -191,7 +200,7 @@ private struct Observation {
                   settable.boolValue, let old = target.attribute(control,kAXValueAttribute) as? String else { throw OperationFailure.unsupported }
             value = old
             result = false
-        case ("fonts", "scroll"):
+        case ("fonts", "scroll"), ("editor", "scroll"):
             guard ["up", "down"].contains(argument) else { throw OperationFailure.unsupported }
             let area = try unique(nodes) { role($0) == "AXScrollArea" && target.attribute($0,kAXVerticalScrollBarAttribute) != nil }
             guard let bar = target.attribute(area, kAXVerticalScrollBarAttribute),
@@ -227,6 +236,8 @@ final class AssistantOperations {
         let before: Observation
     }
     private var ticket: Ticket?
+    private var searchOwner: (ProbeWindow, AXUIElement, String)?
+    func forgetSearch() { searchOwner = nil }
     private var receipt: (String, ProbeWindow, String, Bool, Int)?
     private var lease: ComputerUseLease?
     private var expiry: DispatchSourceTimer?
@@ -246,12 +257,35 @@ final class AssistantOperations {
         return ["display": current.value, "result": current.result]
     }
 
-    func prepare(_ target: ProbeWindow, kind: String, argument: String, continuation: String?, scene: VisualScene? = nil, initial: [String: Any]? = nil) throws -> String {
+    func prepare(_ target: ProbeWindow, kind: String, argument: String, continuation: String?, scene: VisualScene? = nil, initial: [String: Any]? = nil, selection: GuideControl? = nil) throws -> String {
         let previous = receipt
         clear()
         let epoch = Intervention.shared.generation
         guard compatibleHelpers(), let held = ComputerUseLease() else { throw OperationFailure.busy }
-        let before = try Observation(target, kind: kind, argument: argument)
+        // Observe again only before issuing a ticket. Never retry a write.
+        func initialObservation() throws -> Observation {
+            // SCStream.stopCapture is asynchronous. Wait only for a fresh
+            // read after an exact visual selection. Each attempt checks the
+            // same identity, foreground, sheets and complete window coverage.
+            let attempts = selection == nil ? 3 : 12
+            for attempt in 0...attempts {
+                guard epoch == Intervention.shared.generation else { throw OperationFailure.interrupted }
+                do { return try Observation(target, kind: kind, argument: argument) }
+                catch OperationFailure.obscured where selection != nil && attempt < attempts {
+                    Thread.sleep(forTimeInterval: 0.08)
+                }
+                catch OperationFailure.window_focus where kind != "press" && attempt < 3 {
+                    Thread.sleep(forTimeInterval: 0.08)
+                }
+            }
+            throw OperationFailure.window_focus
+        }
+        let before = try initialObservation()
+        if let selection {
+            guard CFEqual(selection.node, before.control), CFEqual(selection.parent, before.window),
+                  selection.bounds == before.bounds, selection.matches(in: target)
+            else { throw OperationFailure.changed }
+        }
         if let initial {
             guard continuation == nil, kind == "press", target.operationApp == "calculator",
                   before.result || before.value == "0",
@@ -271,8 +305,12 @@ final class AssistantOperations {
                     !before.value.hasSuffix("-") && !before.value.hasSuffix("*") && !before.value.hasSuffix("/") {
             throw OperationFailure.initial
         }
-        if ["fill", "searchFonts"].contains(kind), !before.value.isEmpty { throw OperationFailure.initial }
-        if kind == "clearSearch", before.value != argument { throw OperationFailure.initial }
+        if ["fill", "searchFonts", "axSearch", "axType"].contains(kind), !before.value.isEmpty { throw OperationFailure.initial }
+        if kind == "axClear" {
+            guard let saved = searchOwner, saved.0 == target, CFEqual(saved.1, before.control),
+                  saved.2 == argument else { throw OperationFailure.initial }
+        }
+        if ["clearSearch","axClear"].contains(kind), before.value != argument { throw OperationFailure.initial }
         if kind == "press", argument == "=", before.result { throw OperationFailure.initial }
         guard epoch == Intervention.shared.generation else { throw OperationFailure.interrupted }
         let pending = Ticket(epoch: epoch, target: target, kind: kind, argument: argument, before: before)
@@ -286,7 +324,7 @@ final class AssistantOperations {
         return pending.id
     }
 
-    func commit(_ target: ProbeWindow, id: String) throws -> [String: Any] {
+    func commit(_ target: ProbeWindow, id: String) throws -> ([String: Any], ProbeWindow?) {
         defer { lease = nil }
         guard let pending = ticket, pending.id == id, pending.target == target, lease != nil else {
             clear()
@@ -303,8 +341,33 @@ final class AssistantOperations {
               Intervention.shared.generation == pending.epoch else { throw OperationFailure.interrupted }
         let error: AXError
         switch kind {
+        case "axPlace":
+            var point = try GenericControl.placement(target.bounds,argument)
+            guard "\(point.x)/\(point.y)" == live.value, let position = AXValueCreate(.cgPoint,&point),
+                  Intervention.shared.generation == pending.epoch else { throw OperationFailure.changed }
+            if target.bounds.origin != point {
+                guard AXUIElementSetAttributeValue(live.window,kAXPositionAttribute as CFString,position) == .success
+                else { throw OperationFailure.unknown }
+            }
+            // Moving invalidates the old geometry. Update the binding only if
+            // process lifetime, window number, AX object, size and focus agree.
+            let deadline = ProcessInfo.processInfo.systemUptime + 1.25
+            repeat {
+                Thread.sleep(forTimeInterval:0.045)
+                guard Intervention.shared.generation == pending.epoch else { throw OperationFailure.unknown }
+                guard let next = ProbeWindow.lookup(pid:target.pid,id:target.id),
+                      next.launched == target.launched, next.bundle == target.bundle,
+                      next.bounds.size == target.bounds.size, abs(next.bounds.minX-point.x) <= 1,
+                      abs(next.bounds.minY-point.y) <= 1, let root = try? next.focusedWindow(),
+                      CFEqual(root,live.window) else { continue }
+                forgetSearch()
+                return (["verified":true,"receipt":UUID().uuidString],next)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            throw OperationFailure.unknown
         case "press", "tab": error = AXUIElementPerformAction(live.control, kAXPressAction as CFString)
-        case "searchFonts", "clearSearch":
+        case "axClick", "axPanel": error = live.value == "1" ? .success : AXUIElementPerformAction(live.control, kAXPressAction as CFString)
+        case "axFocus": error = live.value == "1" ? .success : AXUIElementSetAttributeValue(live.control, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        case "searchFonts", "clearSearch", "axSearch", "axClear":
             // Font Book accepts AXValue without updating its list unless the field is focused.
             if target.attribute(live.control, kAXFocusedAttribute) as? Bool != true {
                 guard AXUIElementSetAttributeValue(live.control, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
@@ -316,12 +379,12 @@ final class AssistantOperations {
                   target.attribute(focused.control, kAXFocusedAttribute) as? Bool == true,
                   target.uncovered(focused.bounds), Intervention.shared.generation == pending.epoch
             else { throw OperationFailure.interrupted }
-            let text = kind == "clearSearch" ? "" : argument
+            let text = ["clearSearch","axClear"].contains(kind) ? "" : argument
             error = AXUIElementSetAttributeValue(focused.control, kAXValueAttribute as CFString, text as CFString)
-        case "fill": error = AXUIElementSetAttributeValue(live.control, kAXValueAttribute as CFString, argument as CFString)
-        case "scroll":
+        case "fill", "axType": error = AXUIElementSetAttributeValue(live.control, kAXValueAttribute as CFString, argument as CFString)
+        case "scroll", "axScroll":
             guard let start = Double(live.value) else { throw OperationFailure.unknown }
-            let fraction = min(1, max(0, start + (argument == "down" ? 0.1 : -0.1)))
+            let fraction = argument == "top" ? 0.0 : argument == "bottom" ? 1.0 : min(1, max(0, start + (argument == "down" ? 0.1 : -0.1)))
             guard fraction != start else { throw OperationFailure.initial }
             error = AXUIElementSetAttributeValue(live.control, kAXValueAttribute as CFString, NSNumber(value: fraction))
         default: throw OperationFailure.unsupported
@@ -336,12 +399,15 @@ final class AssistantOperations {
                   CFEqual(next.window, before.window) else { continue }
             var verified = false
             switch kind {
+            case "axFocus","axClick","axPanel": verified = CFEqual(next.control,before.control) && next.value == "1"
+            case "axSearch","axType": verified = CFEqual(next.control,before.control) && next.value == argument
+            case "axClear": verified = CFEqual(next.control,before.control) && next.value.isEmpty
             case "tab": verified = next.value == "1"
             case "clearSearch": verified = next.value.isEmpty && next.page != before.page
             case "searchFonts": verified = next.value == argument && next.page != before.page
             case "fill": verified = next.value == argument
-            case "scroll":
-                if let a = Double(before.value), let b = Double(next.value) { verified = argument == "down" ? b > a : b < a }
+            case "scroll", "axScroll":
+                if CFEqual(before.control,next.control), let a = Double(before.value), let b = Double(next.value) { verified = argument == "top" ? b == 0 : argument == "bottom" ? b == 1 : argument == "down" ? b > a : b < a }
             default:
                 if argument == "=" { verified = next.result && !before.result && Double(next.value) != nil }
                 else {
@@ -351,9 +417,15 @@ final class AssistantOperations {
                 }
             }
             if verified {
+                if kind == "axClear" { forgetSearch() }
+                if kind == "axSearch" || (kind == "axType" &&
+                    (target.attribute(next.control,kAXSubroleAttribute) as? String == "AXSearchField" ||
+                     target.attribute(next.control,kAXRoleAttribute) as? String == "AXSearchField")) {
+                    searchOwner = (target, next.control, argument)
+                }
                 let proof = UUID().uuidString
                 receipt = (proof, target, next.value, next.result, pending.epoch)
-                return ["verified": true, "receipt": proof, "display": kind == "press" ? next.value : ""]
+                return (["verified": true, "receipt": proof, "result": next.result, "previousResult": before.result, "display": kind == "press" ? next.value : ""],nil)
             }
         } while ProcessInfo.processInfo.systemUptime < end
         throw OperationFailure.unknown

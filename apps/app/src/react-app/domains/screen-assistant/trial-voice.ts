@@ -6,7 +6,7 @@ import captureUrl from "./capture.js?url&no-inline";
 type Reply = (reply: Omit<GuideReply, "id">) => void;
 type Trial = NonNullable<DesktopPetBridge["guideTrial"]>;
 
-function localVoice(id: string, trial: Trial, reply: Reply, continuous = false) {
+function localVoice(id: string, trial: Trial, reply: Reply, continuous = false, longTurn = false, stableSpeech = false) {
   const owner = "screen-guide:" + id;
   const pcm = new Float32Array(16000 * 20);
   let stream: MediaStream | undefined, context: AudioContext | undefined, node: AudioWorkletNode | undefined;
@@ -60,7 +60,7 @@ function localVoice(id: string, trial: Trial, reply: Reply, continuous = false) 
       const permission = await requestMicrophoneAccess();
       if (disposed) return;
       if (!permission.granted) return fail();
-      const tracks = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true } });
+      const tracks = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, ...(stableSpeech ? { echoCancellation: true, autoGainControl:true } : {}) } });
       if (disposed) { tracks.getTracks().forEach(t => t.stop()); return; }
       stream = tracks;
       tracks.getAudioTracks()[0]?.addEventListener("ended", fail, { once: true });
@@ -69,7 +69,7 @@ function localVoice(id: string, trial: Trial, reply: Reply, continuous = false) 
       if (disposed) return;
       await audio.resume();
       if (disposed) return;
-      node = new AudioWorkletNode(audio, "guide-capture", { processorOptions: { continuous } });
+      node = new AudioWorkletNode(audio, "guide-capture", { processorOptions: { continuous, longTurn, stableSpeech } });
       node.port.onmessage = receive;
       node.onprocessorerror = fail;
       source = audio.createMediaStreamSource(tracks);
@@ -91,7 +91,7 @@ export function installTrialVoice(bridge: DesktopPetBridge) {
     recording?.dispose();
     recording = undefined;
   }
-  const off = bridge.onGuideVoice(({ id, kind, engine, continuous }) => {
+  const off = bridge.onGuideVoice(({ id, kind, engine, continuous, longTurn, stableSpeech }) => {
     if (kind !== "start" && current !== id) return;
     if (kind === "release") { void recording?.stop(); return; }
     cancel();
@@ -107,7 +107,7 @@ export function installTrialVoice(bridge: DesktopPetBridge) {
       },
       onTranscript: text => reply({ kind: "final", text }),
       onEmpty: () => reply({ kind: "final", text: "" }),
-    }) : localVoice(id, trial, reply, continuous);
+    }) : localVoice(id, trial, reply, continuous, longTurn, stableSpeech);
     void recording.start().catch(() => reply({ kind: "error" }));
   });
   window.addEventListener("pagehide", () => { off(); cancel(); }, { once: true });

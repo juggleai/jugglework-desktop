@@ -19,9 +19,10 @@ async function run() {
   await app.whenReady();
   const res = resolve(process.argv[2], "Contents/Resources");
   const dir = join(res, "app.asar/electron");
-  const crossApp = process.argv[2].endsWith("JuggleWork P7.app");
+  const p8 = process.argv[2].endsWith("JuggleWork P8.app");
+  const crossApp = p8 || process.argv[2].endsWith("JuggleWork P7.app");
   const automaticCalculator = crossApp || process.argv[2].endsWith("JuggleWork P6.app");
-  const artifact = resolve(import.meta.dirname, "../../../../tmp", crossApp ? "screen-assistant-p7" : automaticCalculator ? "screen-assistant-p6" : "screen-assistant-p5", "evidence");
+  const artifact = resolve(import.meta.dirname, "../../../../tmp", p8 ? "screen-assistant-p8" : crossApp ? "screen-assistant-p7" : automaticCalculator ? "screen-assistant-p6" : "screen-assistant-p5", "evidence");
   mkdirSync(artifact, { recursive: true });
   const { createScreenGuide } = await import(join(dir, "screen-assistant/controller.mjs"));
   const { createVisionSession } = await import(join(dir, "screen-assistant/vision.mjs"));

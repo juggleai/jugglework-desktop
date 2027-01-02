@@ -28,6 +28,10 @@ extension ProbeWindow {
     var current: Bool { Self.lookup(pid: pid, id: id) == self }
     var name: String { NSRunningApplication(processIdentifier: pid)?.localizedName ?? bundle }
 
+    static func permitsBinding(_ bundle: String) -> Bool {
+        !["terminal", "iterm", "1password", "keychain", "passwords", "bitwarden", "keepass", "securityagent", "systempreferences"].contains(where: bundle.lowercased().contains)
+    }
+
     static func visibleWindows() -> [ProbeWindow] {
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         var result: [ProbeWindow] = []
@@ -37,7 +41,7 @@ extension ProbeWindow {
                   NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular,
                   let id = row[kCGWindowNumber as String] as? CGWindowID,
                   let window = lookup(pid: pid, id: id), window.bounds.width > 80, window.bounds.height > 60,
-                  !["terminal", "iterm", "1password", "keychain", "passwords", "bitwarden", "keepass", "securityagent", "systempreferences"].contains(where: window.bundle.lowercased().contains) else { continue }
+                  permitsBinding(window.bundle) else { continue }
             result.append(window)
             if result.count >= 50 { break }
         }
@@ -90,6 +94,10 @@ extension ProbeWindow {
         guard guideRoles.contains(role), attribute(node, kAXRoleAttribute) as? String == role,
               attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
               let rect = frame(node), !rect.isEmpty, bounds.contains(rect) else { return nil }
+        if CommandLine.arguments.contains("--generic-controls") &&
+            (role == "AXSearchField" || attribute(node,kAXSubroleAttribute) as? String == "AXSearchField") {
+            return GuideControl(ref:ref, role:role, label:"搜索框", bounds:rect, node:node, parent:parent)
+        }
         let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
         guard let label = labels.compactMap({ attribute(node, $0) as? String })
             .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })

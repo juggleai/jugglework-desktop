@@ -50,6 +50,17 @@ extension VisualScene {
               let ptr = ctx.data else { return [:] }
         ctx.draw(pixels,in:CGRect(origin:.zero,size:crop.size))
         let digest = Data(SHA256.hash(data:Data(bytes:ptr,count:pixels.width*pixels.height))).base64EncodedString()
-        return ["display":display.value,"corroborated":match,"strip":digest]
+        var details: [String:Any] = ["display":display.value,"corroborated":match,"strip":digest]
+        // The result line above the entry disappears on a fresh calculation.
+        // Hash only its right-hand interior, excluding the toolbar, keypad and cursor.
+        let h = min(32, display.rect.minY - bounds.minY - 32)
+        if h >= 12 {
+            let row = CGRect(x:crop.minX + crop.width * 0.35, y:crop.minY - h * sy,
+                             width:crop.width * 0.6, height:h * sy).integral
+            if let line = reading.image.cropping(to:row), let bytes = line.dataProvider?.data {
+                details["expressionStrip"] = Data(SHA256.hash(data:bytes as Data)).base64EncodedString()
+            }
+        }
+        return details
     }
 }

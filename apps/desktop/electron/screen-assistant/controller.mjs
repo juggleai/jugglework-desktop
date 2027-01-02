@@ -1,8 +1,14 @@
+import { taskPlan } from "./task-planner.mjs";
+import { modelPlan, recoveryPlan } from "./model-planner.mjs";
+import { locateControl, locateAccessible, visualGoal } from "./task-vision.mjs";
 import { createMemory } from "./dialogue.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { parseOperation, spokenCalculation, calculationPlan } from "./operations.mjs";
-import { appCommand, appNames, appHints } from "./app-commands.mjs";
+import { stopPhrase } from "./mandarin.mjs";
+import { appPlan, appCommand, appNames, appHints } from "./app-commands.mjs";
+import { controlHint, performControl } from "./generic-controls.mjs";
+import { applicationDirectory } from "./app-directory.mjs";
 import { launchProbe } from "./probe.mjs";
 
 const clean = (value) =>
@@ -92,6 +98,12 @@ export function createScreenGuide({
   dialogue = false,
   automaticCalculator = false,
   crossApp = false,
+  extended = false,
+  discoverApps = false,
+  genericControls = false,
+  visualTasks = false,
+  modelTasks = false,
+  robustTasks = false,
   meetingActive = () => false,
   launch = launchProbe,
 }) {
@@ -110,7 +122,17 @@ export function createScreenGuide({
   let reconnects = 0, silentUntil;
   let batch, previousResult, completedBatches = 0;
   let binding, switching, calculatorContext, fontEntry, lastApp;
+  let available = ["calculator", "clock", "fonts"], allowed = available, verifyScreen = true;
+  let directory = applicationDirectory();
+  const appLabel = key => directory.names.get(key) ?? appNames[key];
+  let genericEnabled = false, previousSearch;
+  let drill = false, boundAt = 0, observing = false;
+  let taskMode = false, taskTurn = 0, focusTimer;
   function resetBindings() {
+    drill = observing = taskMode = false;
+    boundAt = 0;
+    clearTimeout(focusTimer);
+    previousSearch = undefined;
     binding = switching = calculatorContext = fontEntry = lastApp = undefined;
   }
   function autoCalculatorMode() {
@@ -181,7 +203,7 @@ export function createScreenGuide({
     if (!auto) stop("准备麦克风…");
     run = randomUUID();
     if (auto && !silentUntil) silentUntil = performance.now() + 60000;
-    timer = setTimeout(() => stop("语音启动超时。"), 12000);
+    timer = setTimeout(() => stop("语音启动超时，请检查麦克风权限后重试。"), extended && !binding ? 45000 : 12000);
     update({ phase: "starting", heard: undefined });
     trial?.report({ started: true, recording: false, final: false, verifiedKeys: 0, passed: false });
     voice({
@@ -189,6 +211,7 @@ export function createScreenGuide({
       kind: "start",
       ...(trial ? { engine: view.engine } : {}),
       ...(auto ? { continuous: true } : {}),
+      ...(auto && taskMode ? { longTurn: true, ...(robustTasks ? {stableSpeech:true} : {}) } : {}),
     });
   }
   function forget() {
@@ -242,10 +265,10 @@ export function createScreenGuide({
     finishLoop();
     detachVision();
   }
-  function detachVision() {
+  function detachVision(keepUnusedWorker = false) {
     clearTimeout(refresh);
     forget();
-    vision?.reset?.();
+    if (!keepUnusedWorker) vision?.reset?.();
     lastAnswer = undefined;
     if (watching) void watching.probe.stopVision(watching.token).catch(() => {});
     watching = undefined;
@@ -339,11 +362,71 @@ export function createScreenGuide({
         if (epoch === generation && !view.crossActive && !token) update({ windows });
       }).catch(() => {});
       trial?.report({ binding: "released", boundWindow: 0 });
-      return update({ crossActive: false, phase: "idle", windows: [], target: undefined, operationApp: "",
-        mode: "guide", heard: undefined, confirmation: undefined, message, crossHint: undefined });
+      return update({ crossActive: false, taskMode:false, drill:false, phase: "idle", windows: [], target: undefined, operationApp: "",
+        mode: "guide", heard: undefined, confirmation: undefined, message, crossHint: undefined, sequence: undefined });
     }
     if (token) void probe.clear(token).catch(() => {});
     update({ phase: "idle", message, heard: undefined, confirmation: undefined, summary: undefined });
+  }
+  // Cancel the utterance immediately. Coalesce pointer/scroll bursts and
+  // retain the binding only after two checks of the original focused window.
+  function recoverFocus(source) {
+    const first = view.phase !== "focusing";
+    invalidate();
+    clearTimeout(focusTimer);
+    const epoch = generation;
+    if (first) {
+      trial?.report({interruptSource:source,focusStatus:"checking"});
+      update({phase:"focusing", heard:undefined, sequence:undefined, message:"已暂停收音，正在核对原窗口…"});
+    }
+    focusTimer = setTimeout(async () => {
+      if (epoch !== generation) return;
+      let ok = false;
+      for (let i=0; token && i<4; i++) {
+        const state = await probe.boundFocus(token).catch(()=>null);
+        if (epoch !== generation) return;
+        if (ok && state?.focused) {
+          trial?.report({focusStatus:"restored"});
+          update({phase:"idle",message:"原窗口已恢复，请重说指令。"});
+          return resume();
+        }
+        ok = Boolean(state?.focused);
+        await wait(140);
+        if (epoch !== generation) return;
+      }
+      detachVision();
+      if (token) void probe.release(token).catch(()=>{});
+      token = binding = lastApp = previousSearch = undefined;
+      trial?.report({focusStatus:"released",binding:"waiting",boundWindow:0});
+      update({phase:"idle",target:undefined,operationApp:"",crossHint:undefined,message:"请重新说应用名和操作。"});
+      resume();
+    },300);
+  }
+  function canObserve(state) {
+    if (state.focused) return true;
+    const reason = ["obscured","background","sheet","changed","window_focus","permission"].includes(state.reason) ? state.reason : "unknown";
+    const readOnly = robustTasks && taskMode && observing && state.observing === true && reason === "obscured";
+    if (robustTasks && taskMode) trial?.report({diagnosis:readOnly?"captureOverlap":reason});
+    return readOnly;
+  }
+  async function stableBinding(epoch, consecutive=2) {
+    const owner=token;
+    let stable=0;
+    for (let i=0;i<consecutive+3;i++) {
+      if (epoch!==generation || !owner || token!==owner || !view.crossActive) return false;
+      const state=await probe.boundFocus(owner);
+      if (epoch!==generation || token!==owner) return false;
+      if (meetingActive()) {close();return false;}
+      if (canObserve(state)) {
+        if (++stable===consecutive) {
+          trial?.report({focusCheck:i>=consecutive?"settled":"confirmed"});
+          return true;
+        }
+      } else stable=0;
+      await wait(95);
+    }
+    trial?.report({focusCheck:"lost"});
+    throw Error("window_focus");
   }
   async function open() {
     close();
@@ -351,33 +434,49 @@ export function createScreenGuide({
     update({
       open: true,
       dialogue,
-      automaticCalculator, crossApp,
+      automaticCalculator, crossApp, extended,
       phase: "loading",
       canPlan: Boolean(config.model && plan),
       voiceEnabled: config.voiceEnabled,
     });
     probe = launch(
       binary(),
-      (key, app) => {
+      (key, app, reason = undefined) => {
         if (key === "interrupt" || key === "activation") {
           if (view?.crossActive) {
             // LaunchServices activation is expected only for the requested app.
             // Never ignore Esc, an unrelated foreground app or a manual takeover.
             if (key === "activation" && app && (app === switching ||
                 (view.phase === "switching" && binding?.operationApp === app))) return;
+            // macOS may deliver a second activation for the app that just
+            // launched. Defer only during a read. A fresh identity/focus
+            // check is mandatory after observation and before prepare.
+            if (robustTasks && taskMode && key==="activation" && app && app===binding?.operationApp &&
+                observing && view.phase==="thinking" && performance.now()-boundAt<2200) {
+              trial?.report({focusCheck:"lateActivation"});
+              return;
+            }
             if (!switching && ["idle", "focusing", "starting", "listening", "decoding"].includes(view.phase)) {
-              // In the gap between turns no operation is pending. Never carry
-              // speech or implicit context across an unexpected focus change.
+              // Revoke every pending utterance. Only a completed calculator
+              // result may survive until an explicit, identity-checked return.
               if (!binding && view.phase === "starting") return;
+              if (visualTasks && (key === "activation" || ["scroll","pointer","key"].includes(reason)))
+                return recoverFocus(key === "activation" ? "activation" : reason);
+              if (extended) trial?.report({ interruptSource: key === "activation" ? "activation" :
+                ["scroll","key","pointer"].includes(reason) ? reason : "manual" });
               invalidate();
               detachVision();
               if (token) void probe.release(token).catch(() => {});
-              token = binding = calculatorContext = lastApp = undefined;
+              previousSearch = undefined;
+              token = binding = lastApp = undefined;
+              if (!extended) calculatorContext = undefined;
               trial?.report({ binding: "waiting", boundWindow: 0, outcome: "interrupted" });
               update({ phase: "idle", heard: undefined, target: undefined, operationApp: "",
-                crossHint: undefined, message: "已解除绑定，请重新说应用名和操作。" });
+                crossHint: undefined, sequence: undefined, message: "已解除绑定，请重新说应用名和操作。" });
               return resume();
             }
+            if (modelTasks) trial?.report({taskStage:"interrupted",interruptSource:key==="activation"?"activation":
+              ["key","scroll","pointer"].includes(reason)?reason:"manual",sequenceState:"blocked"});
             return stop("检测到手动接管或窗口切换，已结束跨应用语音。");
           }
           if (calculatorLoop() && view.phase === "focusing") return;
@@ -393,12 +492,21 @@ export function createScreenGuide({
       () => close("窗口服务已断开，请刷新重试。"),
       config.voiceEnabled,
       config.operations === true,
-      dialogue, crossApp,
+      dialogue, crossApp, discoverApps, genericControls,
     );
     const info = await probe.ready;
     if (epoch !== generation) return;
     if (info.version !== 2) throw new Error("helper_version");
     const { windows } = await probe.windows();
+    if (epoch !== generation) return;
+    if (extended && crossApp && info.operations) {
+      const catalog = await probe.catalog();
+      if (epoch !== generation) return;
+      available = Object.keys(appNames).filter(name => catalog.installed.includes(name));
+      directory = applicationDirectory(discoverApps ? catalog.additional : []);
+      available.push(...directory.names.keys());
+      update({ installed: available.map(appLabel), discoverApps, genericControls, visualTasks, modelTasks, robustTasks });
+    }
     if (trial) {
       const online = await trial.configured().catch(() => false);
       if (epoch !== generation) return;
@@ -433,10 +541,10 @@ export function createScreenGuide({
     if (epoch !== generation) return;
     const operation = calculationPlan(intent, initial, previousResult);
     if (!operation) {
-      previousResult = undefined;
+      previousResult = calculatorContext = undefined;
       return update({ phase: "idle", message: "上次结果无法核对，请说完整算式。" });
     }
-    previousResult = undefined;
+    previousResult = calculatorContext = undefined;
     memory.observe(initial);
     clearTimeout(noticeTimer);
     lastAnswer = undefined;
@@ -499,18 +607,20 @@ export function createScreenGuide({
       confirmation: { id, label },
     });
   }
-  async function checkChange(epoch, before, expected, swap) {
+  async function checkChange(epoch, before, expected, swap, transition = false) {
     const until = performance.now() + 4500;
     let candidate;
     while (performance.now() < until) {
-      await wait(batch ? 75 : 115);
+      await wait(batch ? (extended ? 55 : 75) : 115);
       if (epoch !== generation) return;
       const next = await probe.visionStatus(token);
       if (epoch !== generation) return;
       if (!next.ready || next.revision <= before.revision) continue;
+      const expressionChanged = extended && transition && before.display === expected &&
+        before.expressionStrip && next.expressionStrip && next.expressionStrip !== before.expressionStrip;
       const matches = swap
         ? next.card && next.card !== before.card
-        : next.strip && next.strip !== before.strip && next.display === expected;
+        : next.strip && (next.strip !== before.strip || expressionChanged) && next.display === expected;
       if (!matches) {
         candidate = undefined;
         continue;
@@ -518,7 +628,7 @@ export function createScreenGuide({
       if (candidate === next.revision) {
         observed(next);
         trial?.report({
-          visualCheck: swap ? "cards" : next.corroborated ? "ocr" : "pixels+ax",
+          visualCheck: swap ? "cards" : expressionChanged ? "expression+ax" : next.corroborated ? "ocr" : "pixels+ax",
           verifiedFrame: next.revision,
           result: "operation",
         });
@@ -552,7 +662,7 @@ export function createScreenGuide({
     const result = await probe.commit(token, ticket, before?.revision);
     if (epoch !== generation) return;
     if (result.verified !== true || !result.receipt) throw new Error("unknown");
-    const proof = before ? await checkChange(epoch, before, String(result.display), false) : null;
+    const proof = before ? await checkChange(epoch, before, String(result.display), false, result.previousResult === true && result.result === false) : null;
     if (epoch !== generation) return;
     if (proof) trial?.report({ visualKeys: index + 1 });
     if (spoken && operation.kind === "press")
@@ -568,7 +678,7 @@ export function createScreenGuide({
       const duration = Math.round(performance.now() - batch.started);
       batch = undefined;
       previousResult = result.display;
-      if (view.crossActive) calculatorContext = { identity: binding.identity, display: result.display };
+      if (view.crossActive) calculatorContext = { identity: binding.identity, display: result.display, at: performance.now() };
       const notice = memory.observe({ display: result.display });
       const reply = operation.title + " " + result.display;
       trial?.report({ batch: "completed", completedBatches: ++completedBatches, batchMs: duration });
@@ -599,26 +709,39 @@ export function createScreenGuide({
   }
   async function switchApp(app, epoch) {
     const started = performance.now();
+    previousSearch = undefined;
     switching = app;
     if (binding && binding.operationApp !== app) lastApp = binding.operationApp;
-    detachVision();
+    // A text-only plan may share warm weights with its first window only.
+    detachVision(modelTasks && taskMode && !binding && !watching);
     token = binding = undefined;
     update({ phase: "switching", operationApp: "", target: undefined, crossHint: undefined,
-      message: "正在打开" + appNames[app] + "并核对前台窗口…" });
+      message: "正在打开" + appLabel(app) + "并核对前台窗口…" });
     trial?.report({ binding: "switching", boundWindow: 0 });
     const bound = await probe.activateApp(app);
     if (epoch !== generation) return;
     if (!bound.token || !bound.identity || bound.operationApp !== app || !Number.isSafeInteger(bound.number) ||
         bound.number <= 0 || meetingActive()) throw Error("unbound");
     binding = bound;
+    if (modelTasks && typeof bound.cold === "boolean") trial?.report({cold:bound.cold});
     switching = undefined;
     token = bound.token;
-    const target = { id: app, name: appNames[app], number: bound.number };
-    update({ target, operationApp: app, crossHint: appHints[app] });
+    boundAt=performance.now();
+    if (robustTasks && taskMode && !await stableBinding(epoch)) return;
+    const target = { id: app, name: appLabel(app), number: bound.number };
+    update({ target, operationApp: app, crossHint: genericEnabled && !["calculator","clock","fonts"].includes(app) ? controlHint() : appHints[app] ?? "仅切换 · 可说「切回上一个应用」" });
     if (app === "calculator") {
-      if (calculatorContext?.identity === bound.identity) previousResult = calculatorContext.display;
-      else calculatorContext = undefined;
-      if (view.screenAllowed && view.canVision) {
+      if (calculatorContext?.identity === bound.identity &&
+          (!extended || performance.now() - calculatorContext.at < 120000)) {
+        const saved = calculatorContext;
+        const reading = extended ? await probe.calculatorReading(token) : null;
+        if (epoch !== generation) return;
+        if (!extended || (reading?.result && reading.display === saved.display)) {
+          previousResult = saved.display;
+          if (extended) trial?.report({ outcome:"contextVerified" });
+        } else calculatorContext = undefined;
+      } else calculatorContext = undefined;
+      if (view.screenAllowed && view.canVision && verifyScreen) {
         await beginVision();
         const deadline = performance.now() + 4000;
         while (epoch === generation && !view.vision?.revision && performance.now() < deadline) await wait(65);
@@ -630,11 +753,11 @@ export function createScreenGuide({
     trial?.report({ binding: "ready", boundWindow: bound.number, switchMs: Math.round(performance.now() - started) });
   }
 
-  async function appOperation(intent, epoch, started) {
+  async function appOperation(intent, epoch, started, selection = undefined) {
     const { app, action, reply } = intent;
     if (meetingActive()) return close();
     const allowed = app === "clock" ? action === "tab" :
-      app === "fonts" && ["fill", "clearSearch", "scroll"].includes(action);
+      (app === "fonts" && ["fill", "clearSearch", "scroll"].includes(action)) || (extended && app === "editor" && action === "scroll");
     if (!allowed || watching || !view.crossActive || !token) throw Error("unsupported");
     let argument = intent.argument;
     if (action === "clearSearch") {
@@ -642,11 +765,12 @@ export function createScreenGuide({
         return update({ phase: "idle", message: "没有本轮填写的搜索内容，未清空。" });
       argument = fontEntry.value;
     }
-    update({ phase: "preparing", message: "正在核对" + appNames[app] + "控件…" });
+    update({ phase: "preparing", message: "正在核对" + appLabel(app) + "控件…" });
     trial?.report({ appAction: action, outcome: "preparing" });
     let pendingAction;
     try {
-      pendingAction = await probe.prepare(token, action === "fill" ? "searchFonts" : action, argument);
+      pendingAction = await probe.prepare(token, action === "fill" ? "searchFonts" : action, argument,
+        ...(selection ? [undefined,undefined,undefined,selection] : []));
     } catch (error) {
       if (epoch !== generation) return;
       if (error.message !== "initial" || app !== "fonts") throw error;
@@ -665,6 +789,7 @@ export function createScreenGuide({
     const latency = Math.round(performance.now() - started);
     trial?.report({ outcome: "verified", appMs: latency });
     update({ phase: "idle", message: reply + " · 已核对控件", latency });
+    return true;
   }
 
   async function question(text) {
@@ -689,7 +814,7 @@ export function createScreenGuide({
   async function ask(text, retry = false) {
     if (typeof text !== "string" || !text.trim() || text.length > 300) return stop("请输入 1 至 300 个字。");
     const started = performance.now();
-    if (/^(停|停止|取消|算了|结束对话|停止对话|别听了|停止聆听|stop|cancel)$/.test(clean(text)) ||
+    if ((extended && view.crossActive && stopPhrase(text)) || /^(停|停止|取消|算了|结束对话|停止对话|别听了|停止聆听|stop|cancel)$/.test(clean(text)) ||
         (automaticCalculator && /^(?:请)?(?:结束|停止|关闭|退出)(?:连续)?(?:对话|会话|监听|收音|录音|聆听)?(?:吧|了)?$/.test(clean(text)))) {
       if (dialogue && view.continuous && spoken) trial?.report({ voiceStop: true });
       endVision();
@@ -700,25 +825,202 @@ export function createScreenGuide({
     update({ phase: "thinking", heard: text, message: "正在定位…", summary: undefined });
     if (view.crossActive) {
       if (!spoken || !view.continuous || view.engine !== "local" || !view.operations) return stop();
+      if (extended) {
+        let parsed;
+        if (taskMode && modelTasks) {
+          abort=new AbortController();
+          const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
+          trial?.report({taskStage:"planning",unboundStart:!binding});
+          update({phase:"thinking",sequence:undefined,message:"本机大模型正在规划任务…"});
+          try {
+            parsed=await modelPlan({text,current:binding?.operationApp,last:lastApp,installed:allowed,
+              directory,generate:vision.structured,signal,robust:robustTasks});
+          } catch {
+            if (epoch!==generation) return;
+            trial?.report({taskStage:"rejected",planner:"error",outcome:"plan_failed"});
+            return update({phase:"idle",message:"本机规划未成功，未执行操作。请重说。"});
+          }
+          if (epoch!==generation) return;
+          if (meetingActive()) return close();
+          if (robustTasks && parsed?.corrected) trial?.report({diagnosis:"planCorrected"});
+          trial?.report({planner:parsed?.planner??"rejected",planMs:Math.round(performance.now()-started)});
+        } else parsed = taskMode ? taskPlan(text, binding?.operationApp, lastApp, allowed, directory) :
+          appPlan(text, binding?.operationApp, lastApp, allowed, directory, genericEnabled);
+        if (taskMode) trial?.report({taskTurn:++taskTurn,taskStage:parsed?"planned":"rejected",intentCount:parsed?.steps.length ?? 0});
+        if (!parsed) {
+          trial?.report({ outcome: "unmatched", recognition:"rejected" });
+          if (robustTasks && taskMode) {
+            const unsafe=/不要|别|不对|取消|撤销|删除|提交|发送|支付|密码|授权|关闭|退出/.test(text);
+            const incomplete=/(?:再|打开|顺便|最后|然后|加|减|乘以|除以)[,。！？]*$/.test(text);
+            trial?.report({diagnosis:unsafe?"veto":incomplete?"incomplete":"unsupported"});
+            return update({phase:"idle",sequence:undefined,message:unsafe?"这句话含取消或受限操作，未执行。":
+              incomplete?"指令不完整，请重说整句。":"未匹配，未执行。可说「看内存，打开秒表，再算七加八」。"});
+          }
+          return update({ phase: "idle", sequence:undefined, message: taskMode ? "整句未匹配，未执行。试说「打开秒表，再算七加八」。" : genericEnabled ?
+            "未执行。请说「打开词典」或「有哪些控件」。" : "未执行。请重说，例如「打开时钟，切到秒表」。" });
+        }
+        if (robustTasks && taskMode) silentUntil=undefined;
+        const count = parsed.steps.length;
+        const recovery = modelTasks && taskMode ? {used:false,remaining:[]} : undefined;
+        trial?.report({ recognition:parsed.normalized ? "normalized" : "exact", sequenceLength:count, sequenceState:"running" });
+        for (const [i,intent] of parsed.steps.entries()) {
+          if (epoch !== generation || meetingActive() || !view.crossActive) return;
+          trial?.report({ sequenceStep:i+1 });
+          update({ phase:"thinking", sequence:count > 1 ? "第 " + (i+1) + " / " + count + " 步" : undefined });
+          if (recovery) recovery.remaining=parsed.steps.slice(i+1).map(step=>step.action);
+          const done = await runStep(intent,epoch,recovery);
+          if (epoch !== generation) return;
+          if (!done) {
+            trial?.report({ sequenceState:"blocked", ...(taskMode ? {taskStage:"blocked"} : {}) });
+            if (count > 1) update({sequence:"已暂停 · 后续步骤未执行"});
+            return;
+          }
+        }
+        trial?.report({sequenceState:"completed", ...(taskMode ? {taskStage:"completed"} : {})});
+        return update({sequence:count > 1 ? "已完成 " + count + " 步" : undefined});
+      }
       const intent = appCommand(text, binding?.operationApp, lastApp);
       if (!intent) {
         trial?.report({ outcome: "unmatched" });
         return update({ phase: "idle", message: "没有执行，请说应用名和具体操作。" });
       }
       if (intent.action === "where") return update({ phase: "idle",
-        message: binding ? "当前是" + appNames[binding.operationApp] : "尚未绑定应用，请说「打开计算器」。" });
+        message: binding ? "当前是" + appLabel(binding.operationApp) : "尚未绑定应用，请说「打开计算器」。" });
       if (intent.activate && (!binding || binding.operationApp !== intent.app || intent.action === "open")) {
         await switchApp(intent.app, epoch);
         if (epoch !== generation) return;
       }
       if (!binding || binding.operationApp !== intent.app || token !== binding.token) throw Error("unbound");
       if (intent.action === "open")
-        return update({ phase: "idle", message: "已绑定" + appNames[intent.app] + "，请继续说。" });
+        return update({ phase: "idle", message: "已绑定" + appLabel(intent.app) + "，请继续说。" });
       if (intent.app !== "calculator") return appOperation(intent, epoch, started);
       if (!("text" in intent)) return stop();
       text = intent.text;
     }
-    if (spoken && autoCalculatorMode()) {
+    if (spoken && autoCalculatorMode()) return calculatorTurn(text, epoch, started);
+    return regularTurn(text, epoch, started);
+  }
+  async function runStep(intent, epoch, recovery = undefined) {
+    const started = performance.now();
+    if (intent.action === "where") {
+      update({phase:"idle", message:binding ? "当前是"+appLabel(binding.operationApp) : "尚未绑定应用，请说应用名称。"});
+      return true;
+    }
+    if (intent.activate && (!binding || binding.operationApp !== intent.app || intent.action === "open")) {
+      await switchApp(intent.app, epoch);
+      if (epoch !== generation) return false;
+    }
+    if (!binding || binding.operationApp !== intent.app || token !== binding.token || meetingActive()) throw Error("unbound");
+    if (intent.action === "open") {
+      update({phase:"idle",message:"已绑定"+appLabel(intent.app)+"，请继续说。"});
+      return true;
+    }
+    const goal = taskMode && visualGoal(intent);
+    if (!goal) {
+      if (robustTasks && taskMode && !await stableBinding(epoch,1)) return false;
+      return executeBound(intent,epoch,started);
+    }
+    const owner = token, session = probe;
+    const active = () => epoch === generation && token === owner && view.crossActive && !meetingActive();
+    const ownFeed = !watching;
+    abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal,AbortSignal.timeout(30000)]);
+    trial?.report({taskStage:"locating",appAction:intent.action});
+    update({phase:"thinking",message:"本机视觉模型正在查找「"+goal.labels[0]+"」…"});
+    try {
+      observing=true;
+      if (ownFeed) await session.startVision(owner);
+      if (!active()) return false;
+      const context={probe:session,token:owner,vision,goal,signal};
+      let selection;
+      // Only a read failure before prepare is eligible. The catch must never
+      // surround prepare/commit, a calculator batch or a completed step.
+      try {
+        selection=await locateControl(context);
+        if (!active()) return false;
+        // Explicit, single-use acceptance exercise. Revoke the real native
+        // snapshot before a ticket exists. The helper must reject the old
+        // reference; normal recovery has to obtain a new observation.
+        if (drill && !goal.read && recovery && !recovery.used) {
+          drill=false;
+          update({drill:false,message:"验收中 · 正在撤销首次定位快照…"});
+          await session.clear(owner);
+          if (!active()) return false;
+          trial?.report({drill:"revoked"});
+          await session.checkVision(owner,selection.snapshot);
+          throw Error("invalidation_failed");
+        }
+      } catch (error) {
+        if (!active() || !recovery || recovery.used || goal.read ||
+            !["no_match","vision_reply","stale_snapshot"].includes(error.message)) throw error;
+        recovery.used=true;
+        const began=performance.now();
+        trial?.report({taskStage:"replanning",outcome:error.message});
+        update({phase:"thinking",message:"定位未通过，正在重新规划当前步骤…"});
+        const method=await recoveryPlan({failure:error.message,action:intent.action,remaining:recovery.remaining,
+          generate:vision.structured,signal});
+        if (!active()) return false;
+        trial?.report({repair:method??"stop",repairMs:Math.round(performance.now()-began)});
+        if (!method) throw error;
+        const focus=await session.boundFocus(owner);
+        if (!active() || !canObserve(focus)) throw Error("window_focus");
+        signal.throwIfAborted();
+        update({message:method==="observe"?"正在重新读取当前画面…":"正在核对系统控件树…"});
+        selection=method==="observe"?await locateControl(context):await locateAccessible(context);
+      }
+      if (!active()) return false;
+      signal.throwIfAborted();
+      if (robustTasks && !await stableBinding(epoch,1)) return false;
+      if (!active()) return false;
+      observing=false;
+      signal.throwIfAborted();
+      trial?.report({taskStage:"matched",modelMs:Math.round(performance.now()-started)});
+      if (goal.read) {
+        const mark = await session.mark(owner,selection.snapshot,selection.ref);
+        if (!active()) return false;
+        if (!mark.shown) throw Error("no_match");
+        update({phase:"thinking",message:"已标出模型找到的位置。"});
+        if (ownFeed) await wait(1400,undefined,{signal});
+        if (!active()) return false;
+        update({phase:"idle"});
+        return true;
+      }
+      return await executeBound(intent,epoch,started,selection);
+    } finally {
+      if (epoch === generation) {
+        observing=false;
+        if (ownFeed) await session.stopVision(owner).catch(()=>{});
+      }
+    }
+  }
+  async function executeBound(intent,epoch,started,selection = undefined) {
+    if (genericEnabled && intent.action.startsWith("ax")) {
+      const owner = token;
+      const active = () => epoch === generation && token === owner && !!binding && view.crossActive && !meetingActive();
+      const read = ["axPoint","axList"].includes(intent.action);
+      update({phase:read?"thinking":"executing",message:read?"正在识别控件…":"正在核对目标并操作…"});
+      trial?.report({appAction:intent.action,outcome:"preparing"});
+      const result = await performControl({intent, token:owner, probe, active, previous:previousSearch, selection});
+      if (!result || !active()) return false;
+      if (result.ok && ["axSearch","axType"].includes(intent.action)) previousSearch = {token:owner,value:intent.argument};
+      if (result.ok && ["axClear","axPlace"].includes(intent.action)) previousSearch = undefined;
+      const latency=Math.round(performance.now()-started);
+      trial?.report({appAction:intent.action,outcome:result.ok?"verified":"unchanged",appMs:latency});
+      update({phase:"idle",message:result.message,latency});
+      return result.ok;
+    }
+    if (directory.names.has(intent.app)) throw Error("unsupported");
+    if (intent.action === "point" && "text" in intent) {
+      await regularTurn(intent.text,epoch,started,true);
+      return true;
+    }
+    if (intent.app !== "calculator") return appOperation(intent, epoch, started,selection);
+    if (!autoCalculatorMode() || !("text" in intent)) throw Error("unsupported");
+    const before = completedBatches;
+    const answered = await calculatorTurn(intent.text, epoch, started);
+    return intent.action === "calculate" ? completedBatches === before+1 : answered === true;
+  }
+  async function calculatorTurn(text, epoch, started) {
       const intent = spokenCalculation(text);
       if (intent) return calculate(intent, epoch, started);
       // Incomplete or ambiguous speech can only read, never enter the manual ticket path.
@@ -732,14 +1034,15 @@ export function createScreenGuide({
       trial?.report({ result: "answer", verifiedFrame: reading.revision, route: answer.source === "记忆" ? "memory" : "local" });
       update({ phase: "idle", message: answer.source + " · " + answer.step.text,
         ...(notice ? { notice } : {}), latency, turns: memory.remember(text, answer.step.text) });
-      return;
-    }
-    const operation =
+      return true;
+  }
+  async function regularTurn(text, epoch, started, pointOnly = false) {
+    const operation = pointOnly ? null :
       dialogue && watching && view.demo && /^(请)?(点击)?交换项目$/.test(clean(text))
         ? { kind: "swap", steps: ["swap"], title: "交换试用卡片" }
         : parseOperation(view.operationApp, text);
     if (
-      view.mode === "operate" &&
+      !pointOnly && view.mode === "operate" &&
       !(dialogue && watching && !operation && /刚才|多少|变了|现在|显示|之前|上次|读数|结果/.test(text))
     ) {
       if (!(view.operations || (dialogue && view.demo)) || !operation)
@@ -843,6 +1146,32 @@ export function createScreenGuide({
   }
   function fail(epoch, error) {
     if (epoch !== generation) return;
+    if (taskMode && view?.crossActive) {
+      trial?.report({taskStage:"blocked", sequenceState:"blocked",outcome:
+        ["no_match","vision_reply","vision_private","vision_unavailable","vision_engine","stale_snapshot","changed","unsupported","ambiguous","unknown","window_focus","obscured","background","initial"].includes(error.message) ? error.message : "blocked"});
+      if (error.message === "no_match" || error.message === "vision_reply") {
+        update({phase:"idle",sequence:"已暂停 · 后续步骤未执行",message:"模型未找到唯一可核对的控件，请换个说法。"});
+        return resume();
+      }
+    }
+    if (!taskMode && extended && view?.crossActive) trial?.report({ sequenceState:"blocked", outcome:
+      ["visual_mismatch","stale_snapshot","window_focus","obscured","background","initial","unknown"].includes(error.message) ?
+        error.message : "blocked" });
+    if (extended && view?.crossActive && error.message === "initial" && !batch) {
+      previousResult = calculatorContext = undefined;
+      trial?.report({ outcome:"initial", sequenceState:"blocked" });
+      update({phase:"idle",sequence:undefined,message:"计算器里有未完成的输入，未执行。请核对后清零，或说其他应用名称。"});
+      return resume();
+    }
+    if (extended && view?.crossActive && view.phase === "switching" && ["unsupported","unbound","window_focus","background","sheet","obscured","ambiguous"].includes(error.message)) {
+      switching = binding = token = undefined;
+      detachVision();
+      void probe.cancelSwitch().catch(() => {});
+      trial?.report({ binding:"waiting", boundWindow:0, outcome:"switchFailed", sequenceState:"blocked" });
+      update({phase:"idle", operationApp:"", target:undefined, sequence:undefined, crossHint:undefined,
+        message:"没有找到可用的前台窗口，未执行后续操作。请说应用名重试。"});
+      return resume();
+    }
     if (view?.crossActive && ["unsupported", "unbound", "ambiguous", "changed", "initial", "unknown"].includes(error.message)) {
       trial?.report({ outcome: "blocked" });
       return stop("未能核对窗口或操作结果，已停止，不会重试。");
@@ -942,11 +1271,19 @@ export function createScreenGuide({
       resetBindings();
       if (token) void probe.release(token).catch(() => {});
       token = null;
+      genericEnabled = genericControls && !action.restricted && action.controls === true;
+      taskMode = Boolean(visualTasks && genericEnabled && action.tasks === true && view.screenAllowed && view.canVision);
+      drill=robustTasks && taskMode && action.drill===true;
+      if (drill) trial?.report({drill:"armed"});
+      if (modelTasks && taskMode) vision.warm?.();
+      verifyScreen = !extended || action.visual !== false;
+      allowed = extended && action.restricted ? available.filter(x => ["calculator","clock","fonts"].includes(x)) : available;
       completedBatches = reconnects = 0;
       silentUntil = undefined;
       trial?.report({ voiceStop: false, reconnects, completedBatches, batch: "idle", binding: "waiting", boundWindow: 0 });
-      update({ crossActive: true, continuous: true, mode: "operate", target: undefined, operationApp: "",
-        confirmation: undefined, summary: undefined, useModel: false, message: "请说「打开计算器」或「打开时钟，切到秒表」。" });
+      update({ crossActive: true, taskMode, drill, continuous: true, mode: "operate", target: undefined, operationApp: "",
+        confirmation: undefined, summary: undefined, useModel: false, message: taskMode && robustTasks ? "请说「先看内存，再打开秒表，最后算七加八」。" : taskMode && modelTasks ?
+          "试说「打开秒表，顺便算七加八」。" : "请说「打开计算器」或「打开时钟，切到秒表」。" });
       limitTimer = setTimeout(() => stop("已满 5 分钟，跨应用语音已结束。"), 300000);
       return listen(true);
     }
@@ -1125,6 +1462,11 @@ export function createScreenGuide({
         return update({ phase: "decoding", message: "正在识别…" });
       }
       if (result.kind === "partial" && view.phase === "listening" && typeof result.text === "string") {
+        // Early cancellation is the only effect a partial hypothesis can have.
+        if (extended && view.crossActive && /^(停止对话|结束对话|停止聆听)$/.test(clean(result.text))) {
+          trial?.report({ voiceStop:true });
+          return stop();
+        }
         update({ heard: result.text.slice(0, 100) });
       }
       if (result.kind === "final" && view.phase === "decoding") {
@@ -1132,11 +1474,11 @@ export function createScreenGuide({
         update({ phase: "idle" });
         if (typeof result.text !== "string" || !result.text.trim()) {
           if (!view.continuous) return stop("没有听清，请重试。");
-          update({ message: "没有听清，请再说一次。" });
+          update({ message: robustTasks && taskMode ? "未听清完整口令，请靠近麦克风重说。" : "没有听清，请再说一次。" });
           return resume();
         }
         spoken = true;
-        silentUntil = undefined;
+        if (!robustTasks || !taskMode) silentUntil = undefined;
         trial?.report({ final: true });
         const task = question(result.text);
         const epoch = generation;

@@ -624,3 +624,143 @@ After explicit activation, the P7 trial SHALL accept final local Mandarin speech
 - **THEN** the guide cancels remaining actions without replaying the write
 - **WHEN** the user stops the dialogue
 - **THEN** the guide releases the binding and stops microphone and screen capture
+
+### Requirement: P8 scoped Mandarin commands and interruption recovery
+The P8 macOS trial SHALL accept at most five supported steps separated by explicit connectors in one final local utterance. The pet SHALL expose separate controls for restricting the application list and checking Calculator pixels. Finder, Safari and Chrome SHALL be launch and switch targets only. TextEdit MAY additionally scroll a unique accessible vertical scroll area. Only Calculator, Clock and Font Book support the original bounded actions. Pointing SHALL never authorize clicks.
+
+#### Scenario: A compound instruction contains an unsupported clause
+- **WHEN** any clause does not match the permitted command grammar or refers to an unavailable app
+- **THEN** no part of the instruction is dispatched
+- **AND** when an otherwise valid step fails verification, no subsequent step is dispatched or repeated
+
+#### Scenario: Explicit return after focus loss
+- **WHEN** a focus change interrupts listening
+- **THEN** the guide revokes the old binding, clears the pending utterance and waits for an explicit target
+- **AND** a subsequent explicit return may reuse a completed result from the last two minutes only in the same session with matching process and window identity, result state and value
+
+#### Scenario: A new calculation starts with the previous result digit
+- **WHEN** the digit strip stays unchanged and screen verification is enabled
+- **THEN** the guide may accept a stable updated frame only if the prior expression area changes and the native result state changes to entry with the expected value
+- **AND** a change to an unrelated region alone does not allow the next key
+
+#### Scenario: Stop a local turn
+- **WHEN** the local recognizer reports an explicit stop phrase during listening
+- **THEN** the guide cancels listening and releases the window binding
+- **AND** partial hypotheses cannot authorize any application action
+
+### Requirement: P9 local application discovery for voice switching
+The P9 macOS trial SHALL extend the fixed action adapters with a local directory of signed foreground applications. The native helper SHALL own launch paths and bind each additional target to an opaque key for its lifetime. The pet SHALL show the names available to speak and retain the option to limit the session to Calculator, Clock and Font Book. Discovered applications SHALL support activation, binding, identifying the bound app and returning to a previous app only.
+
+#### Scenario: Switch to a discovered app by a unique name
+- **WHEN** a complete local utterance requests a discovered app by an unambiguous name or supported alias
+- **THEN** the helper verifies the selected bundle's identity and signature before activation and binds only a matching, focused standard window
+- **AND** an unresolved switch cancels subsequent actions
+
+#### Scenario: Reject an unsafe chain or stale target
+- **WHEN** a requested name is ambiguous, unavailable, excluded by the current scope or followed by an unsupported action
+- **THEN** the entire utterance is rejected before activation
+- **AND** a key from a previous helper instance cannot select a discovered app in the new instance
+
+### Requirement: P10 scoped native control actions
+The P10 trial SHALL expose a separate opt-in for native control operations in cross-application speech. With the option off, the P9 switching scope SHALL remain unchanged. The three-app restriction SHALL disable generic writes. The local command parser SHALL validate the entire final utterance before executing any step.
+
+#### Scenario: Inspect and locate
+- **WHEN** the user asks for controls or requests a marker by name in a bound app
+- **THEN** the guide lists a limited set of accessible labels or marks a unique current match
+- **AND** a marker never issues a click
+
+#### Scenario: Execute a bounded control action
+- **WHEN** the user requests a supported navigation selection, search focus, empty-field input or vertical scroll
+- **THEN** the native helper checks the current focused window, control identity, geometry and prior state against an expiring single-use ticket
+- **AND** the next step requires verified selection, focus, value or scroll movement
+- **AND** a failed commit is never retried
+
+#### Scenario: Protect input
+- **WHEN** an input is secure, already populated or ambiguous, or the utterance requests submission
+- **THEN** the guide refuses the operation
+- **AND** clearing search requires the same bound field and the matching value previously written by this session
+- **AND** diagnostic events contain no text payload or field value
+
+### Requirement: P11 opt-in spoken tasks and visual targeting
+
+The P11 trial SHALL require explicit generic-control and local visual-task opt-in, screen access and final on-device speech before expanding a goal into at most eight ordered steps. The planner SHALL validate every clause against the installed application directory and supported actions before executing the first step. Model output and screen text SHALL NOT introduce additional actions or arguments.
+
+#### Scenario: Infer applications for a compound goal
+- **WHEN** the user asks to show the stopwatch and calculate a binary expression in one utterance
+- **THEN** the assistant binds Clock if needed, locates and verifies the tab, switches to Calculator and verifies the requested calculation
+- **AND** the selected tab never starts a stopwatch
+- **AND** the first unverified step cancels the remaining steps without replay
+
+#### Scenario: Ground controls with a local model
+- **WHEN** the model locates a navigation control or search field in a masked window image
+- **THEN** a write requires a live snapshot, unique matching accessible target, and an independent native identity, bounds, focus and policy check
+- **AND** OCR-only candidates are eligible for read-only marking
+- **AND** stale observations may only be refreshed before preparing the write
+
+#### Scenario: Resume safely after foreground activity
+- **WHEN** the user interacts with a window between tasks
+- **THEN** the guide cancels the pending utterance and coalesces repeated focus checks
+- **AND** it may keep the binding only after two successful checks of the same foreground window
+- **AND** interruption during a task stops execution and never replays a completed write
+
+#### Scenario: End the session
+- **WHEN** the user stops by voice or Escape
+- **THEN** the session releases the window, voice capture and screen feed
+- **AND** diagnostic records contain stage names, timings and event counts without storing speech, typed values or screenshots
+
+### Requirement: P12 local model planning, recovery and native application views
+
+The P12 opt-in trial SHALL plan bounded tasks with an on-device language model. Its typed tool choices SHALL be grounded in the final utterance and installed applications. The controller SHALL validate the complete plan, dependencies and spoken arguments before activating the first application. Explicit legacy commands MAY use their existing local parser. The status stream SHALL distinguish the two routes.
+
+#### Scenario: Plan from a cold session
+- **WHEN** the user requests a stopwatch view and a calculation in a single final utterance with neither application running
+- **THEN** the guide records an initial unbound state, orders the goals, launches Clock, verifies its tab, launches Calculator and checks every key
+- **AND** cold launch evidence requires the operating system to report no running instance before each activation
+- **AND** the application does not retain speech, field contents, image data or raw model output in diagnostics
+
+#### Scenario: Honor constraints and references
+- **WHEN** the user asks to view a panel before a calculation or to use a previous result
+- **THEN** the model may choose only supported actions and the planner checks the explicit order and spoken operands
+- **AND** follow-on arithmetic requires the same verified live result
+- **AND** a missing, duplicated or unauthorized tool prevents the plan from starting
+
+#### Scenario: Change strategy before writing
+- **WHEN** an eligible visual nomination fails before preparing a ticket
+- **THEN** the planner may choose to observe again, resolve a fresh unique accessible target or stop, at most once per task
+- **AND** recovery requires the same bound foreground window, active session and original intended action
+- **AND** a user takeover or any uncertain write prevents replay and further actions
+
+#### Scenario: Inspect a native system view
+- **WHEN** the user asks for an Activity Monitor panel or a Calendar view
+- **THEN** the helper checks the application identity, a single matching visible toolbar selector and its selected state after the action
+- **AND** the selector lookup excludes process rows and calendar event contents
+
+### Requirement: Robust Mandarin multi-application tasks
+The P13 desktop trial SHALL check a spoken task twice locally, verify foreground identity across application transitions and constrain execution to the goals supplied by the user.
+
+#### Scenario: Recognize an ambiguous command
+- **WHEN** the two decodes disagree on operands or one detects a veto
+- **THEN** the guide avoids executing that command
+- **AND** a recognized stop takes priority over normal action planning
+
+#### Scenario: Place a window by name
+- **WHEN** a user requests left, right or center placement for a supported application
+- **THEN** the native helper derives the destination from the display work area and verifies the bound window identity, focus and resulting geometry
+- **AND** a replacement window cannot inherit an old action ticket
+
+#### Scenario: Correct a plan without replaying a write
+- **WHEN** the proposed sequence duplicates or reorders the supplied goals
+- **THEN** at most one correction may be requested before executing the plan
+- **AND** the corrected plan must satisfy the same constraints
+
+#### Scenario: Verify recovery in the trial
+- **WHEN** the user enables the one-shot diagnostic and a clock tab is first located visually
+- **THEN** the guide invalidates that native observation before preparing a click
+- **AND** recovery must respect the same foreground checks, one-repair limit and no-replay rules as a naturally expired observation
+- **AND** the next session defaults to normal operation
+
+#### Scenario: Distinguish live capture coverage from a change of foreground
+- **WHEN** an active non-calculator observation reports overlap after all foreground, identity, window and sheet checks pass
+- **THEN** only a read-only observation may continue while the target is covered
+- **AND** the native helper must validate the current reference and end the stream before preparing the selected control
+- **AND** persistent coverage, a changed target or user intervention prevents the write, and the helper never retries a commit

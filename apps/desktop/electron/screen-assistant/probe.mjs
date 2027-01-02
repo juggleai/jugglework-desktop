@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
-export function launchProbe(binary, onKey, onFailure, hotkey = true, operations = false, dialogue = false, crossApp = false) {
+export function launchProbe(binary, onKey, onFailure, hotkey = true, operations = false, dialogue = false, crossApp = false, discoverApps = false, genericControls = false) {
   const child = spawn(
     binary,
     [
       "assistant",
       ...(dialogue ? ["--dialogue"] : []),
       ...(crossApp ? ["--cross-app"] : []),
+      ...(crossApp && discoverApps ? ["--app-directory"] : []),
+      ...(crossApp && genericControls ? ["--generic-controls"] : []),
       ...(hotkey ? [] : ["--no-hotkey"]),
       ...(operations ? ["--operations"] : []),
     ],
@@ -59,7 +61,7 @@ export function launchProbe(binary, onKey, onFailure, hotkey = true, operations 
       message.event === "activation" ||
       message.event === "interrupt"
     )
-      return onKey(message.event, message.app);
+      return onKey(message.event, message.app, message.reason);
     const id = message.event === "ready" ? 0 : message.request;
     const handler = pending.get(id);
     if (!handler) return close(new Error("unknown_probe_reply"));
@@ -70,7 +72,7 @@ export function launchProbe(binary, onKey, onFailure, hotkey = true, operations 
   function request(op, fields) {
     if (closed) return Promise.reject(new Error("probe_closed"));
     const request = ++sequence;
-    const reply = wait(request, op === "activateApp" ? 12500 : 5000);
+    const reply = wait(request, op === "activateApp" ? 15000 : op === "catalog" && discoverApps ? 12000 : 5000);
     child.stdin.write(JSON.stringify({ op, request, ...fields }) + "\n");
     return reply;
   }
@@ -86,12 +88,14 @@ export function launchProbe(binary, onKey, onFailure, hotkey = true, operations 
     visionImage: (token, snapshot) => request("visionImage", { token, snapshot }),
     windows: () => request("windows", {}),
     select: (id) => request("select", { id }),
+    catalog: () => request("catalog", {}),
     activateApp: (app) => request("activateApp", { app }),
     cancelSwitch: () => request("cancelSwitch", {}),
+    boundFocus: token => request("boundFocus", { token }),
     calculatorFocus: (token, raise) => request("calculatorFocus", { token, raise }),
     calculatorReading: (token) => request("calculatorReading", { token }),
-    prepare: (token, kind, argument, receipt, revision, initial) =>
-      request("prepare", { token, kind, argument, receipt, revision, initial }),
+    prepare: (token, kind, argument, receipt, revision, initial, selection = undefined) =>
+      request("prepare", { token, kind, argument, receipt, revision, initial, selection }),
     commit: (token, ticket, revision) => request("commit", { token, ticket, revision }),
     scan: (token, controls = true) => request("scan", { token, controls }),
     mark: (token, snapshot, ref) => request("mark", { token, snapshot, ref }),

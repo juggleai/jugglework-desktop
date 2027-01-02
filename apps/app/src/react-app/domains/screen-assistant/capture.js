@@ -1,9 +1,14 @@
-// 16 kHz mono. In continuous mode use 20ms RMS frames, 200ms pre-roll
-// and a 600ms end pause. Emit no audio until speech is sustained.
+// 16 kHz mono. In continuous mode use 20ms RMS frames, 320ms pre-roll
+// and a 540ms end pause. Emit no audio until speech is sustained.
 class GuideCapture extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.auto = options?.processorOptions?.continuous === true;
+    // Task clauses often contain a natural pause before the second app.
+    this.stableSpeech = options?.processorOptions?.stableSpeech === true;
+    this.previous = this.filtered = 0;
+    this.endFrames = options?.processorOptions?.longTurn === true ? 50 : 27;
+    if (this.stableSpeech) this.endFrames = 59;
     this.block = new Float32Array(6400);
     this.frame = new Float32Array(320);
     this.pending = [];
@@ -28,17 +33,25 @@ class GuideCapture extends AudioWorkletProcessor {
   }
   detect(frame) {
     let energy = 0;
-    for (const x of frame) energy += x * x;
+    // Ignore DC offsets and low-frequency rumble for endpoint detection.
+    // Preserve the original waveform for the independent full-utterance pass.
+    for (const x of frame) {
+      if (this.stableSpeech) {
+        this.filtered = 0.97 * this.filtered + x - this.previous;
+        this.previous = x;
+        energy += this.filtered * this.filtered;
+      } else energy += x * x;
+    }
     const rms = Math.sqrt(energy / frame.length);
     if (!this.started) {
       this.pending.push(frame.slice());
-      if (this.pending.length > 10) this.pending.shift();
-      if (rms > Math.max(0.009, this.noise * 3)) this.active++;
+      if (this.pending.length > (this.stableSpeech ? 20 : 16)) this.pending.shift();
+      if (rms > Math.max(this.stableSpeech ? 0.005 : 0.006, this.noise * 2.6)) this.active++;
       else {
         this.active = 0;
         this.noise += 0.05 * (Math.min(rms, 0.02) - this.noise);
       }
-      if (this.active < 4) return;
+      if (this.active < (this.stableSpeech ? 4 : 3)) return;
       this.started = true;
       for (const part of this.pending) this.append(part);
       this.pending = [];
@@ -46,7 +59,7 @@ class GuideCapture extends AudioWorkletProcessor {
     }
     this.append(frame);
     this.quiet = rms < Math.max(0.005, this.noise * 1.8) ? this.quiet + 1 : 0;
-    if (this.quiet >= 30 || ++this.frames >= 900) this.finish();
+    if (this.quiet >= this.endFrames || ++this.frames >= 900) this.finish();
   }
   process(inputs) {
     if (this.done) return false;

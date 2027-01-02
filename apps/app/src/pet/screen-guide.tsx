@@ -15,6 +15,11 @@ export function ScreenGuide({ view, bridge, onDraft }: {
     return () => { active = false; };
   }, [bridge, view.handoff]);
   const field = useRef<HTMLInputElement>(null);
+  const [visual, setVisual] = useState(true);
+  const [drill, setDrill] = useState(false);
+  const [tasks, setTasks] = useState(false);
+  const [controls, setControls] = useState(false);
+  const [restricted, setRestricted] = useState(false);
   const [question, setQuestion] = useState("");
   const send = bridge.guide!;
   const busy = view.phase !== "idle";
@@ -44,8 +49,10 @@ export function ScreenGuide({ view, bridge, onDraft }: {
       <small>{vision?.revision ? "画面 " + vision.revision + " · 控件 " + vision.controls : view.target ? "系统控件" : "本机中文"}</small></div>
     {view.heard && <small className="guide-heard">你说　{view.heard}</small>}
     <div role="status" aria-live="polite">{view.message}</div>
-    <div className="guide-sight"><small>{view.crossHint || "试说「打开计算器，三加二等于」"}</small>
-      <small>可说「切到时钟」「打开字体册」「切回计算器」</small>
+    {view.sequence && <small>{view.sequence}</small>}
+    {view.notice && <small className="guide-change">{view.notice}</small>}
+    <div className="guide-sight"><small>{view.drill ? "验收已开启 · 首次定位将重新规划" : view.crossHint || (view.modelTasks && view.taskMode ? "还可以说「看看活动监视器的内存」" : "试说「打开计算器，三加二等于」")}</small>
+      <small>{view.taskMode && view.robustTasks ? "试说「先看内存，再打开秒表，最后算七加八」" : view.taskMode && view.modelTasks ? "试说「打开秒表，顺便算七加八」" : view.taskMode ? "试说「打开秒表，再算七加八」" : "可说「切到时钟」「打开字体册」「切回计算器」"}</small>
     </div>
     <div className="guide-row"><small style={{flex:1}}>说「结束对话」或按 Esc</small>
       <button className="guide-auto" aria-pressed="true" onClick={() => void send({type:"stop"})}><Square size={11}/>停止</button></div>
@@ -56,12 +63,34 @@ export function ScreenGuide({ view, bridge, onDraft }: {
       <button aria-label="关闭指引" onClick={() => void send({ type: "close" })}><X size={16}/></button>
     </header>
     {view.engine && !view.demo && view.ax === false && <button disabled={busy} onClick={() => void send({ type: "permissions" })}>
-      允许 JuggleWork {view.crossApp ? "P7" : view.automaticCalculator ? "P6" : view.dialogue ? "P5" : view.canVision ? "P4" : "P3"} 控制设备 · 开启后刷新
+      允许 JuggleWork {view.extended ? "" : view.crossApp ? "P7" : view.automaticCalculator ? "P6" : view.dialogue ? "P5" : view.canVision ? "P4" : "P3"} 控制设备 · 开启后刷新
     </button>}
     {view.crossApp && allowTalk && !auto && !view.demo && <div className="guide-sight">
-      <button className="guide-auto guide-cross-start" disabled={busy || !view.operations} onClick={() => void send({ type: "crossStart" })}>
+      <button className="guide-auto guide-cross-start" disabled={busy || !view.operations} onClick={() => {
+        void send({ type: "crossStart", visual, restricted, controls: controls && !restricted, tasks: tasks && controls && !restricted, drill: drill && tasks && controls && !restricted });
+        setDrill(false);
+      }}>
         <Mic size={14}/>开始跨应用语音</button>
-      <small>自动打开、切换并操作计算器、时钟和字体册。{view.screenAllowed ? "只查看计算器画面。" : "只核对系统控件。"}</small>
+      {view.extended ? <>
+        <small>本机中文 · 免确认计算、切换时钟页面、搜索字体。说「停止」退出。</small>
+        <label><input type="checkbox" checked={restricted} onChange={e=>setRestricted(e.target.checked)}/> 仅允许计算器、时钟和字体册</label>
+        {!restricted && view.genericControls && <>
+          <label><input type="checkbox" checked={controls} onChange={e=>setControls(e.target.checked)}/> 允许通用控件操作</label>
+          {controls && view.visualTasks && view.screenAllowed && <>
+            <label><input type="checkbox" checked={tasks} onChange={e=>setTasks(e.target.checked)}/> {view.modelTasks ? "一句话任务 · 本机大模型规划" : "一句话任务 · 本机视觉找控件"}</label>
+            {tasks && view.robustTasks && <label><input type="checkbox" checked={drill} onChange={e=>setDrill(e.target.checked)}/> 验收时让首张定位快照失效一次</label>}
+            {tasks && <small>{view.robustTasks ? "本机规划并操作目标窗口。试说「先看内存，再打开秒表，最后算七加八」。" : view.modelTasks ? "模型在本机拆分任务，读取目标窗口并自动操作。定位失败时可重新规划一次。试说「帮我看看秒表，顺便算一下七加八」。" : "读取目标窗口并自动执行。试说「打开秒表，再算七加八」。仅切换页面，不启动计时。"}</small>}
+          </>}
+          {controls && <small>可定位、选择导航标签、滚动和填写空输入框。仅在可信窗口中启用，不会按回车。</small>}
+        </>}
+        {!restricted && (view.discoverApps ? <details className="guide-directory">
+          <summary>可呼叫 {view.installed?.length ?? 0} 款应用 · 查看名称</summary>
+          <small>说「打开」加应用名，再说「切回上一个应用」。{controls ? "可说「有哪些控件」。" : "新增应用仅打开和切换，需有可用窗口。"}</small>
+          <div>{view.installed?.map(name => <span key={name}>{name}</span>)}</div>
+        </details> : <small>可用应用 · {view.installed?.join("、") || "正在检测"}。浏览器和访达仅切换。</small>)}
+        {view.screenAllowed ? <label><input type="checkbox" checked={visual} onChange={e=>setVisual(e.target.checked)}/> 在本机核对计算器画面</label> :
+          <button disabled={busy} onClick={()=>void send({type:"screenPermission"})}>仅核对控件 · 打开录屏权限设置</button>}
+      </> : <small>自动打开、切换并操作计算器、时钟和字体册。{view.screenAllowed ? "只查看计算器画面。" : "只核对系统控件。"}</small>}
       {!view.target && view.message && <div role="status">{view.message}</div>}
     </div>}
     {view.target ? <>

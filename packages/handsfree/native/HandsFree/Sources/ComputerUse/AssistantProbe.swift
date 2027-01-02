@@ -89,6 +89,7 @@ private final class AssistantProbe: @unchecked Sendable {
     let dialogue = CommandLine.arguments.contains("--dialogue")
     let crossApp = CommandLine.arguments.contains("--cross-app")
     var pressRevision: Int?
+    var activatedToken: String?
 
     func endVision() {
         pressRevision = nil
@@ -112,10 +113,19 @@ private final class AssistantProbe: @unchecked Sendable {
         func error(_ code: String) -> [String: Any] { ["request": request, "error": code] }
         if !["prepare","commit","visionStatus"].contains(op) { operations?.clear(); pressRevision = nil }
         if ["windows","select","bind","release","visionDemo","activateApp","cancelSwitch"].contains(op) {
+            operations?.forgetSearch()
+            activatedToken = nil
             endVision()
             DispatchQueue.main.sync { GuideDemo.close() }
         }
         switch op {
+        case "catalog":
+            guard crossApp else { return error("unsupported") }
+            let additional: [[String: Any]] = AssistantApp.directory.map {
+                ["key": $0.rawValue, "bundle": $0.identifier, "labels": $0.labels]
+            }
+            return ["request":request, "installed":AssistantApp.builtins.filter { $0.installed }.map { $0.rawValue },
+                    "additional": additional]
         case "cancelSwitch":
             target = nil
             token = ""
@@ -123,17 +133,19 @@ private final class AssistantProbe: @unchecked Sendable {
             return ["request":request]
         case "activateApp":
             guard crossApp, dialogue, operations != nil, let name = msg["app"] as? String,
-                  let app = AssistantApp(rawValue: name) else { return error("unsupported") }
+                  let app = AssistantApp.lookup(name) else { return error("unsupported") }
             target = nil
             token = ""
             controls = []
             catalog.removeAll()
             clearGuide()
             do {
+                let cold = NSRunningApplication.runningApplications(withBundleIdentifier: app.identifier).isEmpty
                 let window = try app.activate()
                 target = window
                 token = UUID().uuidString
-                return ["request":request, "token":token, "operationApp":name, "number":window.id,
+                activatedToken = token
+                return ["request":request, "token":token, "operationApp":name, "number":window.id, "cold":cold,
                         "identity":"\(window.pid)-\(window.launched)-\(window.id)"]
             } catch let failure as OperationFailure { return error(failure.rawValue) }
             catch { return ["request":request, "error":"unknown"] }
@@ -145,6 +157,19 @@ private final class AssistantProbe: @unchecked Sendable {
                 return state.merging(["request": request]) { _, new in new }
             } catch let failure as OperationFailure { return error(failure.rawValue) }
             catch { return ["request": request, "error": "unknown"] }
+        case "boundFocus":
+            guard crossApp, dialogue, let window = target, msg["token"] as? String == token,
+                  activatedToken == token else { return error("unbound") }
+            do {
+                _ = try window.focusedWindow(allowSearchPanel: window.operationApp == "fonts")
+                return ["request": request, "focused": true]
+            } catch let reason as OperationFailure {
+                // Full coverage is checked after AX identity, sheet and frontmost.
+                // A live capture may add a sharing indicator over the window.
+                // This signal authorizes read-only observation, never a ticket.
+                return ["request":request, "focused":false, "reason":reason.rawValue,
+                        "observing":live != nil && window.operationApp != "calculator" && reason == .obscured]
+            } catch { return ["request":request, "focused":false] }
         case "calculatorFocus":
             guard dialogue, operations != nil, let window = target, msg["token"] as? String == token,
                   window.operationApp == "calculator", let raise = msg["raise"] as? Bool else { return error("unbound") }
@@ -212,6 +237,21 @@ private final class AssistantProbe: @unchecked Sendable {
             guard let jpeg = scene.reading.jpeg() else { return error("vision_unavailable") }
             return ["request":request,"jpeg":jpeg]
         case "prepare", "commit":
+            var selection: GuideControl?
+            if let raw = msg["selection"] {
+                // A model may nominate an existing accessible element. It cannot
+                // supply an action, body text, coordinates, or an OCR-only target.
+                guard op == "prepare", dialogue, crossApp, activatedToken == token,
+                      msg["token"] as? String == token, let window = target,
+                      let kind = msg["kind"] as? String, ["axClick","axFocus","axSearch","tab"].contains(kind),
+                      let live, CGPreflightScreenCaptureAccess(),
+                      let data = raw as? [String:Any], data["snapshot"] as? String == snapshot,
+                      let ref = data["ref"] as? String, let rev = visualRevision, live.current(rev),
+                      let item = controls.first(where: { $0.ref == ref }), item.matches(in: window)
+                else { return error("stale_snapshot") }
+                selection = item
+                endVision()
+            }
             if let live {
                 guard dialogue, target?.operationApp == "calculator", CGPreflightScreenCaptureAccess(),
                       let rev = msg["revision"] as? Int, live.current(rev), live.scene?.display != nil,
@@ -222,12 +262,18 @@ private final class AssistantProbe: @unchecked Sendable {
                 if op == "prepare" {
                     clearGuide()
                     guard let kind = msg["kind"] as? String, let argument = msg["argument"] as? String else { return error("unsupported") }
+                    if kind.hasPrefix("ax") && (!crossApp || !dialogue || token != activatedToken || live != nil) { return error("unsupported") }
                     if ["tab", "clearSearch", "searchFonts"].contains(kind) && !crossApp { return error("unsupported") }
-                    let ticket = try operations.prepare(window, kind: kind, argument: argument, continuation: msg["receipt"] as? String, scene:live?.scene, initial: msg["initial"] as? [String: Any])
+                    let ticket = try operations.prepare(window, kind: kind, argument: argument, continuation: msg["receipt"] as? String, scene:live?.scene, initial: msg["initial"] as? [String: Any], selection:selection)
                     pressRevision = msg["revision"] as? Int
                     return ["request": request, "ticket": ticket]
                 }
-                let result = try operations.commit(window, id: msg["ticket"] as? String ?? "")
+                let (result,moved) = try operations.commit(window, id: msg["ticket"] as? String ?? "")
+                if let moved {
+                    target = moved
+                    controls = []
+                    snapshot = ""
+                }
                 return result.merging(["request": request]) { _, new in new }
             } catch let failure as OperationFailure { return error(failure.rawValue) }
             catch { return ["request": request, "error": "unknown"] }
@@ -250,7 +296,7 @@ private final class AssistantProbe: @unchecked Sendable {
                   window.current else { return error("target_changed") }
             target = window
             token = UUID().uuidString
-            return ["request": request, "token": token, "operationApp": window.operationApp == "clock" ? "" : window.operationApp ?? ""]
+            return ["request": request, "token": token, "operationApp": ["calculator","fonts"].contains(window.operationApp ?? "") ? window.operationApp ?? "" : ""]
         case "scan", "mark", "clear":
             guard let window = target, msg["token"] as? String == token else { return error("unbound") }
             clearGuide()
@@ -360,16 +406,18 @@ func runAssistantProbe() async {
             if event.type == .leftMouseDown, event.cgEvent?.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getppid()) { return }
         }
         Intervention.shared.cancel()
-        emitProbe(["event": escape ? "escape" : "interrupt"])
+        let reason = event.type == .scrollWheel ? "scroll" : event.type == .keyDown ? "key" : "pointer"
+        emitProbe(["event": escape ? "escape" : "interrupt", "reason":reason])
     } : nil
     defer { if let monitor { NSEvent.removeMonitor(monitor) } }
     let canOperate = enabled && monitor != nil
     let changes = NSWorkspace.shared.notificationCenter
     let activation = canOperate ? changes.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                                       object: nil, queue: .main) { _ in
+                                                       object: nil, queue: .main) { notification in
+        let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         Intervention.shared.cancel()
         if CommandLine.arguments.contains("--cross-app") {
-            let name = AssistantApp.identify(NSWorkspace.shared.frontmostApplication)?.rawValue ?? ""
+            let name = AssistantApp.identify(activated)?.rawValue ?? ""
             emitProbe(["event":"activation", "app":name])
         } else { emitProbe(["event": "interrupt"]) }
     } : nil

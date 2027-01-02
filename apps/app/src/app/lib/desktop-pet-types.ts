@@ -35,23 +35,23 @@ export type PetTask = PetTarget & {
 
 export type GuideConfig = { operations?: boolean; handoff?: boolean; workspaceId: string; model?: { providerID: string; modelID: string }; voiceEnabled: boolean };
 export type GuideEngine = "local" | "realtime";
-export type GuideVoice = { continuous?: boolean; engine?: GuideEngine; kind: "start" | "release" | "cancel"; id: string };
+export type GuideVoice = { stableSpeech?: boolean; longTurn?: boolean; continuous?: boolean; engine?: GuideEngine; kind: "start" | "release" | "cancel"; id: string };
 export type GuideReply = { id: string; kind: "recording" | "endpoint" | "error" | "partial" | "final"; text?: string; busy?: boolean };
 type GuideWindow = { id: string; name: string; width: number; height: number; number: number };
 export type GuideView = {
-  crossApp?: boolean; crossActive?: boolean; crossHint?: string;
+  extended?: boolean; discoverApps?: boolean; genericControls?: boolean; visualTasks?: boolean; modelTasks?: boolean; robustTasks?: boolean; drill?: boolean; taskMode?: boolean; installed?: string[]; sequence?: string; crossApp?: boolean; crossActive?: boolean; crossHint?: string;
   automaticCalculator?: boolean; dialogue?: boolean; continuous?: boolean; notice?: string; turns?: number; latency?: number;
   canVision?: boolean; screenAllowed?: boolean; demo?: boolean;
   vision?: { revision?: number; texts?: number; controls?: number; matched?: number };
   engine?: GuideEngine; online?: boolean;
   open: boolean; mode: "guide" | "preview" | "operate";
-  operations?: boolean; operationApp?: "calculator" | "fonts" | "clock" | ""; confirmation?: { id: string; label: string };
+  operations?: boolean; operationApp?: "calculator" | "fonts" | "clock" | "finder" | "safari" | "chrome" | "editor" | `local-${string}` | ""; confirmation?: { id: string; label: string };
   summary?: string; handoff?: string;
   phase: "switching" | "focusing" | "preparing" | "confirming" | "executing" | "idle" | "loading" | "starting" | "listening" | "decoding" | "thinking";
   windows: GuideWindow[]; target?: GuideWindow; message?: string; heard?: string;
   ax?: boolean; hotkey?: boolean; canPlan?: boolean; useModel: boolean; voiceEnabled?: boolean;
 };
-export type GuideAction = { type: "crossStart" | "continuous" | "forget" | "vision" | "screenPermission" | "visionDemo" } | { type: "engine"; engine: GuideEngine } | { type: "permissions" } | { type: "confirm"; id: string } | { type: "handoff" | "open" | "close" | "down" | "up" | "stop" } | { type: "select"; id: string }
+export type GuideAction = { type: "crossStart"; visual?: boolean; restricted?: boolean; controls?: boolean; tasks?: boolean; drill?: boolean } | { type: "continuous" | "forget" | "vision" | "screenPermission" | "visionDemo" } | { type: "engine"; engine: GuideEngine } | { type: "permissions" } | { type: "confirm"; id: string } | { type: "handoff" | "open" | "close" | "down" | "up" | "stop" } | { type: "select"; id: string }
   | { type: "ask"; text: string } | { type: "mode"; mode: GuideView["mode"] } | { type: "model"; enabled: boolean };
 
 export type PetSnapshot = {

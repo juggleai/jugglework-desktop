@@ -7,7 +7,7 @@ const app = resolve(process.argv[2]);
 const id = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", join(app, "Contents/Info.plist")], {
   encoding: "utf8",
 }).trim();
-if (!["com.juggleai.jugglework.p3", "com.juggleai.jugglework.p4", "com.juggleai.jugglework.p5", "com.juggleai.jugglework.p6", "com.juggleai.jugglework.p7"].includes(id)) throw new Error("Expected local trial app");
+if (!["com.juggleai.jugglework.p3", "com.juggleai.jugglework.p4", "com.juggleai.jugglework.p5", "com.juggleai.jugglework.p6", "com.juggleai.jugglework.p7", "com.juggleai.jugglework.p8", "com.juggleai.jugglework.p9", "com.juggleai.jugglework.p10", "com.juggleai.jugglework.p11", "com.juggleai.jugglework.p12", "com.juggleai.jugglework.p13", "com.juggleai.jugglework.p13.1"].includes(id)) throw new Error("Expected local trial app");
 const entitlements = resolve(import.meta.dirname, "../../build/entitlements.mac.plist");
 await signer.signMacApplication(
   {

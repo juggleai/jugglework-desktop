@@ -58,6 +58,7 @@ export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMa
     },
   }) : null;
   const trial = screenAssistant?.trial;
+  const standalone = trial && !screenAssistant.integratedGuide;
   const pauseGuide = () => guide?.close();
   const power = screenAssistant?.powerMonitor;
   power?.on("suspend", pauseGuide);
@@ -160,7 +161,7 @@ export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMa
         preference.enabled = true; save(); reposition(); win.showInactive();
         tick = setInterval(updatePointer, 16);
         updatePointer(); publish();
-        if (trial) {
+        if (standalone) {
           guide.configure({ voiceEnabled: true, operations: true });
           await guide.command({ type: "open" });
         }
@@ -201,10 +202,13 @@ export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMa
     ipcMain.on("jugglework:guide:ready", event => {
       if (!owner(event)) return;
       trial.report({ ready: true });
+      if (!standalone) return;
       void setVisible(true).catch(() => trial.report({ petError: true }));
     });
     ipcMain.handle("jugglework:guide:decode", (event, id, samples) => {
       if (!owner(event) || !guide.canDecode(id, "local")) throw new Error("inactive_voice");
+      const state=guide.state();
+      if (state?.robustTasks && state.taskMode && state.phase==="decoding") return trial.review(samples);
       return trial.decode(samples);
     });
     ipcMain.handle("jugglework:guide:session", (event, id) => {
@@ -231,7 +235,7 @@ export function createDesktopPet({ screenAssistant, BrowserWindow, screen, ipcMa
     }
     const { guideConfig, ...snapshot } = value;
     host = snapshot;
-    if (!trial) guide?.configure(window && value.ready && guideConfig && event.senderFrame === event.sender.mainFrame
+    if (!standalone) guide?.configure(window && value.ready && guideConfig && event.senderFrame === event.sender.mainFrame
       ? { ...guideConfig, context: value.contextKey } : null);
     publish();
   });
