@@ -57,6 +57,7 @@ import { resolveMacArchitectureDownloadUrl } from "./architecture-download.mjs";
 import { registerMigrationIpc } from "./migration.mjs";
 import { createRuntimeManager } from "./runtime.mjs";
 import { decodeThreeDImage } from "./three-d-image.mjs";
+import { createSoundConfirmation } from "./soundConfirmation.mjs";
 import { createRuntimeIpcHandlers } from "./runtime-ipc.mjs";
 import { registerUpdaterIpc } from "./updater.mjs";
 import { createJoinableCleanup, waitForQuitCleanup } from "./quit-cleanup.mjs";
@@ -327,7 +328,7 @@ import { codeReviewPluginId, prepareFullCodeReviewInstallation } from "./codeRev
 import { createCodeReviewWorkbenchHost } from "./codeReviewWorkbenchHost.mjs";
 import { registerCodeReviewWorkbenchIPC } from "./codeReviewWorkbenchIPC.mjs";
 import { DOMESTIC_DESKTOP_PLUGIN_CATALOG } from "./codeReviewAcceptanceCatalog.mjs";
-import { devCatalogOptions } from "./desktopPluginDevCatalog.mjs";
+import { devCatalogOptions, useSoundDevCatalog } from "./desktopPluginDevCatalog.mjs";
 import { createTerminalTargetResolver } from "./terminal-target-resolver.mjs";
 
 // Production and development builds use separate JuggleWork identifiers so
@@ -1869,6 +1870,8 @@ const runtimeManager = createRuntimeManager({
   workshopAllowed,
   threeDHost: {
     decode: decodeThreeDImage,
+    confirmAudio: createSoundConfirmation({ getOwner: () => mainWindow, workshopAllowed,
+      getLocale: () => app.getLocale(), showMessageBox: (owner, options) => dialog.showMessageBox(owner, options) }),
     async confirm({ root, model, mode, source, estimatedCny }, signal) {
       if (!mainWindow || mainWindow.isDestroyed() || signal.aborted) return false;
       const image = mode === "image-to-3d";
@@ -1920,6 +1923,9 @@ function pluginRegistryOptions() {
 function installedPluginOptions() {
   if (pluginMutation) throw new Error("DESKTOP_PLUGIN_BUSY");
   return pluginRegistryOptions();
+}
+function workshopOptions(id, standard) {
+  return soundDev && id === soundDev.id ? soundDev.options : standard;
 }
 const resolveInstalledService = () => resolveInstalledJuggleGame(installedPluginOptions());
 const toonFactoryRuntime = createToonFactoryRuntime({
@@ -4466,6 +4472,7 @@ ipcMain.on("jugglework:desktop-notification-actions-not-ready", (event) => {
 ipcMain.handle("jugglework:desktop", handleDesktopInvoke);
 
 let desktopPluginCatalog;
+let soundDev;
 // Leave the old preview registry untouched: its read-only package is not a full workbench.
 const desktopPluginRegistry = createDesktopPluginRegistry(path.join(app.getPath("userData"), "desktop-plugins", app.isPackaged ? "downloaded-v1" : "downloaded-dev-v1"), {
   prepareInstallation: (directory, input) => {
@@ -4498,7 +4505,7 @@ async function getHyperFramesStatus() {
   return workshop.includesHyperFrames ? workshop : getLegacyHyperFramesStatus();
 }
 const getVideoWorkshopStatus = () => verifiedPluginStatus(readVideoWorkshopVerifiedState);
-const getWorkshopStatus = id => verifiedPluginStatus(options => readWorkshopVerifiedState(options, id));
+const getWorkshopStatus = id => verifiedPluginStatus(options => readWorkshopVerifiedState(workshopOptions(id, options), id));
 
 const gameAssets = createGameAssetHost({
   assertHost: assertJuggleGameHost, trusted: isTrustedCodeReviewAppUrl,
@@ -4541,12 +4548,13 @@ async function changeCodeReviewContext(update) {
   try { return await update(); } finally { codeReviewContextWrites--; }
 }
 function getDesktopPluginCatalog() {
-  return desktopPluginCatalog ??= createDesktopPluginCatalog({
+  if (desktopPluginCatalog) return desktopPluginCatalog;
+  const standard = createDesktopPluginCatalog({
     catalogUrl: app.isPackaged
       ? OFFICIAL_DESKTOP_PLUGIN_CATALOG + (packagedWorkshop ? "?workshop=2" : "")
       : DOMESTIC_DESKTOP_PLUGIN_CATALOG,
     ...(isDevMode && !app.isPackaged ? { mapEntries: withWorkshopRelease } : {}),
-    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env }),
+    ...devCatalogOptions({ isPackaged: app.isPackaged, isDevMode, target: desktopPluginTarget, env: process.env, soundPreview: !!soundDev }),
     downloadOrigin: OFFICIAL_DESKTOP_PLUGIN_CDN,
     trustedPublicKey: getDesktopPluginTrustKey(),
     registry: desktopPluginRegistry,
@@ -4557,6 +4565,7 @@ function getDesktopPluginCatalog() {
     readWorkshopStatus: getWorkshopStatus,
     readHyperFramesStatus: getLegacyHyperFramesStatus,
   });
+  return desktopPluginCatalog = soundDev ? soundDev.overlay(standard) : standard;
 }
 
 const studio = registerHyperframesStudio({
@@ -4660,7 +4669,7 @@ ipcMain.handle("jugglework:desktop-plugin:install", async (event, id, version) =
   });
 });
 const setWorkshopEnabled = createWorkshopSetEnabledHandler({
-  authorize: authorizeDesktopPlugins, getOptions: pluginRegistryOptions,
+  authorize: authorizeDesktopPlugins, getOptions: id => workshopOptions(id, pluginRegistryOptions()),
 });
 ipcMain.handle("jugglework:desktop-plugin:set-enabled", async (event, id, enabled) => {
   await authorizeDesktopPlugins(event, true);
@@ -4842,7 +4851,19 @@ if (!app.requestSingleInstanceLock({ systemFileOpening: { version: 1, files: sta
   });
 
   app.whenReady().then(async () => {
-    invalidateWorkshopModules = serveWorkshopModules({ ipcMain, protocol, options: installedPluginOptions,
+    if (useSoundDevCatalog({ isPackaged: app.isPackaged, isDevMode, argv: process.argv,
+      startUrl: process.env.JUGGLEWORK_ELECTRON_START_URL })) {
+      try {
+        const { createSoundDevCatalog } = await import("../scripts/soundDevCatalog.mjs");
+        soundDev = await createSoundDevCatalog(app.getPath("userData"), desktopPluginTarget, require("electron").safeStorage);
+        console.log("[desktop-plugins] 声音工作台（本地开发版）已加入插件市场，需手动安装。");
+      } catch (error) {
+        console.error("[desktop-plugins] 声音工作台开发目录初始化失败：", error.message);
+        app.exit(1);
+        return;
+      }
+    }
+    invalidateWorkshopModules = serveWorkshopModules({ ipcMain, protocol, options: id => workshopOptions(id, installedPluginOptions()),
       authorize: event => authorizeDesktopPlugins(event, false),
       getOwner: () => mainWindow, isTrustedAppUrl: isTrustedCodeReviewAppUrl,
       isBlocked: () => pluginMutation || codeReviewContextWrites > 0 || quitCleanupInProgress || quitCleanupComplete,

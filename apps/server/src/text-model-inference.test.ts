@@ -50,6 +50,16 @@ test("unsupported or unresolved routing configuration skips instead of dropping 
   expect(describe({ provider: { npm: "@ai-sdk/google-vertex/anthropic" } })).toBeNull();
 });
 
+test("audio generators and output-only projections cannot be selected for text inference", () => {
+  for (const model of [
+    { audioGeneration: { version: 1, protocol: "openai-speech", modes: ["text-to-speech"], formats: ["mp3"] } },
+    { audioGeneration: { version: 2 }, capabilities: { output: { text: true } } },
+    { capabilities: { output: { audio: true } } }, { modalities: { output: ["audio"] } },
+  ]) expect(textModelIneligibility(model)).toBe("model_non_text");
+  expect(textModelIneligibility({ modalities: { input: ["audio"], output: ["text"] } })).toBeNull();
+  expect(textModelIneligibility({ capabilities: { output: { audio: true, text: true } } })).toBeNull();
+});
+
 test("reasoning capability or options never make a text model ineligible", () => {
   for (const model of [{ reasoning: true }, { capabilities: { reasoning: true, output: { text: true } } },
     { options: { thinking: { type: "enabled", budgetTokens: 1024 } } }, { options: { reasoningEffort: "high" } }]) {

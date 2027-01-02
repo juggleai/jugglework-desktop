@@ -113,6 +113,7 @@ import {
   formatConfigWithoutCustomProvider,
   hasTokenHubConflict,
   normalizeCustomProviderInput,
+  validateAudioProviderWrite,
   validateCustomProviderInput,
   type ConfiguredLocalProviderSummary,
   type CustomProviderInput,
@@ -1741,6 +1742,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
    */
   const writeCustomProviderConfig = async (
     input: CustomProviderInput,
+    credential: { hasKey: boolean; editing: boolean },
   ) => {
     const { providerId } = input;
     const globalConfigFile = (await readGlobalConfigFile()) as { content?: string } | null;
@@ -1752,9 +1754,17 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
       ? globalConfigFile.content
       : '{\n  "$schema": "https://opencode.ai/config.json"\n}\n';
     const projectConfigFile = (await readProjectConfigFile()) as { content?: string } | null;
+    const projectRaw = projectConfigFile?.content ?? "{}";
+    const audioError = validateAudioProviderWrite(input, {
+      globalRaw, projectRaw, ...credential,
+      personal: isDesktopRuntime() && options.selectedWorkspaceDisplay().workspaceType === "local" &&
+        !Object.values(state.importedCloudProviders).some(entry => entry.providerId === providerId),
+      knownId: options.providerConnectedIds().includes(providerId) || options.providers().some(provider => provider.id === providerId),
+    });
+    if (audioError) throw new Error(t(audioError));
     if (input.models.some((model) => model.threeDGeneration) && hasTokenHubConflict(
       input,
-      [globalRaw, projectConfigFile?.content ?? "{}"],
+      [globalRaw, projectRaw],
       options.providerConnectedIds().includes(providerId),
     )) {
       throw new Error(t("providers.custom_3d_tokenhub_required"));
@@ -1784,7 +1794,7 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
    * provider block in config, credential in the engine's auth store under the
    * same id, then a disposing refresh so the engine picks the provider up.
    */
-  async function connectCustomProvider(input: CustomProviderInput & { apiKey: string }) {
+  async function connectCustomProvider(input: CustomProviderInput & { apiKey: string; editing?: boolean }) {
     setStateField("providerAuthError", null);
     const c = options.client();
     if (!c) {
@@ -1807,19 +1817,19 @@ export function createProviderAuthStore(options: CreateProviderAuthStoreOptions)
 
     setStateField("providerAuthBusy", true);
     try {
-      await writeCustomProviderConfig(normalized);
+      const apiKey = input.apiKey.trim();
+      const envEntry = customProviderCredentialEnvEntry(normalized, apiKey);
+      const target = envEntry ? await resolveJuggleWorkConfigTarget("write") : null;
+      if (envEntry && (!target?.canUseJuggleWorkServer || !target.juggleworkClient)) {
+        throw new Error("JuggleWork server unavailable. Connect to store the media provider credential.");
+      }
+      await writeCustomProviderConfig(normalized, { hasKey: Boolean(apiKey), editing: input.editing === true });
       // Re-adding a provider that was previously disconnected must undo the
       // `disabled_providers` entry that Disconnect parks config providers in.
       await ensureProjectProviderDisabledState(normalized.providerId, false);
 
-      const apiKey = input.apiKey.trim();
       if (apiKey) {
-        const envEntry = customProviderCredentialEnvEntry(normalized, apiKey);
-        if (envEntry) {
-          const target = await resolveJuggleWorkConfigTarget("write");
-          if (!target.canUseJuggleWorkServer || !target.juggleworkClient) {
-            throw new Error("JuggleWork server unavailable. Connect to store the media provider credential.");
-          }
+        if (envEntry && target?.juggleworkClient) {
           await target.juggleworkClient.upsertUserEnv([envEntry]);
         }
         await setProviderAuthCredentials(normalized.providerId, { type: "api", key: apiKey });

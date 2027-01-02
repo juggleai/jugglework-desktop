@@ -26,7 +26,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
-import { VIDEO_RESOLUTION_PRESETS, type VideoApiProtocol, type VideoResolutionPreset } from "@jugglework/types/media-generation";
+import {
+  AUDIO_API_PROTOCOLS, AUDIO_FORMATS, AUDIO_PROTOCOL_MODES, parseAudioGenerationCapabilities,
+  OFFICIAL_AUDIO_MODELS, isOfficialAudioProtocol, officialAudioAllowed,
+  type AudioApiProtocol, type AudioGenerationCapabilities, type AudioGenerationMode,
+  VIDEO_RESOLUTION_PRESETS, type VideoApiProtocol, type VideoResolutionPreset,
+} from "@jugglework/types/media-generation";
 import { t } from "@/i18n";
 import { openDesktopUrl } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/utils";
@@ -46,6 +51,10 @@ import {
   normalizeCustomProviderId,
   normalizeCustomProviderInput,
   customProviderModelType,
+  isLoopbackAudioUrl,
+  supportsAudioPresets,
+  usesLocalAudioNoAuth,
+  validateAudioCredential,
   validateCustomProviderInput,
   type CustomProviderModel,
   type CustomProviderInput,
@@ -97,6 +106,13 @@ type CustomModelEditorForm = {
   imageModes: Array<"text-to-image" | "image-to-image" | "multi-image-to-image">;
   threeDId: string;
   threeDModes: Array<"textTo3D" | "imageTo3D">;
+  audioProtocol: AudioApiProtocol;
+  officialBaseUrl?: string;
+  officialModelId?: string;
+  audioModes: AudioGenerationMode[];
+  audioFormats: AudioGenerationCapabilities["formats"];
+  audioVoices: string;
+  synthesisModelID: string;
 };
 
 const EMPTY_CUSTOM_FORM: CustomProviderForm = {
@@ -123,6 +139,11 @@ const EMPTY_MODEL_EDITOR: CustomModelEditorForm = {
   imageModes: ["text-to-image", "image-to-image", "multi-image-to-image"],
   threeDId: TOKENHUB_3D_MODELS[0],
   threeDModes: ["textTo3D", "imageTo3D"],
+  audioProtocol: "openai-speech",
+  audioModes: ["text-to-speech"],
+  audioFormats: ["mp3", "wav"],
+  audioVoices: "",
+  synthesisModelID: "",
 };
 
 const customProviderFormFromInput = (input: CustomProviderInput): CustomProviderForm => {
@@ -161,12 +182,42 @@ const customModelEditorFromModel = (model: CustomProviderModel): CustomModelEdit
     videoMaxDuration: media?.outputVideo?.maxDurationSeconds ? String(media.outputVideo.maxDurationSeconds) : "20",
     videoResolutions: media?.outputVideo?.resolutions ?? ["720p"],
     imageModes: imageModes.length ? imageModes : ["text-to-image", "image-to-image", "multi-image-to-image"],
+    audioProtocol: model.audioGeneration?.protocol ?? EMPTY_MODEL_EDITOR.audioProtocol,
+    officialModelId: model.audioGeneration && isOfficialAudioProtocol(model.audioGeneration.protocol) ? model.id : undefined,
+    audioModes: model.audioGeneration?.modes ?? EMPTY_MODEL_EDITOR.audioModes,
+    audioFormats: model.audioGeneration?.formats ?? EMPTY_MODEL_EDITOR.audioFormats,
+    audioVoices: model.audioGeneration?.voices?.join(", ") ?? "",
+    synthesisModelID: model.audioGeneration?.synthesisModelID ?? "",
     threeDId: model.threeDGeneration ? model.id : TOKENHUB_3D_MODELS[0],
     threeDModes: model.threeDGeneration
       ? EMPTY_MODEL_EDITOR.threeDModes.filter((mode) => model.threeDGeneration?.[mode])
       : EMPTY_MODEL_EDITOR.threeDModes,
   };
 };
+
+const audioModeLabel = (mode: AudioGenerationMode) => t(({
+  "text-to-speech": "providers.custom_audio_speech",
+  "voice-clone": "providers.custom_audio_clone",
+  "voice-design": "providers.custom_audio_design",
+} as const)[mode]);
+
+const officialAudioOptions = {
+  "bailian-cosyvoice": {
+    label: "providers.custom_audio_bailian",
+    hint: "providers.custom_audio_bailian_hint",
+    roots: ["https://dashscope.aliyuncs.com"],
+    presets: "longanyang, longanhuan",
+  },
+  "minimax-speech": {
+    label: "providers.custom_audio_minimax",
+    hint: "providers.custom_audio_minimax_hint",
+    roots: ["https://api.minimax.cn", "https://api.minimaxi.com", "https://api.minimax.io"],
+    presets: "male-qn-qingse, female-shaonv",
+  },
+} as const;
+
+const audioProtocolLabel = (protocol: AudioApiProtocol) =>
+  isOfficialAudioProtocol(protocol) ? t(officialAudioOptions[protocol].label) : protocol;
 
 const IMAGE_MODE_OPTIONS = [
   { value: "text-to-image", labelKey: "providers.custom_image_t2i" },
@@ -181,6 +232,7 @@ const VIDEO_MODE_OPTIONS = [
 
 function GenerationModeMultiSelect<T extends string>({
   label,
+  wrapSummary = false,
   placeholder,
   options,
   value,
@@ -188,8 +240,9 @@ function GenerationModeMultiSelect<T extends string>({
   disabled,
 }: {
   label: string;
+  wrapSummary?: boolean;
   placeholder: string;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  options: ReadonlyArray<{ value: T; label: string; required?: boolean }>;
   value: T[];
   onChange: (value: T[]) => void;
   disabled?: boolean;
@@ -201,9 +254,9 @@ function GenerationModeMultiSelect<T extends string>({
     <div className="space-y-1">
       <div className="text-xs font-medium text-dls-secondary">{label}</div>
       <Popover>
-        <PopoverTrigger disabled={disabled} className="flex h-9 w-full items-center rounded-lg border border-dls-border bg-dls-surface px-3 text-left text-sm text-dls-text disabled:cursor-not-allowed disabled:opacity-50">
-          <span className="min-w-0 flex-1 truncate">{summary}</span>
-          <ChevronRight className="size-4 rotate-90 text-dls-secondary" />
+        <PopoverTrigger disabled={disabled} className={`flex w-full items-center rounded-lg border border-dls-border bg-dls-surface px-3 text-left text-sm text-dls-text disabled:cursor-not-allowed disabled:opacity-50 ${wrapSummary ? "min-h-9 py-1.5" : "h-9"}`}>
+          <span className={`min-w-0 flex-1 ${wrapSummary ? "whitespace-normal [word-break:keep-all] [overflow-wrap:anywhere]" : "truncate"}`}>{summary}</span>
+          <ChevronRight className="size-4 shrink-0 rotate-90 text-dls-secondary" />
         </PopoverTrigger>
         <PopoverContent align="start" className="w-(--anchor-width) min-w-56 gap-1 rounded-xl p-2">
           {options.map((option) => {
@@ -212,6 +265,7 @@ function GenerationModeMultiSelect<T extends string>({
               <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-dls-hover">
                 <Checkbox
                   checked={checked}
+                  disabled={option.required}
                   onCheckedChange={(next) => onChange(next
                     ? options.filter((item) => item.value === option.value || value.includes(item.value)).map((item) => item.value)
                     : value.filter((item) => item !== option.value))}
@@ -320,7 +374,7 @@ function ReasoningDepthMultiSelect({
  * whatever the user actually sees.
  */
 const customEntryKeywords = () =>
-  `custom provider openai compatible relay proxy gateway base url endpoint 自定义 中转 ${t(
+  `custom provider openai compatible relay proxy gateway base url endpoint audio speech tts voicebox bailian cosyvoice minimax 百炼 自定义 中转 音频 配音 音色 ${t(
     "providers.custom_title",
   )} ${t("providers.custom_card_desc")}`.toLowerCase();
 
@@ -341,7 +395,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   jworkrouter: "JWorkRouter",
 };
 
-export type CustomProviderConnectInput = CustomProviderInput & { apiKey: string };
+export type CustomProviderConnectInput = CustomProviderInput & { apiKey: string; editing?: boolean };
 
 export type ProviderAuthModalProps = {
   open: boolean;
@@ -378,6 +432,7 @@ export type ProviderAuthModalProps = {
 export default function ProviderAuthModal(props: ProviderAuthModalProps) {
   const workerType = props.workerType === "remote" ? "remote" : "local";
   const isRemoteWorker = workerType === "remote";
+  const canConfigureAudio = !isRemoteWorker && isDesktopRuntime();
 
   const [view, setView] = useState<
     "list" | "method" | "api" | "cloud" | "custom" | "oauth-code" | "oauth-auto"
@@ -500,7 +555,21 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
   const tokenHubAllowed = canUseTokenHub(customForm.baseUrl, props.customProviderDraft?.baseUrl);
   const tokenHubLocked = tokenHubAllowed && (modelEditor?.modelType === "3d" || customModels.some((model) => model.threeDGeneration));
   // Derive the preset instead of mutating the URL on selection: cancel/delete restores the draft.
-  const customBaseUrl = tokenHubLocked ? TOKENHUB_BASE_URL : customForm.baseUrl;
+  const hasAudio = customModels.some(model => model.audioGeneration);
+  const editorProtocol = modelEditor?.modelType === "audio" ? modelEditor.audioProtocol : undefined;
+  const officialProtocol = editorProtocol && isOfficialAudioProtocol(editorProtocol) ? editorProtocol : undefined;
+  const officialModelId = officialProtocol ? modelEditor?.officialModelId ?? OFFICIAL_AUDIO_MODELS[officialProtocol][0] : undefined;
+  const savedOfficial = customModels.map(model => model.audioGeneration?.protocol).find(protocol => protocol && isOfficialAudioProtocol(protocol));
+  const urlProtocol = officialProtocol ?? savedOfficial;
+  const officialService = urlProtocol && isOfficialAudioProtocol(urlProtocol) ? officialAudioOptions[urlProtocol] : undefined;
+  const noAuth = usesLocalAudioNoAuth(customModels);
+  const baseUrlLocked = tokenHubLocked || noAuth || Boolean(props.customProviderDraft?.models.some(model => model.audioGeneration));
+  const customBaseUrl = tokenHubLocked ? TOKENHUB_BASE_URL : officialProtocol && !baseUrlLocked
+    ? modelEditor?.officialBaseUrl ?? customForm.baseUrl : customForm.baseUrl;
+  const allowNoAuth = canConfigureAudio && isLoopbackAudioUrl(customBaseUrl) && hasAudio &&
+    customModels.every(model => model.audioGeneration) && !customForm.apiKey.trim() &&
+    (!props.customProviderDraft || usesLocalAudioNoAuth(props.customProviderDraft.models));
+  const originalModel = customModels.find(model => model.id === modelEditor?.originalId);
   const updateModelEditor = (update: Partial<CustomModelEditorForm>) => {
     setModelEditor((current) => current ? { ...current, ...update } : current);
     if (localError) setLocalError(null);
@@ -508,7 +577,8 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
   const saveModelEditor = () => {
     if (!modelEditor) return;
     const isThreeD = modelEditor.modelType === "3d";
-    const id = (isThreeD ? modelEditor.threeDId : modelEditor.id).trim();
+    const isAudio = modelEditor.modelType === "audio";
+    const id = (isThreeD ? modelEditor.threeDId : officialModelId ?? modelEditor.id).trim();
     if (!id) {
       setLocalError(t("providers.custom_model_id_required"));
       return;
@@ -523,6 +593,26 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
     }
     if (isThreeD && !tokenHubAllowed) {
       setLocalError(t("providers.custom_3d_tokenhub_required"));
+      return;
+    }
+    if (noAuth && (!isAudio || officialProtocol)) {
+      setLocalError(t("providers.custom_audio_no_auth_invalid"));
+      return;
+    }
+    if (officialProtocol && !officialAudioAllowed(officialProtocol, customBaseUrl.trim(), id)) {
+      setLocalError(t("providers.custom_audio_official_invalid"));
+      return;
+    }
+    const voices = modelEditor.audioVoices.split(/[,，\n]/).map(id => id.trim()).filter(Boolean);
+    const synthesisModelID = modelEditor.synthesisModelID.trim();
+    const audioGeneration = isAudio ? parseAudioGenerationCapabilities({
+      version: 1, protocol: modelEditor.audioProtocol, modes: modelEditor.audioModes, formats: modelEditor.audioFormats,
+      ...(voices.length ? { voices } : {}),
+      ...(modelEditor.audioModes.includes("voice-design") && synthesisModelID ? { synthesisModelID } : {}),
+      ...(noAuth ? { localNoAuth: true } : {}),
+    }) : undefined;
+    if (isAudio && !audioGeneration) {
+      setLocalError(t("providers.custom_audio_invalid"));
       return;
     }
     if (customForm.models.some((model) => model.id === id && model.id !== modelEditor.originalId)) {
@@ -573,9 +663,9 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
     } : undefined;
     const model: CustomProviderModel = {
       id,
-      name: isThreeD && modelEditor.name.trim() === modelEditor.originalId ? id : modelEditor.name.trim() || id,
-      contextLimit,
-      outputLimit,
+      name: (isThreeD || officialProtocol) && modelEditor.name.trim() === modelEditor.originalId ? id : modelEditor.name.trim() || id,
+      ...(!isAudio ? { contextLimit, outputLimit } : {}),
+      ...(audioGeneration ? { audioGeneration } : {}),
       ...(modelEditor.modelType === "text" ? {} : { chat: false }),
       ...(modelEditor.modelType === "text" && modelEditor.textProtocol === "responses" ? { textProtocol: "responses" } : {}),
       ...(modelEditor.modelType === "text" && modelEditor.reasoningDepths.length ? { reasoningDepths: modelEditor.reasoningDepths } : {}),
@@ -589,6 +679,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
     };
     setCustomForm((current) => ({
       ...current,
+      ...(officialProtocol ? { baseUrl: customBaseUrl } : {}),
       models: current.models.some((item) => item.id === modelEditor.originalId)
         ? current.models.map((item) => item.id === modelEditor.originalId ? model : item)
         : [...current.models, model],
@@ -995,7 +1086,8 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
       models: customModels,
     });
 
-    const validationError = validateCustomProviderInput(input);
+    const validationError = validateCustomProviderInput(input) ??
+      validateAudioCredential(input, Boolean(customForm.apiKey.trim()), props.customProviderDraft);
     if (validationError) {
       setLocalError(t(validationError));
       return;
@@ -1003,11 +1095,11 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
 
     setLocalError(null);
     try {
-      await props.onConnectCustomProvider({ ...input, apiKey: customForm.apiKey });
+      await props.onConnectCustomProvider({ ...input, apiKey: customForm.apiKey, ...(isEditingCustomProvider ? { editing: true } : {}) });
       const successKey = isEditingCustomProvider
         ? "providers.custom_updated_toast"
         : "providers.custom_connected_toast";
-      toast.success(t(successKey, { name: input.name }), {
+      toast.success(t(hasAudio ? "providers.custom_audio_saved" : successKey, { name: input.name }), {
         description: t("providers.custom_connected_models", { count: input.models.length }),
       });
       props.onClose();
@@ -1159,11 +1251,11 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
         props.onAfterClose?.();
       }}
     >
-      <DialogContent className="flex max-h-[calc(100vh-2rem)] min-h-0 w-full max-w-lg flex-col overflow-hidden sm:max-w-lg">
+      <DialogContent closeLabel={t("common.close")} className="flex max-h-[calc(100vh-2rem)] min-h-0 w-full max-w-lg flex-col overflow-hidden sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("providers.connect_title")}</DialogTitle>
           <DialogDescription>
-            Sign in to services or use providers managed by your organization.
+            {t("providers.connect_description")}
           </DialogDescription>
         </DialogHeader>
 
@@ -1450,26 +1542,40 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
 
                   <TextInput
                     label={t("providers.custom_base_url_label")}
-                    placeholder="https://api.example.com/v1"
-                    hint={t(tokenHubLocked ? "providers.custom_3d_hint" : "providers.custom_base_url_hint")}
+                    placeholder={officialService?.roots[0] ?? "https://api.example.com/v1"}
+                    hint={t(tokenHubLocked ? "providers.custom_3d_hint" : officialService?.hint ?? (hasAudio || editorProtocol ? "providers.custom_audio_url_hint" : "providers.custom_base_url_hint"))}
                     value={customBaseUrl}
                     onChange={(event) => {
                       const baseUrl = event.currentTarget.value;
-                      setCustomForm((current) => ({ ...current, baseUrl }));
+                      if (officialProtocol) updateModelEditor({ officialBaseUrl: baseUrl });
+                      else setCustomForm((current) => ({ ...current, baseUrl }));
                       if (localError) setLocalError(null);
                     }}
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    disabled={actionDisabled || isViewingCustomProvider || tokenHubLocked}
+                    disabled={actionDisabled || isViewingCustomProvider || baseUrlLocked}
                   />
 
-                  {!isViewingCustomProvider ? (
+                  {hasAudio && canConfigureAudio && !officialService ? (
+                    <label className="flex items-center gap-2 text-xs text-dls-secondary">
+                      <Checkbox checked={noAuth} disabled={actionDisabled || isViewingCustomProvider || (!noAuth && !allowNoAuth)}
+                        onCheckedChange={checked => {
+                          setCustomForm(current => ({ ...current, models: current.models.map(model => model.audioGeneration ? {
+                            ...model, audioGeneration: { ...model.audioGeneration, localNoAuth: checked ? true : undefined },
+                          } : model) }));
+                          setLocalError(null);
+                        }} />
+                      {t("providers.custom_audio_no_auth")}
+                    </label>
+                  ) : null}
+                  {!isViewingCustomProvider && !noAuth ? (
                     <TextInput
                       label={t("providers.api_key_label")}
                       type="password"
                       placeholder="sk-..."
-                      hint={isEditingCustomProvider ? t("providers.custom_api_key_keep_hint") : undefined}
+                      hint={officialService && !isEditingCustomProvider ? t("providers.custom_audio_official_key") : hasAudio && (!props.customProviderDraft?.credentialEnv || !isEditingCustomProvider)
+                        ? t("providers.custom_audio_key_required") : isEditingCustomProvider ? t("providers.custom_api_key_keep_hint") : undefined}
                       value={customForm.apiKey}
                       onChange={(event) => {
                         const apiKey = event.currentTarget.value;
@@ -1488,7 +1594,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                     <div className="overflow-hidden rounded-xl border border-gray-6/60">
                       {customModels.length ? customModels.map((model) => {
                         const types = [
-                          model.chat !== false && !model.threeDGeneration
+                          model.chat !== false && !model.threeDGeneration && !model.audioGeneration
                             ? `${t("providers.custom_model_type_text")} · ${t(model.textProtocol === "responses" ? "providers.custom_text_protocol_responses_short" : "providers.custom_text_protocol_chat_short")}`
                             : null,
                           model.mediaGeneration?.textToVideo ? `${t("providers.custom_video_t2v")} · ${t(model.mediaGeneration.protocol === "volcengine-ark-v3" ? "providers.custom_video_protocol_volc_short" : "providers.custom_video_protocol_openai_short")}` : null,
@@ -1498,6 +1604,12 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                           model.imageGeneration?.multiImageToImage ? t("providers.custom_image_multi_i2i") : null,
                           model.threeDGeneration?.textTo3D ? t("providers.custom_3d_t2d") : null,
                           model.threeDGeneration?.imageTo3D ? t("providers.custom_3d_i2d") : null,
+                          model.audioGeneration && audioProtocolLabel(model.audioGeneration.protocol),
+                          ...(model.audioGeneration?.modes.map(audioModeLabel) ?? []),
+                          model.audioGeneration?.formats.join(" / ").toUpperCase(),
+                          model.audioGeneration?.modes.includes("voice-design") && !isOfficialAudioProtocol(model.audioGeneration.protocol) ? (model.audioGeneration.synthesisModelID
+                            ? `${t("providers.custom_audio_synthesis")} · ${model.audioGeneration.synthesisModelID}`
+                            : t("providers.custom_audio_preview")) : null,
                         ].filter((value): value is string => Boolean(value));
                         return (
                           <div key={model.id} className="flex items-center gap-3 border-b border-gray-6/50 px-3 py-2.5 last:border-b-0">
@@ -1521,7 +1633,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                     {modelEditor ? (
                       <div className="rounded-xl border border-gray-6/60 bg-gray-2/40 p-3 space-y-3">
                         <div className="text-xs font-medium text-gray-12">{modelEditor.originalId ? t("providers.custom_model_edit") : t("providers.custom_model_add")}</div>
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className={officialProtocol ? "" : "grid grid-cols-2 gap-3"}>
                           {modelEditor.modelType === "3d" ? (
                             <div className="min-w-0 space-y-1">
                               <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_model_id_label")}</div>
@@ -1535,20 +1647,84 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                                 </SelectContent>
                               </Select>
                             </div>
-                          ) : <TextInput label={t("providers.custom_model_id_label")} value={modelEditor.id} onChange={(event) => updateModelEditor({ id: event.currentTarget.value })} disabled={actionDisabled} />}
+                          ) : !officialProtocol && <TextInput label={t("providers.custom_model_id_label")} value={modelEditor.id} onChange={(event) => updateModelEditor({ id: event.currentTarget.value })} disabled={actionDisabled} />}
                           <TextInput label={t("providers.custom_model_name_label")} value={modelEditor.name} onChange={(event) => updateModelEditor({ name: event.currentTarget.value })} disabled={actionDisabled} />
                         </div>
                         <div className="space-y-2 border-t border-gray-6/40 pt-3">
                           <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_model_type_label")}</div>
                           <RadioGroup className="grid grid-cols-2 gap-2" value={modelEditor.modelType} onValueChange={(value) => updateModelEditor({ modelType: value as CustomProviderModelType })} disabled={actionDisabled}>
-                            {(["text", "image", "video", "3d"] as const).map((modelType) => (
+                            {(["text", "image", "video", "3d", "audio"] as const).filter(type => type !== "audio" || canConfigureAudio).map((modelType) => (
                               <label key={modelType} className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-6/60 px-3 py-2 text-xs text-gray-11 has-data-checked:border-primary/50 has-data-checked:bg-primary/5">
                                 <RadioGroupItem value={modelType} />
                                 <span>{t(`providers.custom_model_type_${modelType}`)}</span>
                               </label>
                             ))}
                           </RadioGroup>
+                          {originalModel && customProviderModelType(originalModel) !== modelEditor.modelType ? (
+                            <div className="text-xs text-amber-11">{t("providers.custom_model_type_change")}</div>
+                          ) : null}
                         </div>
+                        {modelEditor.modelType === "audio" ? <div className="space-y-3 border-t border-gray-6/40 pt-3">
+                          <div className="space-y-1">
+                            <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_audio_protocol")}</div>
+                            <Select value={modelEditor.audioProtocol} disabled={actionDisabled} onValueChange={value => {
+                              const audioProtocol = value as AudioApiProtocol;
+                              if (!audioProtocol || audioProtocol === modelEditor.audioProtocol) return;
+                              const models = isOfficialAudioProtocol(audioProtocol) ? OFFICIAL_AUDIO_MODELS[audioProtocol] : undefined;
+                              updateModelEditor({ audioProtocol, audioModes: [...AUDIO_PROTOCOL_MODES[audioProtocol]],
+                                officialModelId: models?.find(id => id === modelEditor.id), officialBaseUrl: undefined,
+                                audioVoices: "", synthesisModelID: "" });
+                            }}>
+                              <SelectTrigger aria-label={t("providers.custom_audio_protocol")} className="w-full rounded-lg"><SelectValue>{audioProtocolLabel(modelEditor.audioProtocol)}</SelectValue></SelectTrigger>
+                              <SelectContent align="start">
+                                {AUDIO_API_PROTOCOLS.map(protocol => <SelectItem key={protocol} value={protocol}>{audioProtocolLabel(protocol)}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                            <div className="text-[11px] text-gray-10">{t("providers.custom_audio_protocol_hint")}</div>
+                            {originalModel?.audioGeneration && originalModel.audioGeneration.protocol !== modelEditor.audioProtocol ? (
+                              <div className="text-xs text-amber-11">{t("providers.custom_audio_replacing")} {originalModel.audioGeneration.protocol} · {originalModel.audioGeneration.modes.map(audioModeLabel).join(", ")}</div>
+                            ) : null}
+                          </div>
+                          {officialProtocol && officialService ? <div className="space-y-2">
+                            <div className="text-xs text-dls-secondary">{t(officialService.hint)}</div>
+                            {!baseUrlLocked && !hasCustomProviderDraft && <div className="flex flex-wrap gap-1">
+                              {officialService.roots.map(baseUrl => <Button key={baseUrl} type="button" variant="outline" size="sm"
+                                disabled={actionDisabled} aria-pressed={customBaseUrl === baseUrl}
+                                onClick={() => updateModelEditor({ officialBaseUrl: baseUrl })}>
+                                {baseUrl}
+                              </Button>)}
+                            </div>}
+                            <div className="text-xs font-medium text-dls-secondary">{t("providers.custom_model_id_label")}</div>
+                            <Select value={officialModelId} disabled={actionDisabled} onValueChange={id => {
+                              if (id && id !== officialModelId) updateModelEditor({ officialModelId: id, audioVoices: "" });
+                            }}>
+                              <SelectTrigger aria-label={t("providers.custom_model_id_label")} className="w-full rounded-lg"><SelectValue /></SelectTrigger>
+                              <SelectContent align="start">
+                                {OFFICIAL_AUDIO_MODELS[officialProtocol].map(id => <SelectItem key={id} value={id}>{id}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                            <div className="text-xs text-dls-secondary">{t("providers.custom_audio_same_model")}</div>
+                          </div> : null}
+                          <div className="grid grid-cols-2 gap-3">
+                            <GenerationModeMultiSelect wrapSummary label={t("providers.custom_audio_modes")} placeholder={t("providers.custom_model_capability_required")}
+                              options={AUDIO_PROTOCOL_MODES[modelEditor.audioProtocol].map(value => ({ value, label: audioModeLabel(value),
+                                required: Boolean(officialProtocol) && value === "text-to-speech" }))}
+                              value={modelEditor.audioModes} onChange={audioModes => updateModelEditor({ audioModes })} disabled={actionDisabled} />
+                            <GenerationModeMultiSelect label={t("providers.custom_audio_formats")} placeholder={t("providers.custom_audio_formats")}
+                              options={AUDIO_FORMATS.map(value => ({ value, label: value.toUpperCase() }))}
+                              value={modelEditor.audioFormats} onChange={audioFormats => updateModelEditor({ audioFormats })} disabled={actionDisabled} />
+                          </div>
+                          {supportsAudioPresets(modelEditor.audioProtocol, officialModelId ?? modelEditor.id) ? (
+                            <TextInput label={t("providers.custom_audio_voices")} value={modelEditor.audioVoices} disabled={actionDisabled}
+                              placeholder={officialProtocol ? officialAudioOptions[officialProtocol].presets : undefined}
+                              hint={t("providers.custom_audio_voices_hint")} onChange={event => updateModelEditor({ audioVoices: event.currentTarget.value })} />
+                          ) : <div className="text-xs text-dls-secondary">{t("providers.custom_audio_no_presets")}</div>}
+                          {!officialProtocol && modelEditor.audioModes.includes("voice-design") ? (
+                            <TextInput label={t("providers.custom_audio_synthesis")} value={modelEditor.synthesisModelID} disabled={actionDisabled}
+                              hint={t(modelEditor.synthesisModelID.trim() ? "providers.custom_audio_reuse" : "providers.custom_audio_preview_hint")}
+                              onChange={event => updateModelEditor({ synthesisModelID: event.currentTarget.value })} />
+                          ) : null}
+                        </div> : null}
                         {modelEditor.modelType === "text" ? <div className="space-y-3 border-t border-gray-6/40 pt-3">
                           <div className="grid grid-cols-2 gap-3">
                             <TextInput label={t("providers.custom_context_limit_label")} inputMode="numeric" placeholder="200000" value={modelEditor.contextLimit} onChange={(event) => updateModelEditor({ contextLimit: event.currentTarget.value })} disabled={actionDisabled} />
@@ -1806,7 +1982,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
             disabled={actionDisabled}
             render={<Button variant="outline" disabled={actionDisabled} />}
           >
-            Close
+            {t("common.close")}
           </DialogClose>
         </DialogFooter>
       </DialogContent>

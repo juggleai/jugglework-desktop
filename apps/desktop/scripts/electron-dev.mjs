@@ -276,13 +276,18 @@ const cdpPortRaw = process.env.JUGGLEWORK_ELECTRON_REMOTE_DEBUG_PORT?.trim() ?? 
 const cdpPort = cdpPortRaw === "" || cdpPortRaw === "0" ? "" : cdpPortRaw;
 const localVite = !explicitStartUrl && !cdpPort && await looksLikeVite(resolvedStartUrl);
 const hyperFramesEnv = hyperFramesDevEnv(process.env, localVite);
+const soundDevCatalog = process.argv.includes("--sound-dev-catalog");
+if (soundDevCatalog && (!localVite || (process.env.JUGGLEWORK_DEV_MODE ?? "1") !== "1" || process.env.NODE_ENV === "production")) {
+  console.error("[electron-dev] dev:sound 需要本机 Vite 开发环境，请关闭自定义启动地址和远程调试。");
+  await stopAll(1);
+}
 
 const electronExecutable = createRequire(import.meta.url)("electron");
 
 /** 启动源码开发版；应用请求重启时复用开发会话及前端服务。 */
 function launchElectron() {
   let relaunchRequested = false;
-  const child = run(electronExecutable, ["./electron/main.mjs"], {
+  const child = run(electronExecutable, ["./electron/main.mjs", ...(soundDevCatalog ? ["--sound-dev-catalog"] : [])], {
     cwd: desktopRoot,
     stdio: ["ignore", "inherit", "inherit", "ipc"],
     env: {

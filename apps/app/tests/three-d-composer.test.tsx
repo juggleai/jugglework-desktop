@@ -15,13 +15,16 @@ const plugin = { id: "juggle3d", version: "2.3.0", label: t("navigation.juggle3d
     chatProject: { instruction: "local project", create, image, prepare: () => ({ instruction: "test editor", apply }) } } };
 let installed = false;
 let legacy = false;
+const sound = { ...plugin, id: "workshop-sound", label: "声音工作台", api: { ...plugin.api,
+  chatProject: { ...plugin.api.chatProject, image: undefined } } };
+let soundInstalled = false;
 const openTab = mock(() => {});
 const notice = mock(() => {});
 mock.module("../src/components/ui/sonner", () => ({ toast: { info: notice, error: notice, warning: notice } }));
 mock.module("../src/react-app/domains/session/panel/panel-tab-store", () => ({ usePanelTabStore: { getState: () => ({ openTab }) } }));
 mock.module("../src/react-app/domains/workshops/runtime", () => ({
   WorkshopBoundary: ({ children }: { children: ReactNode }) => children,
-  useWorkshops: (enabled: boolean) => ({ items: enabled && installed ? [legacy
+  useWorkshops: (enabled: boolean) => ({ items: enabled && soundInstalled ? [sound] : enabled && installed ? [legacy
     ? { ...plugin, version: "2.2.0", api: { ProjectPicker: plugin.api.ProjectPicker } } : plugin] : [] }),
 }));
 const design = { active: false, pending: false };
@@ -56,6 +59,89 @@ afterAll(() => {
   else Reflect.deleteProperty(globalThis, "window");
 });
 
+function composerProps(): ComposerProps {
+  const noop = () => {}, empty = async () => [];
+  return {
+    sessionId: "test", focusEligible: false, draft: "做一个 3D 模型", mentions: {},
+    createVoiceRealtimeSession: null, getVoiceRealtimeStatus: null,
+    onDraftChange: noop, onSend: noop, onSteer: noop, onQueue: noop, onStop: noop,
+    busy: false, steering: false, submissionPreparing: false, submissionPreparingLabel: null,
+    submissionDisabled: false, queuedCount: 0, disabled: false, statusLabel: "", modelPickerOpen: false,
+    selectedModel: { providerID: "test", modelID: "test" }, onModelPickerOpenChange: noop, onModelChange: noop,
+    contextUsageMessages: [], contextUsageTranscript: [], contextWindowTokens: 0,
+    attachments: [], onAttachFiles: noop, onRemoveAttachment: noop, attachmentsEnabled: true, attachmentsDisabledReason: null,
+    imageGenerationModels: [], imageGenerationLoading: false, imageGeneration: null,
+    onEnableImageGeneration: noop, onImageGenerationChange: noop, onDisableImageGeneration: noop, onRefreshImageGenerationModels: noop,
+    videoGenerationModels: [], videoGenerationLoading: false, videoGeneration: null,
+    onEnableVideoGeneration: noop, onVideoGenerationChange: noop, onDisableVideoGeneration: noop, onRefreshVideoGenerationModels: noop,
+    modelVariantLabel: "", modelVariant: null, onModelVariantChange: noop,
+    agentLabel: "", selectedAgent: null, listAgents: empty, onSelectAgent: noop,
+    listCommands: empty, recentFiles: [], searchFiles: empty, onInsertMention: noop, pastedText: [],
+    isRemoteWorkspace: false, isSandboxWorkspace: false,
+  };
+}
+
+test.each([false, true])("声音工作台失效退出聊天，保留草稿且不自动发送（已有项目：%s）", async editing => {
+  const props = composerProps();
+  const send = mock(() => {}), change = mock(() => {}), queue = mock(() => {});
+  const render = () => <SessionWorkshops workspace="ws" session="test" enabled><Probe />
+    <ReactSessionComposer {...props} draft="未发送的旁白" onDraftChange={change} onSend={send} onQueue={queue} />
+  </SessionWorkshops>;
+  let view!: TestRenderer.ReactTestRenderer;
+  const before = bound;
+  const priorNotices = notice.mock.calls.length;
+  const priorApplies = apply.mock.calls.length;
+  const priorCreates = create.mock.calls.length;
+  bound = editing ? { id: "sound", title: "声音项目 1" } : undefined;
+  soundInstalled = true;
+  try {
+    await act(async () => { view = TestRenderer.create(render()); });
+    await act(async () => view.root.findByProps({ "aria-haspopup": "menu" }).props.onClick());
+    await act(async () => view.root.findAllByProps({ role: "menuitem" }).find(row =>
+      row.findAllByType("span").some(span => span.children.includes(sound.label)))!.props.onClick());
+    const old = selection()!;
+    expect(old.editing).toBe(editing);
+    const turn = old.prepare?.("更新声音描述");
+    let pending: Promise<void> | undefined, signal: AbortSignal | undefined;
+    let release!: () => void;
+    if (turn) {
+      await act(async () => {
+        pending = turn.accepted(async current => {
+          signal = current;
+          await new Promise<void>(resolve => { release = resolve; });
+          throw Error("late reply");
+        });
+      });
+      expect(selection()?.pending).toBe(true);
+    }
+    soundInstalled = false;
+    await act(async () => view.update(render()));
+    expect(selection()).toBeNull();
+    expect(notice).toHaveBeenCalledWith(ui("composer.sound_unavailable"));
+    expect(notice.mock.calls.length).toBe(priorNotices + 1);
+    if (turn) expect(signal?.aborted).toBe(true);
+    soundInstalled = true;
+    await act(async () => view.update(render()));
+    await act(async () => { old.accepted("迟到的创建"); release?.(); await pending; });
+    expect(selection()).toBeNull();
+    expect(create.mock.calls.length).toBe(priorCreates);
+    expect(apply.mock.calls.length).toBe(priorApplies);
+    expect(change).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    const button = view.root.findByProps({ title: ui("composer.run_task") });
+    expect(button.props.disabled).toBe(false);
+    await act(async () => button.props.onClick());
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    soundInstalled = false;
+    bound = before;
+    await act(async () => view?.unmount());
+    openTab.mockClear();
+    notice.mockClear();
+  }
+});
+
 test("无快捷操作声明的已发布包：点面板项目名打开完整选择器，换会话后关闭", async () => {
   const item = { ...plugin, version: "2.5.0", name: plugin.label, current: { id: "first", title: "星舟" },
     api: { ...plugin.api, Studio: () => null, projects: () => ({ projects: [], sessions: {} }) } };
@@ -74,26 +160,9 @@ test("无快捷操作声明的已发布包：点面板项目名打开完整选�
 });
 
 test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建项目，接收后仅创建一次", async () => {
-  const noop = () => {}, empty = async () => [];
+  const noop = () => {};
   const onSend = mock(noop), onDraftChange = mock(noop), onQueue = mock(noop);
-  const props: ComposerProps = {
-    sessionId: "test", focusEligible: false, draft: "做一个 3D 模型", mentions: {},
-    createVoiceRealtimeSession: null, getVoiceRealtimeStatus: null,
-    onDraftChange, onSend, onSteer: noop, onQueue, onStop: noop,
-    busy: false, steering: false, submissionPreparing: false, submissionPreparingLabel: null,
-    submissionDisabled: false, queuedCount: 0, disabled: false, statusLabel: "", modelPickerOpen: false,
-    selectedModel: { providerID: "test", modelID: "test" }, onModelPickerOpenChange: noop, onModelChange: noop,
-    contextUsageMessages: [], contextUsageTranscript: [], contextWindowTokens: 0,
-    attachments: [], onAttachFiles: noop, onRemoveAttachment: noop, attachmentsEnabled: true, attachmentsDisabledReason: null,
-    imageGenerationModels: [], imageGenerationLoading: false, imageGeneration: null,
-    onEnableImageGeneration: noop, onImageGenerationChange: noop, onDisableImageGeneration: noop, onRefreshImageGenerationModels: noop,
-    videoGenerationModels: [], videoGenerationLoading: false, videoGeneration: null,
-    onEnableVideoGeneration: noop, onVideoGenerationChange: noop, onDisableVideoGeneration: noop, onRefreshVideoGenerationModels: noop,
-    modelVariantLabel: "", modelVariant: null, onModelVariantChange: noop,
-    agentLabel: "", selectedAgent: null, listAgents: empty, onSelectAgent: noop,
-    listCommands: empty, recentFiles: [], searchFiles: empty, onInsertMention: noop, pastedText: [],
-    isRemoteWorkspace: false, isSandboxWorkspace: false,
-  };
+  const props = { ...composerProps(), onSend, onDraftChange, onQueue };
   let view!: TestRenderer.ReactTestRenderer;
   const render = (overrides: Partial<ComposerProps> = {}) => <SessionWorkshops workspace="ws" session={overrides.sessionId ?? props.sessionId} enabled>
     <Probe /><ReactSessionComposer {...props} {...overrides} /></SessionWorkshops>;

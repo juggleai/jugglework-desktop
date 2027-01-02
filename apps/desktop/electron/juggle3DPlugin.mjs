@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { verifyDesktopPluginManifest } from "./desktopPluginPackage.mjs";
 import { assertWorkshopFiles, isWorkshopId, isWorkshopVersion, workshopDeclarationFile, workshopMaxManifest,
-  workshopModules, juggle3DPluginId } from "./juggle3DDeclaration.mjs";
+  workshopModules, juggle3DPluginId, supportedWorkshopGrants } from "./juggle3DDeclaration.mjs";
 
 export { juggle3DDeclaration, juggle3DPluginId, juggle3DVersion, workshopDeclaration, isWorkshopId } from "./juggle3DDeclaration.mjs";
 
@@ -115,7 +115,7 @@ export function createWorkshopSetEnabledHandler({ authorize, getOptions }) {
       if (await authorize(event, true) === false) throw new Error("DESKTOP_PLUGIN_POLICY_DENIED");
     };
     await check();
-    const options = getOptions();
+    const options = getOptions(pluginId);
     const status = await verified(options, pluginId).catch(() => null);
     if (!status) throw new Error("DESKTOP_PLUGIN_NOT_INSTALLED");
     await options.registry.setWorkshopEnabled(status.entry, enabled, check);
@@ -146,7 +146,7 @@ export function createJuggle3DSetEnabledHandler(options) {
 
 export async function workshopCapabilityAllowed(readPolicy, readStatus, id, version, capability) {
   try {
-    if (!isWorkshopId(id) || !isWorkshopVersion(version) || typeof capability !== 'string') return false;
+    if (!isWorkshopId(id) || !isWorkshopVersion(version) || !supportedWorkshopGrants(id, version).includes(capability)) return false;
     const policy = await readPolicy();
     if (!policy || policy.allowBuiltInExtensions === false) return false;
     const status = await readStatus(id);

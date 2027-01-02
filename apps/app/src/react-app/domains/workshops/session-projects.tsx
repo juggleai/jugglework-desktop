@@ -108,14 +108,21 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
   const cancel = useCallback(() => { imageEpoch.current++; active.current?.abort(); active.current = null; setPending(false); }, []);
   const current = choice?.workspace === workspace && choice.session === session ? choice : undefined;
   const available = current && items.find(item => item.api === current.item.api && item.id === current.item.id && item.version === current.item.version);
+  // Sound is text-only. Image workshops must retain their blocked selection so
+  // a private reference cannot silently become an ordinary chat attachment.
+  const soundUnavailable = current?.item.id === "workshop-sound" && !available;
   const live = useRef<typeof choice>(undefined);
   const api = available?.api;
   useLayoutEffect(() => {
-    if (choice && !current) choose(undefined);
+    if (choice && (!current || soundUnavailable)) {
+      choose(undefined);
+      report(undefined);
+      if (soundUnavailable) toast.info(t("composer.sound_unavailable"));
+    }
     live.current = api ? current : undefined;
     setPending(false);
     return () => { imageEpoch.current++; live.current = undefined; active.current?.abort(); active.current = null; };
-  }, [choice, current, api]);
+  }, [choice, current, api, soundUnavailable]);
   function exit() { cancel(); live.current = undefined; choose(undefined); report(undefined); }
   const bound = (item: Workshop) => boundCard(item, workspace, session);
   // Panel actions run outside the composer subtree. Reflect only confirmed changes
@@ -137,7 +144,7 @@ export function SessionWorkshops({ workspace, session, enabled, children }: {
     if (card) openWorkshopTab(item, workspace, session, card);
     if (!card || item.api.chatProject?.prepare) choose({ workspace, session, item, card });
   }
-  const chat: Chat | null = current ? {
+  const chat: Chat | null = current && !soundUnavailable ? {
     id: current.item.id, label: tabLabel(current.item, current.card), exit,
     editing: !!current.card, pending, cancel, feedback,
     pickProject: available?.api.ProjectPicker ? () => setDialog(scope(available)) : undefined,

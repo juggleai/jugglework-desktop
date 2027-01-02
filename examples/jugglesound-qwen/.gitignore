@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+*.sqlite*
+*.key
+*.token
+*.wav
+*.voice
+request.id
+models/

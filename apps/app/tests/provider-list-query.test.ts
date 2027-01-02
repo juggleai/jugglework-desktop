@@ -10,6 +10,9 @@ import {
   cloudGroupCatalogKey,
   usePickerProviderItems,
   ensureProviderListQuery,
+  getChatSelectableModelEntries,
+  isModelAvailableInConnectedProviders,
+  resolveConnectedProviderModel,
   PROVIDER_LIST_CACHE_MS,
   providerListQueryKey,
   removeDeletedProviderFromQueries,
@@ -22,6 +25,21 @@ const recovered: ProviderListResponse = {
   connected: ["restored"],
   default: {},
 };
+
+test("picker and remembered model fallback skip raw and projected speech rows", () => {
+  const models = {
+    invalid: { audioGeneration: { version: 2 } },
+    speech: { capabilities: { output: { audio: true } } },
+    clone: { modalities: { input: ["text", "audio"], output: ["audio"] } },
+    chat: { modalities: { input: ["audio"], output: ["text"] } },
+  };
+  const list = { ...recovered, all: [{ ...recovered.all[0], models }] } as unknown as ProviderListResponse;
+  expect(getChatSelectableModelEntries(models)).toEqual([["chat", models.chat]]);
+  const preferred = { providerID: "restored", modelID: "speech" };
+  expect(isModelAvailableInConnectedProviders(list, preferred)).toBe(false);
+  expect(resolveConnectedProviderModel(list, preferred, { preferSameModelID: true })).toEqual({ ...preferred, modelID: "chat" });
+  expect(resolveConnectedProviderModel(list, null, { isAllowed: ({ model }) => model.modelID !== "chat" })).toBeNull();
+});
 
 describe("ensureProviderListQuery", () => {
   let queryClient: QueryClient;

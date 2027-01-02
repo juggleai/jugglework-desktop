@@ -44,12 +44,59 @@ export type ThreeDGenerationCapabilities = {
   imageTo3D?: boolean
 }
 
+export const AUDIO_API_PROTOCOLS = [
+  "openai-speech", "voicebox-native", "qwen3-voice-design", "voxcpm2-design", "bailian-cosyvoice", "minimax-speech",
+] as const
+export type AudioApiProtocol = (typeof AUDIO_API_PROTOCOLS)[number]
+export const AUDIO_GENERATION_MODES = ["text-to-speech", "voice-clone", "voice-design"] as const
+export type AudioGenerationMode = (typeof AUDIO_GENERATION_MODES)[number]
+export const AUDIO_FORMATS = ["mp3", "wav"] as const
+export type AudioGenerationCapabilities = {
+  version: 1
+  protocol: AudioApiProtocol
+  modes: AudioGenerationMode[]
+  formats: (typeof AUDIO_FORMATS)[number][]
+  voices?: string[]
+  synthesisModelID?: string
+  localNoAuth?: boolean
+}
+
+export const AUDIO_PROTOCOL_MODES: Record<AudioApiProtocol, readonly AudioGenerationMode[]> = {
+  "openai-speech": ["text-to-speech"],
+  "voicebox-native": ["text-to-speech", "voice-clone"],
+  "qwen3-voice-design": ["text-to-speech", "voice-design"],
+  "voxcpm2-design": ["text-to-speech", "voice-design"],
+  "bailian-cosyvoice": AUDIO_GENERATION_MODES,
+  "minimax-speech": AUDIO_GENERATION_MODES,
+}
+
+export const OFFICIAL_AUDIO_MODELS = {
+  "bailian-cosyvoice": ["cosyvoice-v3-flash", "cosyvoice-v3-plus", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"],
+  "minimax-speech": ["speech-2.8-hd", "speech-2.8-turbo", "speech-2.6-hd", "speech-2.6-turbo"],
+} as const
+
+export function isOfficialAudioProtocol(protocol: string): protocol is keyof typeof OFFICIAL_AUDIO_MODELS {
+  return protocol === "bailian-cosyvoice" || protocol === "minimax-speech"
+}
+
+export function officialAudioAllowed(protocol: string, baseURL: string, modelID: string): boolean {
+  if (!isOfficialAudioProtocol(protocol)) return true
+  if (!OFFICIAL_AUDIO_MODELS[protocol].some(id => id === modelID)) return false
+  // Check the literal root before URL normalization can hide :443, empty credentials or dot segments.
+  const host = /^https:\/\/([a-z0-9.-]+)\/?$/i.exec(baseURL)?.[1].toLowerCase()
+  if (!host) return false
+  if (protocol === "minimax-speech") return ["api.minimax.cn", "api.minimaxi.com", "api.minimax.io"].includes(host)
+  return host === "dashscope.aliyuncs.com" ||
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com$/.test(host)
+}
+
 export type NormalizedModelCapabilities = {
   attachment?: boolean
   modalities?: { input: string[]; output: string[] }
   mediaGeneration?: MediaGenerationCapabilities
   imageGeneration?: ImageGenerationCapabilities
   threeDGeneration?: ThreeDGenerationCapabilities
+  audioGeneration?: AudioGenerationCapabilities
 }
 
 export type VideoModelRef = { providerID: string; modelID: string }
@@ -138,6 +185,36 @@ export function parseThreeDGenerationCapabilities(value: unknown): ThreeDGenerat
   }
 }
 
+const audioFields = new Set(["version", "protocol", "modes", "formats", "voices", "synthesisModelID", "localNoAuth"])
+const audioId = (id: unknown): id is string => typeof id === "string" && !!id.trim() &&
+  !/[\p{Cc}]|\{(?:env|file):|\$\{|:\/\//u.test(id)
+
+/** Explicit declarations only. URL/credential eligibility belongs to the provider, not this block. */
+export function parseAudioGenerationCapabilities(value: unknown): AudioGenerationCapabilities | undefined {
+  if (!isRecord(value) || value.version !== 1 || Object.keys(value).some(key => !audioFields.has(key))) return undefined
+  const { protocol, modes, formats, voices, synthesisModelID, localNoAuth } = value
+  if (typeof protocol !== "string" || !AUDIO_API_PROTOCOLS.includes(protocol as AudioApiProtocol)) return undefined
+  const allowed = AUDIO_PROTOCOL_MODES[protocol as AudioApiProtocol]
+  if (!Array.isArray(modes) || !modes.length || !modes.every(mode => allowed.includes(mode)) ||
+      !Array.isArray(formats) || !formats.length || !formats.every(format => AUDIO_FORMATS.includes(format))) return undefined
+  if (voices !== undefined && (!Array.isArray(voices) || !voices.every(id => audioId(id) && !/[,，]/.test(id)))) return undefined
+  if (isOfficialAudioProtocol(protocol) &&
+      (!modes.includes("text-to-speech") || synthesisModelID !== undefined || localNoAuth === true)) return undefined
+  if (synthesisModelID !== undefined && (!modes.includes("voice-design") || !audioId(synthesisModelID))) return undefined
+  if (localNoAuth !== undefined && typeof localNoAuth !== "boolean") return undefined
+  return {
+    version: 1, protocol: protocol as AudioApiProtocol,
+    modes: [...new Set(modes)], formats: [...new Set(formats)],
+    ...(voices !== undefined ? { voices: stringList(voices) } : {}),
+    ...(synthesisModelID !== undefined ? { synthesisModelID: synthesisModelID.trim() } : {}),
+    ...(localNoAuth !== undefined ? { localNoAuth } : {}),
+  }
+}
+
+export function supportsAudioMode(capabilities: AudioGenerationCapabilities | undefined, mode: AudioGenerationMode): boolean {
+  return capabilities?.modes.includes(mode) === true
+}
+
 export function parseNormalizedModelCapabilities(value: unknown): NormalizedModelCapabilities | undefined {
   if (!isRecord(value)) return undefined
   const modalities = isRecord(value.modalities) ? value.modalities : null
@@ -146,28 +223,32 @@ export function parseNormalizedModelCapabilities(value: unknown): NormalizedMode
   const mediaGeneration = parseMediaGenerationCapabilities(value.mediaGeneration)
   const imageGeneration = parseImageGenerationCapabilities(value.imageGeneration)
   const threeDGeneration = parseThreeDGenerationCapabilities(value.threeDGeneration)
-  if (value.attachment !== true && input.length === 0 && output.length === 0 && !mediaGeneration && !imageGeneration && !threeDGeneration) return undefined
+  const audioGeneration = parseAudioGenerationCapabilities(value.audioGeneration)
+  if (value.attachment !== true && input.length === 0 && output.length === 0 && !mediaGeneration && !imageGeneration && !threeDGeneration && !audioGeneration) return undefined
   return {
     ...(value.attachment === true ? { attachment: true } : {}),
     ...(input.length > 0 || output.length > 0 ? { modalities: { input, output } } : {}),
     ...(mediaGeneration ? { mediaGeneration } : {}),
     ...(imageGeneration ? { imageGeneration } : {}),
     ...(threeDGeneration ? { threeDGeneration } : {}),
+    ...(audioGeneration ? { audioGeneration } : {}),
   }
 }
 
 export function isChatSelectableProviderModel(model: unknown): boolean {
   if (!isRecord(model)) return true;
+  // Even an unknown version or malformed audio block must not fall back to chat.
+  if (model.audioGeneration !== undefined || (isRecord(model.capabilities) && model.capabilities.audioGeneration !== undefined)) return false;
   if (parseThreeDGenerationCapabilities(model.threeDGeneration)) return false;
   // OpenCode may project a generation-only model without the custom metadata.
   if (isRecord(model.modalities) && Array.isArray(model.modalities.output) && model.modalities.output.length === 0) return false;
   if (isRecord(model.capabilities) && isRecord(model.capabilities.output)) {
     const output = model.capabilities.output;
     if (output.text === false && !Object.values(output).includes(true)) return false;
-    if ((output.video === true || output.image === true) && output.text !== true) return false;
+    if ((output.video === true || output.image === true || output.audio === true) && output.text !== true) return false;
   }
   const output = parseNormalizedModelCapabilities(model)?.modalities?.output ?? [];
-  return !((output.includes("video") || output.includes("image")) && !output.includes("text"));
+  return !((output.includes("video") || output.includes("image") || output.includes("audio")) && !output.includes("text"));
 }
 
 export function supportsVideoGenerationMode(capabilities: MediaGenerationCapabilities | undefined, mode: VideoGenerationMode): boolean {

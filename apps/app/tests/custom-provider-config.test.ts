@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { AudioGenerationCapabilities } from "@jugglework/types/media-generation";
 
 import en from "../src/i18n/locales/en";
 import zh from "../src/i18n/locales/zh";
@@ -20,6 +21,7 @@ import {
   normalizeCustomProviderInput,
   parseCustomProviderModels,
   validateCustomProviderInput,
+  validateAudioProviderWrite,
   type CustomProviderInput,
 } from "../src/react-app/domains/connections/provider-auth/custom-provider-config";
 
@@ -94,6 +96,146 @@ describe("custom provider raw config edit source", () => {
         outputVideo: { mimeTypes: ["video/mp4"], resolutions: ["480p", "720p", "1080p", "4k"] },
       },
     });
+  });
+});
+
+describe("personal audio model configuration", () => {
+  const speech: AudioGenerationCapabilities = {
+    version: 1, protocol: "openai-speech", modes: ["text-to-speech"], formats: ["wav"], voices: ["preset-1"],
+  };
+  const audio = (audioGeneration = speech) => ({ id: "tts", name: "Speech", audioGeneration });
+  const local = baseInput({ baseUrl: "http://localhost:8000", models: [audio({ ...speech, localNoAuth: true })] });
+  const remote = baseInput({ models: [audio(), ...baseInput().models], credentialEnv: "CUSTOM_EXISTING_KEY" });
+  const raw = (input: CustomProviderInput) => formatConfigWithCustomProvider("{}", input.providerId, buildCustomProviderConfig(input));
+  const create = { globalRaw: "{}", projectRaw: "{}", editing: false, personal: true, knownId: false, hasKey: false };
+
+  test("official speech, design and clone round-trip as one authenticated model", () => {
+    for (const [protocol, id, baseUrl] of [
+      ["bailian-cosyvoice", "cosyvoice-v3-flash", "https://ws-1.cn-beijing.maas.aliyuncs.com"],
+      ["minimax-speech", "speech-2.6-hd", "https://api.minimaxi.com"],
+    ] as const) {
+      const audioGeneration: AudioGenerationCapabilities = { ...speech, protocol,
+        modes: ["text-to-speech", "voice-design", "voice-clone"], formats: ["wav", "mp3"] };
+      const row = { ...audio(audioGeneration), id };
+      const input = baseInput({ baseUrl: `${baseUrl}/`, models: [row] });
+      expect(input.baseUrl).toBe(baseUrl);
+      expect(validateAudioProviderWrite(input, create)).toBe("providers.custom_audio_key_required");
+      expect(validateAudioProviderWrite(input, { ...create, hasKey: true })).toBeNull();
+      expect(buildCustomProviderConfig(input).models).toEqual({
+        [id]: { name: row.name, modalities: { input: ["text", "audio"], output: ["audio"] }, audioGeneration },
+      });
+      expect(customProviderInputFromConfigContent(raw(input), input.providerId)).toEqual(input);
+      for (const invalid of [
+        ...["https://example.org", `${baseUrl}//`, `${baseUrl}:443`, `${baseUrl}/v1`].map(url => baseInput({ ...input, baseUrl: url })),
+        baseInput({ ...input, models: [row, { ...row, id: "wrong" }] }),
+        baseInput({ ...input, models: [{ ...row, audioGeneration: { ...audioGeneration, synthesisModelID: id } }] }),
+      ]) {
+        expect(validateAudioProviderWrite(invalid, { ...create, hasKey: true })).not.toBeNull();
+        expect(() => buildCustomProviderConfig(invalid)).toThrow();
+      }
+    }
+  });
+
+  test("Bailian 3.5 rejects preset voices without dropping them during editing", () => {
+    for (const id of ["cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"]) {
+      const row = { ...audio({ ...speech, protocol: "bailian-cosyvoice" }), id };
+      const invalid = baseInput({ baseUrl: "https://dashscope.aliyuncs.com", models: [row] });
+      expect(validateCustomProviderInput(invalid)).toBe("providers.custom_audio_no_presets");
+      expect(() => buildCustomProviderConfig(invalid)).toThrow();
+      const valid = baseInput({ ...invalid, models: [{ ...row, audioGeneration: { ...row.audioGeneration, voices: undefined } }] });
+      const content = raw(valid);
+      expect(customProviderInputFromConfigContent(content, valid.providerId)).toEqual(valid);
+      expect(customProviderInputFromConfigContent(content.replace(id, "cosyvoice-v3.5-other"), valid.providerId)).toBeNull();
+    }
+  });
+
+  test("round-trips dedicated and mixed groups from JSONC, ignoring stale runtime capabilities", () => {
+    const clone = baseInput({ baseUrl: "https://example.org", models: [audio({ ...speech, protocol: "voicebox-native", modes: ["text-to-speech", "voice-clone"] })] });
+    expect(buildCustomProviderConfig(clone).models?.tts?.modalities).toEqual({ input: ["text", "audio"], output: ["audio"] });
+    expect(buildCustomProviderConfig(remote).models?.tts?.modalities).toEqual({ input: ["text"], output: ["audio"] });
+    expect(buildCustomProviderConfig(remote).env).toEqual(["CUSTOM_EXISTING_KEY"]);
+    expect(buildCustomProviderConfig(remote).models?.["gpt-4o"]).toEqual({ name: "GPT-4o" });
+    for (const input of [local, remote, clone]) {
+      expect(customProviderModelType(input.models[0])).toBe("audio");
+      expect(customProviderInputFromConfigContent(raw(input), input.providerId, {
+        id: input.providerId, name: "Stale", models: { tts: { id: "tts", name: "Other", modalities: { output: ["text"] },
+          mediaGeneration: { textToVideo: true }, limit: { context: 17 } } },
+      })).toEqual(input);
+    }
+    const text = baseInput({ models: [{ id: "tts", name: "Chat" }] });
+    expect(customProviderInputFromConfigContent(raw(text), text.providerId, {
+      id: text.providerId, name: text.name, models: { tts: { ...audio(), modalities: { output: ["audio"] } } },
+    })?.models).toEqual(text.models);
+  });
+
+  test("locks unknown or mixed audio declarations instead of reinterpreting them as chat", () => {
+    for (const model of [
+      { audioGeneration: { ...speech, version: 2 } }, { audioGeneration: { ...speech, extension: true } },
+      { audioGeneration: speech, imageGeneration: { textToImage: true } }, { audioGeneration: speech, extra: true },
+      { audioGeneration: speech, modalities: { output: ["audio", "text"] } }, { modalities: { output: ["audio"] } },
+    ]) {
+      const globalRaw = JSON.stringify({ provider: { [remote.providerId]: { options: { baseURL: remote.baseUrl }, models: { tts: model } } } });
+      expect(customProviderInputFromConfigContent(globalRaw, remote.providerId)).toBeNull();
+      expect(validateAudioProviderWrite(remote, { ...create, editing: true, hasKey: true, globalRaw })).toBe("providers.custom_audio_conflict");
+    }
+    for (const row of [audio({ ...speech, modes: ["voice-clone"] }), { ...audio(), chat: true }, { ...audio(), imageGeneration: { textToImage: true } }]) {
+      const invalid = baseInput({ models: [row] });
+      expect(validateCustomProviderInput(invalid)).toBe("providers.custom_audio_invalid");
+      expect(() => buildCustomProviderConfig(invalid)).toThrow();
+    }
+    const config = buildCustomProviderConfig(remote);
+    const advanced = JSON.stringify({ provider: { [remote.providerId]: { ...config, models: {
+      ...config.models, chat: { provider: { npm: CUSTOM_PROVIDER_RESPONSES_NPM, api: "https://other.example/v1" } },
+    } } } });
+    expect(customProviderInputFromConfigContent(advanced, remote.providerId)).toBeNull();
+  });
+
+  test("keeps the other four model types and their credentials intact when audio is added", () => {
+    const previous = baseInput({ baseUrl: TOKENHUB_BASE_URL, models: [
+      { id: "chat", name: "Chat", textProtocol: "responses", reasoningDepths: ["medium"] },
+      { id: "image", name: "Image", chat: false, imageGeneration: { textToImage: true } },
+      { id: "video", name: "Video", chat: false, mediaGeneration: { textToVideo: true } },
+      { id: "mesh", name: "Mesh", threeDGeneration: { protocol: "tencent-tokenhub-3d", textTo3D: true } },
+    ] });
+    const next = baseInput({ ...previous, models: [...previous.models, audio()] });
+    expect(validateAudioProviderWrite(next, { ...create, editing: true, globalRaw: raw(previous) })).toBeNull();
+    expect(customProviderInputFromConfigContent(raw(next), next.providerId)).toEqual(next);
+    expect(buildCustomProviderConfig(next)).toMatchObject(buildCustomProviderConfig(previous));
+  });
+
+  test("no-auth is explicit, loopback only, and cannot share a provider with authenticated rows", () => {
+    expect(local.credentialEnv).toBeNull();
+    expect(buildCustomProviderConfig(local).env).toBeUndefined();
+    expect(customProviderCredentialEnvEntry(local, "synthetic")).toBeNull();
+    for (const baseUrl of ["http://127.0.0.1:8000/v1", "https://[::1]", "http://localhost"]) {
+      expect(validateCustomProviderInput({ ...local, baseUrl })).toBeNull();
+    }
+    for (const baseUrl of ["http://127.1", "https://example.org", "http://localhost.example.org", "http://localhost@other.org",
+      "http://example.org@localhost", "http://localhost?key=test", "http://localhost/#test", "http://0.0.0.0"]) {
+      expect(validateCustomProviderInput({ ...local, baseUrl })).not.toBeNull();
+    }
+    expect(validateCustomProviderInput({ ...remote, baseUrl: "http://example.org" })).toBe("providers.custom_audio_url_invalid");
+    expect(validateCustomProviderInput({ ...local, credentialEnv: "OTHER" })).toBe("providers.custom_audio_no_auth_invalid");
+    for (const sibling of [{ ...audio(), id: "auth" }, baseInput().models[0]]) {
+      expect(validateCustomProviderInput(baseInput({ ...local, models: [...local.models, sibling] }))).toBe("providers.custom_audio_no_auth_invalid");
+    }
+  });
+
+  test("save checks both scopes, edit intent, endpoint identity and credentials before writing", () => {
+    expect(validateAudioProviderWrite(local, create)).toBeNull();
+    expect(validateAudioProviderWrite(remote, create)).toBe("providers.custom_audio_conflict");
+    const keyed = baseInput({ models: [audio()] });
+    expect(validateAudioProviderWrite(keyed, create)).toBe("providers.custom_audio_key_required");
+    expect(validateAudioProviderWrite(keyed, { ...create, hasKey: true })).toBeNull();
+    const edit = { ...create, editing: true, knownId: true, globalRaw: raw(remote) };
+    expect(validateAudioProviderWrite(remote, edit)).toBeNull();
+    expect(validateAudioProviderWrite({ ...remote, baseUrl: "https://other.example" }, edit)).toBe("providers.custom_audio_conflict");
+    expect(validateAudioProviderWrite(remote, { ...edit, projectRaw: raw({ ...remote, providerId: "other" }) })).toBe("providers.custom_audio_conflict");
+    for (const context of [{ hasKey: true }, { knownId: true }, { personal: false }, { projectRaw: raw(local) }, { globalRaw: raw(local) },
+      { editing: true, globalRaw: raw({ ...remote, baseUrl: local.baseUrl }) }]) {
+      expect(validateAudioProviderWrite(local, { ...create, ...context })).not.toBeNull();
+    }
+    expect(validateAudioProviderWrite(local, { ...edit, globalRaw: raw(local) })).toBeNull();
   });
 });
 

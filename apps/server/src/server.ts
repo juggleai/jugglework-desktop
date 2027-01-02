@@ -167,6 +167,9 @@ import { SessionResponseLanguageStore } from "./session-response-language-store.
 import { ImageGenerationRepository, MediaGenerationRepository } from "./media-generation/repository.js";
 import { ThreeDRuntime, type ThreeDHost } from "./media-generation/three-d-runtime.js";
 import { createMediaServiceRegistry } from "./media-generation/service-registry.js";
+import { AudioService } from "./media-generation/audio-service.js";
+import { personalAudioConfig } from "./media-generation/audio-models.js";
+import { AudioStore } from "./media-generation/audio-store.js";
 import { publicJob as publicThreeDJob } from "./media-generation/three-d-jobs.js";
 import { ToonflowImageRuntime } from "./media-generation/image-runtime.js";
 import { filterVideoSubmissionEligibleModels, MediaGenerationService, videoSubmissionAllowed } from "./media-generation/service.js";
@@ -1793,7 +1796,7 @@ export async function startServer(config: ServerConfig, options: {
       analyze: (file, dir, signal) => analyzeReference(file, dir, signal, referenceMediaTools),
     })
     : undefined;
-  const { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = createRoutes(
+  const { routes, verifyWorkspaceSession, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally } = createRoutes(
     config,
     approvals,
     tokens,
@@ -1841,8 +1844,25 @@ export async function startServer(config: ServerConfig, options: {
     requireVideoWorkshop,
     options.renderWebClone,
   );
+  const audio = new AudioService(await AudioStore.open(config), {
+    credentials: createWorkspaceProviderCredentialResolver({ config, env, readOnly: true }),
+    storedCredential: async name => (await env.list()).find(entry => entry.key === name && !entry.owner)?.value,
+    confirmAudio: options.threeDHost?.confirmAudio?.bind(options.threeDHost),
+    async config(workspace) {
+      const local = await resolveWorkspaceWithoutBootstrap(config, workspace.id);
+      if (local.workspaceType !== "local" || local.path !== workspace.path || await realpath(local.path) !== local.path) {
+        throw new ApiError(403, "audio_workspace_invalid", "音频工作区已变更。");
+      }
+      const [effective, personal] = await Promise.all([
+        readEffectiveWorkspaceOpencodeConfig(config, local, { readOnly: true, trustedProvidersOnly: true }),
+        readJsoncFile(resolveGlobalOpenCodeConfigPath(), {} as Record<string, unknown>, { regularFileOnly: true, maxBytes: 1024 * 1024 }),
+      ]);
+      return personalAudioConfig(effective, personal.data);
+    },
+  });
   registerWorkshopMediaRoutes(routes, {
-    services: createMediaServiceRegistry(threeD, mediaGenerationRepository.threeD),
+    services: createMediaServiceRegistry(threeD, mediaGenerationRepository.threeD, audio),
+    verifySession: (workspace, id, signal) => verifyWorkspaceSession(workspace, id, signal, "audio_session_unavailable"),
     workshopAllowed: options.workshopAllowed, resolveWorkspaceWithoutBootstrap, readJsonBody,
     authorizeWrite: ctx => { ensureWritable(config); requireClientScope(ctx, "collaborator"); },
   });
@@ -2093,6 +2113,7 @@ export async function startServer(config: ServerConfig, options: {
     void reviewService.dispose();
     automationExecutor.dispose();
     automationRepository.close();
+    await audio.dispose();
     mediaGenerationRepository.close();
     imageGenerationRepository.close();
     sessionPermissionStore.close();
@@ -2265,6 +2286,7 @@ export async function startServer(config: ServerConfig, options: {
       try { await automationScheduler.dispose(); } catch (error) { errors.push(error); }
       try { await mediaGenerationWorker.dispose(); } catch (error) { errors.push(error); }
       try { await threeD.dispose(); } catch (error) { errors.push(error); }
+      try { await audio.dispose(); } catch (error) { errors.push(error); }
       try { await officeDocuments!.dispose(); } catch (error) { errors.push(error); }
       try { await reviewWorkflow.dispose(); } catch (error) { errors.push(error); }
       try { await reviewService.dispose(); } catch (error) { errors.push(error); }
@@ -3657,7 +3679,8 @@ function createRoutes(
   motionReferenceJobs: ReferenceJobs | undefined,
   requireVideoWorkshop: () => Promise<void>,
   renderWebClone: ((url: string, signal: AbortSignal) => Promise<unknown>) | undefined,
-): { routes: Route[]; reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally; abortGoalRunInternally: ReturnType<typeof registerSessionRoutes>["abortGoalRunInternally"] } {
+): { routes: Route[]; verifyWorkspaceSession: (workspace: WorkspaceInfo, sessionId: string, signal: AbortSignal, unavailableCode: string) => Promise<void>;
+  reconcileWorkspaceActiveRuns: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void>; startGoalRunInternally: StartGoalRunInternally; abortGoalRunInternally: ReturnType<typeof registerSessionRoutes>["abortGoalRunInternally"] } {
   const routes: Route[] = [];
   let reconcileWorkspaceActiveRunsForMutation: (workspace: WorkspaceInfo, signal?: AbortSignal) => Promise<void> = async () => {};
   registerHostMarketplacePluginRoutes({
@@ -5665,7 +5688,7 @@ function createRoutes(
     return jsonResponse(result);
   });
 
-  return { routes, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
+  return { routes, verifyWorkspaceSession, reconcileWorkspaceActiveRuns, startGoalRunInternally, abortGoalRunInternally };
 }
 
 async function resolveWorkspaceForInspection(config: ServerConfig, id: string): Promise<WorkspaceInfo> {

@@ -80,6 +80,26 @@ New packages SHALL receive no native grants by default. The reviewed grants in t
 - **THEN** the host rechecks the target, installation, policy, revision, data formats and budgets before writing into a fresh directory under the verified workshop ID
 - **AND** the host accepts neither executable input nor caller-selected paths, and does not prescribe a particular workshop's camera or output combination
 
+### Requirement: Install JuggleSound on demand and isolate voice operations
+
+The desktop SHALL expose `workshop-sound` only after explicit installation, verification and enablement in an eligible local workspace. The signed `2.0.0` release MAY use `media:audio` and `voice:enroll`. Audio models SHALL come from personal provider connections, not organization-managed models.
+
+#### Scenario: Local development preview
+- **WHEN** an unpackaged developer explicitly launches `dev:sound` against local Vite
+- **THEN** the catalog offers the source-built Sound package without installing it, using its own verification key and registry
+- **AND** the preview does not change trust for other packages, regular launches or packaged builds
+
+#### Scenario: Design, clone and reuse a voice
+- **WHEN** a user requests a voice design or a clone from an authorized recording
+- **THEN** both audio and enrollment grants are checked, and the host requires confirmation before uploading a recording or creating remote voices
+- **AND** a private audition is not a published artifact, and playing a different candidate does not change which voice is saved
+
+#### Scenario: Edit and revoke a Sound project
+- **WHEN** an accepted chat turn prepares a change in the active Sound project
+- **THEN** it cannot overwrite intervening edits or submit generation without explicit panel confirmation
+- **AND** switching pages alone does not create a draft version or clear redo history
+- **AND** disabling or uninstalling Sound cancels pending edits and exits Sound chat without sending, queuing or discarding the unsent draft
+
 ### Requirement: Install Juggle3D on demand
 
 Juggle3D SHALL be optional and uninstalled by default in both development and packaged desktop builds. Listing the catalog SHALL NOT install or update it. The desktop SHALL NOT ship the editor, Three.js, local model parser, sample or a fallback workshop chunk. The host retains the entry points, shared UI, authorization, cost confirmation and trusted file services.

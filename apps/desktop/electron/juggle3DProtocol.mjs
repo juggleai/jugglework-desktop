@@ -47,7 +47,7 @@ export function serveWorkshopModules({ ipcMain, protocol, authorize, options, is
   async function installation({ id, version }, registry = undefined) {
     let entry;
     try {
-      entry = await (registry ?? options().registry).resolve("jugglework", id);
+      entry = await (registry ?? options(id).registry).resolve("jugglework", id);
     } catch {
       // IPC errors must not disclose local paths from options or the registry.
       throw Error("DESKTOP_PLUGIN_NOT_INSTALLED");
@@ -96,7 +96,7 @@ export function serveWorkshopModules({ ipcMain, protocol, authorize, options, is
           !(app.protocol === "file:" && (origin === "null" || origin === "file://"))) throw denied();
       if (await authorize(ticket.event) === false) throw denied();
       assertCurrent(ticket);
-      const installed = options();
+      const installed = options(ticket.id);
       const bytes = await readModule(installed, ticket.id, ticket.version, ticket.name);
       assertCurrent(ticket);
       if (await authorize(ticket.event) === false) throw denied();

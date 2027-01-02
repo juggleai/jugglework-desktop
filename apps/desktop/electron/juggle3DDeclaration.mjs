@@ -3,6 +3,9 @@ import { isUtf8 } from "node:buffer";
 
 export const juggle3DPluginId = "juggle3d";
 export const juggle3DVersion = "2.0.0";
+export const soundPluginId = "workshop-sound";
+export const soundVersion = "2.0.0";
+export const soundGrants = Object.freeze(["media:audio", "voice:enroll"]);
 export const juggle3DDeclarationFile = "juggle3d.json";
 export const workshopModules = Object.freeze(["studio.mjs", "parser.mjs"]);
 export const workshopMaxManifest = 16 * 1024;
@@ -28,7 +31,11 @@ export function workshopDeclarationFile(id) {
 
 // Issuing an official signature over these bytes is a capability grant. Neither
 // catalog fields nor renderer-provided claims participate in the decision.
-const supported = ["directory:list", "game:assets", "media:model3d"];
+const standardGrants = Object.freeze(["directory:list", "game:assets", "media:model3d"]);
+export function supportedWorkshopGrants(id, version) {
+  if (id === soundPluginId) return version === soundVersion ? soundGrants : [];
+  return standardGrants;
+}
 function encodeDeclaration(id, version, capabilities) {
   if (!isWorkshopId(id) || !isWorkshopVersion(version)) throw new Error("WORKSHOP_INVALID_DECLARATION");
   return Buffer.from(JSON.stringify({ id, version, schemaVersion: 2, abi: 1,
@@ -37,7 +44,7 @@ function encodeDeclaration(id, version, capabilities) {
 
 export function workshopDeclaration(id, version, grants = []) {
   if (!Array.isArray(grants)) throw new Error("WORKSHOP_INVALID_DECLARATION");
-  const ordered = supported.filter(name => grants.includes(name));
+  const ordered = supportedWorkshopGrants(id, version).filter(name => grants.includes(name));
   if (ordered.length !== grants.length) throw new Error("WORKSHOP_INVALID_DECLARATION");
   return encodeDeclaration(id, version, ordered);
 }
@@ -48,7 +55,7 @@ function approvedDeclaration({ id, version, workshopGrants }, file) {
   const matches = bytes => file.bytes === bytes.length && file.sha256 === digest(bytes);
   if (id === juggle3DPluginId && workshopGrants === undefined) {
     const bytes = juggle3DDeclaration(version);
-    if (matches(bytes)) return { bytes, grants: ["directory:list", "game:assets", "media:model3d"] };
+    if (matches(bytes)) return { bytes, grants: [...standardGrants] };
   }
   const bytes = workshopDeclaration(id, version, workshopGrants);
   if (!matches(bytes)) throw new Error("WORKSHOP_INVALID_DECLARATION");

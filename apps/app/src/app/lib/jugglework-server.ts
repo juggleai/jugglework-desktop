@@ -3787,18 +3787,48 @@ export function createJuggleWorkServerClient(options: { baseUrl: string; token?:
 
     workshopMedia(workspaceId: string, plugin: string, version: string, service: string) {
       if (![plugin, service].every(s => /^[a-z][a-z0-9-]{0,63}$/.test(s)) || !/^2\.\d{1,20}\.\d{1,20}$/.test(version) ||
+          (service === "audio" && plugin !== "workshop-sound") ||
           !workspaceId || /^\.{1,2}$/.test(workspaceId)) throw Error("invalid_media_scope");
       const root = `/workspace/${encodeURIComponent(workspaceId)}/workshops/${plugin}/${version}/media/${service}`;
+      const sessionQuery = (sessionId: string) => `sessionId=${encodeURIComponent(sessionId)}`;
       const read = (path: string) => requestJson<unknown>(baseUrl, `${root}/${path}`, { token, hostToken });
-      return {
+      const media = {
         models: (mode: string) => read(`models?mode=${encodeURIComponent(mode)}`),
-        jobs: (session: string) => read(`jobs?sessionId=${encodeURIComponent(session)}`),
+        jobs: (sessionId: string) => read(`jobs?${sessionQuery(sessionId)}`),
         assets: () => read("assets"),
         preview: (path: string) => requestBinary(baseUrl, `${root}/preview?path=${encodeURIComponent(path)}`,
           { token, hostToken, timeoutMs: timeouts.binary }),
         // Native approval and submission share a single non-retried POST.
         generate: (body: Record<string, unknown>) => requestJson<unknown>(baseUrl, `${root}/generate`,
           { method: "POST", body, token, hostToken, timeoutMs: 210_000 }),
+      };
+      if (service !== "audio") return media;
+
+      type Model = { providerID: string; modelID: string };
+      // Job IDs and voice handles are opaque single segments, never relative paths.
+      const segment = (id: string) => {
+        if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw Error("invalid_media_parameters");
+        return id;
+      };
+      const remove = (path: string, sessionId: string) => requestJson<{ ok: true }>(baseUrl,
+        `${root}/${path}?${sessionQuery(sessionId)}`, { method: "DELETE", token, hostToken, timeoutMs: 30_000 });
+      return {
+        ...media,
+        voices: (sessionId: string, { providerID, modelID }: Model, mode: string) =>
+          read(`voices?${sessionQuery(sessionId)}&providerID=${encodeURIComponent(providerID)}&modelID=${encodeURIComponent(modelID)}&mode=${encodeURIComponent(mode)}`),
+        job: (sessionId: string, jobId: string) => read(`jobs/${segment(jobId)}?${sessionQuery(sessionId)}`),
+        cancel: (sessionId: string, jobId: string) => requestJson<unknown>(baseUrl, `${root}/jobs/${segment(jobId)}/cancel`,
+          { method: "POST", body: { sessionId }, token, hostToken }),
+        audition: async (sessionId: string, jobId: string, candidateId?: string) => {
+          const query = sessionQuery(sessionId) + (candidateId === undefined ? "" : `&candidateId=${encodeURIComponent(candidateId)}`);
+          const result = await requestBinary(baseUrl, `${root}/jobs/${segment(jobId)}/audition?${query}`,
+            { token, hostToken, timeoutMs: timeouts.binary });
+          return result.data;
+        },
+        saveVoice: (body: Record<string, unknown>) => requestJson<{ voiceRef: string; model: Model }>(baseUrl, `${root}/voices`,
+          { method: "POST", body, token, hostToken, timeoutMs: 250_000 }),
+        removeVoice: (sessionId: string, voiceRef: string) => remove(`voices/${segment(voiceRef)}`, sessionId),
+        discardAudition: (sessionId: string, jobId: string) => remove(`jobs/${segment(jobId)}/audition`, sessionId),
       };
     },
 

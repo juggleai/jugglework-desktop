@@ -1,9 +1,13 @@
 import { applyEdits, modify, parse } from "jsonc-parser";
 import type { ProviderConfig } from "@opencode-ai/sdk/v2/client";
 import {
+  isOfficialAudioProtocol,
+  officialAudioAllowed,
+  parseAudioGenerationCapabilities,
   parseImageGenerationCapabilities,
   parseMediaGenerationCapabilities,
   parseThreeDGenerationCapabilities,
+  type AudioGenerationCapabilities,
   type ImageGenerationCapabilities,
   type MediaGenerationCapabilities,
   type ThreeDGenerationCapabilities,
@@ -27,7 +31,7 @@ import { isCloudManagedProviderKey } from "./cloud-provider-config";
 export const CUSTOM_PROVIDER_NPM = "@ai-sdk/openai-compatible";
 export const CUSTOM_PROVIDER_RESPONSES_NPM = "@ai-sdk/openai";
 export type CustomProviderTextProtocol = "chat-completions" | "responses";
-export type CustomProviderModelType = "text" | "image" | "video" | "3d";
+export type CustomProviderModelType = "text" | "image" | "video" | "3d" | "audio";
 export const TOKENHUB_BASE_URL = "https://tokenhub.tencentmaas.com/v1";
 export const TOKENHUB_3D_MODELS = ["hy-3d-3.6-flash", "hy-3d-3.6"] as const;
 export const CUSTOM_REASONING_DEPTHS = ["none", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
@@ -47,6 +51,7 @@ export type CustomProviderModel = {
   mediaGeneration?: MediaGenerationCapabilities;
   imageGeneration?: ImageGenerationCapabilities;
   threeDGeneration?: ThreeDGenerationCapabilities;
+  audioGeneration?: AudioGenerationCapabilities;
 };
 
 /**
@@ -54,8 +59,8 @@ export type CustomProviderModel = {
  * configs may contain mixed capability metadata, so editing resolves those
  * deterministically instead of guessing from the model id.
  */
-export const customProviderModelType = (model: Pick<CustomProviderModel, "mediaGeneration" | "imageGeneration" | "threeDGeneration">): CustomProviderModelType =>
-  model.threeDGeneration ? "3d" : model.mediaGeneration ? "video" : model.imageGeneration ? "image" : "text";
+export const customProviderModelType = (model: Pick<CustomProviderModel, "mediaGeneration" | "imageGeneration" | "threeDGeneration" | "audioGeneration">): CustomProviderModelType =>
+  model.audioGeneration !== undefined ? "audio" : model.threeDGeneration ? "3d" : model.mediaGeneration ? "video" : model.imageGeneration ? "image" : "text";
 
 export type CustomProviderInput = {
   providerId: string;
@@ -122,6 +127,24 @@ export const normalizeCustomProviderId = (value: string) =>
 export const normalizeCustomProviderBaseUrl = (value: string) =>
   value.trim().replace(/\/+$/, "");
 
+function audioEndpoint(value: string) {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\\?#\s{}]|[\p{Cc}]/u.test(value) || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.username || url.password || value.split("/")[2].includes("@")) return null;
+  const loopback = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(value);
+  return loopback || url.protocol === "https:" ? { loopback, url } : null;
+}
+
+export const isLoopbackAudioUrl = (value: string) => audioEndpoint(value.trim())?.loopback === true;
+export const usesLocalAudioNoAuth = (models: CustomProviderModel[]) =>
+  models.length > 0 && models.every(model => model.audioGeneration?.localNoAuth === true);
+
+export const supportsAudioPresets = (protocol: string, modelID: string) =>
+  protocol !== "bailian-cosyvoice" || !modelID.startsWith("cosyvoice-v3.5-");
+
+const needsAdapterCredential = (model: CustomProviderModel) => Boolean(model.mediaGeneration || model.imageGeneration ||
+  model.threeDGeneration || (model.audioGeneration && !model.audioGeneration.localNoAuth));
+
 // A provider has one URL and one credential, shared by all of its models.
 export function canUseTokenHub(baseUrl: string, originalBaseUrl?: string) {
   return (!originalBaseUrl || normalizeCustomProviderBaseUrl(originalBaseUrl) === TOKENHUB_BASE_URL) &&
@@ -172,11 +195,18 @@ export const normalizeCustomProviderInput = (
   input: CustomProviderInput,
 ): CustomProviderInput => {
   const providerId = normalizeCustomProviderId(input.providerId);
-  const models = input.models.flatMap((model) => {
+  const models = input.models.flatMap<CustomProviderModel>((model) => {
     const id = model.id.trim();
     const mediaGeneration = parseMediaGenerationCapabilities(model.mediaGeneration);
     const imageGeneration = parseImageGenerationCapabilities(model.imageGeneration);
     const threeDGeneration = parseThreeDGenerationCapabilities(model.threeDGeneration);
+    if (model.audioGeneration !== undefined) {
+      // Keep malformed declarations marked as audio through both normalization passes.
+      const audioGeneration = parseAudioGenerationCapabilities(model.audioGeneration);
+      return [{ ...model, id, name: model.name.trim() || id, chat: model.chat === true,
+        audioGeneration: audioGeneration ?? model.audioGeneration,
+      }];
+    }
     // Invalid generation metadata must fail validation rather than become chat.
     const chat = model.chat !== false && model.threeDGeneration === undefined;
     return id ? [{
@@ -198,13 +228,14 @@ export const normalizeCustomProviderInput = (
       ...(threeDGeneration ? { threeDGeneration } : {}),
     }] : [];
   });
-  const needsAdapterCredential = models.some((model) => model.mediaGeneration || model.imageGeneration || model.threeDGeneration);
+  // Don't turn a non-root path (e.g. //) into an allowed official root before validation.
+  const official = models.some(model => model.audioGeneration && isOfficialAudioProtocol(model.audioGeneration.protocol));
   return {
     providerId,
     name: input.name.trim() || providerId,
-    baseUrl: normalizeCustomProviderBaseUrl(input.baseUrl),
+    baseUrl: official && input.baseUrl.trim().endsWith("//") ? input.baseUrl.trim() : normalizeCustomProviderBaseUrl(input.baseUrl),
     credentialEnv:
-      input.credentialEnv?.trim() || (needsAdapterCredential ? customProviderCredentialEnv(providerId) : null),
+      input.credentialEnv?.trim() || (models.some(needsAdapterCredential) ? customProviderCredentialEnv(providerId) : null),
     models,
   };
 };
@@ -221,6 +252,13 @@ export type CustomProviderValidationKey =
   | "providers.custom_base_url_required"
   | "providers.custom_base_url_invalid"
   | "providers.custom_3d_tokenhub_required"
+  | "providers.custom_audio_invalid"
+  | "providers.custom_audio_url_invalid"
+  | "providers.custom_audio_official_invalid"
+  | "providers.custom_audio_no_presets"
+  | "providers.custom_audio_no_auth_invalid"
+  | "providers.custom_audio_conflict"
+  | "providers.custom_audio_key_required"
   | "providers.custom_credential_env_invalid"
   | "providers.custom_models_required"
   | "providers.custom_model_capability_required"
@@ -252,8 +290,34 @@ export const validateCustomProviderInput = (
   if (input.models.length === 0) {
     return "providers.custom_models_required";
   }
+  if (input.models.some(model => model.audioGeneration !== undefined)) {
+    if (["jugglework", "opencode"].includes(input.providerId)) return "providers.custom_id_reserved";
+    if (input.models.some(model => model.audioGeneration &&
+        !officialAudioAllowed(model.audioGeneration.protocol, input.baseUrl, model.id))) {
+      return "providers.custom_audio_official_invalid";
+    }
+    const endpoint = audioEndpoint(input.baseUrl);
+    if (!endpoint) return "providers.custom_audio_url_invalid";
+    if (input.models.some(model => model.audioGeneration?.localNoAuth === true) &&
+        (!endpoint.loopback || input.credentialEnv || !usesLocalAudioNoAuth(input.models))) {
+      return "providers.custom_audio_no_auth_invalid";
+    }
+    if (new Set(input.models.map(model => model.id)).size !== input.models.length) return "providers.custom_audio_invalid";
+    if (input.models.some(model => model.audioGeneration?.protocol === "voicebox-native") && /\/v1\/*$/i.test(endpoint.url.pathname)) {
+      return "providers.custom_audio_url_invalid";
+    }
+  }
   for (const model of input.models) {
-    if (model.threeDGeneration !== undefined) {
+    if (model.audioGeneration !== undefined) {
+      if (!model.id.trim() || /[\p{Cc}]|\{(?:env|file):|\$\{|:\/\//u.test(model.id) || model.chat === true ||
+          model.mediaGeneration !== undefined || model.imageGeneration !== undefined || model.threeDGeneration !== undefined ||
+          model.textProtocol !== undefined || model.reasoningDepths?.length || !parseAudioGenerationCapabilities(model.audioGeneration)) {
+        return "providers.custom_audio_invalid";
+      }
+      if (model.audioGeneration.voices?.length && !supportsAudioPresets(model.audioGeneration.protocol, model.id)) {
+        return "providers.custom_audio_no_presets";
+      }
+    } else if (model.threeDGeneration !== undefined) {
       if (!parseThreeDGenerationCapabilities(model.threeDGeneration)) return "providers.custom_model_capability_required";
       if (input.baseUrl !== TOKENHUB_BASE_URL) return "providers.custom_3d_tokenhub_required";
     } else if (model.chat === false && !model.mediaGeneration && !model.imageGeneration) {
@@ -273,8 +337,12 @@ export const validateCustomProviderInput = (
 export const buildCustomProviderConfig = (
   input: CustomProviderInput,
 ): ProviderConfig => {
+  if (input.models.some(model => model.audioGeneration !== undefined)) {
+    const error = validateCustomProviderInput(input);
+    if (error) throw new Error(error);
+  }
   const credentialEnv = input.credentialEnv?.trim() ||
-    (input.models.some((model) => parseMediaGenerationCapabilities(model.mediaGeneration) || parseImageGenerationCapabilities(model.imageGeneration) || parseThreeDGenerationCapabilities(model.threeDGeneration))
+    (input.models.some(needsAdapterCredential)
       ? customProviderCredentialEnv(input.providerId)
       : null);
   return {
@@ -286,6 +354,17 @@ export const buildCustomProviderConfig = (
       input.models.map((model) => [
         model.id,
         (() => {
+          const audioGeneration = parseAudioGenerationCapabilities(model.audioGeneration);
+          if (audioGeneration) {
+            return {
+              name: model.name,
+              audioGeneration,
+              modalities: {
+                input: audioGeneration.modes.includes("voice-clone") ? ["text" as const, "audio" as const] : ["text" as const],
+                output: ["audio" as const],
+              },
+            };
+          }
           const threeDGeneration = parseThreeDGenerationCapabilities(model.threeDGeneration);
           if (threeDGeneration) {
             // OpenCode has no native 3D output modality. Keep the adapter data at model level.
@@ -357,6 +436,8 @@ export const customProviderInputFromProvider = (
       mediaGeneration?: unknown;
       imageGeneration?: unknown;
       threeDGeneration?: unknown;
+      audioGeneration?: unknown;
+      capabilities?: { output?: { audio?: boolean; text?: boolean } };
       modalities?: { input?: string[]; output?: string[] };
       variants?: Record<string, unknown>;
     }>;
@@ -369,7 +450,18 @@ export const customProviderInputFromProvider = (
   const capabilities = models.map((model) => parseMediaGenerationCapabilities(model.mediaGeneration));
   const imageCapabilities = models.map((model) => parseImageGenerationCapabilities(model.imageGeneration));
   const threeDCapabilities = models.map((model) => parseThreeDGenerationCapabilities(model.threeDGeneration));
-  const chatModes = models.map((model) => model.threeDGeneration === undefined &&
+  const audioCapabilities = models.map(model => parseAudioGenerationCapabilities(model.audioGeneration));
+  if (models.some((model, index) => {
+    const output = model.modalities?.output;
+    const projected = model.capabilities?.output;
+    if (model.audioGeneration === undefined) {
+      return (Array.isArray(output) && output.includes("audio") && !output.includes("text")) ||
+        (projected?.audio === true && projected.text !== true);
+    }
+    return !audioCapabilities[index] || projected?.text === true || model.threeDGeneration !== undefined || model.mediaGeneration !== undefined ||
+      model.imageGeneration !== undefined || (output !== undefined && (!Array.isArray(output) || output.some(type => type !== "audio")));
+  })) return null;
+  const chatModes = models.map((model) => model.audioGeneration === undefined && model.threeDGeneration === undefined &&
     (!Array.isArray(model.modalities?.output) || model.modalities.output.includes("text")));
   if (
     !baseUrl ||
@@ -379,18 +471,21 @@ export const customProviderInputFromProvider = (
     return null;
   }
 
-  if (models.some((model) => ((model.limit?.context ?? 0) > 0) !== ((model.limit?.output ?? 0) > 0))) {
+  if (models.some((model, i) => !audioCapabilities[i] && ((model.limit?.context ?? 0) > 0) !== ((model.limit?.output ?? 0) > 0))) {
     return null;
   }
 
   const credentialEnv = provider.env?.find((entry) => typeof entry === "string" && entry.trim())?.trim() ||
-    (capabilities[0] || threeDCapabilities.some(Boolean) ? customProviderCredentialEnv(provider.id) : undefined);
-  return {
+    (capabilities[0] || threeDCapabilities.some(Boolean) || audioCapabilities.some(audio => audio && !audio.localNoAuth)
+      ? customProviderCredentialEnv(provider.id) : undefined);
+  const draft: CustomProviderInput = {
     providerId: provider.id,
     name: provider.name,
     baseUrl,
-    ...(credentialEnv ? { credentialEnv } : {}),
-    models: Object.values(provider.models).map((model, index) => ({
+    ...(credentialEnv ? { credentialEnv } : audioCapabilities.some(Boolean) ? { credentialEnv: null } : {}),
+    models: models.map((model, index) => audioCapabilities[index] ? {
+      id: model.id, name: model.name || model.id, chat: false, audioGeneration: audioCapabilities[index],
+    } : ({
       id: model.id,
       name: model.name || model.id,
       ...((model.limit?.context ?? 0) > 0 ? { contextLimit: model.limit!.context! } : {}),
@@ -413,6 +508,7 @@ export const customProviderInputFromProvider = (
       ...(threeDCapabilities[index] ? { threeDGeneration: threeDCapabilities[index] } : {}),
     })),
   };
+  return audioCapabilities.some(Boolean) && validateCustomProviderInput(draft) ? null : draft;
 };
 
 /**
@@ -434,6 +530,7 @@ export function customProviderInputFromConfigContent(
       mediaGeneration?: unknown;
       imageGeneration?: unknown;
       threeDGeneration?: unknown;
+      audioGeneration?: unknown;
     }>;
   } | null,
 ): CustomProviderInput | null {
@@ -445,15 +542,20 @@ export function customProviderInputFromConfigContent(
   const rawProvider = providers[resolved];
   if (!isRecord(rawProvider)) return null;
   const rawModels = isRecord(rawProvider.models) ? rawProvider.models : {};
+  // The editor replaces the entire block. Lock unsupported audio rows rather than
+  // deleting future fields, routing overrides or a mixed chat/generation model.
+  const hasAudio = hasAudioDeclaration(rawProvider);
+  if (hasAudio && !editableAudioProvider(rawProvider)) return null;
   const models = Object.fromEntries(Object.entries(rawModels).flatMap(([modelID, modelRaw]) => {
     if (!isRecord(modelRaw)) return [];
     const runtimeModel = runtimeProvider?.models?.[modelID];
     return [[modelID, {
-      ...runtimeModel,
+      ...(hasAudio || runtimeModel?.audioGeneration !== undefined ? {} : runtimeModel),
       ...modelRaw,
       // A stale runtime projection must not resurrect a removed 3D capability.
       threeDGeneration: modelRaw.threeDGeneration,
-      modalities: modelRaw.modalities ?? (runtimeModel?.threeDGeneration ? undefined : runtimeModel?.modalities),
+      audioGeneration: modelRaw.audioGeneration,
+      modalities: modelRaw.modalities ?? (hasAudio || runtimeModel?.threeDGeneration || runtimeModel?.audioGeneration ? undefined : runtimeModel?.modalities),
       id: typeof modelRaw.id === "string" && modelRaw.id.trim() ? modelRaw.id : modelID,
       name: typeof modelRaw.name === "string" && modelRaw.name.trim() ? modelRaw.name : modelID,
       api: isRecord(modelRaw.provider)
@@ -461,7 +563,7 @@ export function customProviderInputFromConfigContent(
         : { npm: CUSTOM_PROVIDER_NPM },
     }]];
   }));
-  return customProviderInputFromProvider({
+  const draft = customProviderInputFromProvider({
     ...runtimeProvider,
     ...rawProvider,
     id: resolved,
@@ -472,6 +574,83 @@ export function customProviderInputFromConfigContent(
     env: Array.isArray(rawProvider.env) ? rawProvider.env.filter((item): item is string => typeof item === "string") : [],
     models,
   });
+  if (hasAudio && draft && !preservesSiblingModels(rawModels, draft)) return null;
+  return draft;
+}
+
+function hasAudioDeclaration(provider: unknown): boolean {
+  return isRecord(provider) && isRecord(provider.models) && Object.values(provider.models).some(model =>
+    isRecord(model) && (model.audioGeneration !== undefined || (isRecord(model.modalities) &&
+      Array.isArray(model.modalities.output) && model.modalities.output.includes("audio") && !model.modalities.output.includes("text"))));
+}
+
+// A sibling can contain nested options the structured editor does not understand.
+// Reject lossy edits even when all of its top-level keys look familiar.
+function preservesSiblingModels(raw: Record<string, unknown>, draft: CustomProviderInput): boolean {
+  const rebuilt = buildCustomProviderConfig(draft).models;
+  function retained(before: unknown, after: unknown): boolean {
+    if (isRecord(before)) return isRecord(after) && Object.entries(before).every(([key, value]) => retained(value, after[key]));
+    return JSON.stringify(before) === JSON.stringify(after);
+  }
+  return Object.entries(raw).every(([id, model]) => isRecord(model) &&
+    (model.audioGeneration !== undefined || retained(model, rebuilt?.[id])));
+}
+
+function editableAudioProvider(provider: Record<string, unknown>): boolean {
+  if (!isRecord(provider.models) || !isRecord(provider.options) ||
+      Object.keys(provider.options).some(key => key !== "baseURL") ||
+      Object.keys(provider).some(key => !["name", "env", "options", "models", "npm"].includes(key)) ||
+      (provider.npm !== undefined && provider.npm !== CUSTOM_PROVIDER_NPM) ||
+      (provider.env !== undefined && (!Array.isArray(provider.env) || provider.env.length > 1 ||
+        provider.env.some(key => typeof key !== "string" || !ENV_KEY_PATTERN.test(key))))) return false;
+  return Object.entries(provider.models).every(([id, model]) => {
+    if (!isRecord(model) || id.trim() !== id || !id) return false;
+    if (model.audioGeneration === undefined) return true;
+    return Object.keys(model).every(key => ["name", "modalities", "audioGeneration"].includes(key)) &&
+      (model.modalities === undefined || (isRecord(model.modalities) &&
+        Object.keys(model.modalities).every(key => key === "input" || key === "output") &&
+        (model.modalities.input === undefined || (Array.isArray(model.modalities.input) &&
+          model.modalities.input.every(type => type === "text" || type === "audio")))));
+  });
+}
+
+export function validateAudioCredential(
+  input: CustomProviderInput, hasKey: boolean, previous?: CustomProviderInput | null,
+): CustomProviderValidationKey | null {
+  if (!input.models.some(model => model.audioGeneration !== undefined)) return null;
+  if (usesLocalAudioNoAuth(input.models)) {
+    return hasKey || (previous && !usesLocalAudioNoAuth(previous.models)) ? "providers.custom_audio_no_auth_invalid" : null;
+  }
+  const canKeep = previous && previous.providerId === input.providerId && !usesLocalAudioNoAuth(previous.models) &&
+    normalizeCustomProviderBaseUrl(previous.baseUrl) === input.baseUrl && previous.credentialEnv === input.credentialEnv;
+  return hasKey || canKeep ? null : "providers.custom_audio_key_required";
+}
+
+/** Check fresh JSONC before replacing a provider or writing either credential store. */
+export function validateAudioProviderWrite(input: CustomProviderInput, context: {
+  globalRaw: string; projectRaw: string; personal: boolean; knownId: boolean; editing: boolean; hasKey: boolean;
+}): CustomProviderValidationKey | null {
+  const providers = [context.globalRaw, context.projectRaw].map(raw => {
+    const config: unknown = parse(raw);
+    return isRecord(config) && isRecord(config.provider) ? config.provider : {};
+  });
+  const [global, project] = providers;
+  const id = input.providerId;
+  const existing = global[id];
+  const wasAudio = providers.some(scope => hasAudioDeclaration(scope[id]));
+  if (!wasAudio && !input.models.some(model => model.audioGeneration !== undefined)) return null;
+  const invalid = validateCustomProviderInput(input);
+  if (invalid) return invalid;
+  const conflict = "providers.custom_audio_conflict";
+  if (!context.personal || project[id] !== undefined || (existing === undefined ? context.knownId || context.editing : !context.editing)) return conflict;
+  const previous = customProviderInputFromConfigContent(context.globalRaw, id);
+  if (existing !== undefined && (!isRecord(existing) || !editableAudioProvider(existing) || !previous ||
+      (!wasAudio && isRecord(existing.models) && !preservesSiblingModels(existing.models, previous)) ||
+      normalizeCustomProviderBaseUrl(previous.baseUrl) !== input.baseUrl)) return conflict;
+  if (input.credentialEnv && (input.credentialEnv !== (previous?.credentialEnv || customProviderCredentialEnv(id)) ||
+      providers.some(scope => Object.entries(scope).some(([other, provider]) => other !== id && isRecord(provider) &&
+        Array.isArray(provider.env) && provider.env.includes(input.credentialEnv))))) return conflict;
+  return validateAudioCredential(input, context.hasKey, previous);
 }
 
 export function customProviderCredentialEnvEntry(

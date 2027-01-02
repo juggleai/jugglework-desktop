@@ -199,11 +199,13 @@ test.each([true, false])("Juggle3D hides toggle actions without desktopPluginSet
 const workshopFixtures = [
   { id: "juggle3d", name: "3D" },
   { id: "workshop-audio-2", name: "Sound Studio", workshop: true },
+  { id: "workshop-sound", name: "声音工作台 · JuggleSound（本地开发版）", workshop: true },
 ] as const;
 
 test.each([
   [workshopFixtures[0], true], [workshopFixtures[0], false],
   [workshopFixtures[1], true], [workshopFixtures[1], false],
+  [workshopFixtures[2], true],
 ] as const)("%j starts uninstalled and follows verified catalog changes (development=%s)", async (workshop, development) => {
   const entry = { ...workshop, version: "2.0.0", installedVersion: null as string | null, verifiedInstalled: false, enabled: false };
   const install = mock(async () => { entry.installedVersion = entry.version; entry.verifiedInstalled = entry.enabled = true; });
@@ -225,6 +227,9 @@ test.each([
   expect(card().findByProps({ "data-desktop-plugin-logo": entry.id }).findByType("svg")).toBeDefined();
   if (entry.id === "juggle3d") {
     expect(card().props).toMatchObject({ name: t("navigation.juggle3d"), description: t("desktop_plugins.juggle3d_description") });
+  } else if (entry.id === "workshop-sound") {
+    await render({ searchValue: "声音工作台" });
+    expect(card().props).toMatchObject({ name: t("navigation.jugglesound"), description: t("desktop_plugins.jugglesound_description") });
   } else {
     expect(card().props).toMatchObject({ name: entry.name, description: t("marketplace.no_description") });
     await render({ searchValue: "sound studio", builtInExtensionsDisabled: true });

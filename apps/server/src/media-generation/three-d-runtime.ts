@@ -19,6 +19,7 @@ type WorkshopInput = ThreeDInput | {
 export type ThreeDHost = {
   decode?: (bytes: Uint8Array) => Promise<{ format: string; width: number; height: number }>;
   confirm: (request: { root: string; model: Model; mode: Mode; source: string; estimatedCny: number }, signal: AbortSignal) => Promise<boolean>;
+  confirmAudio?: (input: { mode: string; model: { providerID: string; modelID: string }; operation: string; count?: number }, signal: AbortSignal) => Promise<boolean>;
 };
 type Options = {
   jobs: ThreeDJobs;
