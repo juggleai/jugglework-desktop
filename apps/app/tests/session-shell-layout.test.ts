@@ -434,7 +434,7 @@ describe("desktop session shell layout", () => {
   test("puts the Files fullscreen control beside the outer tabs, not in the file toolbar", () => {
     const panel = readFileSync(new URL("../src/react-app/domains/session/panel/side-panel.tsx", import.meta.url), "utf8");
     const files = readFileSync(new URL("../src/react-app/domains/session/files/files-panel.tsx", import.meta.url), "utf8");
-    expect(panel).toMatch(/<PanelTabList[\s\S]*?<\/PanelTabList>\s*<\/div>\s*\{activeTab\?\.type === "files"[^\n]*[\s\S]*?onClick=\{onToggleFullscreen\}/);
+    expect(panel).toMatch(/<PanelTabList[\s\S]*?<\/PanelTabList>\s*<\/div>\s*\{activeTab\?\.type === "workshop" && workshopMenu\}\s*\{activeTab\?\.type === "files"[^\n]*[\s\S]*?onClick=\{onToggleFullscreen\}/);
     expect(files).toMatch(/showFullscreenButton && <Button[\s\S]*?toggleFullscreen\(sessionId\)/);
     expect(sessionPage).toContain("showFullscreenButton={false}");
     expect(sessionPage).toContain("fullscreen={filesPanelExpanded || browserPanelExpanded}");

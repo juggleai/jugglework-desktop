@@ -96,7 +96,7 @@ if (!process.versions.electron) {
     };
     const assertHidden = async () => {
       await loadPanel();
-      assert.equal(await run(`document.body.innerText.includes('项目选择器') || !!document.querySelector('button[title="3D 工坊"], [data-three-d-studio]')`), false);
+      assert.equal(await run(`!!document.querySelector('[data-action="juggle3d"], [data-workshop-projects], button[title="3D 工坊"], [data-three-d-studio]')`), false);
       assert.equal(await plugin.allowed(), false);
     };
     await assertHidden();
@@ -135,8 +135,18 @@ if (!process.versions.electron) {
     console.log('two workshops: independent renderer + worker, same version coexistence, hot upgrade, unload and preserved sibling');
     await loadPanel();
     assert.equal(await run(`!!document.querySelector('button[title="3D 工坊"]')`), false);
+    const projectTrigger = `document.querySelector('[data-workshop-projects="juggle3d"]')`;
+    async function projects(label = '管理全部项目') {
+      await until(`!!${projectTrigger}`);
+      await run(`${projectTrigger}.click()`);
+      const option = `Array.from(document.querySelectorAll('[role=menuitem]')).find(el => el.innerText.trim()===${JSON.stringify(label)})`;
+      await until(`!!${option}`);
+      await run(`${option}.click()`);
+      await until(`!!document.querySelector('[data-three-d-picker]')`);
+    }
     async function createProject(name) {
-      await click("项目选择器");
+      if (await run(`!!${projectTrigger}`)) await projects('新建项目');
+      else { await click('对话新建'); await click('打开已有项目'); }
       await until(`!!document.getElementById('three-d-name')`);
       assert.equal(await run(`document.querySelector('[data-three-d-picker]').dataset.workshopScope`), 'juggle3d@2.0.0');
       await run(`(() => {const el=document.getElementById('three-d-name');
@@ -175,7 +185,7 @@ if (!process.versions.electron) {
       await run(`document.querySelector('[data-three-d-picker] [data-slot="dialog-close"]').click()`);
       await until(`!document.querySelector('[data-three-d-picker]')`);
     };
-    await click("项目选择器"); await coverReady(1);
+    await projects(); await coverReady(1);
     const beforeRotation = await run(`${covers}[0].src`);
     await closePicker();
     await click("部件");
@@ -183,6 +193,7 @@ if (!process.versions.electron) {
     assert.equal(await run(`document.querySelectorAll('button[aria-label*="全屏"]').length`), 1);
     await click("全屏显示");
     await until(`document.querySelector('[data-three-d-studio]').clientWidth>1000 && !!document.querySelector('button[title="退出全屏"]')`);
+    await projects('切换项目'); await coverReady(1); await closePicker();
     await click("退出全屏");
     await until(`document.querySelector('[data-three-d-studio]').clientWidth<600`);
     assert.ok(await run(`window.initialCanvas===document.querySelector('canvas') && !!document.querySelector('[data-local-format="OBJ"] [data-part="0"] button[aria-pressed=true]')`));
@@ -195,7 +206,7 @@ if (!process.versions.electron) {
     await createProject("另一个模型");
     await until(`!!document.querySelector('[data-three-d-sample] input[aria-label="Y°"]')`);
     assert.equal(await run(`document.querySelector('input[aria-label="Y°"]').value`), '0');
-    await click("项目选择器");
+    await projects();
     await coverReady(2);
     const [sampleCover, editedCover] = await run(`${covers}.map(img=>img.src)`);
     assert.notEqual(sampleCover, editedCover);
@@ -218,11 +229,12 @@ if (!process.versions.electron) {
     await nameInput("  三角网格  ", "Enter");
     await until(`!!document.querySelector('button span[title="三角网格"]')`);
     assert.ok(await run(`document.body.innerText.includes('3D 工坊 · 另一个模型') && !!document.querySelector('[data-three-d-sample]')`));
-    await click("重命名「另一个模型」");
+    await closePicker();
+    await projects('重命名项目');
     await nameInput("新星舟");
     await run(`document.querySelector('[data-three-d-picker] button[title="保存"]').click()`);
     await until(`document.body.innerText.includes('3D 工坊 · 新星舟')`);
-    await closePicker();
+    await until(`!document.querySelector('[data-three-d-picker]') && ${projectTrigger}?.innerText.trim()==='新星舟' && document.querySelector('[data-chat-edit]')?.dataset.chatEdit==='3D 工坊 · 新星舟'`);
     // Remove only the fixture's cover to exercise an older, pre-cover local project.
     await run(`new Promise((resolve,reject)=>{
       const req=indexedDB.open('juggle3d-model-cache'); req.onerror=reject;
@@ -233,9 +245,10 @@ if (!process.versions.electron) {
           if(c.key[1]==='cover' && c.value===${JSON.stringify(editedCover)}) c.delete(); c.continue();};
         tx.oncomplete=()=>resolve(true); tx.onabort=reject; req.result.close();
       }})`);
-    await click("项目选择器"); await coverReady(2);
+    await projects('切换项目'); await coverReady(2);
     await run(`document.querySelector('button span[title="三角网格"]').closest('button').click()`);
     await ready("OBJ");
+    await until(`document.querySelector('[data-chat-edit]')?.dataset.chatEdit==='3D 工坊 · 三角网格'`);
     await until(`document.querySelector('input[aria-label="Y°"]').value==='35'`);
     await plugin.offer('2.1.0');
     assert.equal((await plugin.catalog()).entries[0].installedVersion, '2.0.0');
@@ -260,7 +273,7 @@ if (!process.versions.electron) {
     await click("3D 工坊"); await ready("OBJ");
     await until(`document.querySelector('input[aria-label="Y°"]').value==='35'`);
     await until(`document.body.innerText.includes('3D 工坊 · 三角网格')`);
-    await click("项目选择器"); await coverReady(2);
+    await projects(); await coverReady(2);
     assert.ok(await run(`!!document.querySelector('[data-three-d-picker] button[aria-current=true] span[title="三角网格"]')`));
     await closePicker();
     console.log('project covers, legacy local backfill, inline rename, cancellation, duplicate checks and retained tab passed');

@@ -35,7 +35,13 @@ The official catalog SHALL accept universal `jugglework` packages with IDs match
 
 ### Requirement: Create workshop projects from an accepted chat turn
 
-An eligible signed workshop with a project picker MAY expose `chatProject`. Its primary composer entry SHALL select a removable tag without opening a dialog or changing the draft. A separate management entry SHALL keep existing projects accessible.
+Each eligible signed workshop SHALL have one composer menu entry. A workshop with a project picker MAY expose `chatProject`. In that case its entry SHALL select a removable tag without opening a dialog or changing the draft. Without a bound project, the tag SHALL offer access to the picker. Picker-only plugins SHALL open their picker from the single entry.
+
+#### Scenario: Manage a project from the panel header
+- **WHEN** a workshop with a project picker has an open project
+- **THEN** the panel header exposes its project name beside the fullscreen control and offers the full picker plus only the declared `projectActions` shortcuts (`new`, `switch`, `rename`)
+- **AND** a package without shortcuts opens its full picker directly
+- **AND** confirmed changes update the tab and any active matching workshop chat tag, without activating an unselected chat mode, creating another project on cancellation or discarding the editor on rename
 
 #### Scenario: Send a project description
 - **WHEN** the idle local session accepts the tagged text turn and the same selection, session, workspace and enabled plugin instance remain valid

@@ -1,6 +1,7 @@
 // Independent renderer entry. No host build imports this module at runtime.
 export { default as Studio } from "./studio";
 export { ProjectPicker } from "./project-picker";
+export const projectActions = ["new", "switch", "rename"] as const;
 import { t } from "./messages";
 import { projects, snapshot, selectProject, type ProjectCard } from "./project-library";
 import { stageChatImage } from "./chat-image";

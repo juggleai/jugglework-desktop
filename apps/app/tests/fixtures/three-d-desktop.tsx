@@ -8,7 +8,7 @@ import { FilesPanel } from "@/react-app/domains/session/files/files-panel";
 import { setLocale } from "@/i18n";
 import { useState } from "react";
 import { ToolsLauncher } from "@/react-app/domains/session/panel/tools-launcher";
-import { SessionWorkshopPanel, useWorkshopPanelHost } from "@/react-app/domains/workshops/launcher";
+import { SessionWorkshopPanel, WorkshopProjectMenu, useWorkshopPanelHost } from "@/react-app/domains/workshops/launcher";
 import { SidePanel } from "@/react-app/domains/session/panel/side-panel";
 import { useActivePanelTab } from "@/react-app/domains/session/panel/panel-tab-store";
 import { SessionWorkshops, useWorkshopActions, useWorkshopChat, useSessionWorkshops, workshopForTab } from "@/react-app/domains/workshops/session-projects";
@@ -41,8 +41,8 @@ function ProjectTrigger() {
     ] } as unknown as import("@/app/lib/jugglework-server").JuggleWorkSessionSnapshot));
   }
   return <div className="absolute left-0 top-0 z-10">{actions.map(action => <span key={action.id}>
-    <button type="button" data-action={action.id} onClick={action.launch}>{action.manage ? "对话新建" : action.label}</button>
-    {action.manage && <button type="button" onClick={action.manage}>项目选择器</button>}</span>)}
+    <button type="button" data-action={action.id} onClick={action.launch}>{action.project ? "对话新建" : action.label}</button></span>)}
+    {!chat?.editing && chat?.pickProject && <button type="button" onClick={chat.pickProject}>打开已有项目</button>}
     {chat?.instruction && !chat.editing && <button type="button" data-chat-ready="" onClick={() => chat.accepted("对话星舟")}>模拟发送成功</button>}
     {chat?.editing && <div data-chat-edit={chat.label}>
       <button onClick={() => simulate("新建对话星舟", { op: "create", description: "对话星舟" })}>另建星舟</button>
@@ -63,6 +63,7 @@ function SessionPanelTest() {
   const active = useActivePanelTab(session, workspace);
   const open = workshopForTab(workshops.panels, active);
   const panel = <SidePanel sessionId={session} workspaceId={workspace} workspaceRoot="" client={null}
+    workshopMenu={open && <WorkshopProjectMenu item={open} workspace={workspace} session={session} />}
     fullscreen={expanded} onToggleFullscreen={() => expand(!expanded)} onClose={() => {}} onNewTab={() => {}}
     renderLauncher={id => <ToolsLauncher onExtensions={() => {}} workshops={workshops.tools(id)} />}
     renderTool={() => <div ref={mount} className="min-h-0 flex-1 overflow-hidden" />} />;

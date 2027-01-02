@@ -78,7 +78,7 @@ import {
 import { useDesignChat } from '../../../design/session-design';
 import { useWorkshopActions, useWorkshopChat } from '../../../workshops/session-projects';
 import { rememberWorkshopOriginal, snapshotWorkshopImage } from '../../../workshops/reference-image';
-import { Blocks } from 'lucide-react';
+import { Blocks, FolderOpen as ProjectFolder } from 'lucide-react';
 const SketchDialog = lazy(() =>
   import("./sketch/sketch-dialog").then((module) => ({ default: module.SketchDialog })),
 );
@@ -953,11 +953,9 @@ export function ReactSessionComposer(props: ComposerProps) {
       kind: "design-chat" as const, id: "design-chat" as const, label: "图文工作台",
       description: design.active ? "退出图文工作台" : designConflict ? "请先退出其他模式" : "用文字新建或修改设计",
     }] : []),
-    ...(!props.compact && !props.restrictedHost ? workshopActions.flatMap(action => {
-      const entry = { ...action, kind: "workshop-action" as const, id: `workshop:${action.id}`, pluginId: action.id };
-      return action.manage ? [{ ...entry, project: true }, { ...entry, id: `manage:${action.id}`, launch: action.manage,
-        label: t("composer.workshop_manage", { name: action.label }), description: t("composer.workshop_manage_hint") }] : [entry];
-    }) : []),
+    ...(!props.compact && !props.restrictedHost ? workshopActions.map(action => ({
+      ...action, kind: "workshop-action" as const, id: `workshop:${action.id}`, pluginId: action.id,
+    })) : []),
     ...(props.onSendOffice && !props.restrictedHost ? officePluginKinds.map(id => ({ kind: "office-plugin" as const, id, label: t(`composer.office_${id}`), description: t(`composer.office_${id}_description`) })) : []),
     ...composerExtensions.map((extension) => ({
       kind: "extension" as const,
@@ -1530,7 +1528,7 @@ export function ReactSessionComposer(props: ComposerProps) {
     }
     if (entry.kind === "workshop-action") {
       setPlusMenuOpen(false);
-      if (!entry.project || !workshopChat) entry.launch();
+      entry.launch();
       if (entry.project) rootRef.current?.querySelector<HTMLElement>("[contenteditable='true']")?.focus({ preventScroll: true });
       return;
     }
@@ -2390,12 +2388,17 @@ export function ReactSessionComposer(props: ComposerProps) {
             </div>}
             <div className={workshopChat ? "flex min-w-0 items-start gap-1.5" : props.compact ? "order-2 min-w-0" : undefined}>
             {workshopChat && <div className="flex max-w-[45%] flex-col items-start">
-              <button type="button" className={cn(composerCapabilityTagClassName("extension"), "max-w-full")}
+              <div className="flex max-w-full items-center gap-1">
+              <button type="button" className={cn(composerCapabilityTagClassName("extension"), "min-w-0 max-w-full")}
                 aria-label={t("composer.workshop_exit", { name: workshopChat.label })} disabled={props.submissionPreparing}
                 onMouseDown={event => event.preventDefault()} onClick={workshopChat.exit}>
                 {desktopPluginLogo(workshopChat.id, "mr-1 size-3.5") ?? <Blocks className="mr-1 size-3.5" />}
                 <span className="truncate">{workshopChat.label}</span><X className="ms-1 size-3.5 shrink-0" />
               </button>
+              {!workshopChat.editing && workshopChat.pickProject && <button type="button" className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title={t("composer.workshop_open_project")} aria-label={t("composer.workshop_open_project")} disabled={props.submissionPreparing}
+                onClick={workshopChat.pickProject}><ProjectFolder className="size-3.5" /></button>}
+              </div>
               {!workshopChat.instruction && <span role="alert" className="text-xs text-destructive">{t("desktop_plugins.workshop_needed")}</span>}
             </div>}
             <div className={workshopChat ? "min-w-0 flex-1" : "contents"}>

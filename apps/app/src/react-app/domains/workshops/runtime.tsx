@@ -14,6 +14,7 @@ import { isWorkshopId, useDesktopPluginAvailability } from "../../shell/desktop-
 import { mediaServices, nativeServices } from "../../shell/workshop-services";
 
 export type Project = { id: string; title: string };
+export type ProjectAction = "new" | "switch" | "rename";
 export type Workspace = { workspaceId: string; sessionId: string; workspaceRoot: string; activePath?: string;
   tree: Parameters<typeof useWorkspaceDir>[0]; client: JuggleWorkServerClient };
 type ScopedWorkspace = Omit<Workspace, "client"> & { client: ReturnType<typeof mediaServices> };
@@ -21,7 +22,8 @@ type PreviewProps = Pick<ScopedWorkspace, "workspaceId" | "client"> & { path: st
 type Extension = {
   Studio: React.ComponentType<{ workspaceId: string; sessionId: string; full?: ScopedWorkspace; sample: boolean; startSample: boolean; projectScope?: string }>;
   title?: () => string; description?: () => string;
-  ProjectPicker?: React.ComponentType<{ workspace: string; session: string; close(): void; open(card: Project): void }>;
+  ProjectPicker?: React.ComponentType<{ workspace: string; session: string; action?: ProjectAction; close(): void; open(card: Project): void }>;
+  projectActions?: readonly ProjectAction[];
   chatProject?: {
     instruction: string;
     create(workspace: string, session: string, description: string): Project;
@@ -110,6 +112,8 @@ async function activate(identity: Identity, signal: AbortSignal) {
     if (api[key] !== undefined && typeof api[key] !== "function") throw Error("invalid_plugin");
   }
   if (api.ProjectPicker && !(api.projects && api.snapshot && api.subscribe)) throw Error("invalid_projects");
+  if (api.projectActions !== undefined && (!api.ProjectPicker || !Array.isArray(api.projectActions) ||
+    !api.projectActions.every(action => ["new", "switch", "rename"].includes(action)))) throw Error("invalid_project_actions");
   if (api.chatProject !== undefined && (!api.ProjectPicker || typeof api.chatProject?.create !== "function" ||
     typeof api.chatProject.instruction !== "string" || !api.chatProject.instruction.trim() ||
     (api.chatProject.prepare !== undefined && typeof api.chatProject.prepare !== "function") ||

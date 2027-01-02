@@ -41,12 +41,16 @@ function projectError(cause: unknown) {
   return t(code === "duplicate" ? "three_d.project_duplicate" : code === "name" ? "three_d.project_bad_name" : "three_d.project_storage");
 }
 
-export function ProjectPicker({ workspace, session, close, open }: { workspace: string; session: string; close(): void; open(card: ProjectCard): void }) {
+export function ProjectPicker({ workspace, session, close, open, action }: {
+  workspace: string; session: string; close(): void; open(card: ProjectCard): void; action?: "new" | "switch" | "rename";
+}) {
   const { library, current } = useProjectLibrary(workspace, session);
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState<{ id: string; name: string }>();
+  const [editing, setEditing] = useState<{ id: string; name: string } | undefined>(() =>
+    action === "rename" && current ? { id: current.id, name: current.title } : undefined);
   function finishRename() {
+    if (action === "rename") { close(); return; }
     const id = editing?.id;
     setEditing(undefined); setError("");
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-three-d-rename="${id}"]`)?.focus());
@@ -73,23 +77,25 @@ export function ProjectPicker({ workspace, session, close, open }: { workspace: 
           if (!event.nativeEvent.isComposing) { event.preventDefault(); finishRename(); }
         }
       }}>
-      <DialogTitle className="flex items-center gap-2"><Cuboid className="size-5" />{t("navigation.juggle3d")}</DialogTitle>
+      <DialogTitle className="flex items-center gap-2"><Cuboid className="size-5" />{action === "new" ? t("three_d.project_new")
+        : action === "switch" ? t("three_d.project_existing") : action === "rename" && current ? t("three_d.project_rename", { title: current.title }) : t("navigation.juggle3d")}</DialogTitle>
       <DialogDescription>{t("three_d.project_help")}</DialogDescription>
-      <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (title.trim()) choose({ title }); }}>
+      {(!action || action === "new") && <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (title.trim()) choose({ title }); }}>
         <label className="block text-sm font-medium" htmlFor="three-d-name">{t("three_d.project_new")}</label>
         <div className="flex gap-2">
           <input id="three-d-name" autoFocus disabled={!!editing} maxLength={64} placeholder={t("three_d.project_name")} value={title}
             onChange={e => { setTitle(e.target.value); setError(""); }} className="min-w-0 flex-1 rounded-xl border bg-background px-3 text-sm" />
           <Button type="submit" disabled={!!editing || !library || !title.trim()}><Plus />{t("three_d.project_create")}</Button>
         </div>
-      </form>
+      </form>}
       {(!library || (error && !editing)) && <p role="alert" className="text-sm text-destructive">{error || t("three_d.project_storage")}</p>}
-      <div className="space-y-2 border-t pt-4">
-        <h3 className="text-sm font-medium">{t("three_d.project_existing")}</h3>
+      {action !== "new" && <div className="space-y-2 border-t pt-4">
+        {!action && <h3 className="text-sm font-medium">{t("three_d.project_existing")}</h3>}
         {library && !library.projects.length && <p className="py-3 text-sm text-muted-foreground">{t("three_d.project_empty")}</p>}
         <div className="max-h-[42dvh] space-y-1 overflow-y-auto overscroll-contain p-0.5">
           {library?.projects.map(project => {
-            const active = current?.id === project.id;
+              const active = current?.id === project.id;
+              if (action === "rename" && !active) return null;
             const cover = <ProjectCover scope={JSON.stringify([workspace, project.id])} />;
             const rename = t("three_d.project_rename", { title: project.title });
             return <div key={project.id} className="flex items-center gap-1 rounded-xl pe-1 transition-colors hover:bg-muted/40 focus-within:bg-muted/40">
@@ -122,13 +128,13 @@ export function ProjectPicker({ workspace, session, close, open }: { workspace: 
                     <span className="block truncate text-xs text-muted-foreground">{t("three_d.project_recent")} · {new Date(project.opened).toLocaleString()}</span>
                   </span>
                 </button>
-                <Button data-three-d-rename={project.id} type="button" variant="ghost" size="icon-sm" title={rename} aria-label={rename}
-                  disabled={!!editing} onClick={() => { setError(""); setEditing({ id: project.id, name: project.title }); }}><Pencil /></Button>
+                {!action && <Button data-three-d-rename={project.id} type="button" variant="ghost" size="icon-sm" title={rename} aria-label={rename}
+                  disabled={!!editing} onClick={() => { setError(""); setEditing({ id: project.id, name: project.title }); }}><Pencil /></Button>}
               </>}
             </div>;
           })}
         </div>
-      </div>
+      </div>}
     </DialogContent>
   </Dialog>;
 }

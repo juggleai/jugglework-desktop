@@ -42,6 +42,7 @@ mock.module("../src/components/ui/tooltip", () => {
 });
 
 const { ReactSessionComposer } = await import("../src/react-app/domains/session/surface/composer/composer");
+const { WorkshopProjectMenu } = await import("../src/react-app/domains/workshops/launcher");
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 const originalAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
 Object.defineProperty(globalThis, "window", {
@@ -53,6 +54,23 @@ afterAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = originalAct;
   if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
   else Reflect.deleteProperty(globalThis, "window");
+});
+
+test("无快捷操作声明的已发布包：点面板项目名打开完整选择器，换会话后关闭", async () => {
+  const item = { ...plugin, version: "2.5.0", name: plugin.label, current: { id: "first", title: "星舟" },
+    api: { ...plugin.api, Studio: () => null, projects: () => ({ projects: [], sessions: {} }) } };
+  const render = (session: string) => <WorkshopProjectMenu item={item} workspace="ws" session={session} />;
+  let view!: TestRenderer.ReactTestRenderer;
+  try {
+    await act(async () => { view = TestRenderer.create(render("test")); });
+    const trigger = view.root.findByType("button");
+    expect(trigger.props["aria-haspopup"]).toBe("dialog");
+    expect(trigger.props["aria-label"]).toContain("星舟");
+    await act(async () => trigger.props.onClick());
+    expect(view.root.findByType(plugin.api.ProjectPicker).props.action).toBeUndefined();
+    await act(async () => view.update(render("other")));
+    expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+  } finally { await act(async () => view?.unmount()); }
 });
 
 test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建项目，接收后仅创建一次", async () => {
@@ -105,6 +123,7 @@ test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建�
     design.pending = false;
     await update();
     const row = rows()[0];
+    expect(view.root.findAllByProps({ role: "menuitem" }).filter(item => item.findAllByProps({ "data-desktop-plugin-logo": plugin.id }).length)).toHaveLength(1);
     expect(row.props.disabled).toBe(false);
     expect(row.props.title).toBe(t("three_d.project_action"));
     const siblings = row.parent!.findAllByType("button");
@@ -113,6 +132,7 @@ test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建�
     expect(view.root.findAllByProps({ role: "menu" })).toHaveLength(0);
     expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
     expect(chip()).toBeDefined();
+    expect(view.root.findByProps({ "aria-label": ui("composer.workshop_open_project") })).toBeDefined();
     expect(selection()?.instruction).toBe("local project");
     expect(onDraftChange).not.toHaveBeenCalled();
     expect(onQueue).not.toHaveBeenCalled();
@@ -162,6 +182,7 @@ test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建�
     expect(create).toHaveBeenCalledWith("ws", props.sessionId, props.draft);
     expect(openTab).toHaveBeenCalledTimes(1);
     expect(selection()?.editing).toBe(true);
+    expect(view.root.findAllByProps({ "aria-label": ui("composer.workshop_open_project") })).toHaveLength(0);
     expect(selection()?.label).toBe(`${plugin.label} · ${props.draft}`);
     const edit = selection()!.prepare!("撤销");
     const messageID = edit.messageID, sessionID = props.sessionId;
@@ -234,11 +255,7 @@ test("3D 工坊只选中标签，取消、拒绝、切会话及停用均不建�
     legacy = true;
     await update();
     await select();
-    expect(notice).toHaveBeenCalledWith(ui("composer.workshop_update"));
     expect(selection()).toBeNull();
-    expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
-    await menu();
-    await act(async () => view.root.findByProps({ title: ui("composer.workshop_manage_hint") }).props.onClick());
     expect(view.root.findAllByProps({ role: "dialog" })).toHaveLength(1);
   } finally {
     await act(async () => view.unmount());

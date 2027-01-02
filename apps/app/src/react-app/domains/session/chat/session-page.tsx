@@ -95,7 +95,7 @@ import { allowsAutomaticFileOpen, type OpenTargetOptions } from "@/lib/target-pr
 import { VoicePanel } from "../voice/voice-panel";
 import { SidePanel } from "../panel/side-panel";
 import { ToolsLauncher } from "../panel/tools-launcher";
-import { SessionWorkshopPanel, useWorkshopPanelHost } from "../../workshops/launcher";
+import { SessionWorkshopPanel, WorkshopProjectMenu, useWorkshopPanelHost } from "../../workshops/launcher";
 import { useSessionWorkshops, workshopForTab } from "../../workshops/session-projects";
 import { FilesPanel } from "../files/files-panel";
 import { useFilesPanelStore } from "../files/files-panel-store";
@@ -1694,6 +1694,8 @@ export function SessionPage(props: SessionPageProps) {
       workspaceRoot={props.selectedWorkspaceRoot}
       isRemoteWorkspace={props.surface?.isRemoteWorkspace ?? false}
       hyperFramesScopeKey={hyperFramesScopeKey}
+      workshopMenu={workshopOpen && props.runtimeWorkspaceId && <WorkshopProjectMenu item={workshopOpen}
+        workspace={props.runtimeWorkspaceId} session={sidePanelSessionId} />}
       onClose={closeRightPane}
       fullscreen={filesPanelExpanded || browserPanelExpanded}
       onToggleFullscreen={filesRailActive

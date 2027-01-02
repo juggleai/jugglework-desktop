@@ -63,6 +63,7 @@ type SidePanelProps = {
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   renderLauncher: (tabId: string, empty: boolean) => React.ReactNode;
+  workshopMenu?: React.ReactNode;
   renderTool: (tab: Exclude<PanelTabEntry, BrowserPanelTab | { type: "artifact" }>) => React.ReactNode;
   onNewTab: () => void;
 };
@@ -429,6 +430,7 @@ export function SidePanel({
   fullscreen,
   onToggleFullscreen,
   renderLauncher,
+  workshopMenu,
   renderTool,
   onNewTab,
 }: SidePanelProps) {
@@ -662,6 +664,7 @@ export function SidePanel({
                   </Tooltip>
               </PanelTabList>
             </div>
+            {activeTab?.type === "workshop" && workshopMenu}
             {activeTab?.type === "files" || activeTab?.type === "launcher" || activeTab?.type === "terminal" || activeTab?.type === "extensions"
               || activeTab?.type === "design" || activeTab?.type === "motion" || activeTab?.type === "game" || activeTab?.type === "workshop" || (activeTab?.type === "hyperframes" && activeTab.projectKey?.startsWith("generated:project:"))
               || (isBrowserAvailable && activeTab?.type === "browser") ? (
